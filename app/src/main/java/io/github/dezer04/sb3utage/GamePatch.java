@@ -378,16 +378,37 @@ final class GamePatch {
         if (result.length != entry.resultSize || !Arrays.equals(sha1(result), entry.resultSha1)) {
             throw new IOException(entry.output + ": " + Tr.t("The patch is damaged."));
         }
+        // A few tries, the folder made again before each: a player's install (1.0.5) stopped on ENOENT
+        // for a .part file in rom/jpn/id/, a folder it had already written 25 files into. Android 11+
+        // shared storage goes through MediaProvider's FUSE layer and this writes four files at a time
+        // there; what removed or hid the folder is not known.
         final File dir = out.getParentFile();
-        //noinspection ResultOfMethodCallIgnored
-        dir.mkdirs();
-        final File temp = new File(dir, out.getName() + ".part");
-        try (FileOutputStream stream = new FileOutputStream(temp)) {
-            stream.write(result);
+        IOException last = null;
+        for (int attempt = 0; attempt < 4; ++attempt) {
+            if (attempt > 0) {
+                try {
+                    Thread.sleep(150L * attempt);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+            final File temp = new File(dir, out.getName() + ".part");
+            try {
+                try (FileOutputStream stream = new FileOutputStream(temp)) {
+                    stream.write(result);
+                }
+                //noinspection ResultOfMethodCallIgnored
+                out.delete();
+                if (temp.renameTo(out)) return;
+                last = new IOException(Tr.t("Couldn't write ") + out);
+            } catch (IOException e) {
+                last = e;
+            }
         }
-        //noinspection ResultOfMethodCallIgnored
-        out.delete();
-        if (!temp.renameTo(out)) throw new IOException(Tr.t("Couldn't write ") + out);
+        throw last != null ? last : new IOException(Tr.t("Couldn't write ") + out);
     }
 
     private static byte[] inflate(byte[] compressed) throws IOException {

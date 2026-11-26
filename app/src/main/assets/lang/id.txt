@@ -705,3 +705,5 @@ On PowerVR GPUs with a Vulkan 1.1 or 1.2 driver (an ADVAN S50), the game could c
 Update required for your GPU	Update wajib untuk GPU kamu
 Your phone: 	HP kamu: 
  fixes a problem on this GPU and is required on it. Your saves and settings stay.	 memperbaiki masalah di GPU ini dan wajib dipasang. Save dan pengaturanmu tetap ada.
+On those PowerVR GPUs, a shader that made the driver crash before is not built again: the game skips the few draws that need it, so a scene can miss an effect instead of the game closing.	Di GPU PowerVR tersebut, shader yang sebelumnya membuat driver crash tidak dibuat lagi: game melewati beberapa gambar yang membutuhkannya, jadi sebuah adegan bisa kehilangan satu efek alih-alih game tertutup.
+Installing a patch no longer stops at once when the phone's storage briefly can't find one of the patch's folders ("open failed: ENOENT"): each file is tried a few times.	Pemasangan patch tidak langsung berhenti saat penyimpanan HP sesaat tidak menemukan salah satu folder patch ("open failed: ENOENT"): setiap file dicoba beberapa kali.
