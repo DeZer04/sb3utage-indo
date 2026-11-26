@@ -299,9 +299,9 @@ bool DynamicResolutionTick() {
     return true;
 }
 
-// Real widescreen (Hor+, 1.1) only when Config.toml real_widescreen asks (BASARA_WIDE_GUEST). Off,
-// the default: 16:9 and Fill stretch the 4:3 picture as 1.0 did, without the extra enemies the wider
-// camera wakes (the sound broke up on slower phones). Network play always uses it: the camera's width decides which enemies wake.
+// Real widescreen (Hor+, 1.1) when Config.toml real_widescreen asks (BASARA_WIDE_GUEST): the Android
+// app's Widescreen 3D, on unless a Low-End preset is. Off: 16:9 and Fill stretch the 4:3 picture as
+// 1.0 did, without the extra enemies the wider camera wakes (the sound broke up on slower phones). Network play always uses it: the camera's width decides which enemies wake.
 bool RealWidescreen() {
     static const bool s_on = RuntimeConfigFile::RealWidescreen();
     return s_on || DetClock::Enabled();
@@ -317,12 +317,10 @@ void ApplyGameCanvas(int32_t aspect) {
         !RealWidescreen() ? 0.0f
         : fitted          ? static_cast<float>(g_surfaceWidth) / static_cast<float>(g_surfaceHeight)
         : aspect == kAspect16x9 ? kRatio16x9 : 0.0f);
-    // BASARA_FILL_2D=1 (test): 2D (HUD, text, menus) keeps its 16:9 shape in the middle instead of
-    // stretching to the edges. Off: players found the narrowed HUD and the bars in menus worse.
-    static const bool s_fill2D = [] {
-        const char* v = std::getenv("BASARA_FILL_2D");
-        return v && *v == '1';
-    }();
+    // Proportional HUD (Config.toml fill_2d, BASARA_FILL_2D): 2D (HUD, text, menus) keeps its 16:9
+    // shape in the middle instead of stretching to the edges, as Dolphin shows it. It was a test
+    // switch while players found the narrowed HUD worse; with Hor+ it matches Dolphin's proportions.
+    static const bool s_fill2D = RuntimeConfigFile::Fill2D();
     AuroraSetFill2D(fitted && s_fill2D);
 }
 

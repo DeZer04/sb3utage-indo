@@ -41,6 +41,7 @@ struct RuntimeUserConfig {
     std::optional<bool> dynamicResolution;  // lower the render lines while the GPU holds the game back
     std::optional<bool> gxThread;  // run aurora GX on its own thread (BASARA_GX_THREAD)
     std::optional<bool> realWidescreen;  // Basara: [video] real_widescreen, Hor+ instead of stretching 4:3
+    std::optional<bool> fill2D;          // Basara: [video] fill_2d, Fill keeps the HUD's 16:9 shape in the middle
     std::optional<bool> thermalControl;  // lower the render lines while the phone runs hot (thermal.h)
     std::optional<bool> skipBoot;  // run the logos at full speed, undrawn, up to the save check
     std::optional<int32_t> textureFilter;  // 0 as the game asks, 1 sharp, 2 sharpest (aurora_set_texture_filter)
@@ -615,6 +616,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.skipBoot = FindConfigValue<bool>(document, "video", "skip_boot");
     config.gxThread = FindConfigValue<bool>(document, "video", "gx_thread");
     config.realWidescreen = FindConfigValue<bool>(document, "video", "real_widescreen");
+    config.fill2D = FindConfigValue<bool>(document, "video", "fill_2d");
     config.dynamicResolution = FindConfigValue<bool>(document, "video", "dynamic_resolution");
     config.thermalControl = FindConfigValue<bool>(document, "video", "thermal_control");
     config.overlayItems = FindConfigUint(document, "video", "overlay_items");
@@ -1071,11 +1073,20 @@ inline bool GxThread() {
 }
 
 // Hor+ widescreen widens the game's own camera, so it also wakes the enemies at the sides: more
-// work on the game thread, and players heard the sound break up. Off (the default) stretches the
-// 4:3 picture as 1.0 did. BASARA_WIDE_GUEST=1/0 forces it.
+// work on the game thread (1.0 players heard the sound break up). Off stretches the picture as 1.0
+// did. The Android app writes it (Widescreen 3D, on unless a Low-End preset is); BASARA_WIDE_GUEST=1/0
+// forces it.
 inline bool RealWidescreen() {
     if (const char* env = std::getenv("BASARA_WIDE_GUEST"); env && *env) return *env != '0';
     return Get().realWidescreen.value_or(false);
+}
+
+// Fill keeps 2D (HUD, text, menus) in its 16:9 shape in the middle instead of stretching it to the
+// edges, as Dolphin shows it. The Android app writes it (Proportional HUD); BASARA_FILL_2D=1/0
+// forces it.
+inline bool Fill2D() {
+    if (const char* env = std::getenv("BASARA_FILL_2D"); env && *env) return *env == '1';
+    return Get().fill2D.value_or(false);
 }
 
 inline bool SkipBoot() {

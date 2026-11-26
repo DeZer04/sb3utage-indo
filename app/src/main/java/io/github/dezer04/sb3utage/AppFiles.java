@@ -508,6 +508,8 @@ final class AppFiles {
         final String text = "# Written by the app before every start; change settings in the game menu.\n"
                 + "\n[video]\n"
                 + "aspect_mode = " + settings.aspectMode() + "\n"
+                + "real_widescreen = " + settings.realWidescreen() + "\n"
+                + "fill_2d = " + settings.proportionalHud() + "\n"
                 + "gpu_compat = " + settings.gpuCompat() + "\n"
                 + "frameskip = " + (settings.fpsLock30() ? 2 : settings.frameskip() ? 1 : 0) + "\n"
                 + "fsr = " + settings.fsr() + "\n"
