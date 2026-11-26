@@ -50,6 +50,11 @@ import java.util.zip.Inflater;
  * 2, Textures/...), u16+UTF-8 disc path (empty for a new file), u8 kind (0 VCDIFF, 1 whole), u32 source
  * size, 20-byte source SHA-1, u32 result size, 20-byte result SHA-1, u32 payload length, payload (zlib);
  * then "SB3UEND1" and u32 file count.
+ *
+ * A format 3 patch is an update (tools/u_patch_update.py): only the files that changed since the version
+ * it names (update_from), installed over that version alone; it deletes the files listed in "removed" and
+ * keeps every other one, and patch.json gets the whole version's totals (total_files, total_bytes). Apps
+ * before format 3 refuse it instead of taking it for a whole patch and pruning what it does not list.
  */
 final class GamePatch {
     static final String FULL = "full", DESC = "desc";
@@ -60,6 +65,8 @@ final class GamePatch {
     private static final byte[] MAGIC = "SB3UPAT1".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] END = "SB3UEND1".getBytes(StandardCharsets.US_ASCII);
     private static final String MARKER = "patch.json";
+    /** Written before an update starts, with the version it goes over: patch.json is gone until it ends. */
+    private static final String UPDATING = "updating.txt";
 
     /** What a .patch (or an installed patch's patch.json) says about itself. */
     static final class Info {
@@ -68,6 +75,10 @@ final class GamePatch {
         long bytes;          // the game data it writes
         String xmlName, xml;
         File file;           // the .patch, when read from one
+        String updateFrom;   // an update (format 3): the version it goes over; null for a whole patch
+        final List<String> removed = new ArrayList<>();  // an update: files that version has and this one not
+        int totalFiles;      // an update: the whole version's count and size, for patch.json
+        long totalBytes;
     }
 
     interface Progress {
@@ -106,7 +117,7 @@ final class GamePatch {
         try {
             final JSONObject o = new JSONObject(json);
             final int format = o.optInt("format");
-            if (format < 1 || format > 2) throw new IOException(Tr.t("This patch needs a newer SB3 UTAGE:INDO."));
+            if (format < 1 || format > 3) throw new IOException(Tr.t("This patch needs a newer SB3 UTAGE:INDO."));
             if (!"S3HJ08".equals(o.optString("game"))) throw new IOException(Tr.t("Not a patch for SB3 UTAGE:INDO."));
             final Info info = new Info();
             info.id = o.getString("id");
@@ -118,6 +129,20 @@ final class GamePatch {
             info.bytes = o.optLong("bytes");
             info.xmlName = o.optString("xml_name", "S3HJ08.xml");
             info.xml = o.optString("xml", null);
+            if (format == 3) {
+                info.updateFrom = o.optString("update_from", "");
+                info.totalFiles = o.optInt("total_files");
+                info.totalBytes = o.optLong("total_bytes");
+                final org.json.JSONArray removed = o.optJSONArray("removed");
+                for (int i = 0; removed != null && i < removed.length(); ++i) {
+                    final String path = removed.getString(i);
+                    if (!(path.startsWith("S3HJ08/") || path.startsWith("Textures/")) || path.contains("..")) {
+                        throw new IOException(Tr.t("The patch is damaged."));
+                    }
+                    info.removed.add(path);
+                }
+                if (info.updateFrom.isEmpty() || info.totalFiles <= 0) throw new IOException(Tr.t("The patch is damaged."));
+            }
             return info;
         } catch (JSONException e) {
             throw new IOException(Tr.t("The patch is damaged."));
@@ -173,6 +198,19 @@ final class GamePatch {
         }
     }
 
+    /**
+     * The version of patch `id` an update can go over: the installed one, or the one an update that stopped
+     * half way was going over (its patch.json is gone until it ends, so it can be carried on). Null: neither.
+     */
+    static String updateBase(String id) {
+        final Info installed = installed(id);
+        if (installed != null) return installed.version;
+        final File root = root(id);
+        if (root == null || MANUAL.equals(id) || !id.matches("[a-z0-9_-]{1,32}")) return null;
+        final String base = AppFiles.readText(new File(root, UPDATING)).trim();
+        return base.isEmpty() ? null : base;
+    }
+
     /** For the log: the patch played, "none", or the id and why it isn't used. */
     static String logName(String id) {
         if (id.isEmpty()) return "none";
@@ -218,13 +256,19 @@ final class GamePatch {
         final File root = root(info.id);
         if (root == null) throw new IOException(Tr.t("Allow file access first."));
         if (!AppFiles.gameReady(context)) throw new IOException(Tr.t("Choose your game file first."));
+        final boolean update = info.updateFrom != null;
+        if (update && !info.updateFrom.equals(updateBase(info.id))) {
+            throw new IOException(String.format(Tr.t("This is an update from %1$s %2$s only. Install the whole patch instead."),
+                    info.name, info.updateFrom));
+        }
         //noinspection ResultOfMethodCallIgnored
         root.mkdirs();
+        if (update) AppFiles.writeText(new File(root, UPDATING), info.updateFrom);
         // Not whole until the marker is back: the runtime must not use a half-written patch.
         //noinspection ResultOfMethodCallIgnored
         new File(root, MARKER).delete();
         final long free = root.getUsableSpace();
-        if (free < info.bytes - AppFiles.folderSize(root) + (64L << 20)) {
+        if (free < (update ? info.bytes : info.bytes - AppFiles.folderSize(root)) + (64L << 20)) {
             throw new IOException(String.format(java.util.Locale.ROOT,
                     Tr.t("Not enough space: the patch needs %.1f GB on the phone's storage, %.1f GB is free."),
                     info.bytes / 1e9, free / 1e9));
@@ -286,9 +330,17 @@ final class GamePatch {
         }
         if (failure.get() != null) throw failure.get();
         if (cancel.get()) return;
-        // Files an older version of this patch wrote and this one no longer has.
-        pruneOthers(new File(root, "S3HJ08"), "S3HJ08", outputs);
-        pruneOthers(new File(root, "Textures"), "Textures", outputs);
+        if (update) {
+            // An update names the files its version dropped; every other one stays.
+            for (String path : info.removed) {
+                //noinspection ResultOfMethodCallIgnored
+                new File(root, path).delete();
+            }
+        } else {
+            // Files an older version of this patch wrote and this one no longer has.
+            pruneOthers(new File(root, "S3HJ08"), "S3HJ08", outputs);
+            pruneOthers(new File(root, "Textures"), "Textures", outputs);
+        }
         final File xmlDir = new File(root, "riivolution");
         AppFiles.deleteRecursively(xmlDir);
         //noinspection ResultOfMethodCallIgnored
@@ -300,11 +352,15 @@ final class GamePatch {
         try {
             final JSONObject marker = new JSONObject()
                     .put("id", info.id).put("name", info.name).put("version", info.version)
-                    .put("description", info.description).put("files", info.files).put("bytes", info.bytes);
+                    .put("description", info.description)
+                    .put("files", update ? info.totalFiles : info.files)
+                    .put("bytes", update ? info.totalBytes : info.bytes);
             AppFiles.writeText(new File(root, MARKER), marker.toString(1));
         } catch (JSONException e) {
             throw new IOException(e.toString());
         }
+        //noinspection ResultOfMethodCallIgnored
+        new File(root, UPDATING).delete();
     }
 
     private static void pruneOthers(File dir, String rel, Set<String> keep) {

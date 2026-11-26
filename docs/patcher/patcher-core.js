@@ -174,6 +174,8 @@ export async function readHeader(blob) {
 export async function applyPatch(blob, { readOriginal, writeOutput, onProgress, signal }) {
   const { header, reader: r } = await readHeader(blob);
   if (header.game !== 'S3HJ08') throw new PatchError('Patch ini untuk game ' + header.game + ', bukan S3HJ08.');
+  // Format 3 is a small update the Android app installs over one older version (tools/u_patch_update.py).
+  if (header.format === 3) throw new PatchError('Ini patch update kecil khusus aplikasi Android. Untuk web patcher, pakai file patch lengkapnya.');
   if (!(header.format >= 1 && header.format <= 2)) throw new PatchError('Patch ini butuh versi patcher yang lebih baru. Muat ulang halaman ini.');
   let bytes = 0;
   for (let i = 0; i < header.files; i++) {

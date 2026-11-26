@@ -289,8 +289,10 @@ final class HomePage {
             if (c.installable()) {
                 final boolean update = c.installed != null;
                 final boolean download = c.local == null || c.online != null && Updater.isNewer(c.online.version, c.local.version);
+                // The small update when there is one from the installed version, else the whole patch.
+                final PatchCatalog.Online source = PatchCatalog.source(c);
                 final String label = (update ? Tr.t("Update") : Tr.t("Install"))
-                        + (download && c.online != null && c.online.size > 0 ? " (" + mb(c.online.size) + ")" : "");
+                        + (download && source != null && source.size > 0 ? " (" + mb(source.size) + ")" : "");
                 final View install = button(R.drawable.ic_save, label, Ui.PRIMARY, () -> install(c, null));
                 if (!ready) install.setAlpha(0.4f);
                 patchActions.addView(install);

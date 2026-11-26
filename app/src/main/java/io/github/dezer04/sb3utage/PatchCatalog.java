@@ -63,6 +63,9 @@ final class PatchCatalog {
     static final class Online {
         String version, url, sha256;
         long size;
+        String from;  // an update: the version it goes over
+        /** Small updates to this version (tools/u_patch_update.py), each from one older version. */
+        final List<Online> updates = new ArrayList<>();
     }
 
     private PatchCatalog() {}
@@ -80,6 +83,7 @@ final class PatchCatalog {
         for (File file : patchFiles()) {
             try {
                 final GamePatch.Info info = GamePatch.read(file);
+                if (info.updateFrom != null) continue;  // an update is not a patch of its own (download() gets it)
                 final Choice choice = choice(choices, info.id, info.name, info.description);
                 if (choice.local == null || Updater.isNewer(info.version, choice.local.version)) choice.local = info;
             } catch (IOException ignored) {
@@ -161,6 +165,19 @@ final class PatchCatalog {
                 online.url = p.getString("url");
                 online.size = p.optLong("size");
                 online.sha256 = p.optString("sha256", null);
+                // "updates": [{"from", "url", "size", "sha256"}]: apps before 1.0.6.2 ignore it and take the whole patch.
+                final JSONArray updates = p.optJSONArray("updates");
+                for (int u = 0; updates != null && u < updates.length(); ++u) {
+                    final JSONObject up = updates.optJSONObject(u);
+                    if (up == null || !up.has("from") || !up.has("url")) continue;
+                    final Online update = new Online();
+                    update.version = online.version;
+                    update.from = up.getString("from");
+                    update.url = up.getString("url");
+                    update.size = up.optLong("size");
+                    update.sha256 = up.optString("sha256", null);
+                    online.updates.add(update);
+                }
                 choice.online = online;
             }
         } catch (org.json.JSONException ignored) {
@@ -173,10 +190,11 @@ final class PatchCatalog {
      * it and returns it read. Off the UI thread; returns null when `cancel` was set.
      */
     static GamePatch.Info download(Choice choice, Updater.Progress progress, AtomicBoolean cancel) throws IOException {
-        final Online online = choice.online;
+        final Online online = source(choice);
         final File dir = AppFiles.homeSub("Patch");
         if (dir == null) throw new IOException(Tr.t("Allow file access first."));
-        final File file = new File(dir, "sb3utage-" + choice.id + "-" + online.version.replaceAll("[^0-9A-Za-z._-]", "_") + ".patch");
+        final String version = online.version + (online.from != null ? "-from-" + online.from : "");
+        final File file = new File(dir, "sb3utage-" + choice.id + "-" + version.replaceAll("[^0-9A-Za-z._-]", "_") + ".patch");
         final File part = new File(dir, file.getName() + ".part");
         if (online.size > 0 && dir.getUsableSpace() < online.size - part.length() + (32L << 20)) {
             throw new IOException(String.format(Locale.ROOT, Tr.t("Not enough space: the download needs %.0f MB, %.0f MB is free."),
@@ -221,6 +239,21 @@ final class PatchCatalog {
         file.delete();
         if (!part.renameTo(file)) throw new IOException(Tr.t("Couldn't write ") + file);
         return GamePatch.read(file);
+    }
+
+    /**
+     * What a download of `choice` fetches: the small update when the online list has one from the version on
+     * the phone (installed, or the one an update that stopped half way was going over), else the whole
+     * patch. Null: nothing online.
+     */
+    static Online source(Choice choice) {
+        final Online online = choice.online;
+        if (online == null) return null;
+        final String base = GamePatch.updateBase(choice.id);
+        if (base != null) {
+            for (Online update : online.updates) if (update.from.equals(base)) return update;
+        }
+        return online;
     }
 
     /**
