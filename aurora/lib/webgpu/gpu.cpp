@@ -1629,7 +1629,16 @@ extern "C" const char* AuroraAdapterSummary() {
 
 #if defined(__ANDROID__) && defined(AURORA_VULKAN_BACKEND)
 extern "C" bool aurora_vk_pipeline_cache_uuid(uint8_t out[16]);
+extern "C" bool aurora_vk_serial_pipeline_builds();
 #endif
+
+extern "C" bool aurora_serial_pipeline_builds() {
+#if defined(__ANDROID__) && defined(AURORA_VULKAN_BACKEND)
+  return aurora::webgpu::vulkan_backend_active() && aurora_vk_serial_pipeline_builds();
+#else
+  return false;
+#endif
+}
 
 // The driver's pipeline cache identity, for the game's shader stamp: a cache written by another
 // driver (a system update, a custom GPU driver) is ignored by this one.

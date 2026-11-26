@@ -3425,6 +3425,8 @@ bool aurora_vk_pipeline_cache_uuid(uint8_t out[VK_UUID_SIZE]) {
   return true;
 }
 
+bool aurora_vk_serial_pipeline_builds() { return g_device != nullptr && g_device->serialPipelineBuilds; }
+
 WGPUInstance wgpuCreateInstance(const WGPUInstanceDescriptor*) {
 #if defined(__ANDROID__)
   // Once with the custom driver if one is named, then with the system driver if that fails.

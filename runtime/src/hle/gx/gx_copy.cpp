@@ -168,6 +168,17 @@ void UtageWaitForBootShaders() {
     if (const char* driver = aurora_driver_cache_id(); driver != nullptr && driver[0] != '\0') {
         stamp += std::string("-") + driver;
     }
+    // PowerVR on a Vulkan 1.1/1.2 driver (one pipeline build at a time): no build behind the game. An
+    // ADVAN S50 (BXM-8-256, Vulkan 1.1.170) still crashed in the driver's shader compiler
+    // (libufwriter.so) during it on 1.0.6.1, one build at a time and with the pipelines of earlier
+    // crashes left out (pipeline_cache.db-skip). A start that found more shaders than the stamp
+    // removed it and began all of them (3253) again, so the next start began again and crashed
+    // again; a pipeline now builds only when a draw first needs it.
+    if (aurora_serial_pipeline_builds()) {
+        RT_LOGF(RT_TAG_GX, "boot: one pipeline build at a time on this driver: each builds when first drawn\n");
+        aurora_discard_cached_pipelines();
+        return;
+    }
     if (cacheDir != nullptr) {
         const std::filesystem::path dir(cacheDir);
         std::error_code ec;

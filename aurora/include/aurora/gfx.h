@@ -124,6 +124,9 @@ const char* aurora_shader_generation();
 // The driver's pipeline cache identity (Vulkan pipelineCacheUUID, hex); "" where unknown. A driver
 // cache another driver wrote (a system update, a custom GPU driver) is ignored by this one.
 const char* aurora_driver_cache_id();
+// The driver gets one pipeline build at a time (PowerVR on a Vulkan 1.1/1.2 driver, whose shader
+// compiler crashed with several): false everywhere else.
+bool aurora_serial_pipeline_builds();
 // Settings > Performance > Reduce Effects (Experimental): skip additive 3D effect draws.
 void aurora_set_reduce_effects(bool on);
 bool aurora_get_reduce_effects();
