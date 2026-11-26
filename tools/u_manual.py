@@ -2826,6 +2826,23 @@ FIXES = [
     ('src/host_suspend.cpp',
      '    RT_LOGF(RT_TAG_RUNTIME, "suspend: game paused\\n");\n    const auto stopped = Clock::now();\n',
      '    RT_LOGF(RT_TAG_RUNTIME, "suspend: game paused\\n");\n    LogGuestStateAtPause();\n    const auto stopped = Clock::now();\n'),
+    # 1.0.7: dynamic resolution steps down only when frames come late at 60 fps too (an Infinix X6882,
+    # Mali-G57 MC2, went from 100% to 50% in the menus at 59.6 fps with its GPU time filling the period).
+    ('src/display_settings.cpp',
+     "AuroraFrameWorkerTotals g_dynLast{};\n// Under the 30 FPS Lock the GPU timestamps fill the frame period at any resolution (an OPPO A18, Mali-G52\n// MC2: 29.9 ms a frame at 1128x504 and at 967x432, the clock lowered to fit), so the GPU time alone took\n// a steady 30 fps down a step after another. There a step down also needs frames that came late, from\n// the window's wall time: kDynWindowFrames game frames in that many seconds, the background left out.\nstd::chrono::steady_clock::time_point g_dynWindowStart{};\n",
+     "AuroraFrameWorkerTotals g_dynLast{};\n// The GPU timestamps fill the frame period at any resolution, the clock lowered to fit: under the 30 FPS\n// Lock (an OPPO A18, Mali-G52 MC2: 29.9 ms a frame at 1128x504 and at 967x432) and at 60 fps (an Infinix\n// X6882, Mali-G57 MC2: 16.0-16.6 ms a frame from 100% down to 50% in the menus, at 59.6 fps with no\n// frame late). So the GPU time alone took a steady picture down a step after another. A step down also\n// needs frames that came late, from the window's wall time: kDynWindowFrames game frames in that many\n// seconds, the background left out.\nstd::chrono::steady_clock::time_point g_dynWindowStart{};\n"),
+    ('src/display_settings.cpp',
+     'uint64_t g_dynWindowPaused = 0;               // HostSuspend::PausedNanoseconds() at g_dynWindowStart\nconstexpr double kDynLockMissFps = 28.5;      // under the lock, a window this slow missed frames\nconstexpr double kDynLockHoldFps = 29.5;      // ...and this fast held every one\n\n',
+     'uint64_t g_dynWindowPaused = 0;               // HostSuspend::PausedNanoseconds() at g_dynWindowStart\nconstexpr double kDynMissShare = 0.95;        // a window this far under the target fps (57, 28.5) missed frames\nconstexpr double kDynHoldShare = 59.0 / 60.0; // ...and this close to it (59, 29.5) held every one\n\n'),
+    ('src/display_settings.cpp',
+     '    const double budget = BasaraFrameskip_Mode() == 2 ? 2.0 : 1.0;\n    const bool locked30 = budget == 2.0;\n    const bool missed = (fps > 0.0 && fps < kDynLockMissFps) || dropped > 0 || waitMs > kDynDownWaitMs;\n    static const bool s_cycleTest = [] {\n',
+     '    const double budget = BasaraFrameskip_Mode() == 2 ? 2.0 : 1.0;\n    const double targetFps = 60.0 / budget;\n    const bool missed = (fps > 0.0 && fps < targetFps * kDynMissShare) || dropped > 0 || waitMs > kDynDownWaitMs;\n    static const bool s_cycleTest = [] {\n'),
+    ('src/display_settings.cpp',
+     '                (waitMs > kDynDownWaitMs && busyMs > kDynDownWaitBusyMs * budget)) &&\n               (!locked30 || missed)) {\n        g_dynCalm = 0;\n',
+     '                (waitMs > kDynDownWaitMs && busyMs > kDynDownWaitBusyMs * budget)) &&\n               missed) {\n        g_dynCalm = 0;\n'),
+    ('src/display_settings.cpp',
+     '        bool fits = predicted < kDynUpBusyMs * budget && predictedGpu < kDynUpGpuMs * budget;\n        // Under the lock a GPU that fills the frame period reads near it at any resolution, so its\n        // prediction never fits: with every frame on time, step up anyway. A step up that does not\n        // hold is a bounce and doubles the calm windows needed (g_dynUpNeed).\n        if (!fits && locked30 && predicted < kDynUpBusyMs * budget && fps >= kDynLockHoldFps && waitMs < 1.0 &&\n            dropped == 0) {\n',
+     '        bool fits = predicted < kDynUpBusyMs * budget && predictedGpu < kDynUpGpuMs * budget;\n        // A GPU that fills the frame period reads near it at any resolution, so its prediction never\n        // fits: with every frame on time, step up anyway. A step up that does not hold is a bounce and\n        // doubles the calm windows needed (g_dynUpNeed).\n        if (!fits && predicted < kDynUpBusyMs * budget && fps >= targetFps * kDynHoldShare && waitMs < 1.0 &&\n            dropped == 0) {\n'),
 ]
 
 

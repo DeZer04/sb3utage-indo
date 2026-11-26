@@ -96,14 +96,16 @@ int g_dynSinceUp = 1 << 20;                   // windows since the last step up
 uint32_t g_dynFrames = 0;
 bool g_dynSkipWindow = true;                  // the window after a resize carries its stall
 AuroraFrameWorkerTotals g_dynLast{};
-// Under the 30 FPS Lock the GPU timestamps fill the frame period at any resolution (an OPPO A18, Mali-G52
-// MC2: 29.9 ms a frame at 1128x504 and at 967x432, the clock lowered to fit), so the GPU time alone took
-// a steady 30 fps down a step after another. There a step down also needs frames that came late, from
-// the window's wall time: kDynWindowFrames game frames in that many seconds, the background left out.
+// The GPU timestamps fill the frame period at any resolution, the clock lowered to fit: under the 30 FPS
+// Lock (an OPPO A18, Mali-G52 MC2: 29.9 ms a frame at 1128x504 and at 967x432) and at 60 fps (an Infinix
+// X6882, Mali-G57 MC2: 16.0-16.6 ms a frame from 100% down to 50% in the menus, at 59.6 fps with no
+// frame late). So the GPU time alone took a steady picture down a step after another. A step down also
+// needs frames that came late, from the window's wall time: kDynWindowFrames game frames in that many
+// seconds, the background left out.
 std::chrono::steady_clock::time_point g_dynWindowStart{};
 uint64_t g_dynWindowPaused = 0;               // HostSuspend::PausedNanoseconds() at g_dynWindowStart
-constexpr double kDynLockMissFps = 28.5;      // under the lock, a window this slow missed frames
-constexpr double kDynLockHoldFps = 29.5;      // ...and this fast held every one
+constexpr double kDynMissShare = 0.95;        // a window this far under the target fps (57, 28.5) missed frames
+constexpr double kDynHoldShare = 59.0 / 60.0; // ...and this close to it (59, 29.5) held every one
 
 // Basara's cameras are all 4:3 and widescreen is the host's (ApplyGuestCameraAspect, aurora's wide
 // projection), so every aspect applies while playing: 4:3 writes the stock camera aspect back.
@@ -228,8 +230,8 @@ bool DynamicResolutionTick() {
     // worker and the GPU get twice the time: a GPU at 16-22 ms there costs no frame, and the 60 fps
     // thresholds took a Mali-G52 MC2 at a steady 30 fps from 720 down to 360 lines for nothing.
     const double budget = BasaraFrameskip_Mode() == 2 ? 2.0 : 1.0;
-    const bool locked30 = budget == 2.0;
-    const bool missed = (fps > 0.0 && fps < kDynLockMissFps) || dropped > 0 || waitMs > kDynDownWaitMs;
+    const double targetFps = 60.0 / budget;
+    const bool missed = (fps > 0.0 && fps < targetFps * kDynMissShare) || dropped > 0 || waitMs > kDynDownWaitMs;
     static const bool s_cycleTest = [] {
         const char* v = std::getenv("BASARA_DYNRES");
         return v && *v == '2';
@@ -266,7 +268,7 @@ bool DynamicResolutionTick() {
     } else if (dynamic &&
                (busyMs > kDynDownBusyMs * budget || gpuMs > kDynDownGpuMs * budget ||
                 (waitMs > kDynDownWaitMs && busyMs > kDynDownWaitBusyMs * budget)) &&
-               (!locked30 || missed)) {
+               missed) {
         g_dynCalm = 0;
         step = std::min(step + 1, kDynStepCount - 1);
         if (step != g_dynStep && g_dynSinceUp <= kDynBounceWindows) {
@@ -290,10 +292,10 @@ bool DynamicResolutionTick() {
         // 10.5 ms at 60%, most of it in passes at the display's size. The square kept it at 60% for good.
         const double predictedGpu = gpuMs * ratio;
         bool fits = predicted < kDynUpBusyMs * budget && predictedGpu < kDynUpGpuMs * budget;
-        // Under the lock a GPU that fills the frame period reads near it at any resolution, so its
-        // prediction never fits: with every frame on time, step up anyway. A step up that does not
-        // hold is a bounce and doubles the calm windows needed (g_dynUpNeed).
-        if (!fits && locked30 && predicted < kDynUpBusyMs * budget && fps >= kDynLockHoldFps && waitMs < 1.0 &&
+        // A GPU that fills the frame period reads near it at any resolution, so its prediction never
+        // fits: with every frame on time, step up anyway. A step up that does not hold is a bounce and
+        // doubles the calm windows needed (g_dynUpNeed).
+        if (!fits && predicted < kDynUpBusyMs * budget && fps >= targetFps * kDynHoldShare && waitMs < 1.0 &&
             dropped == 0) {
             fits = true;
         }
