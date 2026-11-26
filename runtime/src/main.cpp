@@ -56,6 +56,7 @@
 #include <unistd.h>
 #endif
 #if defined(__ANDROID__)
+#include <android/fdsan.h>
 #include <sys/system_properties.h>
 #if defined(__aarch64__)
 #include <dlfcn.h>
@@ -1292,6 +1293,35 @@ void ReportUnhandledSignalFault(int sig, void* faultAddress) {
     std::cerr.flush();
 }
 
+#if defined(__ANDROID__) && defined(__aarch64__)
+// A host code address as module+offset, so a tester's crash can be symbolized against the same
+// build's libmain.so.
+std::string HostCodeLocation(uintptr_t address) {
+    std::ostringstream text;
+    text << "0x" << std::hex << address;
+    Dl_info dl{};
+    if (address != 0 && dladdr(reinterpret_cast<void*>(address), &dl) != 0 && dl.dli_fname != nullptr) {
+        const char* slash = std::strrchr(dl.dli_fname, '/');
+        text << " " << (slash != nullptr ? slash + 1 : dl.dli_fname) << "+0x"
+             << (address - reinterpret_cast<uintptr_t>(dl.dli_fbase));
+    }
+    return text.str();
+}
+
+// The frame-pointer chain from `fp` (a stack at or above `sp`), each return address on its own line.
+void LogHostFrames(uintptr_t fp, uintptr_t sp) {
+    for (int depth = 0; depth < 32 && fp != 0 && (fp & 0xF) == 0 && fp >= sp && fp - sp < (8u << 20); ++depth) {
+        const auto* frame = reinterpret_cast<const uintptr_t*>(fp);
+        const uintptr_t next = frame[0];
+        const uintptr_t ret = frame[1];
+        if (ret == 0) break;
+        RT_LOG(RT_TAG_RUNTIME) << "host #" << depth << " " << HostCodeLocation(ret) << std::endl;
+        if (next <= fp) break;
+        fp = next;
+    }
+}
+#endif
+
 void PosixMemoryFaultHandler(int sig, siginfo_t* info, void* ucontextVoid) {
     void* faultAddress = info != nullptr ? info->si_addr : nullptr;
     bool isWrite = false;
@@ -1342,29 +1372,9 @@ void PosixMemoryFaultHandler(int sig, siginfo_t* info, void* ucontextVoid) {
     // module+offset, so a tester's crash can be symbolized against the same build's libmain.so.
     if (ucontextVoid != nullptr) {
         const auto& mc = static_cast<ucontext_t*>(ucontextVoid)->uc_mcontext;
-        const auto where = [](uintptr_t address) {
-            std::ostringstream text;
-            text << "0x" << std::hex << address;
-            Dl_info dl{};
-            if (address != 0 && dladdr(reinterpret_cast<void*>(address), &dl) != 0 && dl.dli_fname != nullptr) {
-                const char* slash = std::strrchr(dl.dli_fname, '/');
-                text << " " << (slash != nullptr ? slash + 1 : dl.dli_fname) << "+0x"
-                     << (address - reinterpret_cast<uintptr_t>(dl.dli_fbase));
-            }
-            return text.str();
-        };
-        RT_LOG(RT_TAG_RUNTIME) << "host pc " << where(mc.pc) << ", lr " << where(mc.regs[30]) << std::endl;
-        uintptr_t fp = mc.regs[29];
-        const uintptr_t sp = mc.sp;
-        for (int depth = 0; depth < 32 && fp != 0 && (fp & 0xF) == 0 && fp >= sp && fp - sp < (8u << 20); ++depth) {
-            const auto* frame = reinterpret_cast<const uintptr_t*>(fp);
-            const uintptr_t next = frame[0];
-            const uintptr_t ret = frame[1];
-            if (ret == 0) break;
-            RT_LOG(RT_TAG_RUNTIME) << "host #" << depth << " " << where(ret) << std::endl;
-            if (next <= fp) break;
-            fp = next;
-        }
+        RT_LOG(RT_TAG_RUNTIME) << "host pc " << HostCodeLocation(mc.pc) << ", lr " << HostCodeLocation(mc.regs[30])
+                               << std::endl;
+        LogHostFrames(mc.regs[29], mc.sp);
     }
 #endif
     std::ostringstream popupDetails;
@@ -1408,6 +1418,15 @@ void AbortSignalHandler(int signum) {
     if (g_abortSignalHandled.test_and_set()) {
         std::_Exit(EXIT_FAILURE);
     }
+
+#if defined(__ANDROID__) && defined(__aarch64__)
+    // Who called abort: this handler runs on the aborting thread, and the kernel's signal frame keeps
+    // the frame-pointer chain going into the interrupted code (abort, then its caller).
+    {
+        uintptr_t here = 0;
+        LogHostFrames(reinterpret_cast<uintptr_t>(__builtin_frame_address(0)), reinterpret_cast<uintptr_t>(&here));
+    }
+#endif
 
     // abort() bypasses atexit, so the guest-memory fault summary has to be
     // emitted here too. It is idempotent, so a later AtExitHandler is a no-op.
@@ -1515,6 +1534,14 @@ int RuntimeMain(int argc, char** argv) {
 #endif
     InitializeProcessTranscript(argc, argv);
     std::signal(SIGABRT, AbortSignalHandler);
+#if defined(__ANDROID__)
+    // fdsan warns instead of ending the game. On an ADVAN S50 (MT6855, PowerVR BXM-8-256, Android
+    // 15) something closed a descriptor a second time after a Binder Parcel had taken its number
+    // ("expected to be unowned, actually owned by Parcel"), and fdsan stopped the game at the title
+    // screen (1.0.6.2 test). None of the runtime's own closes does that twice; a system graphics or
+    // audio library is the likely one.
+    android_fdsan_set_error_level(ANDROID_FDSAN_ERROR_LEVEL_WARN_ONCE);
+#endif
     // Install exit/terminate handlers to ensure we get crash info
     std::atexit(AtExitHandler);
     std::set_terminate(TerminateHandler);
