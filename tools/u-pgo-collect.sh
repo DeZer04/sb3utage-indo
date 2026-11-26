@@ -42,6 +42,14 @@ merge)
         inputs+=("-weighted-input=$w,$f")
     done
     "$PROFDATA" merge -o "$out" "${inputs[@]}"
+    # A file-local function's key starts with its source file, and the runtime's unity files sit in
+    # the instrumented tree (android-build-pgogen), so in the 20261124 profile 723 of 825 such keys
+    # could never match the release tree (android-build) and those functions built without the
+    # profile. Their contents are the same in both trees: the keys are moved to the release tree's.
+    "$PROFDATA" merge --text "$out" -o "$out.txt"
+    sed -i 's#/generated/android-build-pgogen/#/generated/android-build/#g' "$out.txt"
+    "$PROFDATA" merge "$out.txt" -o "$out"
+    rm -f "$out.txt"
     "$PROFDATA" show "$out" | tail -3
     echo "$out"
     ;;
