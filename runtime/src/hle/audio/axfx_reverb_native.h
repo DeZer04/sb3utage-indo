@@ -1,8 +1,9 @@
 #pragma once
 
-// A native FxReverbHi::UpdateBuffer for couch play (axfx_reverb_native.cpp). Install, once at
-// startup after lockstep (LAN) mode is decided, routes the game's calls to it; in lockstep play it
-// does nothing and the translated, bit-exact reverb runs.
+// A native AXFX ReverbHi for Utage (axfx_reverb_native.cpp). Install, once at startup after network
+// play is decided and before guest code runs, routes the game's reverb callback to it when env.txt
+// asks for it (BASARA_REVERB_NATIVE=1, or BASARA_REVERB_COMPARE=1 to run both and compare them);
+// otherwise it changes nothing and the game's own translated reverb runs.
 namespace AxfxReverbNative {
 void Install();
 } // namespace AxfxReverbNative

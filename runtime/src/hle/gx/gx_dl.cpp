@@ -514,6 +514,27 @@ constexpr unsigned kDlScanCacheSlotBits = 14;
 constexpr size_t kDlScanCacheSlots = size_t{1} << kDlScanCacheSlotBits;
 static_assert(kDlScanCacheSlots >= 2 * kDlScanCacheMaxEntries, "keep the table at most half full");
 
+// Register-only lists (no draw and no array base/stride write; material and TEV setup, typically)
+// are about half of a battle's display-list calls. A call of one needs nothing a scan records, only
+// DisplayListMayContainDraw's "no": it then forwards the live guest bytes to aurora, the same calls
+// whether the answer came from a walk or from here. The walk reads nothing but the list's bytes, so
+// these entries are keyed by address and size alone; the vertex layout the scan cache keys on would
+// only split one list into several entries. The part a call reads when nothing has written the list
+// since is 16 bytes, four to a cache line; the digest that validates an entry after a write
+// notification lives in a parallel array that only that case and a store touch.
+struct DlRegisterOnlyEntry {
+    uint32_t listAddr = 0;  // canonical (CanonicalizeGxMainRamAddress)
+    uint32_t nbytes = 0;    // 0: empty slot (a zero-byte list returns before any lookup)
+    uint64_t writeGeneration = kDlWriteGenerationUntracked;
+};
+static_assert(sizeof(DlRegisterOnlyEntry) == 16, "four entries a cache line");
+
+// Sized like the scan cache's slot table and cleared all at once the same way when full: at most
+// half full, so probes stay short and always end at an empty slot.
+constexpr unsigned kDlRegisterOnlySlotBits = 14;
+constexpr size_t kDlRegisterOnlySlots = size_t{1} << kDlRegisterOnlySlotBits;
+constexpr size_t kDlRegisterOnlyMaxEntries = kDlRegisterOnlySlots / 2;
+
 struct DlScanCacheState {
     struct Slot {
         uint32_t tag = 0;
@@ -527,6 +548,12 @@ struct DlScanCacheState {
     }();
     size_t storedCommandBytes = 0;
     uint64_t clears = 0;
+    // Register-only lists: open addressing (linear probing) with the entries in the table itself.
+    // registerOnlyDigests[i] is the content digest of registerOnly[i].
+    std::vector<DlRegisterOnlyEntry> registerOnly = std::vector<DlRegisterOnlyEntry>(kDlRegisterOnlySlots);
+    std::vector<uint64_t> registerOnlyDigests = std::vector<uint64_t>(kDlRegisterOnlySlots);
+    size_t registerOnlyCount = 0;
+    uint64_t registerOnlyClears = 0;
 };
 
 // Fibonacci hashing: the top bits of key * 2^64/phi, well spread even for keys that differ little.
@@ -692,6 +719,97 @@ static void StoreDlScanCache(uint32_t listAddr, uint32_t nbytes, uint64_t layout
     if (replacing) {
         s_cache.storedCommandBytes -= replacedBytes;
     }
+}
+
+static size_t DlRegisterOnlyHome(uint32_t canonicalAddr, uint32_t nbytes) {
+    const uint64_t key = (static_cast<uint64_t>(canonicalAddr) << 32) | nbytes;
+    return static_cast<size_t>((key * 0x9E3779B97F4A7C15ull) >> (64 - kDlRegisterOnlySlotBits));
+}
+
+// The slot holding this list's entry, or the empty slot where it would go.
+static size_t DlRegisterOnlyLocate(const DlScanCacheState& cache, uint32_t canonicalAddr, uint32_t nbytes) {
+    for (size_t i = DlRegisterOnlyHome(canonicalAddr, nbytes);; i = (i + 1) & (kDlRegisterOnlySlots - 1)) {
+        const DlRegisterOnlyEntry& entry = cache.registerOnly[i];
+        if (entry.nbytes == 0 || (entry.listAddr == canonicalAddr && entry.nbytes == nbytes)) {
+            return i;
+        }
+    }
+}
+
+// Removes the entry in slot `i`. Backward-shift deletion: each later entry of the same run that may
+// live in the hole (its home slot is not past the hole) moves into it, so no probe sequence is left
+// with a gap that would end it early.
+static void EraseDlRegisterOnly(DlScanCacheState& cache, size_t i) {
+    constexpr size_t kMask = kDlRegisterOnlySlots - 1;
+    size_t hole = i;
+    for (size_t j = (i + 1) & kMask; cache.registerOnly[j].nbytes != 0; j = (j + 1) & kMask) {
+        const DlRegisterOnlyEntry& entry = cache.registerOnly[j];
+        const size_t home = DlRegisterOnlyHome(entry.listAddr, entry.nbytes);
+        if (((j - home) & kMask) >= ((j - hole) & kMask)) {
+            cache.registerOnly[hole] = entry;
+            cache.registerOnlyDigests[hole] = cache.registerOnlyDigests[j];
+            hole = j;
+        }
+    }
+    cache.registerOnly[hole] = DlRegisterOnlyEntry{};
+    --cache.registerOnlyCount;
+}
+
+// True when these bytes are known to be register-only. Validated exactly like a scan-cache record
+// (ProbeDlScanCache): the stored digest is trusted while no write notification has landed on the
+// list's granules since it was taken, and otherwise the bytes are digested again. That digest is
+// left in `probe`, so a list that turns out to draw does not hash its bytes again for the scan cache.
+static bool ProbeDlRegisterOnlyCache(const uint8_t* list, uint32_t listAddr, uint32_t nbytes,
+                                     DlScanCacheProbe& probe) {
+    auto& cache = DlScanCache();
+    const size_t i = DlRegisterOnlyLocate(cache, CanonicalizeGxMainRamAddress(listAddr), nbytes);
+    DlRegisterOnlyEntry& entry = cache.registerOnly[i];
+    if (entry.nbytes == 0) {
+        return false;
+    }
+    if (GxGuestWrite::CanSkipDigest(entry.writeGeneration, probe.writeGeneration)) {
+        return true;
+    }
+    if (!probe.digestValid) {
+        probe.contentDigest = DlContentDigest(list, nbytes);
+        probe.digestValid = true;
+    }
+    if (cache.registerOnlyDigests[i] != probe.contentDigest) {
+        // The list was rewritten. A stale entry would cost every later call that misses the scan
+        // cache a digest (a list that now draws and calls another list, say, which the scan cache
+        // never holds), so drop it; if the new bytes are register-only too, the walk stores them.
+        EraseDlRegisterOnly(cache, i);
+        return false;
+    }
+    // False alarm: the bump did not actually change this list.
+    entry.writeGeneration = probe.writeGeneration;
+    return true;
+}
+
+// Remembers that these bytes are register-only. As in StoreDlScanCache, `writeGeneration` was
+// sampled before the digest was taken, so a write racing the digest can only make the next call
+// digest again, never make it trust a stale entry.
+static void StoreDlRegisterOnly(uint32_t listAddr, uint32_t nbytes, uint64_t contentDigest,
+                                uint64_t writeGeneration) {
+    auto& cache = DlScanCache();
+    const uint32_t canonicalAddr = CanonicalizeGxMainRamAddress(listAddr);
+    size_t i = DlRegisterOnlyLocate(cache, canonicalAddr, nbytes);
+    if (cache.registerOnly[i].nbytes == 0) {
+        if (cache.registerOnlyCount >= kDlRegisterOnlyMaxEntries) {
+            // Every register-only list is walked once more after this, so how often it happens is
+            // worth seeing. Lists in rings the game rewrites at new addresses fill the table fastest.
+            if (++cache.registerOnlyClears <= 3 || cache.registerOnlyClears % 50 == 0) {
+                RT_LOGF(RT_TAG_GX, "dl register-only cache full (%zu lists): cleared, %llu times so far\n",
+                        cache.registerOnlyCount, static_cast<unsigned long long>(cache.registerOnlyClears));
+            }
+            std::fill(cache.registerOnly.begin(), cache.registerOnly.end(), DlRegisterOnlyEntry{});
+            cache.registerOnlyCount = 0;
+            i = DlRegisterOnlyHome(canonicalAddr, nbytes);
+        }
+        ++cache.registerOnlyCount;
+    }
+    cache.registerOnly[i] = DlRegisterOnlyEntry{canonicalAddr, nbytes, writeGeneration};
+    cache.registerOnlyDigests[i] = contentDigest;
 }
 
 static void BuildScanVertexLayout(GXVtxFmt vtxfmt, std::array<ScanAttrStep, 26>& indexedSteps,
@@ -864,6 +982,10 @@ struct DlMayContainDrawVisitor {
     static constexpr int kMaxDepth = 8;
     static constexpr bool kHandlesDraw = false;
 
+    // Set when the list calls another list. The callee's bytes are outside the caller's digest and
+    // write generation, so the register-only cache must not remember the caller's answer.
+    bool* outHasNestedDl = nullptr;
+
     bool OnNop(uint8_t) { return true; }
     bool OnBpReg(const uint8_t*, uint32_t) { return true; }
     // An array base/stride write means the list is setting up indexed geometry.
@@ -876,6 +998,7 @@ struct DlMayContainDrawVisitor {
     bool OnUnknownCommand(uint8_t) { return false; }
     bool OnCallDisplayList(uint32_t addr, uint32_t size, int depth) {
         if (addr == 0 || size == 0) return true;
+        if (outHasNestedDl != nullptr) *outHasNestedDl = true;
         const uint8_t* nested = static_cast<const uint8_t*>(GuestToHostPtr(addr, size));
         if (!nested) return false;
         DlMayContainDrawVisitor child;
@@ -883,8 +1006,9 @@ struct DlMayContainDrawVisitor {
     }
 };
 
-static bool DisplayListMayContainDraw(const uint8_t* data, uint32_t nbytes) {
+static bool DisplayListMayContainDraw(const uint8_t* data, uint32_t nbytes, bool* outHasNestedDl = nullptr) {
     DlMayContainDrawVisitor visitor;
+    visitor.outHasNestedDl = outHasNestedDl;
     return !WalkDisplayList(data, nbytes, visitor, 0);
 }
 
@@ -1589,18 +1713,51 @@ extern "C" void GX__CallDisplayList_80172f64(uint32_t listAddr, uint32_t nbytes)
         // The digest is computed lazily inside the probe: an entry whose covering
         // write-tracking granules have not moved since it was stored keeps its
         // recorded digest and skips the XXH3 pass over the whole list entirely.
-        const DlScanCacheProbe probe =
+        DlScanCacheProbe probe =
             allowScanCache ? ProbeDlScanCache(list, listAddr, nbytes, scanLayoutHash)
                            : DlScanCacheProbe{};
         const DlScanCacheRecord* cached = probe.record;
         g_gxHleCounters.dlCacheHits += cached != nullptr;
 
+        // Lists without draws are remembered in a table of their own (DlRegisterOnlyEntry), which a
+        // list the scan cache holds never needs. BASARA_DL_CACHE_REGONLY=0 walks every one of them
+        // again as before, so one APK can A/B it; BASARA_DL_SOFT, the reference path, does too.
+        // Read on the first call, after main() has applied env.txt.
+        static const bool s_cacheRegisterOnly = [] {
+            const char* env = std::getenv("BASARA_DL_CACHE_REGONLY");
+            const bool on = (env == nullptr || env[0] != '0') && std::getenv("BASARA_DL_SOFT") == nullptr;
+            RT_LOGF(RT_TAG_GX, "register-only display-list cache %s\n", on ? "on" : "off");
+            return on;
+        }();
+        const bool useRegisterOnlyCache = s_cacheRegisterOnly && allowScanCache && cached == nullptr;
+        const bool registerOnlyHit =
+            useRegisterOnlyCache && ProbeDlRegisterOnlyCache(list, listAddr, nbytes, probe);
+
         // The scan a cached record came from already walked the list for this,
         // so only a miss pays for DisplayListMayContainDraw.
-        const bool mayContainDraw =
-            (cached != nullptr) ? cached->mayContainDraw : DisplayListMayContainDraw(list, nbytes);
+        bool hasNestedDl = false;
+        const bool mayContainDraw = (cached != nullptr) ? cached->mayContainDraw
+                                    : registerOnlyHit   ? false
+                                                        : DisplayListMayContainDraw(list, nbytes, &hasNestedDl);
         if (!mayContainDraw) {
-            g_gxHleCounters.dlRegisterOnlyWalks += cached == nullptr;
+            if (registerOnlyHit) {
+                ++g_gxHleCounters.dlRegisterOnlyHits;
+            } else if (cached == nullptr) {
+                ++g_gxHleCounters.dlRegisterOnlyWalks;
+                // Lists too large for the scan cache stay walked, and so do lists that call others:
+                // a rewritten callee would go unnoticed (the scan cache leaves those out as well).
+                const bool cacheable = allowScanCache && !hasNestedDl;
+                g_gxHleCounters.dlRegisterOnlyUncacheable += !cacheable;
+                if (useRegisterOnlyCache && cacheable) {
+                    // A digest the probes already took was taken before the walk; otherwise this is
+                    // the scan cache's order (walk, then digest), see StoreDlRegisterOnly.
+                    StoreDlRegisterOnly(listAddr, nbytes,
+                                        probe.digestValid ? probe.contentDigest : DlContentDigest(list, nbytes),
+                                        probe.writeGeneration);
+                }
+            }
+            // Everything below is the same for a walked list and a cached one, and reads the live
+            // bytes: the walk changed no state, so skipping it leaves nothing to replay.
             EnsureAuroraFrameActive();
             GXMarkFrameWork();
             GXCallDisplayList(list, nbytes);

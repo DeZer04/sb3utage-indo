@@ -396,7 +396,9 @@ extern HleGxState g_hleGxState;
 struct GxHleCounters {
     uint64_t dlCalls = 0;              // GX__CallDisplayList
     uint64_t dlCacheHits = 0;          // ... whose scan the cache had
-    uint64_t dlRegisterOnlyWalks = 0;  // ... without draws, walked again because they are never cached
+    uint64_t dlRegisterOnlyHits = 0;   // ... without draws, known from the register-only cache: not walked
+    uint64_t dlRegisterOnlyWalks = 0;  // ... without draws, walked (not cached yet, uncacheable, or cache off)
+    uint64_t dlRegisterOnlyUncacheable = 0;  // ... of those walked, ones it cannot hold: nested list, > 64 KiB
     uint64_t vtxDescApplied = 0;       // ApplyAuroraVtxDesc that sent aurora at least one descriptor
     uint64_t vtxDescSkipped = 0;       // ... and that found nothing changed
     uint64_t vtxFmtApplied = 0;        // ApplyAuroraVtxAttrFmt, per format row, as above

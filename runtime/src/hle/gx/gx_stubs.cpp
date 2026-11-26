@@ -14,11 +14,16 @@ extern "C" void GX_HLE_TakeCounterReport(char* out, size_t size, double frames) 
     const GxHleCounters c = g_gxHleCounters;
     g_gxHleCounters = GxHleCounters{};
     const double n = frames > 0.0 ? frames : 1.0;
+    // "misses" are the calls that walked or scanned their list: a register-only list the
+    // register-only cache knew is not one (with BASARA_DL_CACHE_REGONLY=0 there are none of those,
+    // so the figure means what it did before). "uncacheable" is part of "register-only walked".
     std::snprintf(out, size,
-                  "%.0f display lists a frame (%.0f cache hits, %.0f misses, %.0f register-only walked), "
+                  "%.0f display lists a frame (%.0f cache hits, %.0f misses, %.0f register-only walked, "
+                  "%.0f register-only cached, %.0f register-only uncacheable), "
                   "vtx desc %.0f applied %.0f skipped, vtx fmt %.0f applied %.0f skipped, %.0f raw publishes, "
                   "%.0f array packs (+%.0f xf), %.0f GXLoadTexObj (%.0f to aurora), %.0f fifo writes",
-                  c.dlCalls / n, c.dlCacheHits / n, (c.dlCalls - c.dlCacheHits) / n, c.dlRegisterOnlyWalks / n,
+                  c.dlCalls / n, c.dlCacheHits / n, (c.dlCalls - c.dlCacheHits - c.dlRegisterOnlyHits) / n,
+                  c.dlRegisterOnlyWalks / n, c.dlRegisterOnlyHits / n, c.dlRegisterOnlyUncacheable / n,
                   c.vtxDescApplied / n, c.vtxDescSkipped / n, c.vtxFmtApplied / n, c.vtxFmtSkipped / n,
                   c.vtxRawPublishes / n, c.arrayPacks / n, c.xfArrayCopies / n, c.loadTexObj / n,
                   c.loadTexObjHost / n, c.fifoWrites / n);
