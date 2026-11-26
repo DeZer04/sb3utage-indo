@@ -387,6 +387,32 @@ static inline int GetCompSizeBytes(GXCompType type) {
 // its display-list and FIFO counterparts share.
 
 extern HleGxState g_hleGxState;
+
+// How often each GX HLE mechanism runs, for the BASARA_LOG_FPS "[vi] gxhle" line (gx_stubs.cpp
+// formats it): the profiles only suggest per-call costs, and counts turn them into numbers. Always
+// on, so the counters must stay this cheap: GX HLE runs on the guest thread only, which also prints
+// the line, so they are plain integers, and hidden, so a bump is a load, an add and a store with no
+// GOT load in front.
+struct GxHleCounters {
+    uint64_t dlCalls = 0;              // GX__CallDisplayList
+    uint64_t dlCacheHits = 0;          // ... whose scan the cache had
+    uint64_t dlRegisterOnlyWalks = 0;  // ... without draws, walked again because they are never cached
+    uint64_t vtxDescApplied = 0;       // ApplyAuroraVtxDesc that sent aurora at least one descriptor
+    uint64_t vtxDescSkipped = 0;       // ... and that found nothing changed
+    uint64_t vtxFmtApplied = 0;        // ApplyAuroraVtxAttrFmt, per format row, as above
+    uint64_t vtxFmtSkipped = 0;
+    uint64_t vtxRawPublishes = 0;      // PublishAuroraVtxState (raw FIFO, GXBegin), which always resends
+    uint64_t arrayPacks = 0;           // ApplyAuroraArraysForDisplayList: arrays copied for the GX thread
+    uint64_t xfArrayCopies = 0;        // ... and the XF variant's matrix palette copies
+    uint64_t loadTexObj = 0;           // GX__LoadTexObj
+    uint64_t loadTexObjHost = 0;       // ... that called aurora's GXLoadTexObj
+    uint64_t fifoWrites = 0;           // GX_HLE_FIFO_Write8/16/32/Float: one gather-pipe store each
+};
+#if defined(__ELF__)
+__attribute__((visibility("hidden")))
+#endif
+extern GxHleCounters g_gxHleCounters;
+
 // Set once the guest (or a default-injection site) has published an alpha
 // compare to aurora; the only consumer is GxStream::EnsureDefaultGxAlphaCompare.
 extern bool g_alphaCompareValid;

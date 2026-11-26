@@ -1197,6 +1197,7 @@ static void ApplyAuroraVtxDesc() {
     if (!hadValidState) {
         s_appliedVtxStateMatchesHle = false;
     }
+    bool sent = false;
     for (int attr = 0; attr < 26; ++attr) {
         if (attr == GX_VA_NBT) continue;
         const GXAttr gxAttr = static_cast<GXAttr>(attr);
@@ -1212,13 +1213,16 @@ static void ApplyAuroraVtxDesc() {
         if (needsPublish) {
             GXSetVtxDesc(gxAttr, type);
             s_appliedVtxDesc[attr] = type;
+            sent = true;
         }
         if (!hadValidState || s_appliedSourceVtxDesc[attr] != type) {
             GXSetSourceVtxDesc(gxAttr, type);
             s_appliedSourceVtxDesc[attr] = type;
+            sent = true;
         }
     }
     s_appliedVtxDescValid = true;
+    ++(sent ? g_gxHleCounters.vtxDescApplied : g_gxHleCounters.vtxDescSkipped);
 }
 
 // Size of one element of the guest array an indexed attribute reads from. An
@@ -1238,6 +1242,7 @@ static void ApplyAuroraVtxAttrFmt(GXVtxFmt fmt) {
     if (!hadValidState) {
         s_appliedVtxStateMatchesHle = false;
     }
+    bool sent = false;
     for (int attr = 0; attr < 26; ++attr) {
         if (attr == GX_VA_NBT) continue;
         if (IsMatrixIndexAttr(static_cast<GXAttr>(attr))) continue;
@@ -1247,8 +1252,10 @@ static void ApplyAuroraVtxAttrFmt(GXVtxFmt fmt) {
         }
         GXSetVtxAttrFmt(fmt, static_cast<GXAttr>(attr), f.cnt, f.type, f.frac);
         s_appliedVtxAttrFmt[fmt][attr] = f;
+        sent = true;
     }
     s_appliedVtxAttrFmtValid = true;
+    ++(sent ? g_gxHleCounters.vtxFmtApplied : g_gxHleCounters.vtxFmtSkipped);
 }
 
 static void ApplyAuroraVtxAttrFmtAll() {
@@ -1407,6 +1414,7 @@ static bool ApplyAuroraArraysForDisplayList(const std::array<uint32_t, GX_VA_MAX
             slot.fence = 0;
         }
         auto& packed = slot.bytes;
+        ++g_gxHleCounters.arrayPacks;
         if (!PackIndexedAttrData(hostPtr, arr.stride, count, elemSize, packed)) {
             ok = false;
             continue;
@@ -1486,6 +1494,7 @@ static bool ApplyAuroraIndexedXFArraysForDisplayList(const std::array<uint32_t, 
                 if (!AuroraGxStreamMarkReached(slot.fence)) AuroraGxWaitStreamMark(slot.fence);
                 slot.fence = 0;
             }
+            ++g_gxHleCounters.xfArrayCopies;
             slot.bytes.assign(hostPtr, hostPtr + span);
             slot.guestBase = arr.base;
             slot.stride = arr.stride;
@@ -1569,6 +1578,7 @@ static void LogDlWalkOnce(uint32_t listAddr, const uint8_t* data, uint32_t nbyte
 }
 
 extern "C" void GX__CallDisplayList_80172f64(uint32_t listAddr, uint32_t nbytes) {
+    ++g_gxHleCounters.dlCalls;
     if (nbytes == 0 || listAddr == 0) return;
     try {
         const uint8_t* list = static_cast<const uint8_t*>(GuestToHostPtr(listAddr, nbytes));
@@ -1583,12 +1593,14 @@ extern "C" void GX__CallDisplayList_80172f64(uint32_t listAddr, uint32_t nbytes)
             allowScanCache ? ProbeDlScanCache(list, listAddr, nbytes, scanLayoutHash)
                            : DlScanCacheProbe{};
         const DlScanCacheRecord* cached = probe.record;
+        g_gxHleCounters.dlCacheHits += cached != nullptr;
 
         // The scan a cached record came from already walked the list for this,
         // so only a miss pays for DisplayListMayContainDraw.
         const bool mayContainDraw =
             (cached != nullptr) ? cached->mayContainDraw : DisplayListMayContainDraw(list, nbytes);
         if (!mayContainDraw) {
+            g_gxHleCounters.dlRegisterOnlyWalks += cached == nullptr;
             EnsureAuroraFrameActive();
             GXMarkFrameWork();
             GXCallDisplayList(list, nbytes);

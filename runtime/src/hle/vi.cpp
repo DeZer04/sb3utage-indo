@@ -72,6 +72,8 @@ extern "C" void OSWakeupThread_HLE_801aaaa4(CpuContext* ctx);
 extern "C" void OSSleepThread_HLE_801aa9b8(CpuContext* cpu);
 
 extern "C" uint32_t GX_HLE_TakeBreakPtCallback();
+// gx_stubs.cpp: the gxhle line's counts a frame over the window, then cleared.
+extern "C" void GX_HLE_TakeCounterReport(char* out, size_t size, double frames);
 extern "C" bool AuroraGxThreadEnabled();
 extern "C" void AuroraTakeGxThreadStats(uint64_t* chunks, uint64_t* closures, uint64_t* bytes, uint64_t* syncs,
                                         uint32_t syncCount, uint64_t* producerWaitNanos, uint64_t* gxBusyNanos);
@@ -1441,6 +1443,11 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
                 RT_LOGF(RT_TAG_VI, "audio blocks: %.1f a frame, speaker push %.2f ms, AI callback %.2f ms (%.3f ms each), %u mix overlaps\n",
                         blocks / n, pushNanos / 1e6 / n, callbackNanos / 1e6 / n,
                         blocks ? callbackNanos / 1e6 / blocks : 0.0, Audio_HLE_TakeMixDeferrals());
+                // The same callback time a second: the game's AX callbacks (the AI DMA one and the DSP
+                // resume ones after it, where the AXFX reverb runs) follow the 3 ms audio blocks, not the
+                // frames, so their cost a frame grows as fps falls while their cost a second does not.
+                RT_LOGF(RT_TAG_VI, "axfx: %.2f ms a second in the game's AX callbacks, %.0f blocks a second\n",
+                        callbackNanos / 1e6 / (window / 1000.0), blocks / (window / 1000.0));
                 // The speaker: audio pushed against the window's length (less means the game runs
                 // slower than real time), and pushes that found the output already empty (crackle).
                 const AudioBackend::Stats out = AudioBackend::Instance().TakeStats();
@@ -1494,18 +1501,33 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
                     aurora_texture_memory_report(texReport, sizeof(texReport));
                     RT_LOGF(RT_TAG_VI, "textures: %s\n", texReport);
                 }
+                // Taken with the GX thread off as well (then all zero): the gxhle line reports the closures.
+                uint64_t chunks = 0, closures = 0, bytes = 0, waitNanos = 0, busyNanos = 0;
+                uint64_t syncs[7] = {};
+                AuroraTakeGxThreadStats(&chunks, &closures, &bytes, syncs, 7, &waitNanos, &busyNanos);
                 if (AuroraGxThreadEnabled()) {
                     // BASARA_GX_THREAD=1: what the producer handed over a frame, why it waited for the GX
                     // thread (draw done, begin/end frame, queries, copies, settings, other) and for how long.
-                    uint64_t chunks = 0, closures = 0, bytes = 0, waitNanos = 0, busyNanos = 0;
-                    uint64_t syncs[7] = {};
-                    AuroraTakeGxThreadStats(&chunks, &closures, &bytes, syncs, 7, &waitNanos, &busyNanos);
                     RT_LOGF(RT_TAG_VI, "gx thread: busy %.2f ms, game waited %.2f ms a frame; %.1f chunks (%.0f KB), "
                             "%.1f calls a frame; syncs a frame: drawdone %.1f, begin %.1f, end %.1f, query %.1f, "
                             "copy %.1f, settings %.1f, other %.1f\n",
                             busyNanos / 1e6 / n, waitNanos / 1e6 / n, chunks / double(n), bytes / 1024.0 / n,
                             closures / double(n), syncs[0] / double(n), syncs[1] / double(n), syncs[2] / double(n),
                             syncs[3] / double(n), syncs[4] / double(n), syncs[5] / double(n), syncs[6] / double(n));
+                }
+                {
+                    // How often each GX HLE mechanism ran a frame (GxHleCounters in gx_internal.h) and the
+                    // closures posted to the GX thread: the per-call costs the profiles suggest need counts.
+                    char gxhle[512];
+                    GX_HLE_TakeCounterReport(gxhle, sizeof(gxhle), n);
+                    RT_LOGF(RT_TAG_VI, "gxhle: %s, %.1f closures\n", gxhle, closures / n);
+                    // Indirect calls whose target the dispatch memo did not hold: each one searches the
+                    // generated table, with cache misses on the way (FindRawByAddressPtrMiss).
+                    static uint64_t s_lastDispatchMisses = 0;
+                    const uint64_t dispatchMisses = TranslatedFunctionRegistry::RawDispatchMissCount();
+                    RT_LOGF(RT_TAG_VI, "dispatch: %.0f indirect-call memo misses a frame\n",
+                            (dispatchMisses - s_lastDispatchMisses) / n);
+                    s_lastDispatchMisses = dispatchMisses;
                 }
                 const SystemStats sys = SampleSystemStats();
                 std::string clusters;

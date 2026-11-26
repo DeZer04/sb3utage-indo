@@ -380,11 +380,21 @@ public:
         }
     }
 
+    // Indirect calls and jumps that missed the memo since start (the BASARA_LOG_FPS dispatch line).
+    static uint64_t RawDispatchMissCount() noexcept {
+        return rawDispatchMisses_.load(std::memory_order_relaxed);
+    }
+
 private:
     // Memo miss: resolve against the header-inline generated table first; only dynamically
     // registered records or a not-yet-published table fall through to the slow path.
     static MKW_PPC_NO_INLINE MKW_PPC_COLD const RawDispatchRecord* FindRawByAddressPtrMiss(
         uint32_t address, IndirectRawDispatchMemoEntry& cached) {
+        // Counted here and not on the inline hit path, which every bctrl runs. A load and a store,
+        // not an atomic add (a call on the A53): guest code runs on one thread, and a count lost to
+        // a rare miss elsewhere only blurs a statistic.
+        rawDispatchMisses_.store(rawDispatchMisses_.load(std::memory_order_relaxed) + 1,
+                                 std::memory_order_relaxed);
         const RawDispatchRecord* record = nullptr;
         for (size_t i = 0; i < runtimeRedirectCount_; ++i) {
             if (runtimeRedirects_[i]->address == address) {
@@ -413,6 +423,7 @@ private:
     static constexpr size_t kMaxRuntimeRedirects = 4;
     inline static const RawDispatchRecord* runtimeRedirects_[kMaxRuntimeRedirects]{};
     inline static size_t runtimeRedirectCount_ = 0;
+    inline static std::atomic<uint64_t> rawDispatchMisses_{0};
 };
 
 // Cold, profile-owned registration data is emitted in compact table shards.

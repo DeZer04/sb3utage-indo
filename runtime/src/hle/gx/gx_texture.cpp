@@ -470,6 +470,7 @@ static void BindUnloadableTexturePlaceholder(uint32_t tid) {
     // always carry a non-zero objAddr), so the CanSkipHostLoad fast path cannot
     // mistake a later genuine bind for a no-op.
     g_boundTexMaps[tid] = BoundTexInfo{};
+    ++g_gxHleCounters.loadTexObjHost;
     GXLoadTexObj(&s_placeholder, (GXTexMapID)tid);
 }
 
@@ -481,6 +482,7 @@ extern "C" void GX__LoadTexObj_80170f2c(uint32_t oa, uint32_t tid) {
     static uint32_t s_metaLookupLogCount = 0;
     static uint32_t s_unknownFormatLogCount = 0;
     static uint32_t s_invalidDataLogCount = 0;
+    ++g_gxHleCounters.loadTexObj;
     std::lock_guard<std::mutex> guard(g_texObjMutex);
 
     if (tid >= g_boundTexMaps.size()) {
@@ -646,6 +648,7 @@ extern "C" void GX__LoadTexObj_80170f2c(uint32_t oa, uint32_t tid) {
         g_boundTexMaps[tid] = newBound;
         GetTexObjMeta(oa) = meta;
         if (!canSkipHostLoad) {
+            ++g_gxHleCounters.loadTexObjHost;
             GXLoadTexObj(obj, (GXTexMapID)tid);
         }
         TexStatRecord(meta.format, dp != nullptr, textureDataUploaded);

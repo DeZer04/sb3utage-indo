@@ -1592,6 +1592,9 @@ int RuntimeMain(int argc, char** argv) {
                                        << " (" << property("ro.board.platform") << "), Android "
                                        << property("ro.build.version.release") << " (SDK "
                                        << property("ro.build.version.sdk") << "), cpu max MHz " << cpus
+                                       // Whether every phone in the field uses 4 KB pages decides if the
+                                       // translated code may assume them (16 KB hosts exist).
+                                       << ", page size " << sysconf(_SC_PAGESIZE)
                                        << ", display " << (std::getenv("BASARA_DISPLAY_HZ") ? std::getenv("BASARA_DISPLAY_HZ") : "?")
                                        << " Hz, game mode " << (std::getenv("BASARA_GAME_MODE") ? std::getenv("BASARA_GAME_MODE") : "?")
                                        << std::endl;
