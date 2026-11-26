@@ -450,6 +450,8 @@ static bool remove_pending_pipeline(Queue& queue, PipelineRef hash) {
   return true;
 }
 
+static bool never_built(PipelineRef hash);
+
 template <typename PipelineConfig>
 static PipelineRef find_pipeline_impl(ShaderType type, const PipelineConfig& config, NewPipelineCallback&& cb,
                                       bool persist, std::optional<uint32_t> firstFrameUsedOverride) {
@@ -458,6 +460,15 @@ static PipelineRef find_pipeline_impl(ShaderType type, const PipelineConfig& con
   const PipelineRef hash = xxh3_hash(config, static_cast<HashType>(type));
   const uint32_t firstFrameUsed = firstFrameUsedOverride.value_or(current_frame());
   const bool cachePreload = firstFrameUsedOverride.has_value();
+  if (!cachePreload && never_built(hash)) {
+    static std::atomic_bool s_logged{false};
+    if (!s_logged.exchange(true, std::memory_order_relaxed)) {
+      Log.warn("Pipeline 0x{:x} was in the driver when the app last stopped: never built on this driver, its "
+               "draws are skipped",
+               static_cast<uint64_t>(hash));
+    }
+    return hash;
+  }
   bool notifyWorker = false;
   bool syncCreate = false;
   bool removedPending = false;
@@ -1045,7 +1056,8 @@ static void note_pipeline_queue_drained() {
 // Crash guard for the driver's shader compiler (1.0.6-dev9): each worker notes the pipeline it hands
 // the driver in a shared map of pipeline_cache.db-building, which the kernel keeps when the process
 // dies. The next start adds what it finds there to pipeline_cache.db-skip, and those pipelines stay
-// out of the prewarm from then on (a draw that needs one still builds it). An ADVAN S50 (PowerVR
+// out of the prewarm from then on (a draw that needs one still builds it, except on the drivers of
+// never_built). An ADVAN S50 (PowerVR
 // BXM-8-256, Vulkan 1.1.170) crashed in the driver's compiler (libufwriter.so) during the boot
 // prewarm (1.0.5). A swipe out of Recents mid-build costs only a few pipelines built when first
 // drawn instead. Clear Shader Cache deletes both files (DevTools, names starting pipeline_cache.db).
@@ -1054,6 +1066,16 @@ constexpr size_t MaxSkippedPipelines = 512;
 static volatile uint64_t* g_pipelineBuildSlots = nullptr;
 static std::atomic_uint32_t g_nextPipelineBuildSlot{0};
 static absl::flat_hash_set<PipelineRef> g_skippedPipelines;
+
+// Where the driver gets one build at a time (PowerVR on Vulkan 1.1/1.2, aurora_serial_pipeline_builds) a
+// pipeline that was in it when the app last stopped is never built again: its draws are skipped. An
+// ADVAN S50 (BXM-8-256, Vulkan 1.1.170) crashed in the driver's compiler on two nearly identical
+// pipelines of one scene (1.0.6.1), so building them when first drawn would crash there again. One a
+// swipe out of Recents interrupted stays out too, until Clear Shader Cache. The set is filled before
+// the workers and the first draw (initialize_pipeline_cache) and only read after.
+static bool never_built(PipelineRef hash) {
+  return !g_skippedPipelines.empty() && g_skippedPipelines.contains(hash) && aurora_serial_pipeline_builds();
+}
 
 static void open_pipeline_build_guard() {
 #if defined(__linux__)
@@ -1553,6 +1575,9 @@ bool try_pipeline(PipelineRef ref, wgpu::RenderPipeline& pipeline) {
 
 static bool wait_pipeline_impl(PipelineRef ref, wgpu::RenderPipeline& pipeline, bool fatalIfMissing,
                                bool persistentPass) {
+  if (never_built(ref)) {
+    return false;  // skipped, never fatal: it is not built on this driver (never_built)
+  }
   std::unique_lock lock{g_pipelineMutex};
   if (!g_pipelines.contains(ref) && g_pendingPipelines.contains(ref)) {
     ZoneScopedN("wait_pipeline");

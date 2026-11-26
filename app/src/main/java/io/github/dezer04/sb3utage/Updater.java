@@ -43,10 +43,39 @@ final class Updater {
         String sha256;    // lowercase hex, or null when GitHub lists none
         /** Older versions must update: `<!-- basara-min-version: 1.1 -->` in the release text. */
         String minVersion;
+        /** What changed, from the release texts up to this version: [version, changes(body)], newest first. */
+        final java.util.List<String[]> notes = new java.util.ArrayList<>();
+        /**
+         * GPUs that must take this version, `<!-- basara-required-gpu: PowerVR, Mali-G52 -->` in the
+         * release text: parts of the GPU name (GL_RENDERER), any case. A fix for one GPU family.
+         */
+        final java.util.List<String> requiredGpus = new java.util.ArrayList<>();
+        /** This phone's GPU name (AppSettings.gpuName), set by the caller of latest(). */
+        String gpu = "";
 
-        /** Must `installed` update before it can play? */
+        /** Must `installed` update before it can play? Older than the minimum, or a GPU this version is required on. */
         boolean required(String installed) {
-            return minVersion != null && installed != null && isNewer(minVersion, installed);
+            return installed != null && ((minVersion != null && isNewer(minVersion, installed))
+                    || (requiredGpu() != null && isNewer(version, installed)));
+        }
+
+        /** The requiredGpus part this phone's GPU name contains, or null. */
+        String requiredGpu() {
+            final String name = gpu == null ? "" : gpu.toLowerCase(java.util.Locale.ROOT);
+            if (name.isEmpty()) return null;
+            for (final String part : requiredGpus) {
+                if (name.contains(part.toLowerCase(java.util.Locale.ROOT))) return part;
+            }
+            return null;
+        }
+
+        /** The notes of the versions after `installed`, newest first, at most three. */
+        java.util.List<String[]> notesSince(String installed) {
+            final java.util.List<String[]> since = new java.util.ArrayList<>();
+            for (final String[] note : notes) {
+                if (since.size() < 3 && (installed == null || isNewer(note[0], installed))) since.add(note);
+            }
+            return since;
         }
 
         Bundle toBundle() {
@@ -101,11 +130,20 @@ final class Updater {
             final String text = readAll(connection.getInputStream()).trim();
             final JSONArray list = text.startsWith("[") ? new JSONArray(text) : new JSONArray().put(new JSONObject(text));
             Release best = null;
+            final java.util.List<String[]> notes = new java.util.ArrayList<>();
             for (int r = 0; r < list.length(); ++r) {
                 final JSONObject json = list.getJSONObject(r);
                 if (json.optBoolean("draft", false)) continue;
                 final Release release = parse(json);
                 if (best == null || isNewer(release.version, best.version)) best = release;
+                final String changes = changes(json.optString("body", ""));
+                if (!changes.isEmpty()) notes.add(new String[] {release.version, changes});
+            }
+            if (best != null) {
+                notes.sort((a, b) -> isNewer(a[0], b[0]) ? -1 : isNewer(b[0], a[0]) ? 1 : 0);
+                for (final String[] note : notes) {
+                    if (!isNewer(note[0], best.version)) best.notes.add(note);
+                }
             }
             return best;
         } catch (JSONException e) {
@@ -122,6 +160,13 @@ final class Updater {
         final java.util.regex.Matcher min = java.util.regex.Pattern
                 .compile("<!--\\s*basara-min-version:\\s*([0-9.]+)\\s*-->").matcher(json.optString("body", ""));
         if (min.find()) release.minVersion = min.group(1);
+        final java.util.regex.Matcher gpus = java.util.regex.Pattern
+                .compile("<!--\\s*basara-required-gpu:\\s*([^>]*?)\\s*-->").matcher(json.optString("body", ""));
+        if (gpus.find()) {
+            for (final String part : gpus.group(1).split(",")) {
+                if (!part.trim().isEmpty()) release.requiredGpus.add(part.trim());
+            }
+        }
         final JSONArray assets = json.getJSONArray("assets");
         for (int i = 0; i < assets.length(); ++i) {
             final JSONObject asset = assets.getJSONObject(i);
@@ -134,6 +179,34 @@ final class Updater {
             }
         }
         return release;
+    }
+
+    /**
+     * A release text's changes for the update sheet: its sections from the first "###" heading up to
+     * "Detail file" (the download line before them, the checksums and links after them left out),
+     * without the Markdown marks. One line each: "# " and a heading, "• " and an item, or text.
+     */
+    static String changes(String body) {
+        final StringBuilder out = new StringBuilder();
+        boolean started = false;
+        for (String line : body.replace("\r", "").split("\n")) {
+            line = line.trim();
+            if (line.startsWith("###")) {
+                final String heading = plain(line.replaceFirst("^#+\\s*", ""));
+                if (heading.toLowerCase(java.util.Locale.ROOT).startsWith("detail")) break;
+                started = true;
+                out.append("# ").append(heading).append('\n');
+            } else if (started && !line.isEmpty()) {
+                final String text = plain(line.startsWith("- ") ? line.substring(2) : line);
+                if (!text.isEmpty()) out.append(line.startsWith("- ") ? "• " : "").append(text).append('\n');
+            }
+        }
+        return out.toString().trim();
+    }
+
+    private static String plain(String markdown) {
+        return markdown.replaceAll("<!--.*?-->", "").replaceAll("\\[([^\\]]*)\\]\\([^)]*\\)", "$1")
+                .replace("**", "").replace("`", "").trim();
     }
 
     /** How the app names its version ("1.0.0"). */

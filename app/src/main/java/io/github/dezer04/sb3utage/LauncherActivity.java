@@ -670,6 +670,10 @@ public final class LauncherActivity extends Activity {
             String failure = null;
             try {
                 found = Updater.latest();
+                if (found != null) {
+                    // For a version only some GPUs must take (basara-required-gpu); the first start stored it.
+                    found.gpu = settings.gpuName().isEmpty() ? DeviceProfile.gpuName() : settings.gpuName();
+                }
             } catch (Exception e) {
                 failure = e.getMessage();
             }
@@ -691,8 +695,8 @@ public final class LauncherActivity extends Activity {
                         startUpdate(release);
                     } else if (!release.version.equals(settings.offeredUpdate())) {
                         settings.setOfferedUpdate(release.version);
-                        new Sheet(this, APP + " " + release.version + Tr.t(" is available"),
-                                Tr.t("Your saves and settings stay."))
+                        withNotes(new Sheet(this, APP + " " + release.version + Tr.t(" is available"),
+                                Tr.t("Your saves and settings stay.")), release, installed)
                                 .action(Tr.t("Update"), null, true, false, () -> startUpdate(release))
                                 .action(Tr.t("Not Now"), null, false, false, this::finishCheck)
                                 .onCancel(this::finishCheck)
@@ -724,12 +728,44 @@ public final class LauncherActivity extends Activity {
 
     private void requireUpdate(Updater.Release release) {
         requiredUpdate = release;
-        new Sheet(this, Tr.t("Update required"),
-                Tr.t("This version can't be played any more. Install ") + APP + " " + release.version
-                        + Tr.t(" to keep playing; your saves and settings stay."))
+        final String installed = Updater.installedVersion(this);
+        final boolean forGpu = release.requiredGpu() != null
+                && !(release.minVersion != null && Updater.isNewer(release.minVersion, installed));
+        final Sheet sheet = forGpu
+                ? new Sheet(this, Tr.t("Update required for your GPU"),
+                        Tr.t("Your phone: ") + deviceLine(release.gpu) + "\n"
+                                + APP + " " + release.version + Tr.t(" fixes a problem on this GPU and is required on it. Your saves and settings stay."))
+                : new Sheet(this, Tr.t("Update required"),
+                        Tr.t("This version can't be played any more. Install ") + APP + " " + release.version
+                                + Tr.t(" to keep playing; your saves and settings stay."));
+        withNotes(sheet, release, installed)
                 .action(Tr.t("Update"), null, true, false, () -> startUpdate(release))
                 .cancelable(false)
                 .show();
+    }
+
+    /** "ADVAN S50 · PowerVR B-Series BXM-8-256": the phone and its GPU, under an update its GPU must take. */
+    private static String deviceLine(String gpu) {
+        final String maker = android.os.Build.MANUFACTURER, model = android.os.Build.MODEL;
+        final String phone = model.toLowerCase(java.util.Locale.ROOT).startsWith(maker.toLowerCase(java.util.Locale.ROOT))
+                ? model : maker + " " + model;
+        return phone + (gpu == null || gpu.isEmpty() ? "" : " · " + gpu);
+    }
+
+    /**
+     * What the update changes, under its sheet's text: each version after the installed one (from
+     * the GitHub release texts, newest first), its buttons kept in view under the list.
+     */
+    private Sheet withNotes(Sheet sheet, Updater.Release release, String installed) {
+        final java.util.List<String[]> notes = release.notesSince(installed);
+        for (final String[] note : notes) {
+            if (notes.size() > 1) sheet.heading(APP + " " + note[0]);
+            for (final String line : note[1].split("\n")) {
+                if (line.startsWith("# ")) sheet.heading(line.substring(2));
+                else sheet.paragraph(line);
+            }
+        }
+        return notes.isEmpty() ? sheet : sheet.pinActions();
     }
 
     private void startUpdate(Updater.Release release) {
@@ -752,9 +788,9 @@ public final class LauncherActivity extends Activity {
         final ProgressBar bar = progressBar();
         bar.setIndeterminate(true);
         final TextView label = text(Tr.t("Downloading…"), 14);
-        final Sheet sheet = new Sheet(this, Tr.t("Updating to ") + APP + " " + release.version,
+        final Sheet sheet = withNotes(new Sheet(this, Tr.t("Updating to ") + APP + " " + release.version,
                 Tr.t("Your saves and settings stay."))
-                .view(progressBox(bar, label))
+                .view(progressBox(bar, label)), release, Updater.installedVersion(this))
                 .cancelable(false);
         sheet.show();
         new Thread(() -> {
