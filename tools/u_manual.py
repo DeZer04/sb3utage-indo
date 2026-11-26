@@ -2370,6 +2370,11 @@ FIXES = [
     ('src/hle/vi.cpp',
      '                        "cpu %.0f C, gpu %d%% %d MHz %.0f C, ram free %.2f GB, battery %.0f C, "\n                        "thermal headroom %.2f status %d%s\\n",\n                        cpu, sys.processCpuPercent, sys.cores, clusters.c_str(), sys.cpuTempC, sys.gpuBusyPercent,\n                        sys.gpuMHz, sys.gpuTempC, sys.ramAvailableBytes / 1073741824.0, sys.batteryTempC,\n                        Thermal::Headroom(), Thermal::Status(), Thermal::Hot() ? " (hot)" : "");\n            }\n',
      '                        "cpu %.0f C, gpu %d%% %d MHz %.0f C, ram free %.2f GB, battery %.0f C, "\n                        "thermal headroom %.2f status %d%s%s\\n",\n                        cpu, sys.processCpuPercent, sys.cores, clusters.c_str(), sys.cpuTempC, sys.gpuBusyPercent,\n                        sys.gpuMHz, sys.gpuTempC, sys.ramAvailableBytes / 1073741824.0, sys.batteryTempC,\n                        Thermal::Headroom(), Thermal::Status(), Thermal::Hot() ? " (hot)" : "", clockText.c_str());\n            }\n'),
+    # PowerVR on a Vulkan 1.1/1.2 driver: no boot pipeline build behind the game (ADVAN S50 crashed in
+    # libufwriter.so at every start on 1.0.6.1, one build at a time); each builds when first drawn.
+    ('src/hle/gx/gx_copy.cpp',
+     '        stamp += std::string("-") + driver;\n    }\n    if (cacheDir != nullptr) {\n',
+     '        stamp += std::string("-") + driver;\n    }\n    // PowerVR on a Vulkan 1.1/1.2 driver (one pipeline build at a time): no build behind the game. An\n    // ADVAN S50 (BXM-8-256, Vulkan 1.1.170) still crashed in the driver\'s shader compiler\n    // (libufwriter.so) during it on 1.0.6.1, one build at a time and with the pipelines of earlier\n    // crashes left out (pipeline_cache.db-skip). A start that found more shaders than the stamp\n    // removed it and began all of them (3253) again, so the next start began again and crashed\n    // again; a pipeline now builds only when a draw first needs it.\n    if (aurora_serial_pipeline_builds()) {\n        RT_LOGF(RT_TAG_GX, "boot: one pipeline build at a time on this driver: each builds when first drawn\\n");\n        aurora_discard_cached_pipelines();\n        return;\n    }\n    if (cacheDir != nullptr) {\n'),
 ]
 
 
