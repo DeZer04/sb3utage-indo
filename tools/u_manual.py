@@ -2725,6 +2725,25 @@ FIXES = [
     ('src/main.cpp',
      '        GxGuestWrite::InstallAuroraHooks();\n        // AxfxReverbNative::Install(): NSMBW nw4r FxReverbHi at 0x8026C210; Basara has none.\n        DisplaySettings::OnFrameBoundary(auroraInfo.windowSize.native_fb_width,\n',
      '        GxGuestWrite::InstallAuroraHooks();\n        // The native AXFX reverb when env.txt asks for it (BASARA_REVERB_NATIVE=1): after the network\n        // session is decided, before any guest code fills the indirect-dispatch memo.\n        AxfxReverbNative::Install();\n        DisplaySettings::OnFrameBoundary(auroraInfo.windowSize.native_fb_width,\n'),
+    # 1.0.7: the native reverb is on unless BASARA_REVERB_NATIVE=0 (bit-identical on a Poco X6: 83,270 blocks, 0 differences).
+    ('src/hle/audio/axfx_reverb_native.cpp',
+     "//\n// BASARA_REVERB_NATIVE=1 (env.txt) runs this one. Anything else, or nothing, keeps the game's own\n// translated reverb and installs nothing, so the switch costs nothing when it is off.\n// BASARA_REVERB_COMPARE=1 runs both on every block from the same input, keeps the translated\n",
+     "//\n// This one runs unless BASARA_REVERB_NATIVE=0 (env.txt), which keeps the game's own translated\n// reverb and installs nothing. It was off by default until a phone showed it bit-identical: 83,270\n// blocks with BASARA_REVERB_COMPARE on a Poco X6 (1.0.7-dev3), 0 samples, delay-line or state words\n// differing.\n// BASARA_REVERB_COMPARE=1 runs both on every block from the same input, keeps the translated\n"),
+    ('src/hle/audio/axfx_reverb_native.cpp',
+     '\n} // namespace\n',
+     '\nbool EnvIsZero(const char* name) {\n    const char* value = std::getenv(name);\n    return value != nullptr && std::strcmp(value, "0") == 0;\n}\n\n} // namespace\n'),
+    ('src/hle/audio/axfx_reverb_native.cpp',
+     '    // Read once, at startup: the choice holds for the whole run.\n    const bool native = EnvIsOne("BASARA_REVERB_NATIVE");\n    const bool compare = EnvIsOne("BASARA_REVERB_COMPARE");\n',
+     '    // Read once, at startup: the choice holds for the whole run.\n    const bool native = !EnvIsZero("BASARA_REVERB_NATIVE");\n    const bool compare = EnvIsOne("BASARA_REVERB_COMPARE");\n'),
+    ('src/hle/audio/axfx_reverb_native.cpp',
+     '    if (!native && !compare) {\n        RT_LOGF(RT_TAG_AUDIO, "reverb: translated (the game\'s own AXFXReverbHiExpCallback, func_8055DFF0)\\n");\n        return;\n',
+     '    if (!native && !compare) {\n        RT_LOGF(RT_TAG_AUDIO, "reverb: translated (the game\'s own AXFXReverbHiExpCallback, func_8055DFF0; "\n                              "BASARA_REVERB_NATIVE=0)\\n");\n        return;\n'),
+    ('src/hle/audio/axfx_reverb_native.cpp',
+     '    if (!compare && NetplaySession::Active()) {\n        RT_LOGF(RT_TAG_AUDIO, "reverb: translated (network play keeps the game\'s own; BASARA_REVERB_NATIVE=1 ignored)\\n");\n        return;\n',
+     '    if (!compare && NetplaySession::Active()) {\n        RT_LOGF(RT_TAG_AUDIO, "reverb: translated (network play keeps the game\'s own)\\n");\n        return;\n'),
+    ('src/hle/audio/axfx_reverb_native.cpp',
+     '    } else {\n        RT_LOGF(RT_TAG_AUDIO, "reverb: native (AXFX ReverbHi in host float math; BASARA_REVERB_NATIVE=1)\\n");\n    }\n',
+     '    } else {\n        RT_LOGF(RT_TAG_AUDIO, "reverb: native (AXFX ReverbHi in host float math; BASARA_REVERB_NATIVE=0 turns it off)\\n");\n    }\n'),
 ]
 
 

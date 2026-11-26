@@ -25,8 +25,10 @@
 // disagree about it. A block whose buffers are not plain guest RAM, or whose indices are out of
 // range, runs the translated original instead.
 //
-// BASARA_REVERB_NATIVE=1 (env.txt) runs this one. Anything else, or nothing, keeps the game's own
-// translated reverb and installs nothing, so the switch costs nothing when it is off.
+// This one runs unless BASARA_REVERB_NATIVE=0 (env.txt), which keeps the game's own translated
+// reverb and installs nothing. It was off by default until a phone showed it bit-identical: 83,270
+// blocks with BASARA_REVERB_COMPARE on a Poco X6 (1.0.7-dev3), 0 samples, delay-line or state words
+// differing.
 // BASARA_REVERB_COMPARE=1 runs both on every block from the same input, keeps the translated
 // result, and logs once a second how many output samples and delay-line words differ bit for bit.
 #include "axfx_reverb_native.h"
@@ -521,21 +523,27 @@ bool EnvIsOne(const char* name) {
     return value != nullptr && std::strcmp(value, "1") == 0;
 }
 
+bool EnvIsZero(const char* name) {
+    const char* value = std::getenv(name);
+    return value != nullptr && std::strcmp(value, "0") == 0;
+}
+
 } // namespace
 
 void Install() {
     // Read once, at startup: the choice holds for the whole run.
-    const bool native = EnvIsOne("BASARA_REVERB_NATIVE");
+    const bool native = !EnvIsZero("BASARA_REVERB_NATIVE");
     const bool compare = EnvIsOne("BASARA_REVERB_COMPARE");
     if (!native && !compare) {
-        RT_LOGF(RT_TAG_AUDIO, "reverb: translated (the game's own AXFXReverbHiExpCallback, func_8055DFF0)\n");
+        RT_LOGF(RT_TAG_AUDIO, "reverb: translated (the game's own AXFXReverbHiExpCallback, func_8055DFF0; "
+                              "BASARA_REVERB_NATIVE=0)\n");
         return;
     }
     // Network play compares slices of guest memory between the devices every frame. Until the
     // native reverb is shown bit-identical on the phones, a session keeps the translated one. The
     // compare mode keeps the translated result, so it may run.
     if (!compare && NetplaySession::Active()) {
-        RT_LOGF(RT_TAG_AUDIO, "reverb: translated (network play keeps the game's own; BASARA_REVERB_NATIVE=1 ignored)\n");
+        RT_LOGF(RT_TAG_AUDIO, "reverb: translated (network play keeps the game's own)\n");
         return;
     }
     g_compare = compare;
@@ -549,7 +557,7 @@ void Install() {
         RT_LOGF(RT_TAG_AUDIO, "reverb: compare (native and translated on every block from the same input, the "
                               "translated result kept; a line a second)\n");
     } else {
-        RT_LOGF(RT_TAG_AUDIO, "reverb: native (AXFX ReverbHi in host float math; BASARA_REVERB_NATIVE=1)\n");
+        RT_LOGF(RT_TAG_AUDIO, "reverb: native (AXFX ReverbHi in host float math; BASARA_REVERB_NATIVE=0 turns it off)\n");
     }
 }
 
