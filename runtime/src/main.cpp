@@ -1869,8 +1869,9 @@ int RuntimeMain(int argc, char** argv) {
                       << backendDisplayName(auroraInfo.backend)
                       << "\". See the [aurora::gpu] lines above for the reason." << std::endl;
         } else {
+            // The API asked for, and what draws: a GPU that gets Dawn's OpenGL ES still reports Vulkan here.
             RT_LOG(RT_TAG_RUNTIME) << "graphics backend: " << backendDisplayName(auroraInfo.backend)
-                      << std::endl;
+                      << " (renderer " << aurora_renderer_name() << ")" << std::endl;
         }
 #if defined(__linux__) && !defined(__ANDROID__)
         // Dawn falls back to its null adapter when there is no Vulkan driver; nothing would draw.

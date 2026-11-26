@@ -1657,6 +1657,21 @@ extern "C" bool aurora_serial_pipeline_builds() {
 #endif
 }
 
+extern "C" const char* aurora_renderer_name() {
+  switch (aurora::webgpu::g_backendType) {
+  case wgpu::BackendType::Vulkan:
+    return aurora::webgpu::vulkan_backend_active() ? "vulkan" : "dawn vulkan";
+  case wgpu::BackendType::OpenGLES:
+    return "opengles";
+  case wgpu::BackendType::OpenGL:
+    return "opengl";
+  case wgpu::BackendType::Null:
+    return "null";
+  default:
+    return "other";
+  }
+}
+
 // The driver's pipeline cache identity, for the game's shader stamp: a cache written by another
 // driver (a system update, a custom GPU driver) is ignored by this one.
 extern "C" const char* aurora_driver_cache_id() {

@@ -75,6 +75,12 @@ void NandQueueIosCallback(uint32_t callbackPtr, int32_t result, uint32_t callbac
     InvokeNandCallback(callbackPtr, result, callbackArg);
 }
 
+// Guest completion callbacks queued and not yet run (host_suspend.cpp's pause dump).
+size_t NandPendingCallbackCount() {
+    std::lock_guard<std::mutex> lock(g_pendingNandCallbackMutex);
+    return g_pendingNandCallbacks.size();
+}
+
 bool NandProcessPendingCallbacks(CpuContext* cpu, int maxToProcess) {
     if (maxToProcess <= 0) {
         return false;

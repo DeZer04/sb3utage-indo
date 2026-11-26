@@ -12,6 +12,11 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <sstream>
+
+#include "fiber_manager.h"
+
+size_t NandPendingCallbackCount();  // hle/storage/nand_async.cpp
 
 namespace HostSuspend {
 namespace {
@@ -86,6 +91,24 @@ void TestSchedule() {
             }).detach();
         }
     }
+}
+
+// Where the guest stood when the app left the screen, in the log: a game frozen while it still draws
+// (a Penyatuan Negeri map left on the light of a picked area, GitHub issue #3) is paused by the player
+// on the way to Share Log, and the stall watchdog only looks at the first 20 s. Every guest thread is
+// parked here (the game thread is in OnRetrace), so the dump only reads. Twice a run at most, after 30 s.
+void LogGuestStateAtPause() {
+    static const Clock::time_point s_start = Clock::now();
+    static int s_dumps = 0;
+    if (s_dumps >= 2 || Clock::now() - s_start < std::chrono::seconds(30)) {
+        return;
+    }
+    ++s_dumps;
+    std::ostringstream dump;
+    Fiber::GuestFiberManager::DumpGuestThreads(dump);
+    RT_LOGF(RT_TAG_RUNTIME, "suspend: guest state at the pause: %zu NAND callback(s) waiting\n",
+            NandPendingCallbackCount());
+    RT_LOG(RT_TAG_RUNTIME) << dump.str() << std::endl;
 }
 
 } // namespace
@@ -183,6 +206,7 @@ uint64_t OnRetrace() {
 
     // Paused: block the game thread (and with it every guest thread) until resumed.
     RT_LOGF(RT_TAG_RUNTIME, "suspend: game paused\n");
+    LogGuestStateAtPause();
     const auto stopped = Clock::now();
     g_paused.store(true, std::memory_order_release);
     {

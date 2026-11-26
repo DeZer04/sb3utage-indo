@@ -72,10 +72,6 @@ void BasaraFrameskip_SetMode(int mode) {
     }
 }
 
-int BasaraFrameskip_Mode() {
-    return Mode();
-}
-
 // Utage (MT Framework): sMain (pointer at 0x808F3FD8) times each frame itself (0x80716A60). With
 // mFrameWait (+0x40) set it waits out a whole 1/mFps and moves the game by exactly one step
 // (mDeltaTime +0x68 = 1); without it mDeltaTime is the real time since the last frame in 1/mFps
@@ -211,6 +207,12 @@ int UtageThermalMode(int mode) {
         }
     }
     return g_utageThermalLock ? 2 : mode;
+}
+
+// The mode in use: the player's, or 30 FPS Lock while Thermal Control holds it there (dynamic
+// resolution's budget, which kept the 60 fps thresholds through a thermal lock).
+int BasaraFrameskip_Mode() {
+    return g_utageThermalLock ? 2 : Mode();
 }
 
 extern "C" void UtageFpsApply_HLE(CpuContext* ctx) {
