@@ -33,6 +33,16 @@ final class ReleaseNotes {
     }
 
     private static final Entry[] ALL = {
+        new Entry("1.0.6.2", "Steadier start on older PowerVR drivers", "2026-11-26",
+                new String[] {
+                },
+                new String[] {
+                    "On PowerVR GPUs with a Vulkan 1.1 or 1.2 driver (an ADVAN S50), the game could close at every start while it rebuilt its shaders behind the game. The shaders there now build only when a scene first needs them, so a new scene can stutter briefly the first time.",
+                },
+                new String[] {
+                    "On PowerVR GPUs (an OPPO A54), the white glows of ultimates can flash yellow on some frames. Still being looked into.",
+                    "Busy battles may still drop below 30 FPS on slower phones.",
+                }),
         new Entry("1.0.6.1", "Story cutscenes play to the end", "2026-11-26",
                 new String[] {
                 },
