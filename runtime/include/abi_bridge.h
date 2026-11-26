@@ -294,7 +294,12 @@ struct KnownTypedNativeCpuCall {
     static constexpr bool kAvailable = false;
 };
 
+// The native call catalog names Mario Kart Wii's addresses. No Utage call site targets one (0 of
+// 12,055 direct call sites, 2026-11-26), but a later build that did would silently run that GX
+// function instead of its own code, so Utage leaves the catalog out.
+#if defined(MKW_NATIVE_CPU_CALL_CATALOG)
 #include "native_cpu_calls.inc"
+#endif
 
 // Direct-mapped thread-local memo in front of the sorted registry lookup every bctrl performs;
 // a miss just re-runs the sorted lookup. 512 entries (12 KiB) covers the per-frame indirect

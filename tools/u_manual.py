@@ -2392,6 +2392,14 @@ FIXES = [
     ('src/main.cpp',
      '    std::signal(SIGABRT, AbortSignalHandler);\n    // Install exit/terminate handlers to ensure we get crash info\n',
      '    std::signal(SIGABRT, AbortSignalHandler);\n#if defined(__ANDROID__)\n    // fdsan warns instead of ending the game. On an ADVAN S50 (MT6855, PowerVR BXM-8-256, Android\n    // 15) something closed a descriptor a second time after a Binder Parcel had taken its number\n    // ("expected to be unowned, actually owned by Parcel"), and fdsan stopped the game at the title\n    // screen (1.0.6.2 test). None of the runtime\'s own closes does that twice; a system graphics or\n    // audio library is the likely one.\n    android_fdsan_set_error_level(ANDROID_FDSAN_ERROR_LEVEL_WARN_ONCE);\n#endif\n    // Install exit/terminate handlers to ensure we get crash info\n'),
+    # Mario Kart Wii's native call catalog (its addresses) left out: no Utage call site targets one, and a later
+    # build that did would silently run that GX function.
+    ('include/abi_bridge.h',
+     '\n#include "native_cpu_calls.inc"\n',
+     '\n// The native call catalog names Mario Kart Wii\'s addresses. No Utage call site targets one (0 of\n// 12,055 direct call sites, 2026-11-26), but a later build that did would silently run that GX\n// function instead of its own code, so Utage leaves the catalog out.\n#if defined(MKW_NATIVE_CPU_CALL_CATALOG)\n#include "native_cpu_calls.inc"\n'),
+    ('include/abi_bridge.h',
+     '#include "native_cpu_calls.inc"\n\n',
+     '#include "native_cpu_calls.inc"\n#endif\n\n'),
 ]
 
 
