@@ -1299,6 +1299,7 @@ static void load_pipeline_cache_entries(ShaderType type, uint32_t configVersion,
   }
 
   uint32_t skipped = 0;
+  uint32_t unsupported = 0;
   while ((ret = sqlite3_step(g_pipelineCacheLoadStmt)) == SQLITE_ROW) {
     const auto storedHash = static_cast<PipelineRef>(sqlite3_column_int64(g_pipelineCacheLoadStmt, 0));
     const auto* configBlob = static_cast<const uint8_t*>(sqlite3_column_blob(g_pipelineCacheLoadStmt, 1));
@@ -1328,6 +1329,12 @@ static void load_pipeline_cache_entries(ShaderType type, uint32_t configVersion,
       // built as this start draws them, and rows that become alike merge in find_pipeline_impl. The
       // stored row keeps its own key (no write back).
       gx::apply_setting_keys(config);
+      // Vertex pulling on a GPU without vertex storage buffers cannot link, and a link failure is fatal
+      // (Mali-G52 OpenGL ES, 2026-11-26): never built, its draws are skipped too.
+      if (gx::pipeline_unsupported(config)) {
+        ++unsupported;
+        continue;
+      }
     }
 
     const PipelineRef hash = xxh3_hash(config, static_cast<HashType>(type));
@@ -1355,6 +1362,9 @@ static void load_pipeline_cache_entries(ShaderType type, uint32_t configVersion,
   }
   if (skipped > 0) {
     Log.info("Left {} cached pipeline(s) out (pipeline_cache.db-skip): built when first drawn", skipped);
+  }
+  if (unsupported > 0) {
+    Log.warn("Left {} cached pipeline(s) out: this GPU has no vertex storage buffers for them", unsupported);
   }
 
   sqlite3_reset(g_pipelineCacheLoadStmt);

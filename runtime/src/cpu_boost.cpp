@@ -305,6 +305,39 @@ bool Enabled() {
     return value == nullptr || std::strcmp(value, "0") != 0;
 }
 
+// A/B switches for the battle clock, read once (env.txt): on a Poco X6 (HyperOS) the big cores run
+// about 1190 MHz in battles while scaling_max_freq reads 2400, and the pin and the priority are
+// suspects next to thermal limits, a vendor policy and the governor seeing the game thread sleep in
+// its frame pacing. BASARA_CPU_PIN=0 keeps the hint session but places no thread (the game thread
+// and its helpers stay where the scheduler puts them); BASARA_CPU_BOOST=0 turns off both.
+bool PinEnabled() {
+    static const bool s_enabled = [] {
+        const char* value = std::getenv("BASARA_CPU_PIN");
+        return value == nullptr || std::strcmp(value, "0") != 0;
+    }();
+    return s_enabled;
+}
+
+// BASARA_GAME_NICE: the game thread's nice, -10 by default or when the value is not a number, kept
+// within -20..19 as the kernel would so the log shows what was set; "off" or "none" sets nothing and
+// returns false. Independent of BASARA_CPU_BOOST, which never covered the priority.
+bool GameNice(int* priority) {
+    *priority = -10;
+    const char* value = std::getenv("BASARA_GAME_NICE");
+    if (value == nullptr || value[0] == '\0') {
+        return true;
+    }
+    if (std::strcmp(value, "off") == 0 || std::strcmp(value, "none") == 0) {
+        return false;
+    }
+    char* end = nullptr;
+    const long n = std::strtol(value, &end, 10);
+    if (end != value) {
+        *priority = static_cast<int>(std::clamp(n, -20L, 19L));
+    }
+    return true;
+}
+
 // SetEnabled's request, taken on the game thread: -1 none, 0 off, 1 on.
 std::atomic<int> g_request{-1};
 
@@ -318,7 +351,8 @@ void Unboost() {
             CPU_SET(cpu, &all);
         }
     }
-    if (CPU_COUNT(&all) > 0) {
+    // Nothing was placed without a pin (BASARA_CPU_PIN=0, or the system refused it): no affinity call.
+    if (g_pinned && CPU_COUNT(&all) > 0) {
         sched_setaffinity(0, sizeof(all), &all);
         ForEachThread([&](int tid, const char* name) {
             if (IsHelperThread(name) || std::strncmp(name, "FrameWorker", 11) == 0 ||
@@ -390,15 +424,25 @@ void ReportFrameWork(uint64_t workNanos) {
         ClassifyCores();
         // Above the app's other threads (nice -10, within what Android leaves an app): helper and
         // background threads no longer preempt it inside a frame. Core and clock stay the system's.
-        if (setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), -10) == 0) {
-            RT_LOGF(RT_TAG_RUNTIME, "cpu boost: game thread priority -10\n");
+        // BASARA_GAME_NICE sets another value or none (GameNice).
+        int priority = 0;
+        if (!GameNice(&priority)) {
+            RT_LOGF(RT_TAG_RUNTIME, "cpu boost: game thread priority not set (BASARA_GAME_NICE=%s)\n",
+                    std::getenv("BASARA_GAME_NICE"));
+        } else if (setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), priority) == 0) {
+            RT_LOGF(RT_TAG_RUNTIME, "cpu boost: game thread priority %d\n", priority);
         } else {
-            RT_LOGF(RT_TAG_RUNTIME, "cpu boost: game thread priority refused (%s)\n", std::strerror(errno));
+            RT_LOGF(RT_TAG_RUNTIME, "cpu boost: game thread priority %d refused (%s)\n", priority,
+                    std::strerror(errno));
         }
         if (!Enabled()) {
             RT_LOGF(RT_TAG_RUNTIME, "cpu boost: off (BASARA_CPU_BOOST=0)\n");
         } else {
-            PinToFastestCores();
+            if (PinEnabled()) {
+                PinToFastestCores();
+            } else {
+                RT_LOGF(RT_TAG_RUNTIME, "cpu boost: cores left to the scheduler (BASARA_CPU_PIN=0)\n");
+            }
             CreateHintSession();
             s_active = true;
         }
@@ -408,7 +452,9 @@ void ReportFrameWork(uint64_t workNanos) {
         Unboost();
         s_active = false;
     } else if (request == 1 && !s_active) {
-        PinToFastestCores();
+        if (PinEnabled()) {
+            PinToFastestCores();
+        }
         if (g_manager != nullptr) {
             UpdateHintThreads();
         } else {

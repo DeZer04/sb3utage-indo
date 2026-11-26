@@ -1967,6 +1967,13 @@ wgpu::RenderPipeline build_pipeline(const PipelineConfig& config, ArrayRef<wgpu:
       .targetCount = colorTargets.size(),
       .targets = colorTargets.data(),
   };
+  // Lines and points through vertex inputs (no vertex storage buffers, apply_setting_keys) draw as
+  // native lists; command_processor lays GX_LINESTRIP out as a line list.
+  auto primitive = to_primitive_state(config.cullMode);
+  if (config.shaderConfig.vtxInput && config.shaderConfig.lineMode != 0) {
+    primitive.topology = config.shaderConfig.lineMode == 3 ? wgpu::PrimitiveTopology::PointList
+                                                           : wgpu::PrimitiveTopology::LineList;
+  }
   const wgpu::RenderPipelineDescriptor descriptor{
       .label = label,
       .layout = sPipelineLayout,
@@ -1977,7 +1984,7 @@ wgpu::RenderPipeline build_pipeline(const PipelineConfig& config, ArrayRef<wgpu:
               .bufferCount = static_cast<uint32_t>(vtxBuffers.size()),
               .buffers = vtxBuffers.data(),
           },
-      .primitive = to_primitive_state(config.cullMode),
+      .primitive = primitive,
       .depthStencil = &depthStencil,
       .multisample =
           wgpu::MultisampleState{
@@ -2137,8 +2144,12 @@ void apply_setting_keys(PipelineConfig& config) noexcept {
     config.shaderConfig.fogType = GX_FOG_NONE;
     config.shaderConfig.fogRangeAdjust = 0;
   }
-  // Expanded lines and points read neighbouring vertices by instance and keep vertex pulling.
-  config.shaderConfig.vtxInput = webgpu::g_vertexLoader && config.shaderConfig.lineMode == 0 &&
+  // Expanded lines and points read neighbouring vertices by instance and keep vertex pulling. A GPU
+  // without vertex storage buffers cannot link that ("vertex shader storage blocks (1) > maximum (0)",
+  // Mali-G52 OpenGL ES r26p0, Redmi 10 2022, 2026-11-26): there they come through vertex inputs as
+  // native 1 px line and point lists instead (build_pipeline, shader.cpp, command_processor).
+  config.shaderConfig.vtxInput = webgpu::g_vertexLoader &&
+                                 (config.shaderConfig.lineMode == 0 || webgpu::g_noVertexStorage) &&
                                  native_vertex_layout(config.shaderConfig).valid;
   // Merged variants (0.6.0): the fog type and range adjust (fog_uniform) and, with vertex pulling,
   // the attributes' fraction bits (build_uniform's attr_frac) come per draw, so the key keeps only
@@ -2154,6 +2165,12 @@ void apply_setting_keys(PipelineConfig& config) noexcept {
       }
     }
   }
+}
+
+// What apply_setting_keys still leaves on vertex pulling there: layouts the vertex loader cannot
+// express (native_vertex_layout: more than 16 vertex inputs, indexed matrix indices).
+bool pipeline_unsupported(const PipelineConfig& config) noexcept {
+  return webgpu::g_noVertexStorage && !config.shaderConfig.vtxInput;
 }
 
 void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXVtxFmt fmt) noexcept {

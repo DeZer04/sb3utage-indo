@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cstdlib>
 #include <chrono>
 #include <string_view>
@@ -35,9 +36,19 @@ static void dump_fifo_desync(const char* reason, const u8* data, u32 pos, u32 si
 
 using IndexBuffer = std::vector<u16>;
 
-static u32 prepare_idx_template(IndexBuffer& buf, GXPrimitive prim, u16 vtxCount) {
+static u32 prepare_idx_template(IndexBuffer& buf, GXPrimitive prim, u16 vtxCount, bool nativeList) {
   size_t writePos = 0;
-  if (prim == GX_QUADS) {
+  if (nativeList) {
+    // Native line/point list (vertex inputs on a GPU without vertex storage buffers, gx
+    // apply_setting_keys): GX_LINES as its pairs, GX_LINESTRIP as one pair per segment, GX_POINTS as is.
+    const u32 count = prim == GX_LINESTRIP ? (static_cast<u32>(vtxCount) - 1u) * 2u
+                      : prim == GX_LINES   ? static_cast<u32>(vtxCount) & ~1u
+                                           : vtxCount;
+    buf.resize(count);
+    for (u32 i = 0; i < count; ++i) {
+      buf[writePos++] = static_cast<u16>(prim == GX_LINESTRIP ? (i + 1u) / 2u : i);
+    }
+  } else if (prim == GX_QUADS) {
     // GX renders a three-vertex remainder as a triangle. One/two are ignored.
     const u32 completeVertices = static_cast<u32>(vtxCount) & ~3u;
     buf.resize((completeVertices / 4u) * 6u + (vtxCount % 4u == 3u ? 3u : 0u));
@@ -2269,26 +2280,28 @@ static bool s_lastDrawRecordedInterpolation = false;
 
 struct CachedIndexTemplate {
   bool valid = false;
+  bool nativeList = false;
   GXPrimitive prim = static_cast<GXPrimitive>(0);
   u16 vtxCount = 0;
   u32 indexCount = 0;
   IndexBuffer indices{};
 };
 
-static const CachedIndexTemplate& cached_index_template(GXPrimitive prim, u16 vtxCount) {
+static const CachedIndexTemplate& cached_index_template(GXPrimitive prim, u16 vtxCount, bool nativeList = false) {
   // Topology expansion is immutable for a primitive/count pair.
   constexpr size_t CacheSize = 256;
   static std::array<CachedIndexTemplate, CacheSize> cache{};
-  const u32 key = (static_cast<u32>(underlying(prim)) << 16) | vtxCount;
+  const u32 key = (static_cast<u32>(underlying(prim)) << 16) | vtxCount | (nativeList ? 1u << 24 : 0u);
   auto& entry = cache[(key ^ (key >> 9)) & (CacheSize - 1)];
-  if (entry.valid && entry.prim == prim && entry.vtxCount == vtxCount) LIKELY {
+  if (entry.valid && entry.prim == prim && entry.vtxCount == vtxCount && entry.nativeList == nativeList) LIKELY {
     return entry;
   }
 
   entry.valid = true;
+  entry.nativeList = nativeList;
   entry.prim = prim;
   entry.vtxCount = vtxCount;
-  entry.indexCount = prepare_idx_template(entry.indices, prim, vtxCount);
+  entry.indexCount = prepare_idx_template(entry.indices, prim, vtxCount, nativeList);
   return entry;
 }
 
@@ -2317,6 +2330,10 @@ struct CachedPipelineState {
   ShaderInfo shaderInfo{};
   // Set for vertex-input pipelines: decodes this format's stream into the native layout.
   VertexDecoder decoder{};
+  // Lines/points drawn as a native list, one vertex each (vertex inputs without vertex storage buffers).
+  bool nativeList = false;
+  // No pipeline (gx pipeline_unsupported): the draw is skipped.
+  bool unsupported = false;
 };
 
 static const CachedPipelineState& cached_pipeline_state(const PipelineConfig& config) {
@@ -2337,11 +2354,15 @@ static const CachedPipelineState& cached_pipeline_state(const PipelineConfig& co
 
   entry.valid = true;
   entry.config = config;
+  // An unsupported pipeline is never requested: it would fail to link, and a link failure is fatal.
+  const bool unsupported = pipeline_unsupported(config);
   entry.state = {
-      .ref = gfx::pipeline_ref(config),
+      .ref = unsupported ? gfx::PipelineRef{} : gfx::pipeline_ref(config),
       .configHash = hash,
       .dstAlpha = config.dstAlpha,
       .shaderInfo = build_shader_info(config.shaderConfig),
+      .nativeList = config.shaderConfig.vtxInput && config.shaderConfig.lineMode != 0,
+      .unsupported = unsupported,
   };
   if (config.shaderConfig.vtxInput) {
     build_vertex_decoder(entry.state.decoder, config.shaderConfig, native_vertex_layout(config.shaderConfig));
@@ -2412,7 +2433,7 @@ static gfx::Range push_draw_vertices(const CachedPipelineState& state, const uin
 // render pass's sample count and compares the memo, and a draw used to pay for that three times.
 static bool admit_draw(const CachedPipelineState& state, GXPrimitive prim, u16 count, uint32_t rawBytes,
                        bool merged = false) {
-  const auto& indexTemplate = cached_index_template(prim, count);
+  const auto& indexTemplate = cached_index_template(prim, count, state.nativeList);
   gfx::StagingSizes demand{vertex_demand(state, count, rawBytes), 0, indexTemplate.indices.size() * sizeof(u16), 0};
   if (merged) return gfx::staging_has_space(demand);
   const auto& info = state.shaderInfo;
@@ -2426,6 +2447,15 @@ static bool admit_draw(const CachedPipelineState& state, GXPrimitive prim, u16 c
       demand[3] += gfx::staging_storage_bytes(g_gxState.arrays[i].size);
   }
   return gfx::staging_has_space(demand);
+}
+
+// Draws dropped for want of vertex storage buffers (gx pipeline_unsupported), logged at 1, 2, 4, 8...
+static void note_unsupported_draw(GXPrimitive prim, u16 vtxCount) noexcept {
+  static u64 draws = 0;
+  if (std::has_single_bit(++draws)) {
+    Log.warn("Skipped {} GX draw(s) this GPU cannot run without vertex storage buffers (last: prim {:#x}, "
+             "{} vertices)", draws, static_cast<u32>(prim), vtxCount);
+  }
 }
 
 bool submit_raw_draw(GXPrimitive prim, GXVtxFmt fmt, const uint8_t* vertices, uint16_t vtxCount,
@@ -2477,6 +2507,10 @@ bool submit_raw_draw(GXPrimitive prim, GXVtxFmt fmt, const uint8_t* vertices, ui
   // This entry point bypasses process(), so it owns the renderer lock itself.
   std::unique_lock gpuLock(aurora::renderer_gpu_mutex());
   const CachedPipelineState* state = &resolve_pipeline_state(prim, fmt);
+  if (state->unsupported) UNLIKELY {
+    note_unsupported_draw(prim, vtxCount);
+    return true;
+  }
   if (!admit_draw(*state, prim, vtxCount, vertexBytes)) {
     gpuLock.unlock();
     gfx::split_staging_batch();
@@ -2771,6 +2805,11 @@ static bool handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndi
   // vertices and indices; it must not resolve pipelines or upload arrays.
   // One resolve for the whole draw (merge check, admission, vertices, the draw itself).
   const CachedPipelineState& pipelineState = resolve_pipeline_state(prim, fmt);
+  if (pipelineState.unsupported) UNLIKELY {
+    note_unsupported_draw(prim, vtxCount);
+    pos += totalVtxBytes;
+    return true;
+  }
   // Try to merge with previous draw call
   if (!g_gxState.stateDirty && !noMerge) LIKELY {
     auto* lastDraw = gfx::get_last_draw_command<DrawData>();
@@ -2849,7 +2888,7 @@ static void handle_draw_unmerged(const CachedPipelineState& pipelineState, GXPri
     return;
   }
   // Callers hold the renderer GPU mutex for the whole drain (process() and submit_raw_draw); taking it again per draw only cost a recursive re-entry.
-  const auto& indexTemplate = cached_index_template(prim, vtxCount);
+  const auto& indexTemplate = cached_index_template(prim, vtxCount, pipelineState.nativeList);
   const u32 numIndices = indexTemplate.indexCount;
   const gfx::Range idxRange = gfx::push_indices(ArrayRef<u16>{
       indexTemplate.indices.data(), indexTemplate.indices.size()});
@@ -2909,6 +2948,9 @@ static void handle_draw_unmerged(const CachedPipelineState& pipelineState, GXPri
     instanceCount = vtxCount - 1;
   } else if (prim == GX_POINTS) {
     instanceCount = vtxCount;
+  }
+  if (pipelineState.nativeList) {
+    instanceCount = 1; // each vertex once through the line/point list, no instanced quads
   }
   gfx::push_draw_command(DrawData{
       .pipeline = pipeline,

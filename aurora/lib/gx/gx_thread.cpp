@@ -103,15 +103,37 @@ void run_item(Item& item) {
   }
 }
 
+#if defined(__ANDROID__)
+// BASARA_GX_NICE (env.txt): the GX thread's nice, -4 by default or when the value is not a number;
+// "off" or "none" sets nothing (false). An A/B switch next to the runtime's BASARA_GAME_NICE for the
+// battle clock: a Poco X6 (HyperOS) runs its big cores ~1190 MHz in battles with scaling_max_freq at
+// 2400, and the priorities this port sets are among the suspects.
+bool gx_nice(int& priority) noexcept {
+  priority = -4;
+  const char* value = std::getenv("BASARA_GX_NICE");
+  if (value == nullptr || value[0] == '\0') return true;
+  if (std::strcmp(value, "off") == 0 || std::strcmp(value, "none") == 0) return false;
+  char* end = nullptr;
+  const long n = std::strtol(value, &end, 10);
+  if (end != value) priority = static_cast<int>(std::clamp(n, -20L, 19L));
+  return true;
+}
+#endif
+
 void thread_main() {
 #if defined(__linux__)
   pthread_setname_np(pthread_self(), "GxThread");
 #endif
 #if defined(__ANDROID__)
   // Half of each frame's draw work: above the app's default priority (nice -4, Android's display
-  // level), below the game thread's -10 (runtime cpu_boost.cpp).
-  if (setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), -4) != 0) {
-    Log.warn("GX thread priority refused: {}", std::strerror(errno));
+  // level), below the game thread's -10 (runtime cpu_boost.cpp). BASARA_GX_NICE sets another or none.
+  int priority = 0;
+  if (!gx_nice(priority)) {
+    Log.info("GX thread priority not set (BASARA_GX_NICE={})", std::getenv("BASARA_GX_NICE"));
+  } else if (setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), priority) == 0) {
+    Log.info("GX thread priority {}", priority);
+  } else {
+    Log.warn("GX thread priority {} refused: {}", priority, std::strerror(errno));
   }
 #endif
   // Busy time is measured per run of items, from waking up to going idle again, not per item: a

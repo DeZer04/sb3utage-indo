@@ -23,6 +23,12 @@ constexpr u8 MaxLights = 8;
 using LightMask = std::bitset<MaxLights>;
 } // namespace GX
 
+namespace aurora::webgpu {
+// Set in webgpu/gpu.cpp beside g_vertexLoader: the adapter reports no storage buffers in the vertex
+// stage (Mali on OpenGL ES), so a vertex shader that pulls its vertices fails to link.
+extern bool g_noVertexStorage;
+} // namespace aurora::webgpu
+
 struct GXLightObj_ {
   GXColor color;
   float a0 = 1.f;
@@ -793,6 +799,9 @@ void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXV
 // The parts of a pipeline key the player's settings decide, not the game: Disable Fog and the vertex
 // loader (chosen per GPU). populate_pipeline_config and the pipeline cache loader both apply it.
 void apply_setting_keys(PipelineConfig& config) noexcept;
+// A pipeline (after apply_setting_keys) that would pull vertices on a GPU without vertex storage
+// buffers and cannot link: its draws are skipped and its pipeline cache rows left out.
+bool pipeline_unsupported(const PipelineConfig& config) noexcept;
 // Merged variants: the fog type and the attributes' fraction bits are per-draw uniforms, not key
 // parts (apply_setting_keys normalizes them). AURORA_GX_MERGE_VARIANTS=0 turns it off.
 bool merge_variants() noexcept;

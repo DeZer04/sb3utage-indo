@@ -1053,15 +1053,20 @@ wgpu::ShaderModule build_shader(const ShaderConfig& config) noexcept {
   std::string vtxXfrAttrs;
   size_t vtxOutIdx = 0;
 
-  // Load points for line/point expansion
+  // Load points for line/point expansion. Lines and points through vertex inputs (a GPU without vertex
+  // storage buffers, apply_setting_keys) are native line/point lists instead: no instance expansion
+  // and no per-corner texture offsets. The line uniforms stay, build_uniform stages them for both.
+  const bool expandLines = config.lineMode != 0 && !config.vtxInput;
   std::string_view vidxAttr = "vidx"sv;
   if (config.lineMode != 0) {
-    vtxInAttrs += ",\n    @builtin(instance_index) iidx: u32";
     uniBufAttrs +=
         "\n    line_width: f32,"
         "\n    line_aspect_y: f32,"
         "\n    line_tex_offset: f32,"
         "\n    line_texcoord_mask: u32,";
+  }
+  if (expandLines) {
+    vtxInAttrs += ",\n    @builtin(instance_index) iidx: u32";
     if (config.lineMode == 3) {
       // GX_POINTS: each instance = one vertex, expand to quad
       vtxXfrAttrsPre += fmt::format(
@@ -1105,12 +1110,12 @@ wgpu::ShaderModule build_shader(const ShaderConfig& config) noexcept {
       continue;
     }
     // in_pnmtxidx and in_pos written above for line mode
-    if ((attr != GX_VA_PNMTXIDX && attr != GX_VA_POS) || config.lineMode == 0) {
+    if ((attr != GX_VA_PNMTXIDX && attr != GX_VA_POS) || !expandLines) {
       vtxXfrAttrsPre += fmt::format("\n    let {} = {};", vtx_attr(config, attr), attr_load(config, attr, vidxAttr));
     }
   }
 
-  if (config.lineMode == 0) {
+  if (!expandLines) {
     vtxXfrAttrsPre += fmt::format(
         "\n    let mv_pos = vec4f({}, 1.0) * ubuf.postex_mtx[in_pnmtxidx];"
         "\n    out.pos = vec4f(mv_pos, 1.0) * ubuf.proj;",
@@ -1381,7 +1386,7 @@ wgpu::ShaderModule build_shader(const ShaderConfig& config) noexcept {
           i);
     }
     // Apply line/point tex offset
-    if (config.lineMode == 3) {
+    if (expandLines && config.lineMode == 3) {
       // GX_POINTS: offset S for right columns, T for bottom rows
       vtxXfrAttrs += fmt::format(
           "\n    if ((ubuf.line_texcoord_mask & (1u << {0})) != 0u) {{"
@@ -1389,7 +1394,7 @@ wgpu::ShaderModule build_shader(const ShaderConfig& config) noexcept {
           "\n        if (vidx >= 2u) {{ tc{0}_proj.y += ubuf.line_tex_offset; }}"
           "\n    }}",
           i);
-    } else if (config.lineMode != 0) {
+    } else if (expandLines) {
       // GX_LINES / GX_LINESTRIP: offset one axis for perpendicular side
       vtxXfrAttrs += fmt::format(
           "\n    if ((ubuf.line_texcoord_mask & (1u << {0})) != 0u && (vidx & 1u) != 0u) {{"

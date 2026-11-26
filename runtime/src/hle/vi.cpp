@@ -1012,6 +1012,56 @@ static bool LogFpsEnabled() {
     return on;
 }
 
+#if defined(__ANDROID__)
+// For the battle clock (Poco X6, HyperOS: big cores at ~1190 MHz in battles while scaling_max_freq
+// read 2400): each cluster's ceiling now, re-read every window since thermal limits and vendor
+// policies lower it while playing, and the game thread's nice and uclamp request (sched_getattr;
+// 0/1024 unless the thread itself is clamped: a cgroup's clamp does not show here). Appended to the
+// system line so the existing "clusters A/B MHz" token keeps its form. On the game thread, once a
+// window (two seconds): a few sysfs reads and one syscall.
+static std::string GameThreadClockText() {
+    std::string maxMHz;
+    for (int policy = 0; policy < 16; ++policy) {
+        char path[96];
+        std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpufreq/policy%d/scaling_max_freq", policy);
+        FILE* file = std::fopen(path, "r");
+        if (file == nullptr) {
+            continue;
+        }
+        long long khz = 0;
+        const bool ok = std::fscanf(file, "%lld", &khz) == 1 && khz > 0;
+        std::fclose(file);
+        if (ok) {
+            maxMHz += maxMHz.empty() ? "" : "/";
+            maxMHz += std::to_string(khz / 1000);
+        }
+    }
+    // struct sched_attr with the uclamp fields (Linux 5.3), declared here so no NDK header or API
+    // level is needed; the syscall is in the app seccomp allowlist since Android 8.
+    struct SchedAttr {
+        uint32_t size, policy;
+        uint64_t flags;
+        int32_t nice;
+        uint32_t priority;
+        uint64_t runtime, deadline, period;
+        uint32_t utilMin, utilMax;
+    } attr{};
+    static_assert(sizeof(SchedAttr) == 56, "SCHED_ATTR_SIZE_VER1");
+    char niceText[16] = "?", uclampText[32] = "?";
+    if (syscall(SYS_sched_getattr, 0, &attr, sizeof(attr), 0) == 0) {
+        std::snprintf(niceText, sizeof(niceText), "%d", attr.nice);
+        // An older kernel answers with the 48-byte struct and no uclamp.
+        if (attr.size >= sizeof(attr)) {
+            std::snprintf(uclampText, sizeof(uclampText), "%u/%u", attr.utilMin, attr.utilMax);
+        }
+    }
+    char text[160];
+    std::snprintf(text, sizeof(text), ", max %s MHz, nice %s, uclamp %s", maxMHz.empty() ? "?" : maxMHz.c_str(),
+                  niceText, uclampText);
+    return text;
+}
+#endif
+
 // The scheduler's idle time (no guest thread runnable, though its idle loop runs the audio DMA
 // callbacks, which are guest code), and how many of those waits ended within a millisecond after a
 // retrace: the game was waiting for the display.
@@ -1465,15 +1515,17 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
                 }
 #if defined(__ANDROID__)
                 const int cpu = sched_getcpu();
+                const std::string clockText = GameThreadClockText();
 #else
                 const int cpu = -1;
+                const std::string clockText;
 #endif
                 RT_LOGF(RT_TAG_VI, "system: game thread on cpu %d, process cpu %.0f%% of %d cores, clusters %s MHz, "
                         "cpu %.0f C, gpu %d%% %d MHz %.0f C, ram free %.2f GB, battery %.0f C, "
-                        "thermal headroom %.2f status %d%s\n",
+                        "thermal headroom %.2f status %d%s%s\n",
                         cpu, sys.processCpuPercent, sys.cores, clusters.c_str(), sys.cpuTempC, sys.gpuBusyPercent,
                         sys.gpuMHz, sys.gpuTempC, sys.ramAvailableBytes / 1073741824.0, sys.batteryTempC,
-                        Thermal::Headroom(), Thermal::Status(), Thermal::Hot() ? " (hot)" : "");
+                        Thermal::Headroom(), Thermal::Status(), Thermal::Hot() ? " (hot)" : "", clockText.c_str());
             }
             g_mainWaits.clear();
             g_idleByEnder.fill(0);

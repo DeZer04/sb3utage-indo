@@ -135,6 +135,8 @@ bool g_safeVertexFetch = false;
 uint64_t g_bufferTailSlack = 0;
 bool g_indexPulling = false;
 bool g_vertexLoader = false;
+// The adapter has no storage buffers in the vertex stage (declared in gx/gx.hpp; see the compatibility limits).
+bool g_noVertexStorage = false;
 // PowerVR: swapchain width rounded down to a multiple of 32 (see choose_gpu_compat).
 static bool g_alignSwapchainWidth32 = false;
 uint32_t g_shaderDebug = 0;
@@ -1016,6 +1018,7 @@ static bool initialize_once(AuroraBackend auroraBackend) {
     // Compatibility mode allows no storage buffers or textures outside compute unless asked for;
     // the GX vertex fetch reads its vertex data from storage buffers in the vertex stage.
     wgpu::CompatibilityModeLimits requiredCompatLimits{};
+    g_noVertexStorage = false;
     if (g_compatFeatureLevel) {
       requiredCompatLimits.maxStorageBuffersInVertexStage = supportedCompatLimits.maxStorageBuffersInVertexStage;
       requiredCompatLimits.maxStorageTexturesInVertexStage = supportedCompatLimits.maxStorageTexturesInVertexStage;
@@ -1042,6 +1045,10 @@ static bool initialize_once(AuroraBackend auroraBackend) {
         g_indexPulling = false;
         Log.warn("GX vertex loader: CPU decode, vertex inputs ({} has no vertex storage buffers)", g_adapterName);
       }
+      // The loader left expanded lines and points on vertex pulling, which closed the game a few seconds
+      // in on a Mali-G52 (OpenGL ES r26p0, Redmi 10 2022, 2026-11-26) with the same link error. gx
+      // apply_setting_keys draws them as native lists here and skips what still needs vertex pulling.
+      g_noVertexStorage = requiredCompatLimits.maxStorageBuffersInVertexStage == 0;
     }
     std::vector<wgpu::FeatureName> requiredFeatures;
     // Optional native sharing for MetalFX. Devices without either feature keep
