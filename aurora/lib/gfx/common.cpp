@@ -1177,6 +1177,42 @@ void shutdown() {
   currentStagingBuffer = 0;
 }
 
+// Off the stream ring (OpenGL ES, Dawn on Vulkan): each frame maps the whole staging buffer (24 + 8 + 2
+// + 8 MB) for writing and unmaps it, with shadow_copy_map_write on. Logged every 5 s: the wait for the
+// map, the Unmap call and the bytes the frames used, to see whether Dawn copies the whole range.
+struct StagingTiming {
+  std::chrono::steady_clock::time_point windowStart{};
+  uint32_t maps = 0, unmaps = 0;
+  double mapWaitMs = 0.0, unmapMs = 0.0, maxUnmapMs = 0.0;
+  uint64_t usedBytes = 0;
+};
+static StagingTiming s_stagingTiming;
+
+static void note_staging_timing(double mapWaitMs, double unmapMs, uint64_t usedBytes, bool unmap) {
+  auto& t = s_stagingTiming;
+  const auto now = std::chrono::steady_clock::now();
+  if (t.windowStart == std::chrono::steady_clock::time_point{}) {
+    t.windowStart = now;
+  }
+  if (unmap) {
+    ++t.unmaps;
+    t.unmapMs += unmapMs;
+    t.maxUnmapMs = std::max(t.maxUnmapMs, unmapMs);
+    t.usedBytes += usedBytes;
+  } else {
+    ++t.maps;
+    t.mapWaitMs += mapWaitMs;
+  }
+  if (now - t.windowStart >= std::chrono::seconds(5) && t.unmaps > 0) {
+    Log.info("staging (no stream ring): map wait {:.2f} ms, unmap {:.2f} ms (max {:.2f}) a frame, {:.2f} MB used "
+             "of {} MB mapped",
+             t.maps ? t.mapWaitMs / t.maps : 0.0, t.unmapMs / t.unmaps, t.maxUnmapMs,
+             static_cast<double>(t.usedBytes) / t.unmaps / 1048576.0, StagingBufferSize >> 20);
+    t = StagingTiming{};
+    t.windowStart = now;
+  }
+}
+
 void map_staging_buffer() {
   if (g_useStreamRing) {
     return;
@@ -1271,10 +1307,14 @@ static bool begin_frame_impl(bool clearEfb, bool capacityResume = false) {
   } else {
     {
       ZoneScopedN("Wait for buffer map");
+      const auto mapStart = std::chrono::steady_clock::now();
       map_staging_buffer();
       while (true) {
         const auto mappingState = s_mappingState.state();
         if (mappingState == BufferMapState::Mapped) {
+          note_staging_timing(
+              std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - mapStart).count(), 0.0, 0,
+              false);
           break;
         }
         if (mappingState == BufferMapState::Unmapped) {
@@ -1503,7 +1543,11 @@ static void end_batch_impl(const wgpu::CommandEncoder& cmd, bool advanceFrame) {
       bufferOffset += size;
       return writeSize;
     };
+    const uint64_t usedBytes = g_verts.size() + g_uniforms.size() + g_indices.size() + g_storage.size();
+    const auto unmapStart = std::chrono::steady_clock::now();
     g_stagingBuffers[currentStagingBuffer].Unmap();
+    note_staging_timing(0.0, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - unmapStart).count(),
+                        usedBytes, true);
     s_mappingState.reset();
     g_stats.lastVertSize = writeBuffer(g_verts, g_vertexBuffer, VertexBufferSize, "Vertex");
     g_stats.lastUniformSize = writeBuffer(g_uniforms, g_uniformBuffer, UniformBufferSize, "Uniform");

@@ -1274,7 +1274,22 @@ static void pipeline_worker(bool background) {
   }
 }
 
+// AURORA_GL_PIPELINE_BUDGET_MS=N, for an A/B on OpenGL ES (no pipeline threads there): the cached
+// pipelines rebuilt behind the game stop for the frame once N ms went into them, one a frame at least.
+// An ADVAN S50 rebuilt 3774 of them at every start, 5 a frame for 62 s, with frames of 100-412 ms.
+// Pipelines a draw waits for still go up to 5 a frame. Unset or 0: 5 a frame, as before.
+static double gl_pipeline_budget_ms() {
+  static const double budget = [] {
+    const char* v = std::getenv("AURORA_GL_PIPELINE_BUDGET_MS");
+    return v != nullptr ? std::max(0.0, std::atof(v)) : 0.0;
+  }();
+  return budget;
+}
+
 static void build_synchronous_pipelines_for_frame() {
+  const double budgetMs = gl_pipeline_budget_ms();
+  const auto start = std::chrono::steady_clock::now();
+  size_t background = 0;
   while (g_pipelinesPerFrame < BuildPipelinesPerFrame) {
     PendingPipeline pending;
     {
@@ -1282,9 +1297,15 @@ static void build_synchronous_pipelines_for_frame() {
       if (g_priorityPipelines.empty() && g_backgroundPipelines.empty()) {
         return;
       }
-      auto& source = !g_priorityPipelines.empty() ? g_priorityPipelines : g_backgroundPipelines;
+      const bool priority = !g_priorityPipelines.empty();
+      if (!priority && budgetMs > 0.0 && background > 0 &&
+          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() >= budgetMs) {
+        return;
+      }
+      auto& source = priority ? g_priorityPipelines : g_backgroundPipelines;
       pending = std::move(source.front());
       source.pop_front();
+      background += priority ? 0 : 1;
     }
     compile_pending_pipeline(std::move(pending));
     ++g_pipelinesPerFrame;
