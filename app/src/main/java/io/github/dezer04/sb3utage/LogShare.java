@@ -27,8 +27,10 @@ import java.util.zip.ZipOutputStream;
 /**
  * Developer > Share Log: the game runs under Logs/ in a list (start time, length, crashed or not), the
  * ones picked go into one zip with the device info and Config.toml, sent with Android's share sheet
- * (Discord, Telegram, WhatsApp, Drive, e-mail...). The run that crashed is picked by default, not simply
- * the newest: a tester often starts the game again after a crash, which would push the crashed run down.
+ * (Discord, Telegram, WhatsApp, Drive, e-mail...). The newest run is picked by default, and with it the
+ * newest one that crashed (or ran out of memory) in the last day: a tester often starts the game again after
+ * a crash, which pushes the crashed run down, while a freeze ends in a run closed by hand that reads as no
+ * crash at all. Picking only the crash sent an older run's boot crash with a freeze report (issue #3).
  */
 final class LogShare {
     private LogShare() {}
@@ -133,9 +135,11 @@ final class LogShare {
     static String describe(Run run) {
         final long minutes = Math.max(0, (run.end - run.start) / 60000);
         final String length = minutes < 1 ? Tr.t("Under 1 min played") : minutes + " " + Tr.t("min played");
+        // Without a report the run may still have frozen and been closed by hand: Android records that as
+        // the player's own close, not a crash.
         final String end = run.crashed ? Tr.t("Crashed")
                 : run.lowMemory() ? Tr.t("Closed: phone ran out of memory")
-                : Tr.t("Closed normally");
+                : Tr.t("No crash recorded");
         return length + " · " + end;
     }
 
@@ -184,11 +188,11 @@ final class LogShare {
             return;
         }
         final boolean[] picked = new boolean[runs.size()];
-        int first = -1;
-        for (int i = 0; i < runs.size() && first < 0; ++i) if (runs.get(i).crashed) first = i;
-        for (int i = 0; i < runs.size() && first < 0; ++i) if (runs.get(i).lowMemory()) first = i;
-        if (first < 0) first = 0;
-        picked[first] = true;
+        picked[0] = true;
+        int crash = -1;
+        for (int i = 0; i < runs.size() && crash < 0; ++i) if (runs.get(i).crashed) crash = i;
+        for (int i = 0; i < runs.size() && crash < 0; ++i) if (runs.get(i).lowMemory()) crash = i;
+        if (crash > 0 && System.currentTimeMillis() - runs.get(crash).start < 24L * 60 * 60 * 1000) picked[crash] = true;
         final LinearLayout list = new LinearLayout(activity);
         list.setOrientation(LinearLayout.VERTICAL);
         final Runnable[] draw = new Runnable[1];
@@ -220,8 +224,8 @@ final class LogShare {
             }
         };
         draw[0].run();
-        new Sheet(activity, Tr.t("Share Log"), Tr.t("Each one is a time you played. Pick the one with the "
-                + "problem (a crash is picked already), then send it to Discord or any app."))
+        new Sheet(activity, Tr.t("Share Log"), Tr.t("Each one is a time you played. The newest is picked, "
+                + "and the last crash too. For a freeze, pick the time it froze. Then send it to Discord or any app."))
                 .view(list)
                 .action(Tr.t("Share"), null, true, false, () -> {
                     final List<Run> chosen = new ArrayList<>();

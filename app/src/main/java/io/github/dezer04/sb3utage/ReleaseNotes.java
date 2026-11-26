@@ -41,6 +41,7 @@ final class ReleaseNotes {
                     "On those PowerVR GPUs, a shader that made the driver crash before is not built again: the game skips the few draws that need it, so a scene can miss an effect instead of the game closing.",
                     "Installing a patch no longer stops at once when the phone's storage briefly can't find one of the patch's folders (\"open failed: ENOENT\"): each file is tried a few times.",
                     "Installing a patch could stop with \"The patch is damaged\" every time when a copy of that .patch, downloaded with a browser or a download manager, was in Download: the app installed that copy instead of downloading. A copy of the same version as the online one is now checked first, and downloaded again when it isn't that file.",
+                    "Share Log now picks the newest run as well as the last crash: a game that froze and was closed by hand was left out when an older run had crashed, and a run without a crash report no longer says \"Closed normally\".",
                     "On an ADVAN S50 the game could close at the title screen when Android caught a file handle being closed twice (fdsan). Android now only notes it in its log and the game goes on.",
                     "On PowerVR GPUs (an OPPO A54), the glow around a character in an ultimate or Basara mode flashed yellow on some frames. That glow is no longer drawn on PowerVR: the ultimate itself and the HUD show as before.",
                 },
