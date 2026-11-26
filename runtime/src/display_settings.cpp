@@ -70,6 +70,10 @@ float EmergencyLines(float lines) {
     return std::min(kDynEmergencyLines, std::max(kDynEmergencyMinLines, lines * 0.7f));
 }
 constexpr uint32_t kDynWindowFrames = 60;     // one decision a second at 60 fps
+// ...or after this long, with this many frames: a Mali-G57 MC2 at 2x drew a battle at 11 fps, where 60
+// frames took 5.5 s before the GPU spike jump. 30 fps keeps its 60 frames in 2 s.
+constexpr double kDynWindowMaxSeconds = 2.0;
+constexpr uint32_t kDynWindowMinFrames = 10;
 constexpr double kDynDownBusyMs = 15.0;       // worker this busy a cycle: it is the limit
 constexpr double kDynDownWaitMs = 2.0;        // ...or the game waits this long a frame for it
 constexpr double kDynDownWaitBusyMs = 13.0;  //    while the worker is at least this busy
@@ -100,8 +104,8 @@ AuroraFrameWorkerTotals g_dynLast{};
 // Lock (an OPPO A18, Mali-G52 MC2: 29.9 ms a frame at 1128x504 and at 967x432) and at 60 fps (an Infinix
 // X6882, Mali-G57 MC2: 16.0-16.6 ms a frame from 100% down to 50% in the menus, at 59.6 fps with no
 // frame late). So the GPU time alone took a steady picture down a step after another. A step down also
-// needs frames that came late, from the window's wall time: kDynWindowFrames game frames in that many
-// seconds, the background left out.
+// needs frames that came late, from the window's wall time: its game frames in that many seconds, the
+// background left out.
 std::chrono::steady_clock::time_point g_dynWindowStart{};
 uint64_t g_dynWindowPaused = 0;               // HostSuspend::PausedNanoseconds() at g_dynWindowStart
 constexpr double kDynMissShare = 0.95;        // a window this far under the target fps (57, 28.5) missed frames
@@ -179,14 +183,24 @@ bool DynamicResolutionTick() {
         if (g_dynStep == 0) g_dynEmergency = false;
         return true;
     }
-    if (++g_dynFrames < kDynWindowFrames) {
+    ++g_dynFrames;
+    // The window's wall time, the background left out (unknown, -1, for the first one).
+    const auto windowNow = std::chrono::steady_clock::now();
+    const uint64_t pausedNow = HostSuspend::PausedNanoseconds();
+    double secs = -1.0;
+    if (g_dynWindowStart != std::chrono::steady_clock::time_point{}) {
+        secs = std::chrono::duration<double>(windowNow - g_dynWindowStart).count() -
+               static_cast<double>(pausedNow - g_dynWindowPaused) / 1e9;
+    }
+    if (g_dynFrames < kDynWindowFrames && (g_dynFrames < kDynWindowMinFrames || secs < kDynWindowMaxSeconds)) {
         return false;
     }
+    const uint32_t frames = g_dynFrames;
     AuroraFrameWorkerTotals now{};
     aurora_get_frame_worker_totals(&now);
     const uint64_t cycles = now.cycles - g_dynLast.cycles;
     const double busyMs = cycles ? (now.busyNanos - g_dynLast.busyNanos) / 1e6 / cycles : 0.0;
-    const double waitMs = (now.producerWaitNanos - g_dynLast.producerWaitNanos) / 1e6 / g_dynFrames;
+    const double waitMs = (now.producerWaitNanos - g_dynLast.producerWaitNanos) / 1e6 / frames;
     const uint64_t gpuFrames = now.gpuFrames - g_dynLast.gpuFrames;
     // Per frame the worker rendered, not per present: the GPU time of frames the presenter dropped
     // lands on the next present, and a Mali-G57 MP1 then read 80-140 ms "a frame" and went to 50%.
@@ -199,15 +213,7 @@ bool DynamicResolutionTick() {
     const uint64_t dropped = now.droppedPresents - g_dynLast.droppedPresents;
     g_dynLast = now;
     g_dynFrames = 0;
-    // Frames a second over the window (unknown, -1, for the first one).
-    const auto windowNow = std::chrono::steady_clock::now();
-    const uint64_t pausedNow = HostSuspend::PausedNanoseconds();
-    double fps = -1.0;
-    if (g_dynWindowStart != std::chrono::steady_clock::time_point{}) {
-        const double secs = std::chrono::duration<double>(windowNow - g_dynWindowStart).count() -
-                            static_cast<double>(pausedNow - g_dynWindowPaused) / 1e9;
-        if (secs > 0.1) fps = kDynWindowFrames / secs;
-    }
+    const double fps = secs > 0.1 ? frames / secs : -1.0;  // frames a second over the window
     g_dynWindowStart = windowNow;
     g_dynWindowPaused = pausedNow;
     if (g_dynSinceUp < (1 << 20)) {

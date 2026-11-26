@@ -2843,6 +2843,26 @@ FIXES = [
     ('src/display_settings.cpp',
      '        bool fits = predicted < kDynUpBusyMs * budget && predictedGpu < kDynUpGpuMs * budget;\n        // Under the lock a GPU that fills the frame period reads near it at any resolution, so its\n        // prediction never fits: with every frame on time, step up anyway. A step up that does not\n        // hold is a bounce and doubles the calm windows needed (g_dynUpNeed).\n        if (!fits && locked30 && predicted < kDynUpBusyMs * budget && fps >= kDynLockHoldFps && waitMs < 1.0 &&\n            dropped == 0) {\n',
      '        bool fits = predicted < kDynUpBusyMs * budget && predictedGpu < kDynUpGpuMs * budget;\n        // A GPU that fills the frame period reads near it at any resolution, so its prediction never\n        // fits: with every frame on time, step up anyway. A step up that does not hold is a bounce and\n        // doubles the calm windows needed (g_dynUpNeed).\n        if (!fits && predicted < kDynUpBusyMs * budget && fps >= targetFps * kDynHoldShare && waitMs < 1.0 &&\n            dropped == 0) {\n'),
+    # 1.0.7: a dynamic-resolution window also ends after 2 s (10 frames at least), so a battle at 11 fps (a Mali-G57
+    # MC2 at 2x) gets its GPU spike jump in 2 s, not after 60 frames (5.5 s).
+    ('src/display_settings.cpp',
+     'constexpr uint32_t kDynWindowFrames = 60;     // one decision a second at 60 fps\nconstexpr double kDynDownBusyMs = 15.0;       // worker this busy a cycle: it is the limit\n',
+     'constexpr uint32_t kDynWindowFrames = 60;     // one decision a second at 60 fps\n// ...or after this long, with this many frames: a Mali-G57 MC2 at 2x drew a battle at 11 fps, where 60\n// frames took 5.5 s before the GPU spike jump. 30 fps keeps its 60 frames in 2 s.\nconstexpr double kDynWindowMaxSeconds = 2.0;\nconstexpr uint32_t kDynWindowMinFrames = 10;\nconstexpr double kDynDownBusyMs = 15.0;       // worker this busy a cycle: it is the limit\n'),
+    ('src/display_settings.cpp',
+     "// frame late). So the GPU time alone took a steady picture down a step after another. A step down also\n// needs frames that came late, from the window's wall time: kDynWindowFrames game frames in that many\n// seconds, the background left out.\nstd::chrono::steady_clock::time_point g_dynWindowStart{};\n",
+     "// frame late). So the GPU time alone took a steady picture down a step after another. A step down also\n// needs frames that came late, from the window's wall time: its game frames in that many seconds, the\n// background left out.\nstd::chrono::steady_clock::time_point g_dynWindowStart{};\n"),
+    ('src/display_settings.cpp',
+     '    }\n    if (++g_dynFrames < kDynWindowFrames) {\n        return false;\n',
+     "    }\n    ++g_dynFrames;\n    // The window's wall time, the background left out (unknown, -1, for the first one).\n    const auto windowNow = std::chrono::steady_clock::now();\n    const uint64_t pausedNow = HostSuspend::PausedNanoseconds();\n    double secs = -1.0;\n    if (g_dynWindowStart != std::chrono::steady_clock::time_point{}) {\n        secs = std::chrono::duration<double>(windowNow - g_dynWindowStart).count() -\n               static_cast<double>(pausedNow - g_dynWindowPaused) / 1e9;\n    }\n    if (g_dynFrames < kDynWindowFrames && (g_dynFrames < kDynWindowMinFrames || secs < kDynWindowMaxSeconds)) {\n        return false;\n"),
+    ('src/display_settings.cpp',
+     '    }\n    AuroraFrameWorkerTotals now{};\n',
+     '    }\n    const uint32_t frames = g_dynFrames;\n    AuroraFrameWorkerTotals now{};\n'),
+    ('src/display_settings.cpp',
+     '    const double busyMs = cycles ? (now.busyNanos - g_dynLast.busyNanos) / 1e6 / cycles : 0.0;\n    const double waitMs = (now.producerWaitNanos - g_dynLast.producerWaitNanos) / 1e6 / g_dynFrames;\n    const uint64_t gpuFrames = now.gpuFrames - g_dynLast.gpuFrames;\n',
+     '    const double busyMs = cycles ? (now.busyNanos - g_dynLast.busyNanos) / 1e6 / cycles : 0.0;\n    const double waitMs = (now.producerWaitNanos - g_dynLast.producerWaitNanos) / 1e6 / frames;\n    const uint64_t gpuFrames = now.gpuFrames - g_dynLast.gpuFrames;\n'),
+    ('src/display_settings.cpp',
+     '    g_dynFrames = 0;\n    // Frames a second over the window (unknown, -1, for the first one).\n    const auto windowNow = std::chrono::steady_clock::now();\n    const uint64_t pausedNow = HostSuspend::PausedNanoseconds();\n    double fps = -1.0;\n    if (g_dynWindowStart != std::chrono::steady_clock::time_point{}) {\n        const double secs = std::chrono::duration<double>(windowNow - g_dynWindowStart).count() -\n                            static_cast<double>(pausedNow - g_dynWindowPaused) / 1e9;\n        if (secs > 0.1) fps = kDynWindowFrames / secs;\n    }\n    g_dynWindowStart = windowNow;\n',
+     '    g_dynFrames = 0;\n    const double fps = secs > 0.1 ? frames / secs : -1.0;  // frames a second over the window\n    g_dynWindowStart = windowNow;\n'),
 ]
 
 
