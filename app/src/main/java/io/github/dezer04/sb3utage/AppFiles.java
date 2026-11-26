@@ -88,16 +88,28 @@ final class AppFiles {
         }
     }
 
-    /** Keeps the phone's gallery out of a folder of textures. */
-    private static void noMedia(File dir) {
+    /** Keeps the phone's gallery out of a folder of textures. True when the marker was made just now. */
+    private static boolean noMedia(File dir) {
         final File marker = new File(dir, ".nomedia");
-        if (marker.exists()) return;
+        if (marker.exists()) return false;
         try {
-            //noinspection ResultOfMethodCallIgnored
-            marker.createNewFile();
+            return marker.createNewFile();
         } catch (java.io.IOException ignored) {
-            // The gallery shows them; nothing breaks.
+            return false;  // the gallery shows them; nothing breaks
         }
+    }
+
+    /**
+     * Keeps the gallery out of the whole home folder. Textures also sit in installed patches
+     * (Riivolution/<id>/Textures: Full Indo + Sin-Nohara Textures' 677 PNGs showed in the gallery),
+     * not only in Textures/ and HD-Cache/; recordings go to Movies/, outside it. When the marker is
+     * new, the folder is scanned again so the images the gallery already listed drop out.
+     */
+    static void hideFromGallery(Context context) {
+        final File home = homeDir();
+        if (home == null || !noMedia(home)) return;
+        android.media.MediaScannerConnection.scanFile(context.getApplicationContext(),
+                new String[] {home.getPath()}, null, null);
     }
 
     private static final String HOME_README =

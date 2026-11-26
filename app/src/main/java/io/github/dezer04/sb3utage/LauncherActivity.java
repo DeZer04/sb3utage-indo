@@ -424,6 +424,8 @@ public final class LauncherActivity extends Activity {
         super.onResume();
         // A .patch downloaded meanwhile, or a patch changed in the game's menu.
         if (home != null && !home.busy()) home.reload();
+        // Here and not in onCreate: "All files access" may have been granted while away.
+        AppFiles.hideFromGallery(this);
         DevTools.checkExpired(this);
         // The game died (maybe before its own log opened): say why and where the report is.
         final String crash = CrashReport.checkLastGameExit(this);
