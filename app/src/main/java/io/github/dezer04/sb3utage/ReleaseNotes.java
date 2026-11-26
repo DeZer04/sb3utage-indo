@@ -42,9 +42,9 @@ final class ReleaseNotes {
                     "Installing a patch no longer stops at once when the phone's storage briefly can't find one of the patch's folders (\"open failed: ENOENT\"): each file is tried a few times.",
                     "Installing a patch could stop with \"The patch is damaged\" every time when a copy of that .patch, downloaded with a browser or a download manager, was in Download: the app installed that copy instead of downloading. A copy of the same version as the online one is now checked first, and downloaded again when it isn't that file.",
                     "On an ADVAN S50 the game could close at the title screen when Android caught a file handle being closed twice (fdsan). Android now only notes it in its log and the game goes on.",
+                    "On PowerVR GPUs (an OPPO A54), the glow around a character in an ultimate or Basara mode flashed yellow on some frames. That glow is no longer drawn on PowerVR: the ultimate itself and the HUD show as before.",
                 },
                 new String[] {
-                    "On PowerVR GPUs (an OPPO A54), the white glows of ultimates can flash yellow on some frames. Still being looked into.",
                     "Busy battles may still drop below 30 FPS on slower phones.",
                 }),
         new Entry("1.0.6.1", "Story cutscenes play to the end", "2026-11-26",

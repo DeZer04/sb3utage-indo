@@ -27,6 +27,9 @@ namespace aurora::webgpu {
 // Set in webgpu/gpu.cpp beside g_vertexLoader: the adapter reports no storage buffers in the vertex
 // stage (Mali on OpenGL ES), so a vertex shader that pulls its vertices fails to link.
 extern bool g_noVertexStorage;
+// Set in webgpu/gpu.cpp: the blended 2D draws that add light (the glows around a character in an ultimate
+// or Basara mode) are not drawn. PowerVR, where they flash yellow (gx/command_processor.cpp).
+extern bool g_skipAdditive2D;
 } // namespace aurora::webgpu
 
 struct GXLightObj_ {

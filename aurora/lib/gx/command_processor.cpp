@@ -550,6 +550,7 @@ static void handle_bp(u32 value, bool bigEndian);
 static void handle_cp(u8 addr, u32 value, bool bigEndian);
 static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian);
 static bool handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndian);
+static bool skip_additive_2d() noexcept;
 static bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian);
 
 // NSMBW: time spent decoding GX commands (and waiting for the renderer lock first), and draws
@@ -2502,7 +2503,7 @@ bool submit_raw_draw(GXPrimitive prim, GXVtxFmt fmt, const uint8_t* vertices, ui
     return false;
   }
 
-  if (!has_complete_primitive(prim, vtxCount)) return true;
+  if (!has_complete_primitive(prim, vtxCount) || skip_additive_2d()) return true;
 
   // This entry point bypasses process(), so it owns the renderer lock itself.
   std::unique_lock gpuLock(aurora::renderer_gpu_mutex());
@@ -2582,6 +2583,42 @@ static bool skip_effect_draw(u16 vtxCount) noexcept {
   return true;
 }
 
+// The kind of a blended 2D draw: 1 samples an EFB copy, 2 adds light (dst factor one), 4 multiplies by a
+// colour factor, 8 the rest (alpha); 0 when the draw isn't orthographic and blended.
+static u32 blended_2d_class() noexcept {
+  if (g_gxState.projType != GX_ORTHOGRAPHIC || g_gxState.blendMode != GX_BM_BLEND) {
+    return 0;
+  }
+  bool copy = false;
+  for (u32 i = 0; i < g_gxState.numTevStages && i < MaxTevStages; ++i) {
+    const GXTexMapID id = g_gxState.tevStages[i].texMapId;
+    if (id < GX_MAX_TEXMAP) {
+      if (const auto& tex = get_texture(id)) {
+        // An EFB copy whatever its format (a bloom copied as RGBA8 too): the copy textures are keyed by
+        // the destination the game copied to, which is what the texture object points at.
+        const u32 f = tex.texObj.format();
+        copy = copy || (f >= 0x10 && f <= 0x3F) || g_gxState.copyTextures.contains(tex.texObj.data);
+      }
+    }
+  }
+  const auto isColor = [](GXBlendFactor f) { return f == GX_BL_SRCCLR || f == GX_BL_INVSRCCLR; };
+  return copy                                                                ? 1u
+         : g_gxState.blendFacDst == GX_BL_ONE                                ? 2u
+         : isColor(g_gxState.blendFacSrc) || isColor(g_gxState.blendFacDst) ? 4u
+                                                                             : 8u;
+}
+
+// PowerVR (webgpu::g_skipAdditive2D): the 2D glows that add light, around a character in an ultimate or
+// Basara mode, flash yellow there; they are not drawn. The OPPO A54 ran without them (the debug aid
+// AURORA_DBG_SKIP_2D=add below) with no flash and the HUD whole.
+static bool skip_additive_2d() noexcept {
+  if (!webgpu::g_skipAdditive2D) LIKELY {
+    return false;
+  }
+  return g_gxState.projType == GX_ORTHOGRAPHIC && g_gxState.blendMode == GX_BM_BLEND &&
+         g_gxState.blendFacDst == GX_BL_ONE && blended_2d_class() == 2u;
+}
+
 // Debug aids for the OPPO A54's ultimate flicker (PowerVR GE8320), off unless set in env.txt.
 // AURORA_DBG_DRAWKINDS=1 logs each new kind of draw once (projection, blend, depth, TEV and indirect
 // stages, the first textures' formats) with the seconds since start, and every 2 s how many draws used
@@ -2622,26 +2659,7 @@ static bool debug_skip_draw() noexcept {
   if (!logKinds && !skipInd && !skipOrtho && skipModes == 0 && skip2d == 0 && !countClasses) LIKELY {
     return false;
   }
-  u32 drawClass = 0;
-  if (g_gxState.projType == GX_ORTHOGRAPHIC && g_gxState.blendMode == GX_BM_BLEND) {
-    bool copy = false;
-    for (u32 i = 0; i < g_gxState.numTevStages && i < MaxTevStages; ++i) {
-      const GXTexMapID id = g_gxState.tevStages[i].texMapId;
-      if (id < GX_MAX_TEXMAP) {
-        if (const auto& tex = get_texture(id)) {
-          // An EFB copy whatever its format (a bloom copied as RGBA8 too): the copy textures are keyed by
-          // the destination the game copied to, which is what the texture object points at.
-          const u32 f = tex.texObj.format();
-          copy = copy || (f >= 0x10 && f <= 0x3F) || g_gxState.copyTextures.contains(tex.texObj.data);
-        }
-      }
-    }
-    const auto isColor = [](GXBlendFactor f) { return f == GX_BL_SRCCLR || f == GX_BL_INVSRCCLR; };
-    drawClass = copy ? 1u
-                : g_gxState.blendFacDst == GX_BL_ONE ? 2u
-                : isColor(g_gxState.blendFacSrc) || isColor(g_gxState.blendFacDst) ? 4u
-                                                                                    : 8u;
-  }
+  const u32 drawClass = blended_2d_class();
   if (countClasses && !logKinds) {
     static const auto start = std::chrono::steady_clock::now();
     static double windowStart = 0.0;
@@ -2748,7 +2766,8 @@ static bool handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndi
   }
 
 
-  if (!has_complete_primitive(prim, vtxCount) || skip_effect_draw(vtxCount) || debug_skip_draw()) {
+  if (!has_complete_primitive(prim, vtxCount) || skip_effect_draw(vtxCount) || skip_additive_2d() ||
+      debug_skip_draw()) {
     pos += totalVtxBytes;
     return true;
   }

@@ -137,6 +137,8 @@ bool g_indexPulling = false;
 bool g_vertexLoader = false;
 // The adapter has no storage buffers in the vertex stage (declared in gx/gx.hpp; see the compatibility limits).
 bool g_noVertexStorage = false;
+// PowerVR: the 2D additive glows are not drawn (declared in gx/gx.hpp; see choose_gpu_compat).
+bool g_skipAdditive2D = false;
 // PowerVR: swapchain width rounded down to a multiple of 32 (see choose_gpu_compat).
 static bool g_alignSwapchainWidth32 = false;
 uint32_t g_shaderDebug = 0;
@@ -336,6 +338,14 @@ static void choose_gpu_compat() {
   g_alignSwapchainWidth32 = !gfx_flag("nopvralign") && (powervr || gfx_flag("pvralign"));
   if (g_alignSwapchainWidth32) {
     Log.info("Swapchain width rounded down to a multiple of 32 (PowerVR)");
+  }
+  // The glows drawn around a character in an ultimate or Basara mode (blended 2D draws that add light)
+  // flash yellow on some frames on PowerVR: an OPPO A54 (GE8320), where the glow added red and green
+  // but no blue. Not drawing them (AURORA_DBG_SKIP_2D=add) ended it there with the HUD whole, so no
+  // PowerVR draws them: the flash around the character goes, the ultimate itself stays.
+  g_skipAdditive2D = !gfx_flag("noglowskip") && (powervr || gfx_flag("glowskip"));
+  if (g_skipAdditive2D) {
+    Log.info("2D additive glows are not drawn (PowerVR yellow flash)");
   }
   if (oldAndroid && adreno5) {
     Log.warn("Unsupported GPU: Adreno 5xx on Android 10 ({}); its Vulkan driver loses the device on the "
