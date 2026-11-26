@@ -40,6 +40,7 @@ final class ReleaseNotes {
                     "On PowerVR GPUs with a Vulkan 1.1 or 1.2 driver (an ADVAN S50), the game could close at every start while it rebuilt its shaders behind the game. The shaders there now build only when a scene first needs them, so a new scene can stutter briefly the first time.",
                     "On those PowerVR GPUs, a shader that made the driver crash before is not built again: the game skips the few draws that need it, so a scene can miss an effect instead of the game closing.",
                     "Installing a patch no longer stops at once when the phone's storage briefly can't find one of the patch's folders (\"open failed: ENOENT\"): each file is tried a few times.",
+                    "Installing a patch could stop with \"The patch is damaged\" every time when a copy of that .patch, downloaded with a browser or a download manager, was in Download: the app installed that copy instead of downloading. A copy of the same version as the online one is now checked first, and downloaded again when it isn't that file.",
                     "On an ADVAN S50 the game could close at the title screen when Android caught a file handle being closed twice (fdsan). Android now only notes it in its log and the game goes on.",
                 },
                 new String[] {

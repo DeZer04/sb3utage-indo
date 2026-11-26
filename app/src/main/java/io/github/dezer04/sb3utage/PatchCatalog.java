@@ -223,6 +223,24 @@ final class PatchCatalog {
         return GamePatch.read(file);
     }
 
+    /**
+     * Whether the .patch on the phone can stand in for the online list's file: anything but the same version
+     * can (an older one is downloaded over anyway, a newer one is a test build), the same version only when it
+     * is that file (size and SHA-256). A copy downloaded some other way, a browser or a download manager into
+     * Download, can come out damaged in the middle with both ends whole: it reads as a patch, then stops with
+     * "The patch is damaged" while installing, every time. Off the UI thread: it reads the whole file.
+     */
+    static boolean matchesOnline(Choice choice) throws IOException {
+        final Online online = choice.online;
+        if (online == null || choice.local == null || online.sha256 == null || online.sha256.isEmpty()
+                || !online.version.equals(choice.local.version)) {
+            return true;
+        }
+        final File file = choice.local.file;
+        if (online.size > 0 && file.length() != online.size) return false;
+        return online.sha256.equalsIgnoreCase(sha256(file));
+    }
+
     private static String sha256(File file) throws IOException {
         final MessageDigest digest;
         try {

@@ -362,7 +362,12 @@ final class GamePatch {
         if (out.isFile() && out.length() == entry.resultSize && Arrays.equals(sha1(readAll(out)), entry.resultSha1)) {
             return;  // from an earlier, stopped install
         }
-        final byte[] stored = inflate(entry.payload);
+        final byte[] stored;
+        try {
+            stored = inflate(entry.payload);
+        } catch (IOException e) {
+            throw new IOException(entry.output + ": " + e.getMessage());
+        }
         final byte[] result;
         if (entry.kind == 0) {
             final byte[] source = originals.read(entry.discPath);

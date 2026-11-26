@@ -414,8 +414,16 @@ final class HomePage {
             GamePatch.Info info = file;
             try {
                 if (info == null) {
-                    final boolean download = choice.local == null || choice.online != null
+                    boolean download = choice.local == null || choice.online != null
                             && Updater.isNewer(choice.online.version, choice.local.version);
+                    if (!download && choice.online != null) {
+                        main.post(() -> {
+                            bar.setIndeterminate(true);
+                            label.setText(Tr.t("Checking the patch file…"));
+                        });
+                        // The same version as the online list's: downloaded again unless it is that very file.
+                        download = !PatchCatalog.matchesOnline(choice);
+                    }
                     info = download ? PatchCatalog.download(choice, (done, total) -> main.post(() -> {
                         if (cancel.get()) return;
                         bar.setIndeterminate(total <= 0);
@@ -448,6 +456,10 @@ final class HomePage {
                 failure = e.getMessage() != null ? e.getMessage() : e.toString();
             } catch (RuntimeException | OutOfMemoryError e) {
                 failure = e.toString();
+            }
+            // Which .patch it was, when the player brought it (Download, a picked file): that file may be the fault.
+            if (failure != null && info != null && info.file != null && !PatchCatalog.isDownload(info.file)) {
+                failure += "\n\n" + String.format(Tr.t("Patch file: %s"), info.file.getPath());
             }
             final String error = failure;
             final GamePatch.Info done = info;

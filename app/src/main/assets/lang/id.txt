@@ -614,6 +614,8 @@ Choose your game file first	Pilih file game dulu
 The patch is made from your own game file.	Patch dibuat dari file game milikmu.
 Keep the app open until it is done. Your game file isn't changed.	Biarkan aplikasi terbuka sampai selesai. File game-mu tidak diubah.
 Checking your game file…	Mengecek file game-mu…
+Checking the patch file…	Mengecek file patch…
+Patch file: %s	File patch: %s
 Installing… %d of %d files	Memasang… %d dari %d file
 The patch couldn't be installed	Patch gagal dipasang
 \n\nWhat was done is kept: Install again carries on from there.	\n\nYang sudah selesai tetap disimpan: Pasang lagi untuk melanjutkan.
@@ -707,6 +709,7 @@ Your phone: 	HP kamu:
  fixes a problem on this GPU and is required on it. Your saves and settings stay.	 memperbaiki masalah di GPU ini dan wajib dipasang. Save dan pengaturanmu tetap ada.
 On those PowerVR GPUs, a shader that made the driver crash before is not built again: the game skips the few draws that need it, so a scene can miss an effect instead of the game closing.	Di GPU PowerVR tersebut, shader yang sebelumnya membuat driver crash tidak dibuat lagi: game melewati beberapa gambar yang membutuhkannya, jadi sebuah adegan bisa kehilangan satu efek alih-alih game tertutup.
 Installing a patch no longer stops at once when the phone's storage briefly can't find one of the patch's folders ("open failed: ENOENT"): each file is tried a few times.	Pemasangan patch tidak langsung berhenti saat penyimpanan HP sesaat tidak menemukan salah satu folder patch ("open failed: ENOENT"): setiap file dicoba beberapa kali.
+Installing a patch could stop with "The patch is damaged" every time when a copy of that .patch, downloaded with a browser or a download manager, was in Download: the app installed that copy instead of downloading. A copy of the same version as the online one is now checked first, and downloaded again when it isn't that file.	Pemasangan patch bisa selalu berhenti dengan "File patch rusak" bila di folder Download ada salinan .patch yang diunduh lewat browser atau download manager: aplikasi memasang salinan itu alih-alih mengunduh. Salinan dengan versi yang sama dengan versi online kini dicek dulu, dan diunduh ulang bila bukan file yang sama.
 On an ADVAN S50 the game could close at the title screen when Android caught a file handle being closed twice (fdsan). Android now only notes it in its log and the game goes on.	Di ADVAN S50 game bisa tertutup di layar judul saat Android mendapati sebuah file handle ditutup dua kali (fdsan). Kini Android hanya mencatatnya di log dan game tetap berjalan.
 Widescreen 3D (Hor+)	Widescreen 3D (Hor+)
 Fill Screen shows more of the battlefield at the sides instead of stretching the picture, as Dolphin's widescreen does. The soldiers there wake up too, so it costs some CPU in battles. From the next start of the game.	Penuhi Layar menampilkan medan perang lebih luas ke samping alih-alih menarik gambar, seperti widescreen di Dolphin. Prajurit di sana ikut aktif, jadi sedikit lebih berat untuk CPU saat battle. Berlaku mulai game dibuka lagi.
