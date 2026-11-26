@@ -862,6 +862,7 @@ struct CmdSlot {
   VkCommandPool pool = VK_NULL_HANDLE;
   VkCommandBuffer cb = VK_NULL_HANDLE;
   SlotTiming* timing = nullptr;
+  uint64_t serial = 0;  // the submission it was last in (Retire), checked when it is reset again
 };
 
 // What the timestamps add up to between two log lines.
@@ -942,6 +943,7 @@ struct QueueJob {
   std::vector<VkSemaphoreSubmitInfo> waits;
   std::vector<VkSemaphoreSubmitInfo> signals;
   VkFence fence = VK_NULL_HANDLE;
+  uint64_t serial = 0;  // a submit's serial: driverSubmittedSerial once vkQueueSubmit2 has returned
   VkSwapchainKHR swapchain = VK_NULL_HANDLE;
   uint32_t imageIndex = 0;
   VkSemaphore presentWait = VK_NULL_HANDLE;
@@ -1013,6 +1015,15 @@ struct WGPUDeviceImpl : Object {
   std::mutex fenceMutex;
   std::deque<std::pair<uint64_t, std::shared_ptr<SerialFence>>> serialFences;
   uint64_t fenceCompletedSerial = 0;
+  // The last serial whose vkQueueSubmit2 has returned (RunQueueJob). A serial's fence is made and queued
+  // under queueMutex before the submit thread hands it to the driver, and `fence` is externally
+  // synchronized in vkQueueSubmit2: PollCompleted and WaitSerial leave a fence alone until its submit is
+  // done. A moto g57 (Adreno 710, tier 0, submit thread) crashed in vkResetCommandPool on a recycled slot
+  // at boot (1.0.6.1); a status read racing the submit is one way a slot could be reset while pending.
+  std::atomic<uint64_t> driverSubmittedSerial{0};
+  std::mutex driverSubmitMutex;
+  std::condition_variable driverSubmitCv;
+  std::atomic<uint64_t> statFenceNotSubmitted{0}, statSlotEarly{0};
   bool gpuTiming = false;
   bool drawTiming = false;
   std::atomic<uint32_t> pipelineIds{0};
@@ -1118,6 +1129,12 @@ uint32_t WriteTimestamp(CmdSlot& slot, bool closing = false, uint32_t need = 1) 
   return timing->used++;
 }
 
+// Counts an event and says whether to log it: the 1st, 2nd, 4th, 8th... time.
+bool LogPowerOfTwo(std::atomic<uint64_t>& counter) {
+  const uint64_t n = counter.fetch_add(1, std::memory_order_relaxed) + 1;
+  return (n & (n - 1)) == 0;
+}
+
 CmdSlot AcquireSlot(WGPUDeviceImpl* dev) {
   CmdSlot slot;
   {
@@ -1127,6 +1144,15 @@ CmdSlot AcquireSlot(WGPUDeviceImpl* dev) {
       dev->freeSlots.pop_back();
     }
   }
+  // Retire recycles a slot only once its submission is complete; one back sooner would be reset below
+  // while the GPU may still run it. Logged, not waited for: it should never happen.
+  if (slot.serial != 0 && slot.serial > dev->completedSerial.load(std::memory_order_acquire) &&
+      LogPowerOfTwo(dev->statSlotEarly)) {
+    Log("warning: command slot reused before its submission %llu completed (%llu times)",
+        static_cast<unsigned long long>(slot.serial),
+        static_cast<unsigned long long>(dev->statSlotEarly.load(std::memory_order_relaxed)));
+  }
+  slot.serial = 0;
   if (slot.pool == VK_NULL_HANDLE) {
     const VkCommandPoolCreateInfo poolInfo{
         .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
@@ -1473,6 +1499,13 @@ VkResult RunQueueJob(WGPUDeviceImpl* dev, const QueueJob& job) {
         .pSignalSemaphoreInfos = job.signals.empty() ? nullptr : job.signals.data(),
     };
     VK_CHECK(vkQueueSubmit2(dev->queue, 1, &submit, job.fence));
+    if (job.serial != 0) {
+      {
+        std::lock_guard lock(dev->driverSubmitMutex);
+        dev->driverSubmittedSerial.store(job.serial, std::memory_order_release);
+      }
+      dev->driverSubmitCv.notify_all();
+    }
   }
   if (job.swapchain == VK_NULL_HANDLE) {
     return VK_SUCCESS;
@@ -1577,18 +1610,45 @@ void WaitSerial(WGPUDeviceImpl* dev, uint64_t serial, uint64_t timeoutNs) {
   }
   // The first fence at or after `serial`; none left means it has already finished.
   std::shared_ptr<SerialFence> fence;
+  uint64_t fenceSerial = 0;
   {
     std::lock_guard lock(dev->fenceMutex);
     for (const auto& entry : dev->serialFences) {
       if (entry.first >= serial) {
         fence = entry.second;
+        fenceSerial = entry.first;
         break;
       }
     }
   }
-  if (fence != nullptr) {
-    vkWaitForFences(dev->device, 1, &fence->fence, VK_TRUE, timeoutNs);
+  if (fence == nullptr) {
+    return;
   }
+  // Not before its submit has reached the driver (driverSubmittedSerial), within the same timeout.
+  using Clock = std::chrono::steady_clock;
+  const auto start = Clock::now();
+  const bool forever = timeoutNs >= (uint64_t{1} << 60);
+  const auto deadline = forever ? Clock::time_point::max() : start + std::chrono::nanoseconds(timeoutNs);
+  if (dev->driverSubmittedSerial.load(std::memory_order_acquire) < fenceSerial) {
+    std::unique_lock lock(dev->driverSubmitMutex);
+    while (dev->driverSubmittedSerial.load(std::memory_order_acquire) < fenceSerial) {
+      if (dev->stopping.load(std::memory_order_acquire)) {
+        return;
+      }
+      const auto now = Clock::now();
+      if (now >= deadline) {
+        return;
+      }
+      // Slices, so a teardown (stopping) is seen even with no submit coming.
+      dev->driverSubmitCv.wait_until(lock, std::min(deadline, now + std::chrono::milliseconds(100)));
+    }
+  }
+  uint64_t left = timeoutNs;
+  if (!forever) {
+    const auto spent = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
+    left = spent >= static_cast<int64_t>(timeoutNs) ? 0 : timeoutNs - static_cast<uint64_t>(spent);
+  }
+  vkWaitForFences(dev->device, 1, &fence->fence, VK_TRUE, left);
 }
 
 uint64_t PollCompleted(WGPUDeviceImpl* dev) {
@@ -1598,6 +1658,14 @@ uint64_t PollCompleted(WGPUDeviceImpl* dev) {
     // reported never runs ahead of an earlier submission.
     std::lock_guard lock(dev->fenceMutex);
     while (!dev->serialFences.empty()) {
+      // Its submit has not returned yet (driverSubmittedSerial): unfinished, and not ours to read yet.
+      if (dev->serialFences.front().first > dev->driverSubmittedSerial.load(std::memory_order_acquire)) {
+        if (LogPowerOfTwo(dev->statFenceNotSubmitted)) {
+          Log("fences: a status check waited for a submit to reach the driver (%llu times)",
+              static_cast<unsigned long long>(dev->statFenceNotSubmitted.load(std::memory_order_relaxed)));
+        }
+        break;
+      }
       const VkResult status = vkGetFenceStatus(dev->device, dev->serialFences.front().second->fence);
       if (status == VK_NOT_READY) {
         break;
@@ -1746,6 +1814,7 @@ void Retire(WGPUDeviceImpl* dev, bool poll = true) {
       if (slot.timing != nullptr) {
         AddGpuTiming(dev, *slot.timing);
       }
+      slot.serial = entry.serial;
       RecycleSlot(dev, slot);
     }
     {
@@ -3044,6 +3113,22 @@ WGPUDeviceImpl* CreateDevice() {
     if (p.vendorID == 0x5143 && !UsingCustomDriver() && devName.find("Turnip") == std::string_view::npos &&
         devName.rfind("Adreno", 0) == 0) {
       const uint32_t drv = p.driverVersion;
+      // Qualcomm's driverVersion is major << 22 | minor << 12 | patch with a 10-bit major (512 = the 0x80000000
+      // bit); ARMSX2 decodes it with the unmasked VK_VERSION_MAJOR. VK_API_VERSION_MAJOR masks 7 bits (max
+      // 127), so `< 512` below has always been true: every stock Adreno got tier 0, a moto g57 (Adreno 710,
+      // Vulkan 1.3.284) included. That stays the default until a phone has tried the other path;
+      // AURORA_VK_ADRENO_RULE=fixed applies the 512.801 rule as meant, =off trusts every stock Adreno.
+      const uint32_t major = drv >> 22, minor = (drv >> 12) & 0x3FFu;
+      const char* rule = std::getenv("AURORA_VK_ADRENO_RULE");
+      const std::string_view mode = rule != nullptr ? rule : "";
+      Log("Adreno driver version 0x%08x = %u.%u.%u%s", drv, major, minor, drv & 0xFFFu,
+          mode.empty() ? "" : (std::string(" (AURORA_VK_ADRENO_RULE=") + rule + ")").c_str());
+      if (mode == "off") {
+        return false;
+      }
+      if (mode == "fixed") {
+        return (drv & 0x80000000u) == 0 || major < 512 || (major == 512 && minor < 801);
+      }
       if ((drv & 0x80000000u) == 0 || VK_API_VERSION_MAJOR(drv) < 512 ||
           (VK_API_VERSION_MAJOR(drv) == 512 && VK_API_VERSION_MINOR(drv) < 801)) {
         return true;
@@ -5198,6 +5283,7 @@ void wgpuQueueSubmit(WGPUQueue queue, size_t commandCount, const WGPUCommandBuff
     QueueJob job;
     job.submit = true;
     job.fence = NewSerialFence(dev, serial);
+    job.serial = serial;
     job.cbs = std::move(cbs);
     job.signals = std::move(signals);
     if (acquire != VK_NULL_HANDLE) {
@@ -5731,6 +5817,7 @@ WGPUStatus wgpuSurfacePresent(WGPUSurface surface) {
     QueueJob job;
     job.submit = true;
     job.fence = NewSerialFence(dev, serial);
+    job.serial = serial;
     job.cbs = std::move(cbs);
     if (acquire != VK_NULL_HANDLE) {
       job.waits.push_back(wait);
