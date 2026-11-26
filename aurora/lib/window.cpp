@@ -660,7 +660,16 @@ bool native_window_size_matches(uint32_t width, uint32_t height) noexcept {
   return size.native_fb_width == width && size.native_fb_height == height;
 }
 
-void set_surface_ready(bool ready) noexcept { g_surfaceReady.store(ready, std::memory_order_release); }
+std::atomic<uint32_t> g_surfaceGeneration{0};
+
+void set_surface_ready(bool ready) noexcept {
+  if (!ready) {
+    g_surfaceGeneration.fetch_add(1, std::memory_order_acq_rel);
+  }
+  g_surfaceReady.store(ready, std::memory_order_release);
+}
+
+uint32_t surface_generation() noexcept { return g_surfaceGeneration.load(std::memory_order_acquire); }
 
 SurfaceLock::SurfaceLock() noexcept {
 #if defined(SDL_PLATFORM_ANDROID)

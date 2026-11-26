@@ -554,6 +554,20 @@ void request_surface_recreate() noexcept {
   g_surfaceReconfigurePending.store(true, std::memory_order_release);
 }
 
+// window::surface_generation() the OpenGL ES surface was made for. On GL every frame runs on the game
+// thread, which HostSuspend keeps parked while the app is in the background, so the frame that would
+// see the window gone (release_surface in begin_frame) never runs: back in the app, Dawn reconfigured
+// the surface of the destroyed window and lost the device ("getting surface width failed with
+// EGL_BAD_SURFACE", an ADVAN S50 on OpenGL ES after 117 s away, 1.0.6.2). Vulkan reports that surface
+// lost and recreates it already.
+std::atomic<uint32_t> g_glSurfaceGeneration{0};
+
+bool gl_surface_stale() noexcept {
+  return (webgpu::g_backendType == wgpu::BackendType::OpenGLES ||
+          webgpu::g_backendType == wgpu::BackendType::OpenGL) &&
+         window::surface_generation() != g_glSurfaceGeneration.load(std::memory_order_acquire);
+}
+
 struct PendingFrameCapture {
   wgpu::Buffer buffer;
   uint32_t width = 0;
@@ -865,7 +879,7 @@ struct AcquiredSurfaceTexture {
 };
 
 std::optional<AcquiredSurfaceTexture> acquire_surface_texture() noexcept {
-  if (!window::is_presentable()) {
+  if (!window::is_presentable() || gl_surface_stale()) {
     request_surface_reconfigure();
     return std::nullopt;
   }
@@ -1576,7 +1590,7 @@ bool begin_frame_impl(bool pumpEvents, ImGuiFramePolicy imguiPolicy, bool* imgui
       g_surfaceReconfigurePending.load(std::memory_order_acquire);
   const bool surfaceMutationRequired =
       surfaceReconfigurePending || webgpu::vsync_change_pending() || !window::is_presentable() || !g_surface ||
-      window::native_resize_pending() ||
+      gl_surface_stale() || window::native_resize_pending() ||
       !window::native_window_size_matches(
           webgpu::g_graphicsConfig.surfaceConfiguration.width,
           webgpu::g_graphicsConfig.surfaceConfiguration.height);
@@ -1595,6 +1609,13 @@ bool begin_frame_impl(bool pumpEvents, ImGuiFramePolicy imguiPolicy, bool* imgui
     }
     if (window::is_paused()) {
       return false;
+    }
+    if (gl_surface_stale()) {
+      // A new window since this surface was made: a new surface, never the old one configured again.
+      const uint32_t generation = window::surface_generation();
+      Log.info("OpenGL ES: the window was replaced (surface {}), making a new surface", generation);
+      request_surface_recreate();
+      g_glSurfaceGeneration.store(generation, std::memory_order_release);
     }
     const bool consumeSurfaceReconfigure =
         g_surfaceReconfigurePending.exchange(false, std::memory_order_acq_rel);
