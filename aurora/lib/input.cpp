@@ -14,6 +14,7 @@
 #include <array>
 #include <string>
 #include <utility>
+#include <vector>
 
 using namespace std::string_view_literals;
 
@@ -273,10 +274,67 @@ bool is_instance_claimed(const std::array<Uint32, PAD_MAX_CONTROLLERS>& claimedC
          claimedControllers.begin() + claimedCount;
 }
 
+const char* gamepad_name(const GameController& controller) {
+  const char* name = SDL_GetGamepadName(controller.m_controller);
+  return name != nullptr ? name : "unnamed controller";
+}
+
+// Every connected controller on a port of its own, oldest connection first. apply_port_preferences takes
+// configured ports away from whoever SDL put there and hands them to their saved device, and SDL can give
+// two devices the same index: either left a controller on no port, or on a port another one reads, so a
+// second controller (a Bluetooth pad beside a wired one) never reached the game as player 2. A controller
+// without a port of its own gets the first free port nobody configured, then a configured one whose
+// device is not connected; a port set to None stays empty.
+void settle_ports() noexcept {
+  std::vector<Uint32> instances;
+  instances.reserve(g_GameControllers.size());
+  for (const auto& [instance, controller] : g_GameControllers) {
+    instances.push_back(instance);
+  }
+  std::sort(instances.begin(), instances.end());  // SDL hands out instance ids in connection order
+  std::array<bool, PAD_MAX_CONTROLLERS> owned{};
+  std::vector<Uint32> homeless;
+  for (const Uint32 instance : instances) {
+    const int32_t port = effective_player_index(g_GameControllers[instance]);
+    if (port >= 0 && port < PAD_MAX_CONTROLLERS && !owned[port]) {
+      owned[port] = true;
+    } else {
+      homeless.push_back(instance);
+    }
+  }
+  for (const Uint32 instance : homeless) {
+    auto& controller = g_GameControllers[instance];
+    const int32_t was = effective_player_index(controller);
+    int32_t port = -1;
+    for (const auto wanted : {PortPreferenceState::Unset, PortPreferenceState::Controller}) {
+      for (int32_t p = 0; p < PAD_MAX_CONTROLLERS && port < 0; ++p) {
+        if (!owned[p] && g_portPreferences[p].state == wanted) {
+          port = p;
+        }
+      }
+      if (port >= 0) {
+        break;
+      }
+    }
+    if (port < 0) {
+      if (was >= 0) {
+        assign_player_index(controller, -1);
+      }
+      Log.warn("{} has no free controller port", gamepad_name(controller));
+      continue;
+    }
+    owned[port] = true;
+    assign_player_index(controller, port);
+    Log.info("{} on port {}{}", gamepad_name(controller), port + 1,
+             was >= 0 ? " (its port was another controller's)" : "");
+  }
+}
+
 void apply_port_preferences() noexcept {
   ensure_port_preferences_loaded();
   if (!std::any_of(g_portPreferences.begin(), g_portPreferences.end(),
                    [](const auto& preference) { return preference.state != PortPreferenceState::Unset; })) {
+    settle_ports();
     return;
   }
 
@@ -327,6 +385,7 @@ void apply_port_preferences() noexcept {
       claimedControllers[claimedCount++] = fallbackInstance;
     }
   }
+  settle_ports();
 }
 
 // SDL only hands out a player index when the device already had a gamepad mapping
@@ -414,6 +473,9 @@ SDL_JoystickID add_controller(SDL_JoystickID which) noexcept {
     g_GameControllers[instance] = controller;
     ensure_player_index(g_GameControllers[instance]);
     apply_port_preferences();
+    Log.info("controller connected: {} (vendor {:04x}, product {:04x}, {} connected), port {}",
+             gamepad_name(g_GameControllers[instance]), controller.m_vid, controller.m_pid, g_GameControllers.size(),
+             effective_player_index(g_GameControllers[instance]) + 1);
 #if defined(SDL_PLATFORM_MACOS)
     // First-use convenience only: never override a saved assignment or None.
     if (g_portPreferences[0].state == PortPreferenceState::Unset) {
@@ -458,6 +520,7 @@ bool refresh_controller(SDL_JoystickID instance) noexcept {
 
 void remove_controller(Uint32 instance) noexcept {
   if (auto it = g_GameControllers.find(instance); it != g_GameControllers.end()) {
+    Log.info("controller disconnected: {} (port {})", gamepad_name(it->second), effective_player_index(it->second) + 1);
     SDL_CloseGamepad(it->second.m_controller);
     g_GameControllers.erase(it);
     apply_port_preferences();
