@@ -994,6 +994,11 @@ struct WGPUDeviceImpl : Object {
   // (libufwriter.so) with four workers building the boot prewarm (1.0.5).
   bool serialPipelineBuilds = false;
   std::mutex pipelineBuildMutex;
+  // No pipeline builds behind the game, and one that crashed the driver is never built again
+  // (aurora_serial_pipeline_builds): PowerVR B-Series on a Vulkan 1.1/1.2 driver. The ADVAN S50's
+  // compiler still crashed one build at a time behind the game (1.0.6.1). Rogue on the same drivers (an
+  // OPPO A54, GE8320, Vulkan 1.1.131) builds the boot prewarm one at a time without a crash and keeps it.
+  bool noBackgroundBuilds = false;
   // VK_EXT_memory_budget is on: VMA tracks the driver's budget, logged when an allocation fails.
   bool hasMemoryBudget = false;
   std::mutex renderPassMutex;
@@ -3356,6 +3361,15 @@ WGPUDeviceImpl* CreateDevice() {
       Log("pipelines: one build in the driver at a time (PowerVR, Vulkan %u.%u)",
           VK_API_VERSION_MAJOR(dev->props.apiVersion), VK_API_VERSION_MINOR(dev->props.apiVersion));
     }
+    bool noBackground = serial && name.find("Rogue") == std::string::npos;
+    if (const char* v = std::getenv("AURORA_VK_NO_BACKGROUND_BUILDS"); v != nullptr && *v != 0) {
+      noBackground = *v == '1';
+    }
+    dev->noBackgroundBuilds = noBackground;
+    if (noBackground) {
+      Log("pipelines: none built behind the game (PowerVR B-Series, Vulkan %u.%u)",
+          VK_API_VERSION_MAJOR(dev->props.apiVersion), VK_API_VERSION_MINOR(dev->props.apiVersion));
+    }
   }
 
   dev->cachedStaging = ChooseCachedStaging(dev);
@@ -3425,7 +3439,7 @@ bool aurora_vk_pipeline_cache_uuid(uint8_t out[VK_UUID_SIZE]) {
   return true;
 }
 
-bool aurora_vk_serial_pipeline_builds() { return g_device != nullptr && g_device->serialPipelineBuilds; }
+bool aurora_vk_no_background_pipeline_builds() { return g_device != nullptr && g_device->noBackgroundBuilds; }
 
 WGPUInstance wgpuCreateInstance(const WGPUInstanceDescriptor*) {
 #if defined(__ANDROID__)

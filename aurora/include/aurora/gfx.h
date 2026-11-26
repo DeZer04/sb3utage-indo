@@ -124,8 +124,10 @@ const char* aurora_shader_generation();
 // The driver's pipeline cache identity (Vulkan pipelineCacheUUID, hex); "" where unknown. A driver
 // cache another driver wrote (a system update, a custom GPU driver) is ignored by this one.
 const char* aurora_driver_cache_id();
-// The driver gets one pipeline build at a time (PowerVR on a Vulkan 1.1/1.2 driver, whose shader
-// compiler crashed with several): false everywhere else.
+// Nothing builds behind the game and a pipeline that crashed the driver is never built again: PowerVR
+// B-Series on a Vulkan 1.1/1.2 driver (an ADVAN S50), whose shader compiler crashed there even one build
+// at a time. False everywhere else, Rogue on the same drivers too (an OPPO A54 builds the prewarm fine;
+// it still gets one build at a time inside the Vulkan backend).
 bool aurora_serial_pipeline_builds();
 // Settings > Performance > Reduce Effects (Experimental): skip additive 3D effect draws.
 void aurora_set_reduce_effects(bool on);

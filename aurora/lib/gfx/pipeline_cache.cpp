@@ -1067,7 +1067,7 @@ static volatile uint64_t* g_pipelineBuildSlots = nullptr;
 static std::atomic_uint32_t g_nextPipelineBuildSlot{0};
 static absl::flat_hash_set<PipelineRef> g_skippedPipelines;
 
-// Where the driver gets one build at a time (PowerVR on Vulkan 1.1/1.2, aurora_serial_pipeline_builds) a
+// Where nothing builds behind the game (PowerVR B-Series on Vulkan 1.1/1.2, aurora_serial_pipeline_builds) a
 // pipeline that was in it when the app last stopped is never built again: its draws are skipped. An
 // ADVAN S50 (BXM-8-256, Vulkan 1.1.170) crashed in the driver's compiler on two nearly identical
 // pipelines of one scene (1.0.6.1), so building them when first drawn would crash there again. One a
