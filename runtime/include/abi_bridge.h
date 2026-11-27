@@ -640,6 +640,23 @@ inline bool IsBaseTranslatedCpuTargetActive() {
     return active;
 }
 
+MKW_TRANSLATED_DISPATCH_BEGIN
+
+#if MKW_TRANSLATED_FAST_DISPATCH
+// InvokeDirectCpu of translated code to a statically bound translated callee (one with a trait: a
+// measured FPR writer): the FPR guard and the call. DispatchKnownTranslatedCpuTargetStatic's
+// context check is always true for a translated caller, and cost a TLS call at each such site.
+template <uint32_t Target>
+inline void DispatchKnownTranslatedCpuTargetFromTranslated(CpuContext* cpu) {
+    if constexpr (KnownTranslatedCpuCall<Target>::kNonvolatileFprWriteMask == 0) {
+        KnownTranslatedCpuCall<Target>::Entry(cpu);
+    } else {
+        PpcNonvolatileFprGuard fprGuard(cpu, KnownTranslatedCpuCall<Target>::kNonvolatileFprWriteMask);
+        KnownTranslatedCpuCall<Target>::Entry(cpu);
+    }
+}
+#endif
+
 template <uint32_t Target>
 inline void InvokeDirectCpu(CpuContext* ctx) {
     static_assert(Target != 0, "InvokeDirectCpu cannot target address 0");
@@ -676,7 +693,11 @@ inline void InvokeDirectCpu(CpuContext* ctx) {
     }
 
     if constexpr (KnownTranslatedCpuCall<Target>::kAvailable) {
+#if MKW_TRANSLATED_FAST_DISPATCH
+        DispatchKnownTranslatedCpuTargetFromTranslated<Target>(cpu);
+#else
         DispatchKnownTranslatedCpuTargetStatic<Target>(cpu);
+#endif
         return;
     }
 
@@ -687,8 +708,6 @@ inline void InvokeDirectCpu(CpuContext* ctx) {
 
     ReportMissingCpuTarget(Target, cpu);
 }
-
-MKW_TRANSLATED_DISPATCH_BEGIN
 
 #if MKW_TRANSLATED_FAST_DISPATCH
 // A memoized target whose record keeps nonvolatile registers (a measured FPR writer's mask, a
