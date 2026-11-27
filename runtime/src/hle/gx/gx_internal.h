@@ -256,6 +256,12 @@ struct HleGxState {
     std::array<uint8_t, 4096> fifoBytes{};
     size_t fifoReadOffset = 0;
     size_t fifoByteCount = 0;
+    // A raw direct draw packet at the queue's front still arriving: its full size, so the writes
+    // until then only append (0: none). Nothing behind it can be parsed before it anyway. The size
+    // comes from the vertex state, so it holds only while vtxStateGeneration is still
+    // rawPacketGeneration, the generation it was taken at.
+    size_t rawPacketBytesPending = 0;
+    uint32_t rawPacketGeneration = 0;
 
     void ResetVertex();
     void InvalidateVtxLayoutHash() noexcept {
