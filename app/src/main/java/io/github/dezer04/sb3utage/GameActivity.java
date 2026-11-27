@@ -846,6 +846,8 @@ public final class GameActivity extends SDLActivity
         touch.setTouchCamera(settings.touchCamera());
         touch.setStyle(TouchControlsView.STYLE_MODERN);  // one look only, from PR #3
         touch.setInvertCamera(settings.invertCamera());
+        touch.setCameraSensitivity(settings.touchCameraSensitivity());
+        touch.setSwapCircleCross(settings.touchSwapCircleCross());
         touch.setLockShown(settings.lockTarget());
         if (!settings.lockTarget() && lockOn) onLock();  // turned off in the settings while locked
         if (layoutEditor != null && layoutEditor.isOpen()) return;  // the editor holds unsaved changes

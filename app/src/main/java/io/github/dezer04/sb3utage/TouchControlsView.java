@@ -240,6 +240,28 @@ final class TouchControlsView extends View {
     private boolean touchCamera = false;
     private boolean invertCamera = true;
     void setInvertCamera(boolean on) { invertCamera = on; }
+    /** Touch camera sensitivity 0..3: how short a drag already turns the camera (the game turns it at one speed). */
+    private static final float[] CAMERA_GAINS = {0.6f, 1f, 1.6f, 2.5f};
+    private float cameraGain = 1f;
+    void setCameraSensitivity(int level) { cameraGain = CAMERA_GAINS[Math.max(0, Math.min(3, level))]; }
+
+    /**
+     * Swap ○ and ×: the buttons keep their places and badges (○ right, × bottom), and trade what they
+     * do, so × is OK (A) in the menus and BASARA in battle, as PlayStation players confirm with ×.
+     */
+    private boolean swapCircleCross = false;
+    void setSwapCircleCross(boolean on) {
+        if (swapCircleCross == on) return;
+        swapCircleCross = on;
+        release();
+        invalidate();
+    }
+
+    /** The game's buttons for the held ones: A and B trade places while ○ and × are swapped. */
+    private int gameBits(int bits) {
+        if (!swapCircleCross) return bits;
+        return (bits & ~(A | B)) | ((bits & A) != 0 ? B : 0) | ((bits & B) != 0 ? A : 0);
+    }
     /** Touch camera on: a drag on the empty right side turns the camera, and the right stick is hidden. */
     void setTouchCamera(boolean on) {
         touchCamera = on;
@@ -895,7 +917,7 @@ final class TouchControlsView extends View {
         final long dt = now - cameraLastTime;
         final float h = getHeight();
         if (dt <= 0 || h <= 0 || rightStick.finger >= 0) return;
-        final float scale = 1000f / (dt * h * CAMERA_FULL_SPEED);
+        final float scale = 1000f * cameraGain / (dt * h * CAMERA_FULL_SPEED);
         final float dx = invertCamera ? cameraLastX - x : x - cameraLastX;
         final float vx = camAxis(dx * scale);
         final float vy = camAxis((y - cameraLastY) * scale);
@@ -1018,7 +1040,7 @@ final class TouchControlsView extends View {
     private static final long SKILL4_X_DELAY_MS = 50;
     private long skill4XAt;
     private final Runnable skill4X = () -> {
-        if (listener != null) listener.onTouchInput(held & NATIVE_MASK);
+        if (listener != null) listener.onTouchInput(gameBits(held) & NATIVE_MASK);
     };
 
     private void update(int bits) {
@@ -1035,7 +1057,7 @@ final class TouchControlsView extends View {
         }
         if (listener != null) {
             final boolean holdX = android.os.SystemClock.uptimeMillis() < skill4XAt;
-            listener.onTouchInput((holdX ? bits & ~X : bits) & NATIVE_MASK);
+            listener.onTouchInput(gameBits(holdX ? bits & ~X : bits) & NATIVE_MASK);
         }
         invalidate();
     }
@@ -1066,8 +1088,10 @@ final class TouchControlsView extends View {
     private void drawButton(Canvas canvas, Button b) {
         final boolean down = (held & b.bit) == b.bit || (b.bit == MENU && gearFinger >= 0)
                 || (b.bit == ZOOM && zoomFinger >= 0) || (b.bit == LOCK && (lockFinger >= 0 || lockOn));
+        // Swapped ○ and ×: each shows what it does now (its badge stays with its place).
+        final Button look = swapCircleCross && (b.bit == A || b.bit == B) ? button(b.bit == A ? B : A) : b;
         if (style != STYLE_CLASSIC) {
-            icons.button(canvas, b.bit, b.glyph, b.caption, b.letter, b.x, b.y, b.r, down, b.hot, b.small);
+            icons.button(canvas, look.bit, look.glyph, look.caption, b.letter, b.x, b.y, b.r, down, look.hot, b.small);
         } else if (b.halfWidth > b.r * 1.01f) {
             icons.classicPill(canvas, b.bit, b.letter, b.caption, b.x, b.y, b.halfWidth, b.r, down, b.hot);
         } else if (b.small) {

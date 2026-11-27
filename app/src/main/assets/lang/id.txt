@@ -720,3 +720,7 @@ Fill Screen shows more of the battlefield at the sides instead of stretching the
 Choose Fill Screen to use it.	Pilih Penuhi Layar untuk memakainya.
 Proportional HUD	HUD Proporsional
 Fill Screen keeps the portrait, map and bars in their own shape in the middle, as Dolphin shows them, instead of stretching them to the edges. From the next start of the game.	Penuhi Layar menjaga potret, peta, dan bar dalam bentuk aslinya di tengah, seperti di Dolphin, alih-alih menariknya ke tepi layar. Berlaku mulai game dibuka lagi.
+
+Swap ○ and ×	Tukar ○ dan ×
+The touch × becomes OK in the menus and BASARA in battle, and ○ becomes Back and Jump, as PlayStation players confirm with ×. Gamepads: Gamepad Buttons.	× sentuh menjadi OK di menu dan BASARA di battle, dan ○ menjadi Kembali dan Lompat, seperti pemain PlayStation yang konfirmasi dengan ×. Untuk gamepad: Gamepad Buttons.
+Touch Camera Sensitivity	Sensitivitas Kamera Sentuh

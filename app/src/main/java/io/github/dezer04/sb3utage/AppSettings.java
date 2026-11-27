@@ -325,6 +325,12 @@ final class AppSettings {
     void setHaptics(boolean on) { prefs.edit().putBoolean("haptics", on).commit(); }
     boolean touchCamera() { return prefs.getBoolean("touch_camera", false); }
     void setTouchCamera(boolean on) { prefs.edit().putBoolean("touch_camera", on).commit(); }
+    /** Touch camera sensitivity, 0 low .. 3 very high (TouchControlsView.setCameraSensitivity). */
+    int touchCameraSensitivity() { return prefs.getInt("touch_camera_sensitivity", 1); }
+    void setTouchCameraSensitivity(int level) { prefs.edit().putInt("touch_camera_sensitivity", level).commit(); }
+    /** The touch ○ and × trade what they do (TouchControlsView.setSwapCircleCross). */
+    boolean touchSwapCircleCross() { return prefs.getBoolean("touch_swap_circle_cross", false); }
+    void setTouchSwapCircleCross(boolean on) { prefs.edit().putBoolean("touch_swap_circle_cross", on).commit(); }
     /** Settings > Controls > Gamepad Buttons (GamepadButtons): "a=b,b=a,...", "" = the default layout. */
     String gamepadMap() { return prefs.getString("gamepad_map", ""); }
     /** What the game gets: the player's map, else GamepadButtons.DEFAULT (the runtime's own default

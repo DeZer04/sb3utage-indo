@@ -990,6 +990,9 @@ final class SettingsMenu {
                         ? Tr.t("Move and resize the controls while playing: Back > Edit Controls Layout.")
                         : Tr.t("Arranged by you. Change it while playing: Back > Edit Controls Layout."),
                 settings.touchLayout().isEmpty() ? null : Tr.t("Reset"), () -> settings.setTouchLayout(""));
+        toggleRow(Tr.t("Swap ○ and ×"), Tr.t("The touch × becomes OK in the menus and BASARA in battle, and ○ "
+                        + "becomes Back and Jump, as PlayStation players confirm with ×. Gamepads: Gamepad Buttons."),
+                settings.touchSwapCircleCross(), settings.touchControls(), on -> settings.setTouchSwapCircleCross(on));
         toggleRow(Tr.t("Fixed Left Stick"), Tr.t("On: the stick moves only when touched where it is drawn. "
                         + "Off: a thumb anywhere on the empty left side grabs it."),
                 settings.fixedStick(), on -> settings.setFixedStick(on));
@@ -1005,6 +1008,10 @@ final class SettingsMenu {
                 settings.touchPlusPad(), on -> settings.setTouchPlusPad(on));
         toggleRow(Tr.t("Touch camera"), Tr.t("Drag on the empty right side of the screen to turn the camera. The right stick is hidden while this is on."),
                 settings.touchCamera(), on -> settings.setTouchCamera(on));
+        // How short a drag already turns the camera; the game turns it at one speed (TouchControlsView.camAxis).
+        final String[] sensitivities = {"60%", "100%", "160%", "250%"};
+        sliderRow(Tr.t("Touch Camera Sensitivity"), sensitivities, settings.touchCameraSensitivity(),
+                settings.touchCamera(), which -> settings.setTouchCameraSensitivity(which));
         toggleRow(Tr.t("Invert Camera"), Tr.t("On: the scene follows the finger (drag right, the view turns left), and the "
                         + "right touch stick is reversed both ways. Off: the game's own directions."),
                 settings.invertCamera(), on -> settings.setInvertCamera(on));
