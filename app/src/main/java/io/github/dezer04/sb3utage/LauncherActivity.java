@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import android.content.res.Configuration;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -106,6 +107,9 @@ public final class LauncherActivity extends Activity {
     private boolean importing;   // a game file is being unpacked
     private boolean playChosen;  // Play was tapped on the first page
     private HomePage home;
+    private LinearLayout card;             // the title, state, Play and support (arrange places it)
+    private android.widget.FrameLayout root;
+    private boolean landscapeLayout;
     /** What follows the update check: the next step at start, or back to the game. */
     private Runnable afterCheck;
 
@@ -119,8 +123,9 @@ public final class LauncherActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // Portrait for the first start and a game file import (the manifest's); landscape when the
-        // game only passes through here (Restart, update check, save import), so the screen does not turn.
+        // Either way up as the phone is held (the manifest's fullUser; arrange lays the page out for
+        // it); landscape when the game only passes through here (Restart, update check, save import),
+        // so the screen does not turn.
         final Intent start = getIntent();
         if (start != null && (start.getBooleanExtra(EXTRA_RESTART_GAME, false)
                 || ACTION_UPDATE.equals(start.getStringExtra(EXTRA_ACTION))
@@ -289,24 +294,12 @@ public final class LauncherActivity extends Activity {
         overridePendingTransition(0, 0);
     }
 
-    // --- the page: the title, one line of state and Play; the game and its patches under them -------
+    // --- the page: the title, one line of state and Play; the game and its patches beside or under them
 
     private View page() {
-        final android.widget.ScrollView scroll = new android.widget.ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setClipToPadding(false);
-        // A dark backdrop with a faint crimson glow from the top.
-        scroll.setBackground(new android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[] {0xFF2A1114, Ui.BG, Ui.BG}));
-        final LinearLayout page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
-        page.setGravity(Gravity.CENTER);
-        scroll.addView(page, new android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT));
-
-        // Everything on one card in the middle.
-        final LinearLayout card = new LinearLayout(this);
+        // Everything on one card; the game and its patches (HomePage) beside it in landscape, under it
+        // in portrait (arrange).
+        card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
         card.setBackground(Ui.box(this, Ui.CARD, Ui.BORDER, Ui.RADIUS_WINDOW));
@@ -345,19 +338,91 @@ public final class LauncherActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         supportParams.topMargin = dp(10);
         card.addView(saweriaButton(this), supportParams);
-        final int cardWidth = Math.min(dp(420), getResources().getDisplayMetrics().widthPixels - dp(48));
-        page.addView(card, new LinearLayout.LayoutParams(cardWidth, LinearLayout.LayoutParams.WRAP_CONTENT));
         home = new HomePage(this, settings, this::refresh);
-        page.addView(home.view(), new LinearLayout.LayoutParams(cardWidth, LinearLayout.LayoutParams.WRAP_CONTENT));
         primaryLabel = findLabel(primary);
         primaryIcon = (android.widget.ImageView) primary.getChildAt(0);
         primary.setVisibility(View.GONE);
-        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+
+        root = new android.widget.FrameLayout(this);
+        // A dark backdrop with a faint crimson glow from the top.
+        root.setBackground(new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[] {0xFF2A1114, Ui.BG, Ui.BG}));
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
             final android.graphics.Insets bars = SystemBars.bars(insets, true);
             v.setPadding(bars.left + dp(24), bars.top + dp(24), bars.right + dp(24), bars.bottom + dp(24));
             return SystemBars.consumed(insets);
         });
+        arrange(getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE);
+        return root;
+    }
+
+    /**
+     * Portrait: the card and the game's page under it, one column in the middle. Landscape: the card
+     * on the left, the game's page beside it, each scrolling on its own. The same views move between
+     * the two when the phone turns (the manifest keeps the activity), so a download or install shown
+     * on the page carries on.
+     */
+    private void arrange(boolean landscape) {
+        landscapeLayout = landscape;
+        final View page = home.view();
+        for (View v : new View[] {card, page}) {
+            if (v.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) v.getParent()).removeView(v);
+        }
+        root.removeAllViews();
+        final int width = getResources().getDisplayMetrics().widthPixels;
+        if (!landscape) {
+            final android.widget.ScrollView scroll = scrolling();
+            final LinearLayout column = new LinearLayout(this);
+            column.setOrientation(LinearLayout.VERTICAL);
+            column.setGravity(Gravity.CENTER);
+            scroll.addView(column, new android.widget.FrameLayout.LayoutParams(
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT));
+            final int cardWidth = Math.min(dp(420), width - dp(48));
+            column.addView(card, new LinearLayout.LayoutParams(cardWidth, LinearLayout.LayoutParams.WRAP_CONTENT));
+            column.addView(page, new LinearLayout.LayoutParams(cardWidth, LinearLayout.LayoutParams.WRAP_CONTENT));
+            root.addView(scroll);
+            return;
+        }
+        final LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_HORIZONTAL);
+        // The card, centred top to bottom on the left.
+        final android.widget.ScrollView left = scrolling();
+        final LinearLayout leftColumn = new LinearLayout(this);
+        leftColumn.setOrientation(LinearLayout.VERTICAL);
+        leftColumn.setGravity(Gravity.CENTER);
+        left.addView(leftColumn, new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+        leftColumn.addView(card, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        final int leftWidth = Math.min(dp(380), Math.round(width * 0.42f));
+        row.addView(left, new LinearLayout.LayoutParams(leftWidth, LinearLayout.LayoutParams.MATCH_PARENT));
+        // The game and its patches beside it, as wide as they read well.
+        final android.widget.ScrollView right = scrolling();
+        right.addView(page, new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT));
+        final LinearLayout.LayoutParams rightParams = new LinearLayout.LayoutParams(
+                Math.min(dp(520), width - leftWidth - dp(72)), LinearLayout.LayoutParams.MATCH_PARENT);
+        rightParams.leftMargin = dp(24);
+        row.addView(right, rightParams);
+        root.addView(row, new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    private android.widget.ScrollView scrolling() {
+        final android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
+        scroll.setVerticalScrollBarEnabled(false);
         return scroll;
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        final boolean landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE;
+        if (root != null && landscape != landscapeLayout) arrange(landscape);
     }
 
     /** The page again in `language`; not while a game file loads, an update or a patch runs. */
