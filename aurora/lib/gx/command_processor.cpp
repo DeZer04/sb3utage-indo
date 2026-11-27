@@ -2637,7 +2637,14 @@ static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCo
   const auto ramp = [](float v, float lo, float hi) { return std::clamp((v - lo) / (hi - lo), 0.0f, 1.0f); };
   Fill2DMap map;
   if (!g_orthoHorPlus && !movie && width <= 4.5f) {
-    const float wide = ramp(width, 1.0f, 1.7f) * ramp(height, 0.04f, 0.08f);
+    // Also mapped, whatever their width: a screen-high draw (a brush wipe's 64x256 strips: squeezed while
+    // the black quads beside them were mapped, they tore at the sides), and a draw past the game's side.
+    // Squeezed, the game's offscreen strip |x| 1..1.25 is the wide screen's visible side, so a strip the
+    // game parks or slides there stayed in view (brush remnants at the sides after a cutscene change);
+    // mapped, it stays off the screen.
+    const float innerEnd = minX > 0.0f ? minX : maxX < 0.0f ? -maxX : 0.0f;  // its end nearest the middle
+    const float wide = std::max({ramp(width, 1.0f, 1.7f) * ramp(height, 0.04f, 0.08f), ramp(height, 1.5f, 1.9f),
+                                 ramp(std::max(-minX, maxX), 1.0f, 1.1f), ramp(innerEnd, 0.98f, 1.0f)});
     if (wide > 0.0f) {
       const float s = g_fill2DSqueeze;
       const float left = fill2d_screen_x(minX);
