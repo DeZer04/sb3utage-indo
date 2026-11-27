@@ -357,6 +357,32 @@ GXTlutObj* CreateHostTlutObj(uint32_t addr);
 void MarkHostTlutObjConstructed(uint32_t addr);
 GXTlutObj* GetHostTlutObj(uint32_t addr);
 void MarkTlutObjsDirtyForRange(uint32_t addr, uint32_t size);
+
+// GX__LoadTexObj's fast path (BASARA_GX_TEXOBJ_FAST, gx_texobj_fast.cpp): what the last full load of
+// a texture object decided, kept by its guest address. Valid while `objAddr` holds that address:
+// every change to the object's slot or host object (GetTexObjMeta, CreateHostTexObj, the shadow
+// re-read, a DMA write over its data) clears it with ForgetTexObjFast, and the 32 guest bytes must
+// still be the ones its metadata came from.
+struct TexObjFastEntry {
+    std::atomic<uint32_t> objAddr{0};
+    uint64_t guestBytes[4] = {};  // as TexObjSlot::guestShadow
+    GXTexObj* hostObj = nullptr;
+    BoundTexInfo bound{};         // the binding that load made
+};
+bool TexObjFastEnabled() noexcept;
+const TexObjFastEntry* FindTexObjFast(uint32_t objAddr) noexcept;
+void RememberTexObjFast(uint32_t objAddr, const uint64_t (&guestBytes)[4], GXTexObj* hostObj,
+                        const BoundTexInfo& bound) noexcept;
+void ForgetTexObjFast(uint32_t objAddr) noexcept;
+// gx_objects.cpp: GX__LoadTexObj's final metadata write, and the fast-path entry it may leave.
+void StoreLoadedTexObjMeta(uint32_t addr, const TexObjMeta& meta, uint32_t dataSize);
+void RememberLoadedTexObj(uint32_t addr, GXTexObj* hostObj, const BoundTexInfo& bound);
+// The DC-flush page filter (BASARA_GX_DC_FILTER): pages holding texture-object data, TLUT payloads
+// or EFB-copy destinations are watched, and a DMA write that touches none of them skips the three
+// searches GxNotifyGuestRamDmaWrite makes.
+bool DcFilterEnabled() noexcept;
+void WatchGxDmaRange(uint32_t addr, uint32_t size) noexcept;
+bool GxDmaRangeWatched(uint32_t addr, uint32_t size) noexcept;
 // One-stop invalidation for DMA-class host-side writes into guest RAM (DVD
 // reads, DCZeroRange, LC stores): texobjs + TLUTs + EFB copies + display
 // lists. extern "C" so HLE modules outside the GX layer can declare it without
@@ -409,6 +435,9 @@ struct GxHleCounters {
     uint64_t loadTexObj = 0;           // GX__LoadTexObj
     uint64_t loadTexObjHost = 0;       // ... that called aurora's GXLoadTexObj
     uint64_t fifoWrites = 0;           // GX_HLE_FIFO_Write8/16/32/Float: one gather-pipe store each
+    uint64_t loadTexObjFast = 0;       // GX__LoadTexObj calls the fast path took (BASARA_GX_TEXOBJ_FAST)
+    uint64_t dmaNotifies = 0;          // GxNotifyGuestRamDmaWrite: DC range operations, DVD reads, LC copies
+    uint64_t dmaNotifiesFiltered = 0;  // ... skipped by the page filter (BASARA_GX_DC_FILTER)
 };
 #if defined(__ELF__)
 __attribute__((visibility("hidden")))

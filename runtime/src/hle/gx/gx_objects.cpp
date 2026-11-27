@@ -92,6 +92,10 @@ struct TexObjIntervalEntry {
 std::vector<TexObjIntervalEntry> g_texObjIntervals;
 std::vector<TexObjSlot*> g_texObjIntervalsPending;
 bool g_texObjIntervalsRebuildAll = true;
+// For the DC-flush page filter: true while an update is queued or the first build is due, when the
+// watched pages may not cover every texture's data yet. Cleared once the index is current again,
+// after TryBuildTexObjIntervalEntry has watched the new ranges.
+std::atomic<bool> g_texObjIntervalsStale{true};
 
 // Upper bound on any entry's byte size. The dirty scan walks left from lower_bound(dirtyStart)
 // and needs this to know when no earlier-starting interval can still reach dirtyStart (intervals
@@ -217,6 +221,7 @@ bool TryBuildTexObjIntervalEntry(TexObjSlot& slot, TexObjIntervalEntry& outEntry
         .objAddr = slot.objAddr,
         .slot = &slot,
     };
+    WatchGxDmaRange(outEntry.dataAddr, texSize);
     return true;
 }
 
@@ -275,6 +280,7 @@ void RebuildTexObjIntervalsLocked() {
     std::sort(g_texObjIntervals.begin(), g_texObjIntervals.end(), TexObjIntervalLess);
     g_texObjIntervalsRebuildAll = false;
     g_texObjIntervalsPending.clear();
+    g_texObjIntervalsStale.store(false, std::memory_order_release);
 }
 
 // Records that the caller is about to mutate the metadata of `slot`. The slot
@@ -287,6 +293,7 @@ void QueueTexObjIntervalUpdate(TexObjSlot& slot) {
     }
     slot.pendingIntervalUpdate = true;
     g_texObjIntervalsPending.push_back(&slot);
+    g_texObjIntervalsStale.store(true, std::memory_order_relaxed);
 }
 
 // Returns true when the sorted index actually had to shift elements, which is
@@ -379,6 +386,7 @@ void EnsureTexObjIntervalsLocked() {
         }
     }
     g_texObjIntervalsPending.clear();
+    g_texObjIntervalsStale.store(false, std::memory_order_release);
 }
 
 static bool TlutObjIndexed(const TlutObjMeta& meta) {
@@ -485,6 +493,7 @@ bool TryGetOrExtractTexObjMeta(uint32_t addr, TexObjMeta& outMeta) {
                 outMeta = MergeGuestTexObjMeta(*slot, extracted);
                 return true;
             }
+            ForgetTexObjFast(addr);
             MarkTexObjSyncedLocked(*slot);
             outMeta = *slot;
             return true;
@@ -495,6 +504,7 @@ bool TryGetOrExtractTexObjMeta(uint32_t addr, TexObjMeta& outMeta) {
         TexObjMeta extracted = ExtractTexObjMetaFromGuest(addr);
         const bool extractedUsable = IsUsableTexObjMeta(extracted);
         if (extractedUsable) {
+            ForgetTexObjFast(addr);
             QueueTexObjIntervalUpdate(*slot);
             static_cast<TexObjMeta&>(*slot) = extracted;
             MarkTexObjSyncedLocked(*slot);
@@ -518,9 +528,38 @@ bool TryGetOrExtractTexObjMeta(uint32_t addr, TexObjMeta& outMeta) {
 // queues the interval-index patch and re-captures the guest shadow before that happens.
 TexObjMeta& GetTexObjMeta(uint32_t addr) {
     TexObjSlot& slot = FindOrCreateTexObjSlot(addr);
+    ForgetTexObjFast(addr);
     QueueTexObjIntervalUpdate(slot);
     MarkTexObjSyncedLocked(slot);
     return slot;
+}
+
+// GX__LoadTexObj's last metadata write, GetTexObjMeta(addr) = meta. With the fast path on it leaves
+// the interval index alone when the slot is indexed with exactly the data range this load checked
+// (`dataSize` comes from the same fields and the same GXGetTexBufferSize call the index uses): that
+// patch would find nothing to do, and a load of an unchanged texture then queues nothing, which
+// keeps the DC-flush page filter usable.
+void StoreLoadedTexObjMeta(uint32_t addr, const TexObjMeta& meta, uint32_t dataSize) {
+    TexObjSlot& slot = FindOrCreateTexObjSlot(addr);
+    ForgetTexObjFast(addr);
+    const bool indexedAlready = TexObjFastEnabled() && IsUsableTexObjMeta(meta) && slot.inIntervalIndex &&
+                                slot.indexedDataAddr == CanonicalizeGxMainRamAddress(meta.dataAddr) &&
+                                slot.indexedSize == dataSize;
+    if (!indexedAlready) {
+        QueueTexObjIntervalUpdate(slot);
+    }
+    MarkTexObjSyncedLocked(slot);
+    static_cast<TexObjMeta&>(slot) = meta;
+}
+
+// Called by GX__LoadTexObj right after StoreLoadedTexObjMeta, once the load has passed every check:
+// the slot's shadow then holds the guest bytes this metadata came from.
+void RememberLoadedTexObj(uint32_t addr, GXTexObj* hostObj, const BoundTexInfo& bound) {
+    const TexObjSlot* slot = FindTexObjSlot(addr);
+    if (slot != nullptr && slot->hasGuestShadow && !slot->needsUpload && slot->host && slot->host->constructed &&
+        slot->host->PublicPtr() == hostObj) {
+        RememberTexObjFast(addr, slot->guestShadow, hostObj, bound);
+    }
 }
 
 // The only writer of TLUT metadata (GXInitTlutObj): moves the object in the payload index.
@@ -536,6 +575,7 @@ TlutObjMeta& SetTlutObjMeta(uint32_t addr, uint32_t dataAddr, uint32_t format, u
     meta.entries = entries;
     meta.dirty = false;
     if (!same && TlutObjIndexed(meta)) {
+        WatchGxDmaRange(canonical, static_cast<uint32_t>(entries) * 2u);
         g_tlutObjsByData.emplace(canonical, addr);
         g_tlutObjMaxBytes = std::max(g_tlutObjMaxBytes, static_cast<uint32_t>(entries) * 2u);
     }
@@ -577,6 +617,7 @@ GXTexObj* GetHostTexObj(uint32_t addr) {
 
 GXTexObj* CreateHostTexObj(uint32_t addr) {
     TexObjSlot& slot = FindOrCreateTexObjSlot(addr);
+    ForgetTexObjFast(addr);
     // GXInitTexObj/GXInitTexObjCI land here and rewrite the entire guest struct,
     // resetting the LOD/filter words the HLE does not mirror into this cache.
     // The shadow captured before that rewrite mismatches afterwards, so the
@@ -593,6 +634,7 @@ GXTexObj* CreateHostTexObj(uint32_t addr) {
 
 void MarkHostTexObjConstructed(uint32_t addr) {
     TexObjSlot* slot = FindTexObjSlot(addr);
+    ForgetTexObjFast(addr);
     if (slot != nullptr && slot->host) {
         slot->host->constructed = true;
     }
@@ -641,6 +683,7 @@ void MarkTexObjsDirtyForRange(uint32_t addr, uint32_t size) {
             continue;
         }
         it->slot->needsUpload = true;
+        ForgetTexObjFast(it->slot->objAddr);
     }
 
     for (auto it = lower; it != g_texObjIntervals.end(); ++it) {
@@ -649,6 +692,7 @@ void MarkTexObjsDirtyForRange(uint32_t addr, uint32_t size) {
             break;
         }
         it->slot->needsUpload = true;
+        ForgetTexObjFast(it->slot->objAddr);
     }
 }
 
@@ -663,8 +707,18 @@ extern "C" void GxNotifyGuestRamDmaWrite(uint32_t addr, uint32_t size) {
     if (size == 0) {
         return;
     }
-    MarkTexObjsDirtyForRange(addr, size);
-    MarkTlutObjsDirtyForRange(addr, size);
+    ++g_gxHleCounters.dmaNotifies;
+    // BASARA_GX_DC_FILTER: a range on no page that holds texture data, a TLUT payload or an EFB-copy
+    // destination cannot meet anything the three searches look for (their indexes are watched as they
+    // grow; the texobj one only counts while no update is queued). The display-list granules are
+    // bumped either way.
+    if (DcFilterEnabled() && !g_texObjIntervalsStale.load(std::memory_order_acquire) &&
+        !GxDmaRangeWatched(addr, size)) {
+        ++g_gxHleCounters.dmaNotifiesFiltered;
+    } else {
+        MarkTexObjsDirtyForRange(addr, size);
+        MarkTlutObjsDirtyForRange(addr, size);
+    }
     GxNotifyDisplayListMemoryWrite(addr, size);
 }
 

@@ -35,6 +35,8 @@ void RememberEfbCopyDestination(uint32_t addr, uint32_t size) {
         return;
     }
     std::lock_guard<std::mutex> guard(g_efbCopyDestinationsMutex);
+    // Before the entry: a flush over it must not be filtered out once it is there.
+    WatchGxDmaRange(addr, size);
     g_efbCopyDestinations[CanonicalizeGxMainRamAddress(addr)] = size;
     // A conservative monotonic maximum lets invalidation jump directly to
     // the only map interval that could overlap instead of walking every copy
