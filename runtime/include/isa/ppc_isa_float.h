@@ -575,29 +575,79 @@ inline double PpcFnmsubInline(double a, double c, double b)
     return std::isnan(result) ? result : -result;
 }
 
+// Without the FMA instruction (the x86-64-v2 build) a float FMA is software as well, no faster
+// than the double path, so that build keeps the double path.
+#if MKW_FP_SINGLE_FAST && !MKW_SOFT_FMA
+#define MKW_FP_SINGLE_FAST_FMA 1
+#else
+#define MKW_FP_SINGLE_FAST_FMA 0
+#endif
+
+#if MKW_FP_SINGLE_FAST_FMA
+// The fmadds family with A, C and B all exactly floats (nearly every one): a float FMA rounds the
+// exact a*c+-b once, and so do the double FMA, tie fix-up and conversion below for any result above
+// FLT_MIN in magnitude. At or under FLT_MIN the two can part: with NI off the double path rounds a
+// subnormal result twice, and with NI on it flushes by its double result, which can round up to
+// exactly 2^-126 where the float FMA flushes by the exact one (and x86 flushes after rounding).
+// Such a result returns false and takes the double path, and so does a zero that may be such a
+// flush. A zero with a zero input is not: a*c alone or b alone never lies that close under 2^-126,
+// so that zero is exact, with the same sign on both paths.
+template <bool Subtract>
+inline bool PpcSingleMaddFastInline(double a, double c, double b, float& result)
+{
+    float af, cf, bf;
+    if (!PpcIsSingleExactInline(a, af) || !PpcIsSingleExactBitsInline(c, cf) ||
+        !PpcIsSingleExactInline(b, bf)) [[unlikely]]
+        return false;
+    result = std::fma(af, cf, Subtract ? -bf : bf);
+    const uint32_t magnitude = PpcBitCastToU32Inline(result) & 0x7FFFFFFFu;
+    if (magnitude > 0x00800000u) [[likely]]
+        return true;
+    return magnitude == 0 && (af == 0.0f || cf == 0.0f || bf == 0.0f);
+}
+#endif
+
 inline double PpcFmaddsInline(double a, double c, double b)
 {
+#if MKW_FP_SINGLE_FAST_FMA
+    float fast;
+    if (PpcSingleMaddFastInline<false>(a, c, b, fast)) [[likely]]
+        return static_cast<double>(fast);
+#endif
     return static_cast<double>(
         PpcForceSingleValueInline(PpcAccurateSingleMaddIntermediateInline<false>(a, c, b)));
 }
 
 inline double PpcFmsubsInline(double a, double c, double b)
 {
+#if MKW_FP_SINGLE_FAST_FMA
+    float fast;
+    if (PpcSingleMaddFastInline<true>(a, c, b, fast)) [[likely]]
+        return static_cast<double>(fast);
+#endif
     return static_cast<double>(
         PpcForceSingleValueInline(PpcAccurateSingleMaddIntermediateInline<true>(a, c, b)));
 }
 
+// Both paths share the negation below, which must stay "unless NaN": a plain -fma would let clang
+// pick fnmadd, which flips the sign of a NaN result too.
 inline double PpcFnmaddsInline(double a, double c, double b)
 {
-    const float result = PpcForceSingleValueInline(
-        PpcAccurateSingleMaddIntermediateInline<false>(a, c, b));
+    float result;
+#if MKW_FP_SINGLE_FAST_FMA
+    if (!PpcSingleMaddFastInline<false>(a, c, b, result)) [[unlikely]]
+#endif
+        result = PpcForceSingleValueInline(PpcAccurateSingleMaddIntermediateInline<false>(a, c, b));
     return static_cast<double>(std::isnan(result) ? result : -result);
 }
 
 inline double PpcFnmsubsInline(double a, double c, double b)
 {
-    const float result = PpcForceSingleValueInline(
-        PpcAccurateSingleMaddIntermediateInline<true>(a, c, b));
+    float result;
+#if MKW_FP_SINGLE_FAST_FMA
+    if (!PpcSingleMaddFastInline<true>(a, c, b, result)) [[unlikely]]
+#endif
+        result = PpcForceSingleValueInline(PpcAccurateSingleMaddIntermediateInline<true>(a, c, b));
     return static_cast<double>(std::isnan(result) ? result : -result);
 }
 
