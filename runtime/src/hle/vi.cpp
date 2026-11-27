@@ -1265,6 +1265,24 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
         s_boostLastEnd = Clock::now();
         s_boostLastIdle = idle;
     }
+#if MKW_FP_SINGLE_FAST && defined(__aarch64__)
+    // On arm64 the single-precision fast paths take guest FPSCR[NI] from FPCR.FZ alone, with AH clear
+    // (PpcForceSingleValueInline). MkwApplyHostNiMode writes them with their mirror; should anything
+    // ever change FPCR behind it on the game thread, say so once and put it back. One read a frame.
+    {
+        const uint32_t fpcr = MkwGetHostFpControl();
+        if (((fpcr & kMkwFpControlFlushToZeroBits) != 0) != g_mkwHostNiActive ||
+            (fpcr & kMkwFpControlGuestClearBits) != 0) [[unlikely]] {
+            static bool s_fpcrLogged = false;
+            if (!s_fpcrLogged) {
+                s_fpcrLogged = true;
+                RT_LOGF(RT_TAG_RUNTIME, "fp: FPCR %08x on the game thread disagreed with guest NI %s; set again\n",
+                        fpcr, g_mkwHostNiActive ? "on" : "off");
+            }
+            MkwApplyHostNiMode(g_mkwHostNiActive ? 0x4u : 0u);
+        }
+    }
+#endif
     // Always on: a frame that took over 20 ms (a dropped frame at 60) goes to the log with where the
     // time went, so a report of drops on someone's machine comes with its cause. At most 30 a minute.
     if (presentedXfb) {

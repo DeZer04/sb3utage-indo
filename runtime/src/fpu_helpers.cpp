@@ -1,5 +1,6 @@
 #include "ppc_runtime.h"
 #include "memory.h"
+#include "runtime_log.h"
 
 #include <cmath>
 #include <cstdint>
@@ -80,6 +81,14 @@ extern "C" void PPC_Mtfsb1(uint32_t bit) {
     const uint32_t shift = 31u - bit;
     cpu->fpscr |= (1u << shift);
     MkwApplyHostNiMode(cpu->fpscr);
+    // The SDK's PPCSetFpNonIEEEMode is exactly mtfsb1 29. Said once, with the build's
+    // single-precision fast paths: on arm64 those take NI from the host flush-to-zero alone.
+    static bool s_niLogged = false;
+    if (bit == 29 && !s_niLogged) {
+        s_niLogged = true;
+        RT_LOGF(RT_TAG_RUNTIME, "fp: the game turned on non-IEEE mode (FPSCR[NI], host flush-to-zero); "
+                "single-precision fast paths %s\n", MKW_FP_SINGLE_FAST ? "on" : "off (MKW_FP_SINGLE_FAST=0)");
+    }
 }
 
 extern "C" void PPC_Mtfsb0(uint32_t bit) {

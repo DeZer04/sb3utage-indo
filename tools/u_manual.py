@@ -2925,6 +2925,29 @@ FIXES = [
     ('include/isa/ppc_isa_float.h',
      '\ninline float PpcFlushSingleForNiInline(float value)\n',
      '\n// True when an FPR value is exactly a float - what lfs, every single-precision op and frsp leave\n// there - with that float in `single`. Never true for a NaN, so the fast paths below leave every\n// NaN to the double paths and their NaN rules. Where the value is a widened float the compiler can\n// see, the test is just "not NaN". Under NI it also takes a double denormal, as the zero the\n// conversion makes of it: the double path\'s arithmetic flushes that input to the same zero.\ninline bool PpcIsSingleExactInline(double value, float& single)\n{\n    single = static_cast<float>(value);\n    return static_cast<double>(single) == value;\n}\n\n// The same, comparing bits, for the C operand of fmuls and the fmadds family: the double path\n// rounds C to 25 bits before the multiply, which can turn a double denormal into the smallest\n// normal double instead of the zero NI flushes it to. A widened float still costs only "not NaN".\ninline bool PpcIsSingleExactBitsInline(double value, float& single)\n{\n    single = static_cast<float>(value);\n    return PpcBitCastToU64Inline(static_cast<double>(single)) == PpcBitCastToU64Inline(value) &&\n           single == single;\n}\n\ninline float PpcFlushSingleForNiInline(float value)\n'),
+    # 1.0.7 fp R1: on arm64 PpcForceSingleValueInline is the plain float conversion (FPCR.FZ flushes before
+    # rounding, as the NI check does); FPCR.AH kept clear; NI logged once; FPCR checked once a frame.
+    ('include/isa/ppc_isa_float.h',
+     'inline float PpcForceSingleValueInline(double value)\n{\n    // Convert first, and take',
+     "inline float PpcForceSingleValueInline(double value)\n{\n#if MKW_FP_SINGLE_FAST && defined(__aarch64__)\n    // On AArch64 the conversion alone already is the NI rule below. FPCR.FZ is set exactly while\n    // guest FPSCR[NI] is (MkwApplyHostNiMode), and with FPCR.AH clear (which MkwApplyHostNiMode\n    // keeps) FZ flushes a result whose magnitude *before rounding* is below 2^-126 to a zero of its\n    // sign, as the slow path does; with NI off both are a plain conversion. With the double used\n    // only here, clang also turns an fadd/fsub/fdiv of two widened floats into the float\n    // instruction (exact: 53 bits hold any such result before its one rounding). x86's FTZ flushes\n    // after rounding instead, so x86 keeps the check.\n    return static_cast<float>(value);\n#else\n    // Convert first, and take"),
+    ('include/isa/ppc_isa_float.h',
+     '        return PpcForceSingleValueSlowInline(value);\n    return converted;\n}\n',
+     '        return PpcForceSingleValueSlowInline(value);\n    return converted;\n#endif\n}\n'),
+    ('include/isa/ppc_isa_fpenv.h',
+     '#endif\n\ninline thread_local bool g_mkwHostNiActive = false;\n',
+     '#endif\n\n// Control bits guest code always runs with clear. FPCR.AH (bit 1, FEAT_AFP; reserved and zero on\n// cores without it) makes FZ flush by the rounded result instead of the exact one, and\n// PpcForceSingleValueInline relies on the exact one (AH clear is also the reset state).\n#if MKW_FP_SINGLE_FAST && defined(__aarch64__)\ninline constexpr uint32_t kMkwFpControlGuestClearBits = (1u << 1); // AH\n#else\ninline constexpr uint32_t kMkwFpControlGuestClearBits = 0;\n#endif\n\ninline thread_local bool g_mkwHostNiActive = false;\n'),
+    ('include/isa/ppc_isa_fpenv.h',
+     '    const uint32_t want = wantNi\n        ? (csr | kMkwFpControlFlushToZeroBits)\n        : (csr & ~kMkwFpControlFlushToZeroBits);\n',
+     '    const uint32_t want = (wantNi\n        ? (csr | kMkwFpControlFlushToZeroBits)\n        : (csr & ~kMkwFpControlFlushToZeroBits)) & ~kMkwFpControlGuestClearBits;\n'),
+    ('src/fpu_helpers.cpp',
+     '#include "ppc_runtime.h"\n#include "memory.h"\n',
+     '#include "ppc_runtime.h"\n#include "memory.h"\n#include "runtime_log.h"\n'),
+    ('src/fpu_helpers.cpp',
+     '    cpu->fpscr |= (1u << shift);\n    MkwApplyHostNiMode(cpu->fpscr);\n}\n\nextern "C" void PPC_Mtfsb0(uint32_t bit) {\n',
+     '    cpu->fpscr |= (1u << shift);\n    MkwApplyHostNiMode(cpu->fpscr);\n    // The SDK\'s PPCSetFpNonIEEEMode is exactly mtfsb1 29. Said once, with the build\'s\n    // single-precision fast paths: on arm64 those take NI from the host flush-to-zero alone.\n    static bool s_niLogged = false;\n    if (bit == 29 && !s_niLogged) {\n        s_niLogged = true;\n        RT_LOGF(RT_TAG_RUNTIME, "fp: the game turned on non-IEEE mode (FPSCR[NI], host flush-to-zero); "\n                "single-precision fast paths %s\\n", MKW_FP_SINGLE_FAST ? "on" : "off (MKW_FP_SINGLE_FAST=0)");\n    }\n}\n\nextern "C" void PPC_Mtfsb0(uint32_t bit) {\n'),
+    ('src/hle/vi.cpp',
+     '        s_boostLastEnd = Clock::now();\n        s_boostLastIdle = idle;\n    }\n',
+     '        s_boostLastEnd = Clock::now();\n        s_boostLastIdle = idle;\n    }\n#if MKW_FP_SINGLE_FAST && defined(__aarch64__)\n    // On arm64 the single-precision fast paths take guest FPSCR[NI] from FPCR.FZ alone, with AH clear\n    // (PpcForceSingleValueInline). MkwApplyHostNiMode writes them with their mirror; should anything\n    // ever change FPCR behind it on the game thread, say so once and put it back. One read a frame.\n    {\n        const uint32_t fpcr = MkwGetHostFpControl();\n        if (((fpcr & kMkwFpControlFlushToZeroBits) != 0) != g_mkwHostNiActive ||\n            (fpcr & kMkwFpControlGuestClearBits) != 0) [[unlikely]] {\n            static bool s_fpcrLogged = false;\n            if (!s_fpcrLogged) {\n                s_fpcrLogged = true;\n                RT_LOGF(RT_TAG_RUNTIME, "fp: FPCR %08x on the game thread disagreed with guest NI %s; set again\\n",\n                        fpcr, g_mkwHostNiActive ? "on" : "off");\n            }\n            MkwApplyHostNiMode(g_mkwHostNiActive ? 0x4u : 0u);\n        }\n    }\n#endif\n'),
 ]
 
 

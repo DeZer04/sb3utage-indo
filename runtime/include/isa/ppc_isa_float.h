@@ -237,6 +237,16 @@ inline float PpcForceSingleValueSlowInline(double value)
 
 inline float PpcForceSingleValueInline(double value)
 {
+#if MKW_FP_SINGLE_FAST && defined(__aarch64__)
+    // On AArch64 the conversion alone already is the NI rule below. FPCR.FZ is set exactly while
+    // guest FPSCR[NI] is (MkwApplyHostNiMode), and with FPCR.AH clear (which MkwApplyHostNiMode
+    // keeps) FZ flushes a result whose magnitude *before rounding* is below 2^-126 to a zero of its
+    // sign, as the slow path does; with NI off both are a plain conversion. With the double used
+    // only here, clang also turns an fadd/fsub/fdiv of two widened floats into the float
+    // instruction (exact: 53 bits hold any such result before its one rounding). x86's FTZ flushes
+    // after rounding instead, so x86 keeps the check.
+    return static_cast<float>(value);
+#else
     // Convert first, and take the exact pre-round NI check above only for a ±FLT_MIN or subnormal
     // result. Any other result is bit-identical to it: a magnitude above FLT_MIN means |value| was at
     // least 2^-126 (no rounding mode carries a smaller magnitude past FLT_MIN), so the flush could
@@ -247,6 +257,7 @@ inline float PpcForceSingleValueInline(double value)
     if ((PpcBitCastToU32Inline(converted) & 0x7FFFFFFFu) - 1u < 0x00800000u) [[unlikely]]
         return PpcForceSingleValueSlowInline(value);
     return converted;
+#endif
 }
 
 // True when an FPR value is exactly a float - what lfs, every single-precision op and frsp leave
