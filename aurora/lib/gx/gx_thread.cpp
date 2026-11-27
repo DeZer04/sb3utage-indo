@@ -120,10 +120,34 @@ bool gx_nice(int& priority) noexcept {
 }
 #endif
 
+// The thread-pointer check of on_gx_thread() (BASARA_GX_THREAD_TP, on unless 0). Not in the bisect
+// modes that run GX items on the producer (BASARA_GX_THREAD=2 and 4): a forwarded item running there
+// has to count as the GX thread, which only the slow path (t_runningForwarded) knows.
+bool thread_tp_check() noexcept {
+#if AURORA_GX_THREAD_TP_CHECK
+  static const bool on = [] {
+    const char* mode = std::getenv("BASARA_GX_THREAD");
+    if (mode != nullptr && (mode[0] == '2' || mode[0] == '4')) return false;
+    const char* value = std::getenv("BASARA_GX_THREAD_TP");
+    return value == nullptr || value[0] != '0';
+  }();
+  return on;
+#else
+  return false;
+#endif
+}
+
 void thread_main() {
 #if defined(__linux__)
   pthread_setname_np(pthread_self(), "GxThread");
 #endif
+#if AURORA_GX_THREAD_TP_CHECK
+  // Before any item runs: from here on, on_gx_thread() is one register read and a compare.
+  if (thread_tp_check()) {
+    detail::g_gxThreadTp.store(reinterpret_cast<uintptr_t>(__builtin_thread_pointer()), std::memory_order_relaxed);
+  }
+#endif
+  Log.info("GX thread check: {}", thread_tp_check() ? "thread pointer" : "thread id");
 #if defined(__ANDROID__)
   // Half of each frame's draw work: above the app's default priority (nice -4, Android's display
   // level), below the game thread's -10 (runtime cpu_boost.cpp). BASARA_GX_NICE sets another or none.
@@ -303,13 +327,15 @@ bool gl_backend() noexcept {
 
 } // namespace
 
-bool enabled() noexcept {
-  // Asked by nearly every GX call (~1% of the game thread in a battle). The answer depends only on
-  // the environment and the backend, so it is kept once the backend is known.
-  static std::atomic<int> s_known{-1};
-  if (const int known = s_known.load(std::memory_order_relaxed); known >= 0) {
-    return known != 0;
-  }
+namespace detail {
+std::atomic<int> g_enabledKnown{-1};
+std::atomic<uintptr_t> g_gxThreadTp{0};
+std::atomic<unsigned> g_syncAfterMask{~0u};
+
+// Asked by nearly every GX call (~1% of the game thread in a battle). The answer depends only on
+// the environment and the backend, so it is kept once the backend is known (enabled() reads it
+// inline from then on).
+bool enabled_slow() noexcept {
   static const bool on = [] {
     const char* value = std::getenv("BASARA_GX_THREAD");
     return value != nullptr && (value[0] == '1' || value[0] == '2' || value[0] == '3' || value[0] == '4');
@@ -321,12 +347,13 @@ bool enabled() noexcept {
       logged = true;
       Log.warn("GX thread off: Dawn's OpenGL ES context can only be current on one thread (EGL_BAD_ACCESS)");
     }
-    if (backendKnown) s_known.store(0, std::memory_order_relaxed);
+    if (backendKnown) g_enabledKnown.store(0, std::memory_order_relaxed);
     return false;
   }
-  if (backendKnown) s_known.store(on ? 1 : 0, std::memory_order_relaxed);
+  if (backendKnown) g_enabledKnown.store(on ? 1 : 0, std::memory_order_relaxed);
   return on;
 }
+} // namespace detail
 
 namespace {
 // BASARA_GX_THREAD=3 (bisecting): everything still runs on the GX thread, but the producer waits
@@ -352,7 +379,7 @@ bool forwards_on_producer() noexcept {
 }
 } // namespace
 
-bool on_gx_thread() noexcept {
+bool detail::on_gx_thread_slow() noexcept {
   // threadId is written once, before any item can run, under the queue mutex. The thread_local is
   // read only in the modes that set it: in a dlopen'ed library it goes through the dynamic TLS
   // resolver, 1.2% of the game thread when every GX call asked.
@@ -425,17 +452,17 @@ uint64_t post_impl(std::function<void()> fn, const char* name, bool fenced) {
   return ticket;
 }
 
-unsigned sync_after_mask() noexcept {
+} // namespace
+
+// Reached while the mask is still unknown (its first call) or when `bit` is set in it; sync_after()
+// checks the plain mask inline, so the usual answer (no bisecting) costs a load and a branch.
+void detail::sync_after_slow(unsigned bit) {
   static const unsigned mask = [] {
     const char* value = std::getenv("BASARA_GX_SYNC_AFTER");
     return value != nullptr ? static_cast<unsigned>(std::strtoul(value, nullptr, 0)) : 0u;
   }();
-  return mask;
-}
-} // namespace
-
-void sync_after(unsigned bit) {
-  if ((sync_after_mask() & bit) != 0 && offload()) sync(SyncReason::Other);
+  g_syncAfterMask.store(mask, std::memory_order_relaxed);
+  if ((mask & bit) != 0 && offload()) sync(SyncReason::Other);
 }
 
 void post(std::function<void()> fn, const char* name) { post_impl(std::move(fn), name, false); }
@@ -574,6 +601,8 @@ void shutdown() {
   if (g_state.thread.joinable()) {
     g_state.thread.join();
   }
+  // A later thread may get the same thread pointer.
+  detail::g_gxThreadTp.store(0, std::memory_order_relaxed);
   std::lock_guard lock(g_state.mutex);
   for (auto& chunk : g_state.freeChunks) {
     std::free(chunk.data);

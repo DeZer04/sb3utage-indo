@@ -9,8 +9,17 @@
 //     then run on the producer; while it is idle the producer owns every GX structure.
 // Off by default; with it off every function here is a no-op and offload() is false.
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
+
+// on_gx_thread() compares thread pointers where the thread register holds one that is unique among
+// live threads: tpidr_el0 on arm64 Linux and Android. (Apple's arm64 keeps it elsewhere.)
+#if defined(__aarch64__) && defined(__linux__)
+#define AURORA_GX_THREAD_TP_CHECK 1
+#else
+#define AURORA_GX_THREAD_TP_CHECK 0
+#endif
 
 namespace aurora::gx::thread {
 
@@ -26,8 +35,37 @@ enum class SyncReason : uint8_t {
   Count,
 };
 
-bool enabled() noexcept;
-bool on_gx_thread() noexcept;
+namespace detail {
+// enabled()'s answer once the backend is known, -1 until then.
+extern std::atomic<int> g_enabledKnown;
+bool enabled_slow() noexcept;
+// The GX thread's thread pointer (tpidr_el0), stored by the thread itself before it runs anything;
+// 0 before that, after shutdown, in the bisect modes that run items on the producer (2, 4) and with
+// BASARA_GX_THREAD_TP=0. While it is 0, on_gx_thread() asks on_gx_thread_slow().
+extern std::atomic<uintptr_t> g_gxThreadTp;
+bool on_gx_thread_slow() noexcept;
+// BASARA_GX_SYNC_AFTER's mask once read; every bit set until then, so the first call reads it.
+extern std::atomic<unsigned> g_syncAfterMask;
+void sync_after_slow(unsigned bit);
+} // namespace detail
+
+// Both are asked by nearly every GX call. As calls of their own (a static guard, then pthread_self
+// through the PLT) they were ~1% of the game thread in a battle (OPPO A54), so the known answers
+// are read inline: a load for enabled(), a load and the thread register for on_gx_thread().
+inline bool enabled() noexcept {
+  const int known = detail::g_enabledKnown.load(std::memory_order_relaxed);
+  return known >= 0 ? known != 0 : detail::enabled_slow();
+}
+inline bool on_gx_thread() noexcept {
+#if AURORA_GX_THREAD_TP_CHECK
+  // Thread pointers are unique among live threads, and the GX thread lives until shutdown() clears
+  // this, so equality means "this is the GX thread".
+  if (const uintptr_t gxTp = detail::g_gxThreadTp.load(std::memory_order_relaxed); gxTp != 0) {
+    return reinterpret_cast<uintptr_t>(__builtin_thread_pointer()) == gxTp;
+  }
+#endif
+  return detail::on_gx_thread_slow();
+}
 // True on the producer while the GX thread is enabled: callers forward instead of running inline.
 inline bool offload() noexcept { return enabled() && !on_gx_thread(); }
 
@@ -56,7 +94,9 @@ void wait_stream_mark(uint64_t mark, SyncReason reason);
 // Bisecting (BASARA_GX_SYNC_AFTER=mask): the producer syncs right after the call sites in `bit`
 // (1 GXCallDisplayList, 2 GXEnd, 4 GXLoadTexObj, 8 every posted closure). No-op when not offloading.
 enum : unsigned { kSyncAfterDisplayList = 1, kSyncAfterEnd = 2, kSyncAfterLoadTexObj = 4, kSyncAfterPost = 8 };
-void sync_after(unsigned bit);
+inline void sync_after(unsigned bit) {
+  if ((detail::g_syncAfterMask.load(std::memory_order_relaxed) & bit) != 0) detail::sync_after_slow(bit);
+}
 
 struct Stats {
   uint64_t chunks = 0;
