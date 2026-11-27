@@ -438,6 +438,7 @@ struct GxHleCounters {
     uint64_t vtxRawPublishes = 0;      // PublishAuroraVtxState (raw FIFO, GXBegin), which always resends
     uint64_t arrayPacks = 0;           // ApplyAuroraArraysForDisplayList: arrays copied for the GX thread
     uint64_t xfArrayCopies = 0;        // ... and the XF variant's matrix palette copies
+    uint64_t arrayPackWaits = 0;       // ... times one of those waited for the GX thread to finish with a copy
     uint64_t loadTexObj = 0;           // GX__LoadTexObj
     uint64_t loadTexObjHost = 0;       // ... that called aurora's GXLoadTexObj
     uint64_t fifoWrites = 0;           // GX_HLE_FIFO_Write8/16/32/Float: one gather-pipe store each

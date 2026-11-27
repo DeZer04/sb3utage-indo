@@ -3130,6 +3130,23 @@ FIXES = [
     ('src/hle/gx/gx_dl.cpp',
      'extern "C" void GX__CallDisplayList_80172f64(uint32_t listAddr, uint32_t nbytes) {\n    ++g_gxHleCounters.dlCalls;\n    if (nbytes == 0 || listAddr == 0) return;\n    try {\n        const uint8_t* list = static_cast<const uint8_t*>(GuestToHostPtr(listAddr, nbytes));\n        if (!list) return;\n',
      '// The default path, BASARA_GX_SCAN_V2: split scan-cache records, arrays applied from the ones a list\n// uses. In a file of its own, so the body below stays the old path as it was.\n#include "gx_dl_scan_v2.inc"\n\nextern "C" void GX__CallDisplayList_80172f64(uint32_t listAddr, uint32_t nbytes) {\n    ++g_gxHleCounters.dlCalls;\n    if (nbytes == 0 || listAddr == 0) return;\n    CheckGxHleThread();\n    try {\n        const uint8_t* list = static_cast<const uint8_t*>(GuestToHostPtr(listAddr, nbytes));\n        if (!list) return;\n        if (DlScanV2Enabled()) {\n            CallDisplayListV2(list, listAddr, nbytes);\n            return;\n        }\n'),
+    # 1.0.7 gxb: GX-7, packed arrays in an arena (BASARA_GX_ARENA, on unless 0; in gx_dl_scan_v2.inc). The gxhle
+    # line counts how often packing waited for the GX thread, on either path.
+    ('src/hle/gx/gx_internal.h',
+     "    uint64_t xfArrayCopies = 0;        // ... and the XF variant's matrix palette copies\n",
+     "    uint64_t xfArrayCopies = 0;        // ... and the XF variant's matrix palette copies\n    uint64_t arrayPackWaits = 0;       // ... times one of those waited for the GX thread to finish with a copy\n"),
+    ('src/hle/gx/gx_stubs.cpp',
+     '                  "%.0f array packs (+%.0f xf), %.0f GXLoadTexObj (%.0f fast, %.0f to aurora), %.0f fifo writes, "\n',
+     '                  "%.0f array packs (+%.0f xf, %.2f waits), %.0f GXLoadTexObj (%.0f fast, %.0f to aurora), %.0f fifo writes, "\n'),
+    ('src/hle/gx/gx_stubs.cpp',
+     '                  c.vtxRawPublishes / n, c.arrayPacks / n, c.xfArrayCopies / n, c.loadTexObj / n,\n',
+     '                  c.vtxRawPublishes / n, c.arrayPacks / n, c.xfArrayCopies / n, c.arrayPackWaits / n, c.loadTexObj / n,\n'),
+    ('src/hle/gx/gx_dl.cpp',
+     '        auto& slot = s_packedArrays[attr][++s_packedArrayCursor[attr] % (s_gxThread ? kPackedSlots : 2u)];\n        if (slot.fence != 0) {\n            if (!AuroraGxStreamMarkReached(slot.fence)) AuroraGxWaitStreamMark(slot.fence);\n',
+     '        auto& slot = s_packedArrays[attr][++s_packedArrayCursor[attr] % (s_gxThread ? kPackedSlots : 2u)];\n        if (slot.fence != 0) {\n            if (!AuroraGxStreamMarkReached(slot.fence)) {\n                ++g_gxHleCounters.arrayPackWaits;\n                AuroraGxWaitStreamMark(slot.fence);\n            }\n'),
+    ('src/hle/gx/gx_dl.cpp',
+     '            auto& slot = s_xfPackedArrays[xfIdx][++s_xfPackedCursor[xfIdx] % kXfPackedSlots];\n            if (slot.fence != 0) {\n                if (!AuroraGxStreamMarkReached(slot.fence)) AuroraGxWaitStreamMark(slot.fence);\n',
+     '            auto& slot = s_xfPackedArrays[xfIdx][++s_xfPackedCursor[xfIdx] % kXfPackedSlots];\n            if (slot.fence != 0) {\n                if (!AuroraGxStreamMarkReached(slot.fence)) {\n                    ++g_gxHleCounters.arrayPackWaits;\n                    AuroraGxWaitStreamMark(slot.fence);\n                }\n'),
 ]
 
 

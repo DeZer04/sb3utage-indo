@@ -21,12 +21,12 @@ extern "C" void GX_HLE_TakeCounterReport(char* out, size_t size, double frames) 
                   "%.0f display lists a frame (%.0f cache hits, %.0f misses, %.0f register-only walked, "
                   "%.0f register-only cached, %.0f register-only uncacheable), "
                   "vtx desc %.0f applied %.0f skipped, vtx fmt %.0f applied %.0f skipped, %.0f raw publishes, "
-                  "%.0f array packs (+%.0f xf), %.0f GXLoadTexObj (%.0f fast, %.0f to aurora), %.0f fifo writes, "
+                  "%.0f array packs (+%.0f xf, %.2f waits), %.0f GXLoadTexObj (%.0f fast, %.0f to aurora), %.0f fifo writes, "
                   "%.0f DMA notifications (%.0f filtered)",
                   c.dlCalls / n, c.dlCacheHits / n, (c.dlCalls - c.dlCacheHits - c.dlRegisterOnlyHits) / n,
                   c.dlRegisterOnlyWalks / n, c.dlRegisterOnlyHits / n, c.dlRegisterOnlyUncacheable / n,
                   c.vtxDescApplied / n, c.vtxDescSkipped / n, c.vtxFmtApplied / n, c.vtxFmtSkipped / n,
-                  c.vtxRawPublishes / n, c.arrayPacks / n, c.xfArrayCopies / n, c.loadTexObj / n,
+                  c.vtxRawPublishes / n, c.arrayPacks / n, c.xfArrayCopies / n, c.arrayPackWaits / n, c.loadTexObj / n,
                   c.loadTexObjFast / n, c.loadTexObjHost / n, c.fifoWrites / n, c.dmaNotifies / n,
                   c.dmaNotifiesFiltered / n);
 }

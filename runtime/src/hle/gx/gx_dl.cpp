@@ -1570,7 +1570,10 @@ static bool ApplyAuroraArraysForDisplayList(const std::array<uint32_t, GX_VA_MAX
         }
         auto& slot = s_packedArrays[attr][++s_packedArrayCursor[attr] % (s_gxThread ? kPackedSlots : 2u)];
         if (slot.fence != 0) {
-            if (!AuroraGxStreamMarkReached(slot.fence)) AuroraGxWaitStreamMark(slot.fence);
+            if (!AuroraGxStreamMarkReached(slot.fence)) {
+                ++g_gxHleCounters.arrayPackWaits;
+                AuroraGxWaitStreamMark(slot.fence);
+            }
             slot.fence = 0;
         }
         auto& packed = slot.bytes;
@@ -1651,7 +1654,10 @@ static bool ApplyAuroraIndexedXFArraysForDisplayList(const std::array<uint32_t, 
             }
             auto& slot = s_xfPackedArrays[xfIdx][++s_xfPackedCursor[xfIdx] % kXfPackedSlots];
             if (slot.fence != 0) {
-                if (!AuroraGxStreamMarkReached(slot.fence)) AuroraGxWaitStreamMark(slot.fence);
+                if (!AuroraGxStreamMarkReached(slot.fence)) {
+                    ++g_gxHleCounters.arrayPackWaits;
+                    AuroraGxWaitStreamMark(slot.fence);
+                }
                 slot.fence = 0;
             }
             ++g_gxHleCounters.xfArrayCopies;

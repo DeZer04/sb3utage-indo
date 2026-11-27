@@ -68,8 +68,8 @@ struct alignas(64) DlScanCold {
     std::vector<DlScanUse> uses;  // every use, when kDlScanUsesInCold
 };
 
-// The scan cache's table (DlScanCacheState) with split records: slot i's record is hot[index - 1]
-// and cold[index - 1]. Same capacity, same limits, cleared all at once the same way.
+// The scan cache's table (DlScanCacheState) with split records: a slot's record is hot[slot.index - 1]
+// and cold[slot.index - 1]. Same capacity, same limits, cleared all at once the same way.
 struct DlScanCacheV2State {
     std::vector<DlScanCacheState::Slot> slots = std::vector<DlScanCacheState::Slot>(kDlScanCacheSlots);
     std::vector<DlScanHot> hot = [] {
@@ -285,10 +285,84 @@ static void StoreDlScanCacheV2(uint32_t listAddr, uint32_t nbytes, uint64_t layo
     cache.storedCommandBytes -= replacedBytes;
 }
 
+// The copies packed for the GX thread (see the flicker history above ApplyAuroraArraysForDisplayList)
+// go into one arena (BASARA_GX_ARENA, on unless 0): kDlArenaSegments segments of 64 KiB, filled front
+// to back, a pack at the end of the segment being filled. Only moving on to the next segment can wait
+// for the GX thread: a segment keeps the stream mark after the last list that used it, set the way
+// the slots' fences are (at the next call, once that list is queued). The slot ring it replaces
+// looked up a slot per pack last used ~512 packs earlier, cold (22% of
+// ApplyAuroraArraysForDisplayList's samples on an OPPO A54, at its fence), then its bytes on the heap.
+// A battle packs a few hundred arrays of up to 256 bytes a frame, so 2 MB is many frames of them.
+constexpr uint32_t kDlArenaSegmentBytes = 64u * 1024u;
+constexpr uint32_t kDlArenaSegments = 32;
+// A call packs at most one array an attribute, each within a segment, so it does not come back
+// around to a segment it is still filling (AllocateDlArena refuses to, all the same).
+static_assert(kDlArenaSegments > GX_VA_MAX_ATTR + 1, "a call's packs fit the arena");
+
+struct DlPackedArena {
+    std::unique_ptr<uint8_t[]> storage;
+    uint8_t* bytes = nullptr;  // storage's first 64-byte boundary
+    uint32_t segment = 0;      // the one being filled
+    uint32_t used = 0;         // bytes taken in it
+    std::array<uint64_t, kDlArenaSegments> fence{};  // stream mark to reach before refilling
+    uint32_t pending = 0;  // a bit for each segment packed into since the last stream mark
+};
+
+// Room for `bytes` in the arena, or nullptr when they do not fit a segment (the caller uses the slot
+// ring). 64-byte aligned, so the GX thread reading one pack and the game thread writing the next never
+// share a cache line. Never at `avoid`: aurora keeps an attribute's upload for the rest of the frame
+// while its array pointer stays the same (AttrArray::cachedRange), so a pack must not land where that
+// attribute's array already is, which after a lap of the arena it could.
+static uint8_t* AllocateDlArena(DlPackedArena& arena, uint32_t bytes, const void* avoid, bool gxThread) {
+    const uint32_t need = (bytes + 63u) & ~63u;
+    if (need == 0 || need > kDlArenaSegmentBytes) {
+        return nullptr;
+    }
+    if (arena.bytes == nullptr) {
+        arena.storage.reset(new uint8_t[size_t{kDlArenaSegments} * kDlArenaSegmentBytes + 63u]);
+        const auto base = reinterpret_cast<uintptr_t>(arena.storage.get());
+        arena.bytes = arena.storage.get() + (((base + 63u) & ~uintptr_t{63}) - base);
+    }
+    for (;;) {
+        if (arena.used + need > kDlArenaSegmentBytes) {
+            const uint32_t next = (arena.segment + 1) % kDlArenaSegments;
+            if ((arena.pending & (1u << next)) != 0) {
+                return nullptr;  // packed into by this call: its list is not even queued yet
+            }
+            if (arena.fence[next] != 0) {
+                if (!AuroraGxStreamMarkReached(arena.fence[next])) {
+                    ++g_gxHleCounters.arrayPackWaits;
+                    AuroraGxWaitStreamMark(arena.fence[next]);
+                }
+                arena.fence[next] = 0;
+            }
+            arena.segment = next;
+            arena.used = 0;
+        }
+        uint8_t* p = arena.bytes + size_t{arena.segment} * kDlArenaSegmentBytes + arena.used;
+        arena.used += need;
+        if (gxThread) {
+            arena.pending |= 1u << arena.segment;
+        }
+        if (p != avoid) {
+            return p;
+        }
+    }
+}
+
 // ApplyAuroraArraysForDisplayList over the vertex arrays a list uses (in attribute order) instead of
 // all 26 attributes: the same checks, the same packs and GXSetArray calls in the same order.
 static bool ApplyAuroraArraysForUses(const DlScanUse* uses, uint32_t useCount, GXVtxFmt vtxfmt) {
-    // The slot ring of ApplyAuroraArraysForDisplayList (see the flicker history there), its own copy.
+    // Read on the first display list that draws, after main() has applied env.txt.
+    static const bool s_useArena = [] {
+        const char* env = std::getenv("BASARA_GX_ARENA");
+        const bool on = env == nullptr || env[0] != '0';
+        RT_LOGF(RT_TAG_GX, "packed-array arena %s\n", on ? "on" : "off");
+        return on;
+    }();
+    static DlPackedArena s_arena;
+    // The slot ring of ApplyAuroraArraysForDisplayList, its own copy: with the arena off, and for a
+    // pack larger than an arena segment.
     constexpr uint32_t kPackedSlots = 512;
     struct PackedSlot {
         std::vector<uint8_t> bytes;
@@ -299,13 +373,18 @@ static bool ApplyAuroraArraysForUses(const DlScanUse* uses, uint32_t useCount, G
     static const bool s_gxThread = AuroraGxThreadEnabled();
     static std::array<uint64_t*, GX_VA_MAX_ATTR> s_packedPending{};
     static bool s_anyPackedPending = false;
-    if (s_anyPackedPending) {
+    // One stream mark covers both: the previous call's list has been queued by now.
+    if (s_anyPackedPending || s_arena.pending != 0) {
         const uint64_t fence = AuroraGxStreamMark();
         for (auto& pending : s_packedPending) {
             if (pending != nullptr) *pending = fence;
             pending = nullptr;
         }
         s_anyPackedPending = false;
+        for (uint32_t segment = 0; segment < kDlArenaSegments; ++segment) {
+            if ((s_arena.pending & (1u << segment)) != 0) s_arena.fence[segment] = fence;
+        }
+        s_arena.pending = 0;
     }
     bool ok = true;
     if (vtxfmt >= GX_MAX_VTXFMT) {
@@ -347,9 +426,24 @@ static bool ApplyAuroraArraysForUses(const DlScanUse* uses, uint32_t useCount, G
             ApplyAuroraArrayIfChanged(gxAttr, hostPtr, span, static_cast<uint8_t>(arr.stride));
             continue;
         }
+        if (s_useArena) {
+            // The same bytes PackIndexedAttrData would make, written in place.
+            const uint32_t packedBytes = count * elemSize;
+            if (uint8_t* packed = AllocateDlArena(s_arena, packedBytes, s_appliedArrays[attr].data, s_gxThread)) {
+                ++g_gxHleCounters.arrayPacks;
+                for (uint32_t k = 0; k < count; ++k) {
+                    std::memcpy(packed + size_t{k} * elemSize, hostPtr + size_t{k} * arr.stride, elemSize);
+                }
+                ApplyAuroraArrayIfChanged(gxAttr, packed, packedBytes, static_cast<uint8_t>(elemSize));
+                continue;
+            }
+        }
         auto& slot = s_packedArrays[attr][++s_packedArrayCursor[attr] % (s_gxThread ? kPackedSlots : 2u)];
         if (slot.fence != 0) {
-            if (!AuroraGxStreamMarkReached(slot.fence)) AuroraGxWaitStreamMark(slot.fence);
+            if (!AuroraGxStreamMarkReached(slot.fence)) {
+                ++g_gxHleCounters.arrayPackWaits;
+                AuroraGxWaitStreamMark(slot.fence);
+            }
             slot.fence = 0;
         }
         auto& packed = slot.bytes;
@@ -428,7 +522,10 @@ static bool ApplyAuroraIndexedXFArraysForUses(const DlScanUse* uses, uint32_t us
             }
             auto& slot = s_xfPackedArrays[xfIdx][++s_xfPackedCursor[xfIdx] % kXfPackedSlots];
             if (slot.fence != 0) {
-                if (!AuroraGxStreamMarkReached(slot.fence)) AuroraGxWaitStreamMark(slot.fence);
+                if (!AuroraGxStreamMarkReached(slot.fence)) {
+                    ++g_gxHleCounters.arrayPackWaits;
+                    AuroraGxWaitStreamMark(slot.fence);
+                }
                 slot.fence = 0;
             }
             ++g_gxHleCounters.xfArrayCopies;
