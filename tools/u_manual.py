@@ -2863,6 +2863,17 @@ FIXES = [
     ('src/display_settings.cpp',
      '    g_dynFrames = 0;\n    // Frames a second over the window (unknown, -1, for the first one).\n    const auto windowNow = std::chrono::steady_clock::now();\n    const uint64_t pausedNow = HostSuspend::PausedNanoseconds();\n    double fps = -1.0;\n    if (g_dynWindowStart != std::chrono::steady_clock::time_point{}) {\n        const double secs = std::chrono::duration<double>(windowNow - g_dynWindowStart).count() -\n                            static_cast<double>(pausedNow - g_dynWindowPaused) / 1e9;\n        if (secs > 0.1) fps = kDynWindowFrames / secs;\n    }\n    g_dynWindowStart = windowNow;\n',
      '    g_dynFrames = 0;\n    const double fps = secs > 0.1 ? frames / secs : -1.0;  // frames a second over the window\n    g_dynWindowStart = windowNow;\n'),
+    # 1.0.7: the guest-state dump at a pause only with BASARA_PAUSE_DUMP=1 (an OPPO A54 held the game thread 35-52 s
+    # after the settings while it ran).
+    ('src/host_suspend.cpp',
+     '// on the way to Share Log, and the stall watchdog only looks at the first 20 s. Every guest thread is\n// parked here (the game thread is in OnRetrace), so the dump only reads. Twice a run at most, after 30 s.\nvoid LogGuestStateAtPause() {\n',
+     '// on the way to Share Log, and the stall watchdog only looks at the first 20 s. Every guest thread is\n// parked here (the game thread is in OnRetrace), so the dump only reads. Twice a run at most, after 30 s,\n// and only with BASARA_PAUSE_DUMP=1: on an OPPO A54 (Helio P35) the dump of 30 guest threads in a battle\n// held the game thread 35-52 s after the player came back from the settings.\nvoid LogGuestStateAtPause() {\n'),
+    ('src/host_suspend.cpp',
+     'void LogGuestStateAtPause() {\n    static const Clock::time_point s_start = Clock::now();\n',
+     'void LogGuestStateAtPause() {\n    static const bool s_on = [] {\n        const char* v = std::getenv("BASARA_PAUSE_DUMP");\n        return v != nullptr && *v == \'1\';\n    }();\n    static const Clock::time_point s_start = Clock::now();\n'),
+    ('src/host_suspend.cpp',
+     '    static int s_dumps = 0;\n    if (s_dumps >= 2 || Clock::now() - s_start < std::chrono::seconds(30)) {\n        return;\n',
+     '    static int s_dumps = 0;\n    if (!s_on || s_dumps >= 2 || Clock::now() - s_start < std::chrono::seconds(30)) {\n        return;\n'),
 ]
 
 

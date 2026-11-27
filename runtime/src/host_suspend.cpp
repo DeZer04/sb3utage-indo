@@ -96,11 +96,17 @@ void TestSchedule() {
 // Where the guest stood when the app left the screen, in the log: a game frozen while it still draws
 // (a Penyatuan Negeri map left on the light of a picked area, GitHub issue #3) is paused by the player
 // on the way to Share Log, and the stall watchdog only looks at the first 20 s. Every guest thread is
-// parked here (the game thread is in OnRetrace), so the dump only reads. Twice a run at most, after 30 s.
+// parked here (the game thread is in OnRetrace), so the dump only reads. Twice a run at most, after 30 s,
+// and only with BASARA_PAUSE_DUMP=1: on an OPPO A54 (Helio P35) the dump of 30 guest threads in a battle
+// held the game thread 35-52 s after the player came back from the settings.
 void LogGuestStateAtPause() {
+    static const bool s_on = [] {
+        const char* v = std::getenv("BASARA_PAUSE_DUMP");
+        return v != nullptr && *v == '1';
+    }();
     static const Clock::time_point s_start = Clock::now();
     static int s_dumps = 0;
-    if (s_dumps >= 2 || Clock::now() - s_start < std::chrono::seconds(30)) {
+    if (!s_on || s_dumps >= 2 || Clock::now() - s_start < std::chrono::seconds(30)) {
         return;
     }
     ++s_dumps;
