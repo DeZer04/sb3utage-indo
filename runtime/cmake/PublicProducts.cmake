@@ -434,7 +434,10 @@ option(MKW_THINLTO "ThinLTO across the translated code and the runtime" OFF)
 # hot/unlikely/split prefixes as their own groups, so a battle's code sits in a few MB of the
 # ~100 MB library instead of spread over all of it (fewer i-cache and iTLB misses).
 option(MKW_SPLIT_CODE "Hot/cold code layout from the PGO profile (MKW_PGO=use)" ON)
-set(MKW_OPT_TARGETS mkw_runtime_common mkw_base_shared mkw_base_sensitive WiiCompiled)
+# aurora's GX command processor, Vulkan backend, frame worker and matrix code too: about a fifth of the
+# game thread (GX HLE) and all of the render worker, left out of PGO and ThinLTO until 1.0.7.
+set(MKW_OPT_TARGETS mkw_runtime_common mkw_base_shared mkw_base_sensitive WiiCompiled
+    aurora_core aurora_gx aurora_vk aurora_mtx)
 if(MKW_PGO STREQUAL "generate")
     set(MKW_PGO_FLAGS -fprofile-generate)
     target_compile_definitions(mkw_runtime_common PRIVATE MKW_PGO_GENERATE=1)
