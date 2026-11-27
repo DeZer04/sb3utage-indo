@@ -474,10 +474,10 @@ static void apply_xf_viewport() {
 std::atomic<float> g_widePerspectiveAspect{0.0f};
 // Basara: squeeze screen-sized 2D back to 16:9 while the picture fills a wider screen (see below).
 std::atomic<bool> g_fill2D{false};
-// The current projection is squeezed to 16:9 by Fill 2D (see fill2d_full_width_plain).
+// The current projection is squeezed to 16:9 by Fill 2D (see fill2d_screen_layer).
 static bool g_fill2DSqueezed = false;
 // The current projection is an orthographic one that Hor+ widened as a camera (logged by
-// fill2d_full_width_plain, never stretched).
+// fill2d_screen_layer, never stretched).
 static bool g_orthoHorPlus = false;
 static const bool g_logOrtho = std::getenv("BASARA_LOG_ORTHO") != nullptr;
 
@@ -2485,13 +2485,11 @@ static float fill2d_read_comp(const u8* p, GXCompType type, bool le) noexcept {
 }
 
 // Basara, Fill 2D (Proportional HUD): the HUD keeps its 16:9 shape in the middle of a wider screen, so a
-// plain 2D quad across the game's whole width (the black bars of a victory pose or a cutscene, a fade)
-// left the sides of the widened 3D view uncovered (a 20:9 phone on 1.0.7-dev6). Such a draw takes the
-// game's own horizontal scale, edge to edge: at most 8 vertices, no texture read by its TEV stages or one
-// of a few texels (a solid colour), from the left edge of the game's screen to the right one; also a
-// draw of an EFB copy across the screen, and a band along its top or bottom edge. Pictures (movies,
-// backgrounds) keep their shape. BASARA_FILL2D_EDGES=0 turns it off.
-static bool fill2d_full_width_plain(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept {
+// 2D layer across the game's whole width (the black bars of a victory pose or a cutscene, a fade, a menu
+// background) left the sides of the widened 3D view uncovered (a 20:9 phone on 1.0.7-dev6). Such a layer
+// (at most 8 vertices, see the rule below) takes the game's own horizontal scale, edge to edge, as Fill
+// without Proportional HUD drew all 2D. BASARA_FILL2D_EDGES=0 turns it off.
+static bool fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept {
   if ((!g_fill2DSqueezed && !g_orthoHorPlus) || g_gxState.projType != GX_ORTHOGRAPHIC || vtxCount < 3 ||
       vtxCount > 64) LIKELY {
     return false;
@@ -2503,8 +2501,7 @@ static bool fill2d_full_width_plain(GXVtxFmt fmt, const u8* vertices, u16 vtxCou
   if (off) {
     return false;
   }
-  // Plain: no stage's combiner reads its texture (a texture left bound counts for nothing), or the
-  // texture is a few texels.
+  // The textures the TEV stages read (one left bound and never read counts for nothing).
   u32 texW = 0;
   u32 texH = 0;
   bool usesTexture = false;
@@ -2522,10 +2519,9 @@ static bool fill2d_full_width_plain(GXVtxFmt fmt, const u8* vertices, u16 vtxCou
       efbCopy = efbCopy || (f >= 0x10 && f <= 0x3F) || g_gxState.copyTextures.contains(tex.texObj.data);
     }
   }
-  const bool plain = !usesTexture || (texW <= 8 && texH <= 8);
   // Each new kind of draw that covers most of the width is logged once, 256 kinds at most (1.0.7-dev13:
   // the top bar of a stage intro stayed in the middle while the bottom one reached the edges). Once
-  // that is full, only a plain squeezed draw of at most 8 vertices is looked at.
+  // that is full, only a squeezed draw of at most 8 vertices is looked at.
   static absl::flat_hash_set<u64> s_logged;
   constexpr size_t kMaxLogged = 256;
   if (s_logged.size() >= kMaxLogged && (vtxCount > 8 || g_orthoHorPlus)) LIKELY {
@@ -2587,22 +2583,21 @@ static bool fill2d_full_width_plain(GXVtxFmt fmt, const u8* vertices, u16 vtxCou
     minY = std::min(minY, y);
     maxY = std::max(maxY, y);
   }
-  // At least 4% of the screen's height (a clip-space span of 0.08 of 2): the bars of a victory pose are
-  // ~10% each, a fade all of it. The white rules around a menu panel (a few lines) reached into the black
-  // sides of a menu on dev10.
+  // Screen layers go edge to edge, the HUD keeps its shape. A layer is a draw across the game's whole
+  // width (bars, fades, panels, menu backgrounds and overlays, and EFB copies, which hold the whole
+  // widened picture: squeezed, a finishing blow's red tint shrank into the middle with seams), or a
+  // screen-high draw sliding past the game's edges (a brush wipe's strips and black quads: on dev14 the
+  // plain quads were stretched and the textured strips not, and the wipe tore at both sides). Not: a
+  // movie (Mobiclip's 640x352 frame, its YUV planes and 3+ TEV stages keep the 16:9 picture), a rule
+  // under 4% of the screen's height (a menu panel's white rules reached into the black sides on dev10),
+  // or a strip that decodes far outside the screen.
+  const float width = maxX - minX;
   const float height = maxY - minY;
-  const bool across = minX <= -0.98f && maxX >= 0.98f;
-  // A copy of the EFB holds the whole widened picture: drawn back across the screen (bloom, blur, the
-  // red tint of a finishing blow) it goes edge to edge too, or the effect shrank into the middle with
-  // seams at its sides (1.0.7-dev13 on a 20:9 Poco).
-  const bool copyAcross = efbCopy && across;
-  // A band along the top or bottom edge, across the width and at most 30% of the height: the top bar of
-  // a battle cutscene is textured (a 1024x512 sheet; its bottom bar is plain), so the rule above missed
-  // it. Not much wider than the screen: some strips decode far outside it.
-  const bool edgeBand = across && maxX - minX <= 2.2f && height >= 0.08f && height <= 0.6f &&
-                        (maxY >= 0.98f || minY <= -0.98f);
-  const bool stretch =
-      !g_orthoHorPlus && vtxCount <= 8 && ((plain && across && height >= 0.08f) || copyAcross || edgeBand);
+  const bool across = minX <= -0.98f && maxX >= 0.98f && height >= 0.08f;
+  const bool sliding = (minX < -1.02f || maxX > 1.02f) && width >= 1.0f && height >= 1.9f;
+  const bool movie = !efbCopy && (g_gxState.numTevStages >= 3 || (texW == 640 && texH == 352) ||
+                                  (texW == 320 && texH == 176));
+  const bool stretch = !g_orthoHorPlus && vtxCount <= 8 && !movie && width <= 4.5f && (across || sliding);
   if (s_logged.size() < kMaxLogged && maxX - minX >= 1.8f && maxY - minY >= 0.04f) UNLIKELY {
     const auto bucket = [](float v) { return static_cast<u64>(static_cast<s64>(std::lround(v * 20.0f)) & 0xFF); };
     const u64 key = static_cast<u64>(g_orthoHorPlus ? 2 : stretch ? 1 : 0) | u64{vtxCount} << 2 |
@@ -2622,7 +2617,7 @@ static bool fill2d_full_width_plain(GXVtxFmt fmt, const u8* vertices, u16 vtxCou
   return stretch;
 }
 
-// Draws one draw with the game's own horizontal scale (fill2d_full_width_plain), then puts the 16:9
+// Draws one draw with the game's own horizontal scale (fill2d_screen_layer), then puts the 16:9
 // squeeze back. Both changes make the next draw build its uniforms again, which also keeps it out of a merge.
 struct Fill2DStretch {
   bool on;
@@ -2693,7 +2688,7 @@ bool submit_raw_draw(GXPrimitive prim, GXVtxFmt fmt, const uint8_t* vertices, ui
   }
 
   if (!has_complete_primitive(prim, vtxCount) || skip_additive_2d()) return true;
-  const Fill2DStretch fill2DStretch{fill2d_full_width_plain(fmt, vertices, vtxCount, vtxSize)};
+  const Fill2DStretch fill2DStretch{fill2d_screen_layer(fmt, vertices, vtxCount, vtxSize)};
 
   // This entry point bypasses process(), so it owns the renderer lock itself.
   std::unique_lock gpuLock(aurora::renderer_gpu_mutex());
@@ -2961,7 +2956,7 @@ static bool handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndi
     pos += totalVtxBytes;
     return true;
   }
-  const Fill2DStretch fill2DStretch{fill2d_full_width_plain(fmt, data + pos, vtxCount, vtxSize)};
+  const Fill2DStretch fill2DStretch{fill2d_screen_layer(fmt, data + pos, vtxCount, vtxSize)};
 
   // BASARA_LOG_VFMT=1: log each new vertex layout (desc + VAT + matrix slot) once, with the first
   // vertex's raw bytes, to triage broken model geometry.
