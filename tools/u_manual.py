@@ -2965,6 +2965,10 @@ FIXES = [
     ('include/memory_access.h',
      '    FlatStore<uint32_t>(address, ConvertPpcDoubleToSingleBits(value));\n',
      '    FlatStore<uint32_t>(address, ConvertPpcStfsBits(value));\n'),
+    # 1.0.7 fp R3: fmuls of two exact floats is one float multiply (C needs no 25-bit rounding then).
+    ('include/isa/ppc_isa_float.h',
+     'inline double PpcFmulsInline(double a, double c)\n{\n    return static_cast<double>(\n        PpcForceSingleValueInline(a * PpcForce25BitInline(c)));\n}\n',
+     'inline double PpcFmulsInline(double a, double c)\n{\n#if MKW_FP_SINGLE_FAST\n    // A and C exactly floats (nearly every fmuls): the 25-bit rounding leaves C as it is and the\n    // product of two floats is exact in a double, so this is the same single rounding as below,\n    // and on AArch64 one float multiply. Both inputs are tested: with only C tested, clang merges\n    // the two multiplies into one double multiply and the narrowing is lost.\n    float af, cf;\n    if (PpcIsSingleExactInline(a, af) && PpcIsSingleExactBitsInline(c, cf)) [[likely]]\n        return static_cast<double>(\n            PpcForceSingleValueInline(static_cast<double>(af) * static_cast<double>(cf)));\n#endif\n    return static_cast<double>(\n        PpcForceSingleValueInline(a * PpcForce25BitInline(c)));\n}\n'),
 ]
 
 

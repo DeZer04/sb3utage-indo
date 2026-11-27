@@ -534,6 +534,16 @@ inline double PpcAccurateSingleMaddIntermediateInline(double a, double c, double
 
 inline double PpcFmulsInline(double a, double c)
 {
+#if MKW_FP_SINGLE_FAST
+    // A and C exactly floats (nearly every fmuls): the 25-bit rounding leaves C as it is and the
+    // product of two floats is exact in a double, so this is the same single rounding as below,
+    // and on AArch64 one float multiply. Both inputs are tested: with only C tested, clang merges
+    // the two multiplies into one double multiply and the narrowing is lost.
+    float af, cf;
+    if (PpcIsSingleExactInline(a, af) && PpcIsSingleExactBitsInline(c, cf)) [[likely]]
+        return static_cast<double>(
+            PpcForceSingleValueInline(static_cast<double>(af) * static_cast<double>(cf)));
+#endif
     return static_cast<double>(
         PpcForceSingleValueInline(a * PpcForce25BitInline(c)));
 }
