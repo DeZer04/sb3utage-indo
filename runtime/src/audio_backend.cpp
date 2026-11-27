@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <iostream>
 
 #include <SDL3/SDL_init.h>
@@ -31,6 +32,12 @@ constexpr uint64_t kReopenIntervalMs = 3000;
 bool DirectAAudioWanted() {
     const char* value = std::getenv("BASARA_AUDIO_API");
     return value == nullptr || std::strcmp(value, "sdl") != 0;
+}
+
+// BASARA_AUDIO_DEVICE_RATE=0: AAudio at the game's 32 kHz (1.0.6 and before), not the device's own rate.
+bool DeviceRateWanted() {
+    const char* value = std::getenv("BASARA_AUDIO_DEVICE_RATE");
+    return value == nullptr || std::strcmp(value, "0") != 0;
 }
 
 const char* PerfModeName(aaudio_performance_mode_t mode) {
@@ -93,6 +100,26 @@ void AudioBackend::PullStretched(int16_t* out, size_t frames) {
 }
 
 #if defined(__ANDROID__)
+// The low-latency path at the device's rate: the stretcher's output, converted. The recorder hears it
+// before the conversion, at the game's rate like every other path. Only the data callback calls this.
+void AudioBackend::PullConverted(int16_t* out, size_t frames) {
+    size_t pulled = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_stretchMutex);
+        pulled = m_converter.InputNeeded(frames);
+        if (pulled > 0) {
+            m_convertIn.resize(pulled * 2);
+            m_stretcher.Pull(m_convertIn.data(), pulled);
+            m_converter.Push(m_convertIn.data(), pulled);
+        }
+        m_converter.Convert(out, frames);
+    }
+    m_lastPullMs.store(SDL_GetTicks(), std::memory_order_relaxed);
+    if (pulled > 0) {
+        aurora_recorder_audio(m_convertIn.data(), static_cast<uint32_t>(pulled), m_sampleRate);
+    }
+}
+
 aaudio_data_callback_result_t AudioBackend::AAudioData(AAudioStream*, void* userdata, void* audioData,
                                                        int32_t numFrames) {
     auto* self = static_cast<AudioBackend*>(userdata);
@@ -100,8 +127,12 @@ aaudio_data_callback_result_t AudioBackend::AAudioData(AAudioStream*, void* user
         return AAUDIO_CALLBACK_RESULT_CONTINUE;
     }
     auto* out = static_cast<int16_t*>(audioData);
-    self->PullStretched(out, static_cast<size_t>(numFrames));
-    aurora_recorder_audio(out, static_cast<uint32_t>(numFrames), self->m_sampleRate);
+    if (self->m_deviceRate != 0) {
+        self->PullConverted(out, static_cast<size_t>(numFrames));
+    } else {
+        self->PullStretched(out, static_cast<size_t>(numFrames));
+        aurora_recorder_audio(out, static_cast<uint32_t>(numFrames), self->m_sampleRate);
+    }
     const float gain = self->m_gain.load(std::memory_order_relaxed);
     if (gain < 0.999f) {
         const size_t samples = static_cast<size_t>(numFrames) * 2;
@@ -121,7 +152,7 @@ void AudioBackend::AAudioError(AAudioStream*, void* userdata, aaudio_result_t er
     }
 }
 
-bool AudioBackend::TryOpenAAudioLocked(aaudio_performance_mode_t mode) {
+bool AudioBackend::TryOpenAAudioLocked(aaudio_performance_mode_t mode, bool deviceRate) {
     AAudioStreamBuilder* builder = nullptr;
     if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK || builder == nullptr) {
         return false;
@@ -130,7 +161,10 @@ bool AudioBackend::TryOpenAAudioLocked(aaudio_performance_mode_t mode) {
     AAudioStreamBuilder_setPerformanceMode(builder, mode);
     AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
     AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_I16);
-    AAudioStreamBuilder_setSampleRate(builder, static_cast<int32_t>(m_sampleRate));
+    // deviceRate: no rate asked, so the stream opens at the device's own (OpenAAudioLocked).
+    if (!deviceRate) {
+        AAudioStreamBuilder_setSampleRate(builder, static_cast<int32_t>(m_sampleRate));
+    }
     AAudioStreamBuilder_setChannelCount(builder, 2);
     AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_GAME);
     // No fixed callback size (ARMSX2): AAudio calls back with the device's native bursts, so the
@@ -150,6 +184,20 @@ bool AudioBackend::TryOpenAAudioLocked(aaudio_performance_mode_t mode) {
                 AAudioStream_getChannelCount(stream), static_cast<int>(AAudioStream_getFormat(stream)));
         AAudioStream_close(stream);
         return false;
+    }
+    const int32_t rate = AAudioStream_getSampleRate(stream);
+    if (deviceRate && (AAudioStream_getPerformanceMode(stream) != AAUDIO_PERFORMANCE_MODE_LOW_LATENCY || rate <= 0)) {
+        RT_LOGF(RT_TAG_AUDIO, "AAudio at the device rate (%d Hz): %s, not low latency; staying at %u Hz\n", rate,
+                PerfModeName(AAudioStream_getPerformanceMode(stream)), m_sampleRate);
+        AAudioStream_close(stream);
+        m_deviceRateRefused = true;
+        return false;
+    }
+    // Set before the stream starts: the data callback reads it without a lock.
+    m_deviceRate = rate != static_cast<int32_t>(m_sampleRate) ? rate : 0;
+    if (m_deviceRate != 0) {
+        std::lock_guard<std::mutex> lock(m_stretchMutex);
+        m_converter.Reset(m_sampleRate, static_cast<uint32_t>(m_deviceRate));
     }
     m_aaudio = stream;
     m_aaudioLost.store(false, std::memory_order_release);
@@ -176,6 +224,10 @@ bool AudioBackend::TryOpenAAudioLocked(aaudio_performance_mode_t mode) {
             AAudioStream_getSharingMode(stream) == AAUDIO_SHARING_MODE_EXCLUSIVE ? "exclusive" : "shared",
             AAudioStream_getFramesPerBurst(stream), AAudioStream_getBufferSizeInFrames(stream),
             AAudioStream_getBufferCapacityInFrames(stream));
+    if (m_deviceRate != 0) {
+        RT_LOGF(RT_TAG_AUDIO, "AAudio: the game's %u Hz converted to the device's %d Hz for the low-latency path\n",
+                m_sampleRate, m_deviceRate);
+    }
     return true;
 }
 
@@ -183,6 +235,23 @@ bool AudioBackend::TryOpenAAudioLocked(aaudio_performance_mode_t mode) {
 // start with a disconnect), so retry once, then fall back to the shared slow path. A reopen keeps the
 // mode that worked.
 bool AudioBackend::OpenAAudioLocked() {
+    // The device's own rate first (1.0.7): at the game's 32 kHz every phone so far was refused the
+    // low-latency path ("none (asked low latency)") and played through the normal mixer, its sound
+    // well behind the picture. Opened but refused again: the 32 kHz path below, as before.
+    m_deviceRate = 0;
+    if (m_aaudioMode == AAUDIO_PERFORMANCE_MODE_LOW_LATENCY && DeviceRateWanted()) {
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            m_deviceRateRefused = false;
+            if (TryOpenAAudioLocked(AAUDIO_PERFORMANCE_MODE_LOW_LATENCY, true)) {
+                return true;
+            }
+            if (m_deviceRateRefused) {
+                break;
+            }
+            SDL_Delay(60);
+        }
+        m_deviceRate = 0;
+    }
     const aaudio_performance_mode_t modes[] = {AAUDIO_PERFORMANCE_MODE_LOW_LATENCY, AAUDIO_PERFORMANCE_MODE_NONE};
     for (const aaudio_performance_mode_t mode : modes) {
         if (mode == AAUDIO_PERFORMANCE_MODE_LOW_LATENCY && m_aaudioMode != mode) {
@@ -198,6 +267,42 @@ bool AudioBackend::OpenAAudioLocked() {
     }
     RT_LOG(RT_TAG_AUDIO) << "AAudio: every open failed, audio is silent" << std::endl;
     return false;
+}
+
+// How far the sound is behind the game, logged 10 s after the first push and then every minute:
+// what the device holds (AAudio's timestamp: frames written and not yet heard, which includes a
+// Bluetooth headset's delay where the system reports it) plus the stretcher's backlog.
+void AudioBackend::LogLatencyLocked() {
+    const uint64_t now = SDL_GetTicks();
+    if (m_aaudio == nullptr || m_background) {
+        return;
+    }
+    if (m_nextLatencyLogMs == 0) {
+        m_nextLatencyLogMs = now + 10000;
+    }
+    if (now < m_nextLatencyLogMs) {
+        return;
+    }
+    m_nextLatencyLogMs = now + 60000;
+    int64_t position = 0;
+    int64_t timeNs = 0;
+    const int32_t rate = AAudioStream_getSampleRate(m_aaudio);
+    if (rate <= 0 || AAudioStream_getTimestamp(m_aaudio, CLOCK_MONOTONIC, &position, &timeNs) != AAUDIO_OK) {
+        return;
+    }
+    timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    const int64_t nowNs = static_cast<int64_t>(ts.tv_sec) * 1000000000LL + ts.tv_nsec;
+    const double heard = static_cast<double>(position) + static_cast<double>(nowNs - timeNs) * rate / 1e9;
+    const double deviceMs = (static_cast<double>(AAudioStream_getFramesWritten(m_aaudio)) - heard) * 1000.0 / rate;
+    float stretchMs = 0.0f;
+    {
+        std::lock_guard<std::mutex> lock(m_stretchMutex);
+        stretchMs = m_stretcher.BufferedMs();
+    }
+    RT_LOGF(RT_TAG_AUDIO, "latency: sound about %.0f ms behind the game (device %.0f ms, stretcher %.0f ms), %s at %d Hz, "
+            "buffer %d frames\n", deviceMs + stretchMs, deviceMs, stretchMs,
+            PerfModeName(AAudioStream_getPerformanceMode(m_aaudio)), rate, AAudioStream_getBufferSizeInFrames(m_aaudio));
 }
 
 void AudioBackend::CloseAAudioLocked() {
@@ -436,6 +541,9 @@ bool AudioBackend::PushFramesLocked(const int16_t* frames, size_t frameCount) {
     const int lenBytes = static_cast<int>(frameCount * 2 * sizeof(int16_t));
     if (m_stretch) {
         ReopenIfStalledLocked();
+#if defined(__ANDROID__)
+        LogLatencyLocked();
+#endif
         std::lock_guard<std::mutex> lock(m_stretchMutex);
         m_stretcher.Push(frames, frameCount);
         ++m_statPushes;

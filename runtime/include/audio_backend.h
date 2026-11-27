@@ -74,7 +74,9 @@ private:
     // Android with time stretching: the stretcher feeds AAudio straight from its data callback, the
     // way ARMSX2's Oboe output does (no SDL audio thread and triple buffer in between).
     bool OpenAAudioLocked();
-    bool TryOpenAAudioLocked(aaudio_performance_mode_t mode);
+    bool TryOpenAAudioLocked(aaudio_performance_mode_t mode, bool deviceRate = false);
+    void PullConverted(int16_t* out, size_t frames);
+    void LogLatencyLocked();
     void CloseAAudioLocked();
     static aaudio_data_callback_result_t AAudioData(AAudioStream* stream, void* userdata, void* audioData,
                                                     int32_t numFrames);
@@ -83,6 +85,13 @@ private:
     aaudio_performance_mode_t m_aaudioMode = AAUDIO_PERFORMANCE_MODE_LOW_LATENCY;
     std::atomic<bool> m_aaudioLost{false};
     int32_t m_lastXruns = 0;
+    // The stream's rate when it is the device's own and not the game's (the low-latency path): the
+    // stretcher's output goes through m_converter in the data callback. 0: no conversion.
+    int32_t m_deviceRate = 0;
+    bool m_deviceRateRefused = false;  // the last device-rate open got no low-latency path
+    AudioRateConverter m_converter;    // under m_stretchMutex
+    std::vector<int16_t> m_convertIn;  // the data callback's own
+    uint64_t m_nextLatencyLogMs = 0;
 #endif
     bool m_useAAudio = false;
     bool m_background = false;

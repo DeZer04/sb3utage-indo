@@ -290,3 +290,94 @@ AudioStretcher::Stats AudioStretcher::TakeStats() {
     m_statsFresh = true;
     return stats;
 }
+
+float AudioStretcher::BufferedMs() const {
+    if (m_rate == 0) {
+        return 0.0f;
+    }
+    const double backlog = static_cast<double>(m_in.size() / 2) - m_nominal;
+    const double made = static_cast<double>((m_out.size() - m_outPos) / 2);
+    return static_cast<float>((std::max(0.0, backlog) + made) * 1000.0 / m_rate);
+}
+
+void AudioRateConverter::Reset(uint32_t inRate, uint32_t outRate) {
+    constexpr double kPi = 3.14159265358979323846;
+    constexpr int taps = 2 * kHalfTaps;
+    m_step = static_cast<double>(inRate) / static_cast<double>(outRate);
+    // A little under the lower Nyquist: 14.7 kHz for 32 -> 48 kHz (flat to 13 kHz).
+    const double cutoff = 0.92 * std::min(1.0, 1.0 / m_step);
+    m_table.assign(static_cast<size_t>(kPhases + 1) * taps, 0.0f);
+    for (int p = 0; p <= kPhases; ++p) {
+        const double frac = static_cast<double>(p) / kPhases;
+        double row[taps];
+        double sum = 0.0;
+        for (int t = 0; t < taps; ++t) {
+            // Tap t reads input frame floor(pos) + t - kHalfTaps + 1, x frames from the output position.
+            const double x = static_cast<double>(t - kHalfTaps + 1) - frac;
+            const double w = x / kHalfTaps;
+            const double window = std::fabs(w) >= 1.0 ? 0.0
+                                                     : 0.42 + 0.5 * std::cos(kPi * w) + 0.08 * std::cos(2.0 * kPi * w);
+            const double arg = kPi * cutoff * x;
+            row[t] = (x == 0.0 ? 1.0 : std::sin(arg) / arg) * window;
+            sum += row[t];
+        }
+        for (int t = 0; t < taps; ++t) {
+            m_table[static_cast<size_t>(p) * taps + t] = static_cast<float>(row[t] / sum);
+        }
+    }
+    // A silent history before the first input, so the first output frame is the first input frame.
+    m_in.assign(static_cast<size_t>(kHalfTaps) * 2, 0.0f);
+    m_pos = kHalfTaps;
+}
+
+size_t AudioRateConverter::InputNeeded(size_t frameCount) const {
+    if (frameCount == 0) {
+        return 0;
+    }
+    const double last = m_pos + static_cast<double>(frameCount - 1) * m_step;
+    const int64_t need = static_cast<int64_t>(last) + kHalfTaps + 1;
+    const int64_t have = static_cast<int64_t>(m_in.size() / 2);
+    return need > have ? static_cast<size_t>(need - have) : 0;
+}
+
+void AudioRateConverter::Push(const int16_t* frames, size_t frameCount) {
+    const size_t at = m_in.size();
+    m_in.resize(at + frameCount * 2);
+    for (size_t i = 0; i < frameCount * 2; ++i) {
+        m_in[at + i] = static_cast<float>(frames[i]);
+    }
+}
+
+void AudioRateConverter::Convert(int16_t* out, size_t frameCount) {
+    constexpr int taps = 2 * kHalfTaps;
+    const int64_t have = static_cast<int64_t>(m_in.size() / 2);
+    for (size_t i = 0; i < frameCount; ++i) {
+        const int64_t base = static_cast<int64_t>(m_pos);
+        if (m_table.empty() || base + kHalfTaps >= have) {
+            std::fill(out + i * 2, out + frameCount * 2, int16_t{0});
+            break;
+        }
+        const double phase = (m_pos - static_cast<double>(base)) * kPhases;
+        const int p = std::min(static_cast<int>(phase), kPhases - 1);
+        const float mix = static_cast<float>(phase - p);
+        const float* c0 = &m_table[static_cast<size_t>(p) * taps];
+        const float* c1 = c0 + taps;
+        const float* src = &m_in[static_cast<size_t>(base - kHalfTaps + 1) * 2];
+        float left = 0.0f;
+        float right = 0.0f;
+        for (int t = 0; t < taps; ++t) {
+            const float c = c0[t] + (c1[t] - c0[t]) * mix;
+            left += src[t * 2] * c;
+            right += src[t * 2 + 1] * c;
+        }
+        out[i * 2] = ToSample(left);
+        out[i * 2 + 1] = ToSample(right);
+        m_pos += m_step;
+    }
+    // Drop the input no later output frame reads, in chunks so the erase stays rare.
+    const int64_t drop = static_cast<int64_t>(m_pos) - kHalfTaps + 1;
+    if (drop >= 4096) {
+        m_in.erase(m_in.begin(), m_in.begin() + drop * 2);
+        m_pos -= static_cast<double>(drop);
+    }
+}

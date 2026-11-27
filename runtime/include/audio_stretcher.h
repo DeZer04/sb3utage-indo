@@ -25,6 +25,9 @@ public:
         float playedMs = 0.0f;
     };
     Stats TakeStats();
+    // What a push waits before it is heard from the stretcher: the backlog past the analysis position
+    // plus the output made but not yet pulled, in ms at the game's rate.
+    float BufferedMs() const;
 
 private:
     bool MakeSegment();
@@ -61,4 +64,25 @@ private:
 
     Stats m_stats;
     bool m_statsFresh = true;
+};
+
+// Sample rate conversion for the host output (stereo int16, windowed sinc, 32 taps): the game mixes at
+// 32 kHz, and only the device's own rate (48 kHz on the phones so far) gets AAudio's low-latency path.
+// Adds half the filter (16 input frames, 0.5 ms). Not thread-safe: the caller locks.
+class AudioRateConverter {
+public:
+    void Reset(uint32_t inRate, uint32_t outRate);
+    // Input frames Push must add before Convert can write frameCount output frames.
+    size_t InputNeeded(size_t frameCount) const;
+    void Push(const int16_t* frames, size_t frameCount);
+    // Writes frameCount frames; silence for any it has no input for.
+    void Convert(int16_t* out, size_t frameCount);
+
+private:
+    static constexpr int kHalfTaps = 16;
+    static constexpr int kPhases = 128;
+    std::vector<float> m_table;  // kPhases + 1 rows of 2 * kHalfTaps taps, each row summing to 1
+    std::vector<float> m_in;     // interleaved stereo, frame 0 = oldest kept
+    double m_pos = 0.0;          // input position of the next output frame
+    double m_step = 1.0;         // input frames per output frame
 };
