@@ -2948,6 +2948,23 @@ FIXES = [
     ('src/hle/vi.cpp',
      '        s_boostLastEnd = Clock::now();\n        s_boostLastIdle = idle;\n    }\n',
      '        s_boostLastEnd = Clock::now();\n        s_boostLastIdle = idle;\n    }\n#if MKW_FP_SINGLE_FAST && defined(__aarch64__)\n    // On arm64 the single-precision fast paths take guest FPSCR[NI] from FPCR.FZ alone, with AH clear\n    // (PpcForceSingleValueInline). MkwApplyHostNiMode writes them with their mirror; should anything\n    // ever change FPCR behind it on the game thread, say so once and put it back. One read a frame.\n    {\n        const uint32_t fpcr = MkwGetHostFpControl();\n        if (((fpcr & kMkwFpControlFlushToZeroBits) != 0) != g_mkwHostNiActive ||\n            (fpcr & kMkwFpControlGuestClearBits) != 0) [[unlikely]] {\n            static bool s_fpcrLogged = false;\n            if (!s_fpcrLogged) {\n                s_fpcrLogged = true;\n                RT_LOGF(RT_TAG_RUNTIME, "fp: FPCR %08x on the game thread disagreed with guest NI %s; set again\\n",\n                        fpcr, g_mkwHostNiActive ? "on" : "off");\n            }\n            MkwApplyHostNiMode(g_mkwHostNiActive ? 0x4u : 0u);\n        }\n    }\n#endif\n'),
+    # 1.0.7 fp R2: stfs of a value that is exactly a float stores its bits (ConvertPpcStfsBits); anything else
+    # narrows as before.
+    ('include/memory_access.h',
+     '#include "guest_flat_memory.h"\n#include "memory.h"\n',
+     '#include "guest_flat_memory.h"\n#include "isa/ppc_isa_config.h"\n#include "memory.h"\n'),
+    ('include/memory_access.h',
+     'MKW_MEMORY_FORCE_INLINE float PpcSingleBitsToFloat(uint32_t bits) {\n',
+     "// What stfs stores. An FPR value that is exactly a float - what lfs and every single-precision op\n// leave there, so nearly every stfs - narrows to that float's bits, the same as the conversion\n// above gives; where the value is a widened float the compiler can see, the store then needs no\n// conversion at all, only a NaN test. The test compares bits, so a NaN, a double denormal under NI\n// (which the FPU would compare as equal to zero) and anything else take the conversion above.\n// One case stores other bits than before: under NI, a denormal that lfs loaded and stfs stores with\n// no arithmetic between keeps its bits, as on the console, where widening it to double used to\n// flush it.\nMKW_MEMORY_FORCE_INLINE uint32_t ConvertPpcStfsBits(double value) {\n#if MKW_FP_SINGLE_FAST\n    const float single = static_cast<float>(value);\n    const double widened = single;\n    uint64_t valueBits = 0, widenedBits = 0;\n    std::memcpy(&valueBits, &value, sizeof(valueBits));\n    std::memcpy(&widenedBits, &widened, sizeof(widenedBits));\n    if (widenedBits == valueBits && single == single) [[likely]] {\n        uint32_t bits = 0;\n        std::memcpy(&bits, &single, sizeof(bits));\n        return bits;\n    }\n#endif\n    return ConvertPpcDoubleToSingleBits(value);\n}\n\nMKW_MEMORY_FORCE_INLINE float PpcSingleBitsToFloat(uint32_t bits) {\n"),
+    ('include/memory_access.h',
+     '    const uint32_t bits = ConvertPpcDoubleToSingleBits(v);\n    if (WriteResolvedScalar(r, o, bits)) return;\n',
+     '    const uint32_t bits = ConvertPpcStfsBits(v);\n    if (WriteResolvedScalar(r, o, bits)) return;\n'),
+    ('include/memory_access.h',
+     '    const uint32_t bits = ConvertPpcDoubleToSingleBits(value);\n    if (FlatWriteNeedsPolicy(address)) [[unlikely]] { WriteFloat32Slow(address, value); return; }\n',
+     '    const uint32_t bits = ConvertPpcStfsBits(value);\n    if (FlatWriteNeedsPolicy(address)) [[unlikely]] { WriteFloat32Slow(address, value); return; }\n'),
+    ('include/memory_access.h',
+     '    FlatStore<uint32_t>(address, ConvertPpcDoubleToSingleBits(value));\n',
+     '    FlatStore<uint32_t>(address, ConvertPpcStfsBits(value));\n'),
 ]
 
 
