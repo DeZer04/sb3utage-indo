@@ -476,6 +476,9 @@ std::atomic<float> g_widePerspectiveAspect{0.0f};
 std::atomic<bool> g_fill2D{false};
 // The current projection is squeezed to 16:9 by Fill 2D (see fill2d_full_width_plain).
 static bool g_fill2DSqueezed = false;
+// The current projection is an orthographic one that Hor+ widened as a camera (logged by
+// fill2d_full_width_plain, never stretched).
+static bool g_orthoHorPlus = false;
 static const bool g_logOrtho = std::getenv("BASARA_LOG_ORTHO") != nullptr;
 
 static void apply_xf_projection() {
@@ -502,6 +505,7 @@ static void apply_xf_projection() {
   // Wii's anamorphic 16:9 (a 4:3-shaped view the TV stretched). Filling a screen wider than 16:9
   // stretches it further; with Fill 2D on it is squeezed back to 16:9 around the centre instead.
   g_fill2DSqueezed = false;
+  g_orthoHorPlus = g_gxState.projType == GX_ORTHOGRAPHIC && widen != 1.0f;
   if (wide > 0.0f && widen == 1.0f && g_fill2D.load(std::memory_order_relaxed) &&
       g_gxState.projType == GX_ORTHOGRAPHIC && raw[0] != 0.0f && raw[2] != 0.0f && 2.0f / std::fabs(raw[2]) > 150.0f &&
       wide > 16.0f / 9.0f + 0.01f) {
@@ -2483,11 +2487,12 @@ static float fill2d_read_comp(const u8* p, GXCompType type, bool le) noexcept {
 // Basara, Fill 2D (Proportional HUD): the HUD keeps its 16:9 shape in the middle of a wider screen, so a
 // plain 2D quad across the game's whole width (the black bars of a victory pose or a cutscene, a fade)
 // left the sides of the widened 3D view uncovered (a 20:9 phone on 1.0.7-dev6). Such a draw takes the
-// game's own horizontal scale, edge to edge: at most 8 vertices, untextured or with a texture of a few
-// texels (a solid colour), from the left edge of the game's screen to the right one. Pictures (movies,
-// backgrounds) keep their shape. BASARA_FILL2D_EDGES=0 turns it off.
+// game's own horizontal scale, edge to edge: at most 8 vertices, no texture read by its TEV stages or one
+// of a few texels (a solid colour), from the left edge of the game's screen to the right one. Pictures
+// (movies, backgrounds) keep their shape. BASARA_FILL2D_EDGES=0 turns it off.
 static bool fill2d_full_width_plain(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept {
-  if (!g_fill2DSqueezed || g_gxState.projType != GX_ORTHOGRAPHIC || vtxCount < 3 || vtxCount > 64) LIKELY {
+  if ((!g_fill2DSqueezed && !g_orthoHorPlus) || g_gxState.projType != GX_ORTHOGRAPHIC || vtxCount < 3 ||
+      vtxCount > 64) LIKELY {
     return false;
   }
   static const bool off = [] {
@@ -2497,23 +2502,32 @@ static bool fill2d_full_width_plain(GXVtxFmt fmt, const u8* vertices, u16 vtxCou
   if (off) {
     return false;
   }
+  // Plain: no stage's combiner reads its texture (a texture left bound counts for nothing), or the
+  // texture is a few texels.
   u32 texW = 0;
   u32 texH = 0;
+  bool usesTexture = false;
+  bool efbCopy = false;
   for (u32 i = 0; i < g_gxState.numTevStages && i < MaxTevStages; ++i) {
-    const GXTexMapID id = g_gxState.tevStages[i].texMapId;
-    if (id < GX_MAX_TEXMAP) {
-      if (const auto& tex = get_texture(id)) {
-        texW = std::max(texW, tex.texObj.width());
-        texH = std::max(texH, tex.texObj.height());
-      }
+    const auto& stage = g_gxState.tevStages[i];
+    if (stage.texMapId >= GX_MAX_TEXMAP || !tev_stage_combiner_uses_texture(stage)) {
+      continue;
+    }
+    if (const auto& tex = get_texture(stage.texMapId)) {
+      usesTexture = true;
+      texW = std::max(texW, tex.texObj.width());
+      texH = std::max(texH, tex.texObj.height());
+      const u32 f = tex.texObj.format();
+      efbCopy = efbCopy || (f >= 0x10 && f <= 0x3F) || g_gxState.copyTextures.contains(tex.texObj.data);
     }
   }
-  const bool plain = texW <= 8 && texH <= 8;
-  // The first 48 draws that cover most of the width are logged with what they are (1.0.7-dev12: the top
-  // bar of a stage intro stayed in the middle while the bottom one reached the edges); after that only a
-  // plain draw of at most 8 vertices is looked at.
-  static u32 s_logged = 0;
-  if (s_logged >= 48 && (vtxCount > 8 || !plain)) LIKELY {
+  const bool plain = !usesTexture || (texW <= 8 && texH <= 8);
+  // Each new kind of draw that covers most of the width is logged once, 256 kinds at most (1.0.7-dev13:
+  // the top bar of a stage intro stayed in the middle while the bottom one reached the edges). Once
+  // that is full, only a plain squeezed draw of at most 8 vertices is looked at.
+  static absl::flat_hash_set<u64> s_logged;
+  constexpr size_t kMaxLogged = 256;
+  if (s_logged.size() >= kMaxLogged && (vtxCount > 8 || !plain || g_orthoHorPlus)) LIKELY {
     return false;
   }
   const auto& attr = g_gxState.vtxFmts[fmt].attrs[GX_VA_POS];
@@ -2575,13 +2589,23 @@ static bool fill2d_full_width_plain(GXVtxFmt fmt, const u8* vertices, u16 vtxCou
   // At least 4% of the screen's height (a clip-space span of 0.08 of 2): the bars of a victory pose are
   // ~10% each, a fade all of it. The white rules around a menu panel (a few lines) reached into the black
   // sides of a menu on dev10.
-  const bool stretch = plain && vtxCount <= 8 && minX <= -0.98f && maxX >= 0.98f && maxY - minY >= 0.08f;
-  if (s_logged < 48 && maxX - minX >= 1.8f && maxY - minY >= 0.04f) UNLIKELY {
-    ++s_logged;
-    Log.info("Fill 2D: {} {} vertices, texture {}x{}, x {:.3f}..{:.3f}, y {:.3f}..{:.3f}, {} TEV stage(s), blend {}, "
-             "pos {}",
-             stretch ? "edge to edge:" : "kept in the middle:", vtxCount, texW, texH, minX, maxX, minY, maxY,
-             static_cast<u32>(g_gxState.numTevStages), static_cast<u32>(g_gxState.blendMode), posDesc);
+  const bool stretch = !g_orthoHorPlus && plain && vtxCount <= 8 && minX <= -0.98f && maxX >= 0.98f &&
+                       maxY - minY >= 0.08f;
+  if (s_logged.size() < kMaxLogged && maxX - minX >= 1.8f && maxY - minY >= 0.04f) UNLIKELY {
+    const auto bucket = [](float v) { return static_cast<u64>(static_cast<s64>(std::lround(v * 20.0f)) & 0xFF); };
+    const u64 key = static_cast<u64>(g_orthoHorPlus ? 2 : stretch ? 1 : 0) | u64{vtxCount} << 2 |
+                    u64{std::min(texW, 1023u)} << 9 | u64{std::min(texH, 1023u)} << 19 | u64{usesTexture} << 29 |
+                    u64{efbCopy} << 30 | bucket(minX) << 31 | bucket(maxX) << 39 | bucket(maxY - minY) << 47 |
+                    u64{static_cast<u32>(g_gxState.blendMode) & 3u} << 55;
+    if (s_logged.insert(key).second) {
+      const auto& vp = g_gxState.renderViewport;
+      Log.info("Fill 2D: {} {} vertices, texture {}x{} ({}{}), x {:.3f}..{:.3f}, y {:.3f}..{:.3f}, ortho {:.0f}x{:.0f}, "
+               "viewport {:.0f},{:.0f} {:.0f}x{:.0f}, {} TEV stage(s), blend {}",
+               g_orthoHorPlus ? "Hor+ ortho, not squeezed:" : stretch ? "edge to edge:" : "kept in the middle:",
+               vtxCount, texW, texH, usesTexture ? "sampled" : "not sampled", efbCopy ? ", EFB copy" : "", minX, maxX,
+               minY, maxY, 2.0f / std::fabs(raw[0]), 2.0f / std::fabs(raw[2]), vp.left, vp.top, vp.width, vp.height,
+               static_cast<u32>(g_gxState.numTevStages), static_cast<u32>(g_gxState.blendMode));
+    }
   }
   return stretch;
 }
