@@ -474,8 +474,9 @@ static void apply_xf_viewport() {
 std::atomic<float> g_widePerspectiveAspect{0.0f};
 // Basara: squeeze screen-sized 2D back to 16:9 while the picture fills a wider screen (see below).
 std::atomic<bool> g_fill2D{false};
-// The current projection is squeezed to 16:9 by Fill 2D (see fill2d_screen_layer).
+// The current projection is squeezed to 16:9 by Fill 2D (see fill2d_screen_layer), by this factor.
 static bool g_fill2DSqueezed = false;
+static float g_fill2DSqueeze = 1.0f;
 // The current projection is an orthographic one that Hor+ widened as a camera (logged by
 // fill2d_screen_layer, never stretched).
 static bool g_orthoHorPlus = false;
@@ -511,6 +512,7 @@ static void apply_xf_projection() {
       wide > 16.0f / 9.0f + 0.01f) {
     widen = (16.0f / 9.0f) / wide;
     g_fill2DSqueezed = true;
+    g_fill2DSqueeze = widen;
   }
   if (g_logOrtho && g_gxState.projType == GX_ORTHOGRAPHIC) {
     static std::mutex s_lock;
@@ -2484,22 +2486,57 @@ static float fill2d_read_comp(const u8* p, GXCompType type, bool le) noexcept {
   }
 }
 
-// Basara, Fill 2D (Proportional HUD): the HUD keeps its 16:9 shape in the middle of a wider screen, so a
-// 2D layer across the game's whole width (the black bars of a victory pose or a cutscene, a fade, a menu
-// background) left the sides of the widened 3D view uncovered (a 20:9 phone on 1.0.7-dev6). Such a layer
-// (at most 8 vertices, see the rule below) takes the game's own horizontal scale, edge to edge, as Fill
-// without Proportional HUD drew all 2D. BASARA_FILL2D_EDGES=0 turns it off.
-static bool fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept {
+// Basara, Fill 2D (Proportional HUD): the HUD keeps its 16:9 shape in the middle of a wider screen (the
+// projection is squeezed, apply_xf_projection), while 2D across the game's width still reaches the
+// screen's edges: the black bars of a victory pose or a cutscene, fades, menu backgrounds, EFB copies,
+// brush wipes. 1.0.7-dev14/15 picked such layers out draw by draw, stretched or squeezed, and flickered
+// wherever a draw crossed a threshold from one frame to the next (cutscenes, ultimates, Basara mode).
+// Now a draw's horizontal map follows its extent continuously: a narrow draw (most of the HUD) stays
+// squeezed, a wide one maps its ends through fill2d_screen_x (squeezed in the middle, an edge band that
+// reaches the screen's edge), and widths in between blend the two, so a draw that grows or slides moves
+// smoothly. A movie stays squeezed (pillarboxed, not stretched). BASARA_FILL2D_EDGES=0 keeps all 2D squeezed.
+struct Fill2DMap {
+  bool on = false;
+  float scale = 1.0f;   // times the game's own horizontal clip x
+  float offset = 0.0f;  // added after
+};
+
+// The game's |x| up to BASARA_FILL2D_INNER (0.92) stays squeezed; the band out to 0.98 stretches to the
+// screen's edge; a point between there and the game's side sits on the edge, and one past the side goes
+// on unsqueezed (a sliding layer). Continuous, so two draws that meet still meet.
+static float fill2d_screen_x(float x) noexcept {
+  static const float inner = [] {
+    const char* v = std::getenv("BASARA_FILL2D_INNER");
+    const float f = v != nullptr ? static_cast<float>(std::atof(v)) : 0.0f;
+    return f >= 0.3f && f <= 0.97f ? f : 0.92f;
+  }();
+  constexpr float edge = 0.98f;
+  const float s = g_fill2DSqueeze;
+  const float ax = std::fabs(x);
+  float out;
+  if (ax <= inner) {
+    out = s * ax;
+  } else if (ax <= edge) {
+    out = s * inner + (ax - inner) * (1.0f - s * inner) / (edge - inner);
+  } else if (ax <= 1.0f) {
+    out = 1.0f;
+  } else {
+    out = ax;
+  }
+  return std::copysign(out, x);
+}
+
+static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept {
   if ((!g_fill2DSqueezed && !g_orthoHorPlus) || g_gxState.projType != GX_ORTHOGRAPHIC || vtxCount < 3 ||
-      vtxCount > 64) LIKELY {
-    return false;
+      vtxCount > 256) LIKELY {
+    return {};
   }
   static const bool off = [] {
     const char* v = std::getenv("BASARA_FILL2D_EDGES");
     return v != nullptr && *v == '0';
   }();
   if (off) {
-    return false;
+    return {};
   }
   // The textures the TEV stages read (one left bound and never read counts for nothing).
   u32 texW = 0;
@@ -2520,12 +2557,12 @@ static bool fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, 
     }
   }
   // Each new kind of draw that covers most of the width is logged once, 256 kinds at most (1.0.7-dev13:
-  // the top bar of a stage intro stayed in the middle while the bottom one reached the edges). Once
-  // that is full, only a squeezed draw of at most 8 vertices is looked at.
+  // the top bar of a stage intro stayed in the middle while the bottom one reached the edges). A Hor+
+  // ortho is only looked at for that log.
   static absl::flat_hash_set<u64> s_logged;
   constexpr size_t kMaxLogged = 256;
-  if (s_logged.size() >= kMaxLogged && (vtxCount > 8 || g_orthoHorPlus)) LIKELY {
-    return false;
+  if (s_logged.size() >= kMaxLogged && g_orthoHorPlus) LIKELY {
+    return {};
   }
   const auto& attr = g_gxState.vtxFmts[fmt].attrs[GX_VA_POS];
   u32 compSize;
@@ -2542,7 +2579,7 @@ static bool fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, 
     compSize = 4;
     break;
   default:
-    return false;
+    return {};
   }
   const u32 comps = attr.cnt == GX_POS_XYZ ? 3 : 2;
   const float scale = attr.type == GX_F32 ? 1.0f : 1.0f / static_cast<float>(1u << attr.frac);
@@ -2563,12 +2600,12 @@ static bool fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, 
       const u32 idx = posDesc == GX_INDEX8 ? p[0] : (u32{p[0]} << 8 | p[1]);
       const u32 at = idx * array.stride;
       if (array.data == nullptr || at + comps * compSize > array.size) {
-        return false;
+        return {};
       }
       p = static_cast<const u8*>(array.data) + at;
       le = array.le;
     } else if (posDesc != GX_DIRECT) {
-      return false;
+      return {};
     }
     float c[3] = {0.0f, 0.0f, 0.0f};
     for (u32 k = 0; k < comps; ++k) {
@@ -2583,52 +2620,66 @@ static bool fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, 
     minY = std::min(minY, y);
     maxY = std::max(maxY, y);
   }
-  // Screen layers go edge to edge, the HUD keeps its shape. A layer is a draw across the game's whole
-  // width (bars, fades, panels, menu backgrounds and overlays, and EFB copies, which hold the whole
-  // widened picture: squeezed, a finishing blow's red tint shrank into the middle with seams), or a
-  // screen-high draw sliding past the game's edges (a brush wipe's strips and black quads: on dev14 the
-  // plain quads were stretched and the textured strips not, and the wipe tore at both sides). Not: a
-  // movie (Mobiclip's 640x352 frame, its YUV planes and 3+ TEV stages keep the 16:9 picture), a rule
-  // under 4% of the screen's height (a menu panel's white rules reached into the black sides on dev10),
-  // or a strip that decodes far outside the screen.
+  // A narrow draw (most of the HUD) keeps the squeeze wherever it is, so the pieces of a gauge or a
+  // portrait frame stay together. A draw across most of the game's width maps its two ends through
+  // fill2d_screen_x: bars, fades, panels, menu backgrounds and EFB copies (which hold the whole widened
+  // picture: squeezed, a finishing blow's red tint shrank into the middle with seams) reach the screen's
+  // edges, and a brush wipe's strips and black quads slide on past them. Widths in between blend the
+  // two, and so do heights between 4% and 8% of the screen (a menu panel's white rules reached into the
+  // black sides on dev10), so no draw jumps between two maps from one frame to the next. Not mapped: a
+  // movie (Mobiclip's 640x352 frame, its YUV planes and 3+ TEV stages keep the 16:9 picture) or a strip
+  // that decodes far outside the screen.
   const float width = maxX - minX;
   const float height = maxY - minY;
-  const bool across = minX <= -0.98f && maxX >= 0.98f && height >= 0.08f;
-  const bool sliding = (minX < -1.02f || maxX > 1.02f) && width >= 1.0f && height >= 1.9f;
   const bool movie = !efbCopy && (g_gxState.numTevStages >= 3 || (texW == 640 && texH == 352) ||
                                   (texW == 320 && texH == 176));
-  const bool stretch = !g_orthoHorPlus && vtxCount <= 8 && !movie && width <= 4.5f && (across || sliding);
-  if (s_logged.size() < kMaxLogged && maxX - minX >= 1.8f && maxY - minY >= 0.04f) UNLIKELY {
+  const auto ramp = [](float v, float lo, float hi) { return std::clamp((v - lo) / (hi - lo), 0.0f, 1.0f); };
+  Fill2DMap map;
+  if (!g_orthoHorPlus && !movie && width <= 4.5f) {
+    const float wide = ramp(width, 1.0f, 1.7f) * ramp(height, 0.04f, 0.08f);
+    if (wide > 0.0f) {
+      const float s = g_fill2DSqueeze;
+      const float left = fill2d_screen_x(minX);
+      const float right = fill2d_screen_x(maxX);
+      const float endsScale = width > 1e-4f ? (right - left) / width : s;
+      const float endsOffset = left - endsScale * minX;
+      map.scale = s + (endsScale - s) * wide;
+      map.offset = endsOffset * wide;
+      map.on = std::fabs(map.scale - s) > 1e-5f || std::fabs(map.offset) > 1e-5f;
+    }
+  }
+  if (s_logged.size() < kMaxLogged && width >= 1.8f && height >= 0.04f) UNLIKELY {
     const auto bucket = [](float v) { return static_cast<u64>(static_cast<s64>(std::lround(v * 20.0f)) & 0xFF); };
-    const u64 key = static_cast<u64>(g_orthoHorPlus ? 2 : stretch ? 1 : 0) | u64{vtxCount} << 2 |
+    const u64 key = static_cast<u64>(g_orthoHorPlus ? 2 : map.on ? 1 : 0) | u64{vtxCount} << 2 |
                     u64{std::min(texW, 1023u)} << 9 | u64{std::min(texH, 1023u)} << 19 | u64{usesTexture} << 29 |
                     u64{efbCopy} << 30 | bucket(minX) << 31 | bucket(maxX) << 39 | bucket(maxY - minY) << 47 |
                     u64{static_cast<u32>(g_gxState.blendMode) & 3u} << 55;
     if (s_logged.insert(key).second) {
       const auto& vp = g_gxState.renderViewport;
-      Log.info("Fill 2D: {} {} vertices, texture {}x{} ({}{}), x {:.3f}..{:.3f}, y {:.3f}..{:.3f}, ortho {:.0f}x{:.0f}, "
-               "viewport {:.0f},{:.0f} {:.0f}x{:.0f}, {} TEV stage(s), blend {}",
-               g_orthoHorPlus ? "Hor+ ortho, not squeezed:" : stretch ? "edge to edge:" : "kept in the middle:",
+      Log.info("Fill 2D: {} {} vertices, texture {}x{} ({}{}), x {:.3f}..{:.3f}, y {:.3f}..{:.3f}, map x{:.3f}{:+.3f}, "
+               "ortho {:.0f}x{:.0f}, viewport {:.0f},{:.0f} {:.0f}x{:.0f}, {} TEV stage(s), blend {}",
+               g_orthoHorPlus ? "Hor+ ortho, not squeezed:" : map.on ? "mapped to the edges:" : "kept in the middle:",
                vtxCount, texW, texH, usesTexture ? "sampled" : "not sampled", efbCopy ? ", EFB copy" : "", minX, maxX,
-               minY, maxY, 2.0f / std::fabs(raw[0]), 2.0f / std::fabs(raw[2]), vp.left, vp.top, vp.width, vp.height,
+               minY, maxY, map.on ? map.scale : g_fill2DSqueeze, map.on ? map.offset : 0.0f, 2.0f / std::fabs(raw[0]),
+               2.0f / std::fabs(raw[2]), vp.left, vp.top, vp.width, vp.height,
                static_cast<u32>(g_gxState.numTevStages), static_cast<u32>(g_gxState.blendMode));
     }
   }
-  return stretch;
+  return map;
 }
 
-// Draws one draw with the game's own horizontal scale (fill2d_screen_layer), then puts the 16:9
-// squeeze back. Both changes make the next draw build its uniforms again, which also keeps it out of a merge.
+// Draws one draw with its own horizontal map (fill2d_screen_layer), then puts the 16:9 squeeze back.
+// Both changes make the next draw build its uniforms again, which also keeps it out of a merge.
 struct Fill2DStretch {
   bool on;
   float scale = 0.0f;
   float offset = 0.0f;
-  explicit Fill2DStretch(bool stretch) noexcept : on(stretch) {
+  explicit Fill2DStretch(const Fill2DMap& map) noexcept : on(map.on) {
     if (on) UNLIKELY {
       scale = g_gxState.proj.m0[0];
       offset = g_gxState.proj.m0[3];
-      g_gxState.proj.m0[0] = g_gxState.xfProjection[0];
-      g_gxState.proj.m0[3] = g_gxState.xfProjection[1];
+      g_gxState.proj.m0[0] = g_gxState.xfProjection[0] * map.scale;
+      g_gxState.proj.m0[3] = g_gxState.xfProjection[1] * map.scale + map.offset;
       g_gxState.stateDirty = true;
     }
   }
