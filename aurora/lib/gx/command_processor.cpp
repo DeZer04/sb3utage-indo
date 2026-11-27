@@ -2531,6 +2531,8 @@ static bool fill2d_full_width_plain(GXVtxFmt fmt, const u8* vertices, u16 vtxCou
   const auto& raw = g_gxState.xfProjection;
   float minX = 2.0f;
   float maxX = -2.0f;
+  float minY = 2.0f;
+  float maxY = -2.0f;
   for (u32 v = 0; v < vtxCount; ++v) {
     const u8* vtx = vertices + v * vtxSize;
     const u8* p = vtx + posOffset;
@@ -2551,12 +2553,18 @@ static bool fill2d_full_width_plain(GXVtxFmt fmt, const u8* vertices, u16 vtxCou
       c[k] = fill2d_read_comp(p + k * compSize, attr.type, le) * scale;
     }
     const u32 slot = std::min<u32>(pnIndexed ? vtx[0] / 3u : g_gxState.currentPnMtx, MaxPnMtx - 1);
-    const auto& row = g_gxState.pnMtx[slot].pos.m0;
-    const float x = raw[0] * (row.m[0] * c[0] + row.m[1] * c[1] + row.m[2] * c[2] + row.m[3]) + raw[1];
+    const auto& mtx = g_gxState.pnMtx[slot].pos;
+    const float x = raw[0] * (mtx.m0.m[0] * c[0] + mtx.m0.m[1] * c[1] + mtx.m0.m[2] * c[2] + mtx.m0.m[3]) + raw[1];
+    const float y = raw[2] * (mtx.m1.m[0] * c[0] + mtx.m1.m[1] * c[1] + mtx.m1.m[2] * c[2] + mtx.m1.m[3]) + raw[3];
     minX = std::min(minX, x);
     maxX = std::max(maxX, x);
+    minY = std::min(minY, y);
+    maxY = std::max(maxY, y);
   }
-  return minX <= -0.98f && maxX >= 0.98f;
+  // At least 4% of the screen's height (a clip-space span of 0.08 of 2): the bars of a victory pose are
+  // ~10% each, a fade all of it. The white rules around a menu panel (a few lines) reached into the black
+  // sides of a menu on dev10.
+  return minX <= -0.98f && maxX >= 0.98f && maxY - minY >= 0.08f;
 }
 
 // Draws one draw with the game's own horizontal scale (fill2d_full_width_plain), then puts the 16:9
