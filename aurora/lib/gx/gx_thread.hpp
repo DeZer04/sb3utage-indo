@@ -91,6 +91,14 @@ bool stream_mark_reached(uint64_t mark) noexcept;
 // Hand over the pending bytes and wait until `mark` is reached.
 void wait_stream_mark(uint64_t mark, SyncReason reason);
 
+// Producer only, while offloading: whether a forwarded state change may be written into the FIFO
+// stream as a GX_LOAD_AURORA command instead of a posted closure. Not while a display list is being
+// recorded (the command would wait in the list) and not in the bisect mode that runs posts on the
+// producer (BASARA_GX_THREAD=2); BASARA_GX_STREAM_STATE=0 turns it off.
+bool state_in_stream() noexcept;
+// GX_LOAD_AURORA_CALL: runs registered callback `index` on `arg` (unknown indexes do nothing).
+void run_stream_call(uint8_t index, uint32_t arg);
+
 // Bisecting (BASARA_GX_SYNC_AFTER=mask): the producer syncs right after the call sites in `bit`
 // (1 GXCallDisplayList, 2 GXEnd, 4 GXLoadTexObj, 8 every posted closure). No-op when not offloading.
 enum : unsigned { kSyncAfterDisplayList = 1, kSyncAfterEnd = 2, kSyncAfterLoadTexObj = 4, kSyncAfterPost = 8 };

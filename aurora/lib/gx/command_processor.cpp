@@ -3323,6 +3323,41 @@ bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
   } else if (subCmd == GX_LOAD_AURORA_DEBUG_MARKER_INSERT) {
     auto label = read_string(data, pos, size, bigEndian);
     gfx::insert_debug_marker(std::move(label));
+  } else if (subCmd == GX_LOAD_AURORA_CALL) {
+    CHECK(pos + 5 <= size, "GX_LOAD_AURORA_CALL read overrun");
+    const u8 index = data[pos];
+    pos += 1;
+    const u32 arg = read_u32(data + pos, bigEndian);
+    pos += 4;
+    thread::run_stream_call(index, arg);
+  } else if (subCmd == GX_LOAD_AURORA_TEX_COPY_SRC) {
+    // What GXSetTexCopySrc's posted closure did, at the same stream point.
+    CHECK(pos + 8 <= size, "GX_LOAD_AURORA_TEX_COPY_SRC read overrun");
+    const u16 left = read_u16(data + pos, bigEndian);
+    const u16 top = read_u16(data + pos + 2, bigEndian);
+    const u16 wd = read_u16(data + pos + 4, bigEndian);
+    const u16 ht = read_u16(data + pos + 6, bigEndian);
+    pos += 8;
+    g_gxState.texCopySrc = {left, top, wd, ht};
+    g_gxState.texCopySrcRenderSpace = false;
+  } else if (subCmd == GX_LOAD_AURORA_TEX_COPY_DST) {
+    // What GXSetTexCopyDst's posted closure did, at the same stream point.
+    CHECK(pos + 9 <= size, "GX_LOAD_AURORA_TEX_COPY_DST read overrun");
+    const u16 wd = read_u16(data + pos, bigEndian);
+    const u16 ht = read_u16(data + pos + 2, bigEndian);
+    const auto fmt = static_cast<GXTexFmt>(read_u32(data + pos + 4, bigEndian));
+    const bool mipmap = data[pos + 8] != 0;
+    pos += 9;
+    g_gxState.texCopyFmt = fmt;
+    g_gxState.texCopyDstWidth = wd;
+    g_gxState.texCopyDstHeight = ht;
+    g_gxState.texCopyHalfScale = mipmap;
+  } else if (subCmd == GX_LOAD_AURORA_SCISSOR_OFFSET) {
+    // What GXSetScissorBoxOffset's posted closure did, at the same stream point.
+    CHECK(pos + 8 <= size, "GX_LOAD_AURORA_SCISSOR_OFFSET read overrun");
+    g_gxState.scissorOffsetX = static_cast<s32>(read_u32(data + pos, bigEndian));
+    g_gxState.scissorOffsetY = static_cast<s32>(read_u32(data + pos + 4, bigEndian));
+    pos += 8;
   }
 
   else {

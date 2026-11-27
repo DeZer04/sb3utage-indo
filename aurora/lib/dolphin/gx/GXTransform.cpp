@@ -213,7 +213,12 @@ void GXSetZScaleOffset(f32 scale, f32 offset) {
 }
 
 void GXSetScissorBoxOffset(s32 x_off, s32 y_off) {
-  if (aurora::gx::thread::offload()) {
+  if (aurora::gx::thread::offload() && aurora::gx::thread::state_in_stream()) {
+    // A FIFO command rather than a posted closure (BASARA_GX_STREAM_STATE), ahead of the BP write.
+    GX_WRITE_AURORA(GX_LOAD_AURORA_SCISSOR_OFFSET);
+    GX_WRITE_U32(static_cast<u32>(x_off));
+    GX_WRITE_U32(static_cast<u32>(y_off));
+  } else if (aurora::gx::thread::offload()) {
     aurora::gx::thread::post([=] {
       g_gxState.scissorOffsetX = x_off;
       g_gxState.scissorOffsetY = y_off;

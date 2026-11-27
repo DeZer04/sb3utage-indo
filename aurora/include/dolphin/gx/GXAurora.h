@@ -63,6 +63,34 @@ extern "C" {
 
 #define GX_LOAD_AURORA_INVALIDATE_TEX_ALL 0x0035
 
+/*
+ * State the producer used to hand the GX thread as posted closures, written into the FIFO stream
+ * instead (BASARA_GX_STREAM_STATE): it lands at the same point in the stream without a mutex, a
+ * std::function and a split chunk.
+ */
+
+/**
+ * Runs a callback registered with the GX thread (AuroraGxThreadPostCall) on its u32 argument.
+ * Followed by a u8 callback index and the u32 argument.
+ */
+#define GX_LOAD_AURORA_CALL 0x0040
+
+/**
+ * GXSetTexCopySrc: four u16 values (left, top, width, height), in guest EFB coordinates.
+ */
+#define GX_LOAD_AURORA_TEX_COPY_SRC 0x0041
+
+/**
+ * GXSetTexCopyDst: u16 width, u16 height, u32 format and a u8 mipmap flag.
+ */
+#define GX_LOAD_AURORA_TEX_COPY_DST 0x0042
+
+/**
+ * GXSetScissorBoxOffset's offsets as given (two s32: x, y), ahead of its BP 0x59 write. The BP decode
+ * rounds odd offsets and skips a value it already has, so the register alone is not the same state.
+ */
+#define GX_LOAD_AURORA_SCISSOR_OFFSET 0x0043
+
 
 /*
  * Debug marker stuff

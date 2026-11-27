@@ -5,8 +5,11 @@
 #include "../webgpu/gpu.hpp"
 
 #include <aurora/aurora.h>
+#include <dolphin/gx/GXAurora.h>
+#include <dolphin/gx/GXCommandList.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -494,6 +497,48 @@ bool stream_mark_reached(uint64_t mark) noexcept {
   return mark == 0 || g_itemsDone.load(std::memory_order_acquire) >= mark;
 }
 
+bool state_in_stream() noexcept {
+  // Read on the first forwarded call, long after main() applied env.txt.
+  static const bool on = [] {
+    const char* mode = std::getenv("BASARA_GX_THREAD");
+    const char* value = std::getenv("BASARA_GX_STREAM_STATE");
+    const bool result = (mode == nullptr || mode[0] != '2') && (value == nullptr || value[0] != '0');
+    Log.info("GX state changes: {}", result ? "in the FIFO stream" : "posted closures");
+    return result;
+  }();
+  return on && !fifo::in_display_list();
+}
+
+namespace {
+// Callbacks GX_LOAD_AURORA_CALL may run, registered on first use. The stream carries an index into
+// this table, never a code pointer, so a display list from guest memory can at most run one of
+// these. Written by the producer before the command that names it, and that command reaches the GX
+// thread through the queue mutex.
+std::array<std::atomic<void (*)(uint32_t)>, 8> g_streamCalls{};
+uint32_t g_streamCallCount = 0; // producer only
+
+int stream_call_index(void (*fn)(uint32_t)) noexcept {
+  for (uint32_t i = 0; i < g_streamCallCount; ++i) {
+    if (g_streamCalls[i].load(std::memory_order_relaxed) == fn) {
+      return static_cast<int>(i);
+    }
+  }
+  if (g_streamCallCount == g_streamCalls.size()) {
+    return -1;
+  }
+  g_streamCalls[g_streamCallCount].store(fn, std::memory_order_release);
+  return static_cast<int>(g_streamCallCount++);
+}
+} // namespace
+
+void run_stream_call(uint8_t index, uint32_t arg) {
+  if (index < g_streamCalls.size()) {
+    if (const auto fn = g_streamCalls[index].load(std::memory_order_acquire)) {
+      fn(arg);
+    }
+  }
+}
+
 void wait_stream_mark(uint64_t mark, SyncReason reason) {
   if (stream_mark_reached(mark)) {
     return;
@@ -660,11 +705,24 @@ extern "C" void AuroraGxWaitStreamMark(uint64_t mark) {
   aurora::gx::thread::wait_stream_mark(mark, aurora::gx::thread::SyncReason::EndFrame);
 }
 
-// Run fn(arg) on the GX thread after everything submitted so far, or now when it is off.
+// Run fn(arg) on the GX thread after everything submitted so far, or now when it is off. The draw-sync
+// token comes this way (GX__SetDrawSync): as a FIFO command when it can (state_in_stream()), handed
+// over at once as a post would be, since the game may poll for the token without drawing more.
 extern "C" void AuroraGxThreadPostCall(void (*fn)(uint32_t), uint32_t arg) {
-  if (!aurora::gx::thread::offload()) {
+  using namespace aurora::gx;
+  if (!thread::offload()) {
     fn(arg);
     return;
   }
-  aurora::gx::thread::post([fn, arg] { fn(arg); }, nullptr);
+  if (thread::state_in_stream()) {
+    if (const int index = thread::stream_call_index(fn); index >= 0) {
+      fifo::write_u8(GX_LOAD_AURORA);
+      fifo::write_u16(GX_LOAD_AURORA_CALL);
+      fifo::write_u8(static_cast<uint8_t>(index));
+      fifo::write_u32(arg);
+      thread::submit();
+      return;
+    }
+  }
+  thread::post([fn, arg] { fn(arg); }, nullptr);
 }

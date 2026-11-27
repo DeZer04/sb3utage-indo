@@ -348,6 +348,16 @@ void GXSetDispCopySrc(u16 left, u16 top, u16 wd, u16 ht) {
 }
 
 void GXSetTexCopySrc(u16 left, u16 top, u16 wd, u16 ht) {
+  // Set before every texture copy, and again by the HLE's copy itself: a FIFO command rather than a
+  // posted closure each time (BASARA_GX_STREAM_STATE).
+  if (aurora::gx::thread::offload() && aurora::gx::thread::state_in_stream()) {
+    GX_WRITE_AURORA(GX_LOAD_AURORA_TEX_COPY_SRC);
+    GX_WRITE_U16(left);
+    GX_WRITE_U16(top);
+    GX_WRITE_U16(wd);
+    GX_WRITE_U16(ht);
+    return;
+  }
   AURORA_GX_FORWARD(GXSetTexCopySrc(left, top, wd, ht));
   g_gxState.texCopySrc = {left, top, wd, ht};
   g_gxState.texCopySrcRenderSpace = false;
@@ -367,6 +377,14 @@ void GXSetDispCopyDst(u16 wd, u16 ht) {
 }
 
 void GXSetTexCopyDst(u16 wd, u16 ht, GXTexFmt fmt, GXBool mipmap) {
+  if (aurora::gx::thread::offload() && aurora::gx::thread::state_in_stream()) {
+    GX_WRITE_AURORA(GX_LOAD_AURORA_TEX_COPY_DST);
+    GX_WRITE_U16(wd);
+    GX_WRITE_U16(ht);
+    GX_WRITE_U32(fmt);
+    GX_WRITE_U8(mipmap != GX_FALSE ? 1 : 0);
+    return;
+  }
   AURORA_GX_FORWARD(GXSetTexCopyDst(wd, ht, fmt, mipmap));
   g_gxState.texCopyFmt = fmt;
   g_gxState.texCopyDstWidth = wd;
