@@ -101,6 +101,7 @@ public final class LauncherActivity extends Activity {
     private boolean checked;     // the update check is done (or skipped)
     private boolean notesDone;   // What's New was shown, or had nothing new
     private boolean warned;      // the disc and GPU notices were given for this start
+    private boolean dataChecked; // the app's data folder was found writable (AppFiles.dataDirUsable)
     private boolean launched;    // the game was opened: this screen is on its way out
     private boolean importing;   // a game file is being unpacked
     private boolean playChosen;  // Play was tapped on the first page
@@ -244,6 +245,13 @@ public final class LauncherActivity extends Activity {
             if (ReleaseNotes.showIfNew(this, settings, this::next)) return;
         }
         if (importing) return;
+        if (!dataChecked) {
+            if (!AppFiles.dataDirUsable(this)) {
+                warnDataFolderMissing();
+                return;
+            }
+            dataChecked = true;
+        }
         if (!AppFiles.gameReady(this)) {
             // The first start: the game file, once.
             pickDisc();
@@ -533,6 +541,24 @@ public final class LauncherActivity extends Activity {
                 .onCancel(this::refresh)
                 .show();
         return true;
+    }
+
+    /**
+     * The app's data folder (settings, saves, caches) is gone and Android did not make it again: the
+     * game would stop at once at its NAND (AppFiles.dataDirUsable). Said instead of starting it.
+     */
+    private void warnDataFolderMissing() {
+        new Sheet(this, Tr.t("The app's data folder is missing"),
+                Tr.t("Android/data/io.github.dezer04.sb3utage, where the settings, saves and caches live, is gone "
+                        + "and Android did not make it again. A cleaner app (Phone Master, for example) or a file "
+                        + "manager may have deleted it. Restart the phone and try again. If it is still missing, "
+                        + "clear this app's storage in Android's settings (Apps > SB3 UTAGE:INDO > Storage) or "
+                        + "reinstall it; a save backed up in SB3UtageINDO/Saves can be imported afterwards. Keep "
+                        + "this app out of cleaner apps."))
+                .action(Tr.t("Try Again"), null, true, false, this::next)
+                .action(Tr.t("Close"), null, false, false, this::finish)
+                .onCancel(this::finish)
+                .show();
     }
 
     /**

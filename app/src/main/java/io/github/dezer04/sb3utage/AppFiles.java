@@ -40,6 +40,33 @@ final class AppFiles {
         return dir;
     }
 
+    /**
+     * Whether dataDir can be written. A cleaner app (Phone Master on itel and Infinix phones) or a file
+     * manager can delete Android/data/io.github.dezer04.sb3utage while the app stays installed, and on
+     * Android 11 and later the app cannot make that folder again itself: only the system does, when
+     * asked for the app's external folders. An itel P661N (Android 13, 2026-11-27) failed every write
+     * there and the game stopped at once with "Unable to create managed NAND root".
+     */
+    static boolean dataDirUsable(Context context) {
+        File dir = dataDir(context);
+        if (!dir.isDirectory()) {
+            context.getExternalFilesDirs(null);
+            context.getExternalCacheDir();
+            dir = dataDir(context);
+        }
+        if (!dir.isDirectory()) return false;
+        final File probe = new File(dir, ".write-check");
+        try (FileOutputStream out = new FileOutputStream(probe)) {
+            out.write(0);
+            return true;
+        } catch (IOException e) {
+            return false;
+        } finally {
+            //noinspection ResultOfMethodCallIgnored
+            probe.delete();
+        }
+    }
+
     /** The app's folder on the phone's storage, spelled exactly so (homeDir fixes another case). */
     static final String HOME = "SB3UtageINDO";
     /** The folder's name up to 0.4.9 (app com.dezer04.basara3utage), moved to HOME at the first start. */
