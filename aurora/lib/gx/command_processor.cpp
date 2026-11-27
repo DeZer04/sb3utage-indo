@@ -474,6 +474,8 @@ static void apply_xf_viewport() {
 std::atomic<float> g_widePerspectiveAspect{0.0f};
 // Basara: squeeze screen-sized 2D back to 16:9 while the picture fills a wider screen (see below).
 std::atomic<bool> g_fill2D{false};
+// The current projection is squeezed to 16:9 by Fill 2D (see fill2d_full_width_plain).
+static bool g_fill2DSqueezed = false;
 static const bool g_logOrtho = std::getenv("BASARA_LOG_ORTHO") != nullptr;
 
 static void apply_xf_projection() {
@@ -499,10 +501,12 @@ static void apply_xf_projection() {
   // Basara: its 2D (HUD, text, menus) is drawn with screen-sized orthographic views made for the
   // Wii's anamorphic 16:9 (a 4:3-shaped view the TV stretched). Filling a screen wider than 16:9
   // stretches it further; with Fill 2D on it is squeezed back to 16:9 around the centre instead.
+  g_fill2DSqueezed = false;
   if (wide > 0.0f && widen == 1.0f && g_fill2D.load(std::memory_order_relaxed) &&
       g_gxState.projType == GX_ORTHOGRAPHIC && raw[0] != 0.0f && raw[2] != 0.0f && 2.0f / std::fabs(raw[2]) > 150.0f &&
       wide > 16.0f / 9.0f + 0.01f) {
     widen = (16.0f / 9.0f) / wide;
+    g_fill2DSqueezed = true;
   }
   if (g_logOrtho && g_gxState.projType == GX_ORTHOGRAPHIC) {
     static std::mutex s_lock;
@@ -2459,6 +2463,128 @@ static void note_unsupported_draw(GXPrimitive prim, u16 vtxCount) noexcept {
   }
 }
 
+static float fill2d_read_comp(const u8* p, GXCompType type, bool le) noexcept {
+  const auto r16 = [&] { return static_cast<u16>(le ? p[0] | p[1] << 8 : p[0] << 8 | p[1]); };
+  switch (type) {
+  case GX_U8:
+    return p[0];
+  case GX_S8:
+    return static_cast<s8>(p[0]);
+  case GX_U16:
+    return r16();
+  case GX_S16:
+    return static_cast<s16>(r16());
+  default:
+    return std::bit_cast<float>(le ? u32{p[0]} | u32{p[1]} << 8 | u32{p[2]} << 16 | u32{p[3]} << 24
+                                   : u32{p[0]} << 24 | u32{p[1]} << 16 | u32{p[2]} << 8 | u32{p[3]});
+  }
+}
+
+// Basara, Fill 2D (Proportional HUD): the HUD keeps its 16:9 shape in the middle of a wider screen, so a
+// plain 2D quad across the game's whole width (the black bars of a victory pose or a cutscene, a fade)
+// left the sides of the widened 3D view uncovered (a 20:9 phone on 1.0.7-dev6). Such a draw takes the
+// game's own horizontal scale, edge to edge: at most 8 vertices, untextured or with a texture of a few
+// texels (a solid colour), from the left edge of the game's screen to the right one. Pictures (movies,
+// backgrounds) keep their shape. BASARA_FILL2D_EDGES=0 turns it off.
+static bool fill2d_full_width_plain(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept {
+  if (!g_fill2DSqueezed || g_gxState.projType != GX_ORTHOGRAPHIC || vtxCount < 3 || vtxCount > 8) LIKELY {
+    return false;
+  }
+  static const bool off = [] {
+    const char* v = std::getenv("BASARA_FILL2D_EDGES");
+    return v != nullptr && *v == '0';
+  }();
+  if (off) {
+    return false;
+  }
+  for (u32 i = 0; i < g_gxState.numTevStages && i < MaxTevStages; ++i) {
+    const GXTexMapID id = g_gxState.tevStages[i].texMapId;
+    if (id < GX_MAX_TEXMAP) {
+      if (const auto& tex = get_texture(id); tex && (tex.texObj.width() > 8 || tex.texObj.height() > 8)) {
+        return false;
+      }
+    }
+  }
+  const auto& attr = g_gxState.vtxFmts[fmt].attrs[GX_VA_POS];
+  u32 compSize;
+  switch (attr.type) {
+  case GX_U8:
+  case GX_S8:
+    compSize = 1;
+    break;
+  case GX_U16:
+  case GX_S16:
+    compSize = 2;
+    break;
+  case GX_F32:
+    compSize = 4;
+    break;
+  default:
+    return false;
+  }
+  const u32 comps = attr.cnt == GX_POS_XYZ ? 3 : 2;
+  const float scale = attr.type == GX_F32 ? 1.0f : 1.0f / static_cast<float>(1u << attr.frac);
+  const u32 posDesc = g_gxState.vtxDesc[GX_VA_POS];
+  const u32 posOffset = matrix_index_prefix_size(fmt);
+  const bool pnIndexed = g_gxState.vtxDesc[GX_VA_PNMTXIDX] != GX_NONE;
+  const auto& array = g_gxState.arrays[GX_VA_POS];
+  const auto& raw = g_gxState.xfProjection;
+  float minX = 2.0f;
+  float maxX = -2.0f;
+  for (u32 v = 0; v < vtxCount; ++v) {
+    const u8* vtx = vertices + v * vtxSize;
+    const u8* p = vtx + posOffset;
+    bool le = false;  // the vertex stream is big-endian
+    if (posDesc == GX_INDEX8 || posDesc == GX_INDEX16) {
+      const u32 idx = posDesc == GX_INDEX8 ? p[0] : (u32{p[0]} << 8 | p[1]);
+      const u32 at = idx * array.stride;
+      if (array.data == nullptr || at + comps * compSize > array.size) {
+        return false;
+      }
+      p = static_cast<const u8*>(array.data) + at;
+      le = array.le;
+    } else if (posDesc != GX_DIRECT) {
+      return false;
+    }
+    float c[3] = {0.0f, 0.0f, 0.0f};
+    for (u32 k = 0; k < comps; ++k) {
+      c[k] = fill2d_read_comp(p + k * compSize, attr.type, le) * scale;
+    }
+    const u32 slot = std::min<u32>(pnIndexed ? vtx[0] / 3u : g_gxState.currentPnMtx, MaxPnMtx - 1);
+    const auto& row = g_gxState.pnMtx[slot].pos.m0;
+    const float x = raw[0] * (row.m[0] * c[0] + row.m[1] * c[1] + row.m[2] * c[2] + row.m[3]) + raw[1];
+    minX = std::min(minX, x);
+    maxX = std::max(maxX, x);
+  }
+  return minX <= -0.98f && maxX >= 0.98f;
+}
+
+// Draws one draw with the game's own horizontal scale (fill2d_full_width_plain), then puts the 16:9
+// squeeze back. Both changes make the next draw build its uniforms again, which also keeps it out of a merge.
+struct Fill2DStretch {
+  bool on;
+  float scale = 0.0f;
+  float offset = 0.0f;
+  explicit Fill2DStretch(bool stretch) noexcept : on(stretch) {
+    if (on) UNLIKELY {
+      scale = g_gxState.proj.m0[0];
+      offset = g_gxState.proj.m0[3];
+      g_gxState.proj.m0[0] = g_gxState.xfProjection[0];
+      g_gxState.proj.m0[3] = g_gxState.xfProjection[1];
+      g_gxState.stateDirty = true;
+    }
+  }
+  ~Fill2DStretch() {
+    if (on) UNLIKELY {
+      g_gxState.proj.m0[0] = scale;
+      g_gxState.proj.m0[3] = offset;
+      g_gxState.stateDirty = true;
+    }
+  }
+  Fill2DStretch(const Fill2DStretch&) = delete;
+  Fill2DStretch& operator=(const Fill2DStretch&) = delete;
+};
+
 bool submit_raw_draw(GXPrimitive prim, GXVtxFmt fmt, const uint8_t* vertices, uint16_t vtxCount,
                      uint32_t vertexBytes) {
   ZoneScoped;
@@ -2504,6 +2630,7 @@ bool submit_raw_draw(GXPrimitive prim, GXVtxFmt fmt, const uint8_t* vertices, ui
   }
 
   if (!has_complete_primitive(prim, vtxCount) || skip_additive_2d()) return true;
+  const Fill2DStretch fill2DStretch{fill2d_full_width_plain(fmt, vertices, vtxCount, vtxSize)};
 
   // This entry point bypasses process(), so it owns the renderer lock itself.
   std::unique_lock gpuLock(aurora::renderer_gpu_mutex());
@@ -2771,6 +2898,7 @@ static bool handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndi
     pos += totalVtxBytes;
     return true;
   }
+  const Fill2DStretch fill2DStretch{fill2d_full_width_plain(fmt, data + pos, vtxCount, vtxSize)};
 
   // BASARA_LOG_VFMT=1: log each new vertex layout (desc + VAT + matrix slot) once, with the first
   // vertex's raw bytes, to triage broken model geometry.
