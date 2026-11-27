@@ -431,6 +431,12 @@ struct DlCpWrite {
     uint32_t value = 0;
 };
 
+// The scan's read order (DlIndexScanVisitor::outReadOrder): whether a CP write follows a command that
+// reads the vertex or array state. If none does, interpreting the list from the state its CP writes
+// leave decodes every command as from the state before them.
+constexpr uint8_t kDlScanSawStateRead = 1;
+constexpr uint8_t kDlScanCpWriteAfterRead = 2;
+
 static HleGxVertexStateSnapshot CaptureGxVertexStateForCpWrites(const std::vector<DlCpWrite>& writes) {
     HleGxVertexStateSnapshot snapshot;
     snapshot.vtxAttrFmtRows = 0;
@@ -590,8 +596,11 @@ static uint64_t DlScanCacheKey(uint32_t listAddr, uint32_t nbytes, uint64_t layo
     return GxDisplayListScanCache::MakeIdentityKey(listAddr, nbytes, layoutHash);
 }
 
+// A plain static, like the scan's layout cache and the flatten scratch: GX HLE runs on the game thread
+// only (guest threads are fibers on it). As thread_local in a dlopen'ed library each access was a call
+// into the dynamic TLS resolver. BASARA_GX_HLE_THREAD_CHECK=1 logs a display list from another thread.
 static DlScanCacheState& DlScanCache() {
-    static thread_local DlScanCacheState s_cache;
+    static DlScanCacheState s_cache;
     return s_cache;
 }
 
@@ -1078,11 +1087,11 @@ struct DlIndexScanVisitor {
     static constexpr bool kHandlesDraw = true;
 
     static std::array<ScanLayoutCacheEntry, 8>& LayoutCache() {
-        static thread_local std::array<ScanLayoutCacheEntry, 8> cache;
+        static std::array<ScanLayoutCacheEntry, 8> cache;
         return cache;
     }
     static uint32_t NextLayoutGeneration() {
-        static thread_local uint32_t counter = 0;
+        static uint32_t counter = 0;
         return ++counter;
     }
 
@@ -1102,6 +1111,9 @@ struct DlIndexScanVisitor {
     uint32_t layoutVersion = 1;
     uint32_t layoutGeneration = NextLayoutGeneration();
     const ScanLayoutCacheEntry* pendingLayout = nullptr;
+    // When given, kDlScanSawStateRead once a draw or an indexed XF load has gone by, and
+    // kDlScanCpWriteAfterRead once a CP write follows one. Shared with nested walks.
+    uint8_t* outReadOrder = nullptr;
 
     bool OnNop(uint8_t) { return true; }
     bool OnBpReg(const uint8_t*, uint32_t) { return true; }
@@ -1109,6 +1121,7 @@ struct DlIndexScanVisitor {
     bool OnInvalidateVertexCache(uint8_t) { return true; }
     bool OnUnknownCommand(uint8_t) { return false; }
     bool OnCpReg(const uint8_t*, uint8_t reg, uint32_t value) {
+        if (outReadOrder && (*outReadOrder & kDlScanSawStateRead)) *outReadOrder |= kDlScanCpWriteAfterRead;
         if (outHasCpWrites) *outHasCpWrites = true;
         if (reg >= 0xA0 && reg <= 0xBF && outHasArrayStateWrites) *outHasArrayStateWrites = true;
         if (outCpWrites != nullptr) outCpWrites->push_back(DlCpWrite{reg, value});
@@ -1117,6 +1130,7 @@ struct DlIndexScanVisitor {
         return true;
     }
     bool OnIndexedXf(const uint8_t*, uint8_t cmd, uint32_t value) {
+        if (outReadOrder) *outReadOrder |= kDlScanSawStateRead;
         const int attr =
             GX_POS_MTX_ARRAY + (((cmd & GX_OPCODE_MASK_CMD) - GX_LOAD_INDX_A_CMD) / 0x08);
         const uint32_t index = value >> 16;
@@ -1138,6 +1152,7 @@ struct DlIndexScanVisitor {
                                          maxXfBytes,     sawXfIdx,       outFmt,
                                          outFmtMixed,    outHasNestedDl, outHasArrayStateWrites,
                                          outHasCpWrites, outCpWrites};
+                child.outReadOrder = outReadOrder;
                 if (!WalkDisplayList(nested, size, child, depth + 1)) return false;
             }
             ++layoutVersion;
@@ -1156,6 +1171,7 @@ struct DlIndexScanVisitor {
     }
     bool OnDraw(const uint8_t*, uint8_t, GXVtxFmt, uint16_t vtxCount, const uint8_t* vertices,
                 uint32_t&) {
+        if (outReadOrder) *outReadOrder |= kDlScanSawStateRead;
         ScanDLVerticesMaxIndices(vertices, vtxCount, pendingLayout->indexedSteps,
                                  pendingLayout->indexedStepCount, pendingLayout->vertexSize, maxIdx,
                                  sawIdx);
@@ -1171,11 +1187,12 @@ static bool ScanDisplayListMaxIndices(const uint8_t* data, uint32_t nbytes,
                                       std::array<bool, GX_VA_MAX_ATTR>& sawXfIdx,
                                       GXVtxFmt* outFmt, bool* outFmtMixed, bool* outHasNestedDl,
                                       bool* outHasArrayStateWrites, bool* outHasCpWrites,
-                                      std::vector<DlCpWrite>* outCpWrites) {
+                                      std::vector<DlCpWrite>* outCpWrites, uint8_t* outReadOrder = nullptr) {
     DlIndexScanVisitor visitor{maxIdx,         sawIdx,         maxXfIdx,
                                maxXfBytes,     sawXfIdx,       outFmt,
                                outFmtMixed,    outHasNestedDl, outHasArrayStateWrites,
                                outHasCpWrites, outCpWrites};
+    visitor.outReadOrder = outReadOrder;
     return WalkDisplayList(data, nbytes, visitor, 0);
 }
 
@@ -1235,7 +1252,7 @@ static bool FlattenDisplayListForAurora(const uint8_t* data, uint32_t nbytes,
 }
 
 static std::vector<uint8_t>& FlattenDisplayListScratch() {
-    static thread_local std::vector<uint8_t> s_scratch;
+    static std::vector<uint8_t> s_scratch;
     return s_scratch;
 }
 
@@ -1420,6 +1437,62 @@ static void SubmitLytDrawPacket(const uint8_t* packet, uint32_t packetBytes) {
     SyncAppliedVtxStateFromHleReal();
 }
 
+// BASARA_LOG_VPOS: what the indexed arrays a display list draws from hold. Both display-list paths
+// call it, for each array they apply.
+static void RecordIndexedArrayDiag(GXAttr gxAttr, const VtxAttrFmt& fmt, const HleGxState::VtxArray& arr,
+                                   uint32_t count) {
+    if (gxAttr == GX_VA_POS && fmt.type == GX_F32) {
+        const int n = fmt.cnt == GX_POS_XY ? 2 : 3;
+        for (uint32_t i = 0; i < count; ++i) {
+            float comps[3]{};
+            for (int c = 0; c < n; ++c) {
+                comps[c] = ReadArrayComp(arr.base + i * arr.stride + c * 4u, GX_F32, 0);
+            }
+            VPosDiagRecord(arr.base, arr.stride, i, comps, n, true);
+        }
+    }
+    if (gxAttr == GX_VA_NRM || gxAttr == GX_VA_CLR0) {
+        struct AttrStat { uint64_t n = 0; double len = 0, rgba[4]{}; uint64_t shortLen = 0; uint32_t base = 0, stride = 0, type = 0; };
+        static AttrStat s_stat[2][2];
+        static auto s_last = std::chrono::steady_clock::now();
+        const uint32_t posBase = g_hleGxState.vtxArray[GX_VA_POS].base;
+        const int isChar = (posBase >= 0x81200000u && posBase < 0x81400000u) ? 1 : 0;
+        AttrStat& st = s_stat[gxAttr == GX_VA_NRM ? 0 : 1][isChar];
+        st.base = arr.base;
+        st.stride = arr.stride;
+        st.type = static_cast<uint32_t>(fmt.type) | (static_cast<uint32_t>(fmt.cnt) << 4) | (static_cast<uint32_t>(fmt.frac) << 8);
+        for (uint32_t i = 0; i < count; ++i) {
+            const uint32_t a = arr.base + i * arr.stride;
+            if (gxAttr == GX_VA_NRM) {
+                const float x = ReadArrayComp(a, fmt.type, fmt.frac);
+                const float y = ReadArrayComp(a + GetCompSizeBytes(fmt.type), fmt.type, fmt.frac);
+                const float z = ReadArrayComp(a + 2 * GetCompSizeBytes(fmt.type), fmt.type, fmt.frac);
+                const double l = std::sqrt(double(x) * x + double(y) * y + double(z) * z);
+                st.len += l;
+                st.shortLen += l < 0.5 ? 1 : 0;
+            } else {
+                for (int c = 0; c < 4; ++c) st.rgba[c] += Memory::Read8(a + c);
+            }
+            ++st.n;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (now - s_last >= std::chrono::seconds(2)) {
+            s_last = now;
+            for (int k = 0; k < 2; ++k) {
+                const AttrStat& s = s_stat[0][k];
+                const AttrStat& c = s_stat[1][k];
+                RT_LOGF(RT_TAG_GX,
+                        "vattr %s nrm n=%llu avgLen=%.3f short=%llu base=%08X str=%u fmt=%X | clr0 n=%llu avg=(%.0f %.0f %.0f %.0f) base=%08X str=%u fmt=%X\n",
+                        k ? "CHAR" : "other", (unsigned long long)s.n, s.n ? s.len / s.n : 0.0,
+                        (unsigned long long)s.shortLen, s.base, s.stride, s.type, (unsigned long long)c.n,
+                        c.n ? c.rgba[0] / c.n : 0.0, c.n ? c.rgba[1] / c.n : 0.0, c.n ? c.rgba[2] / c.n : 0.0,
+                        c.n ? c.rgba[3] / c.n : 0.0, c.base, c.stride, c.type);
+            }
+            for (auto& row : s_stat) for (auto& s : row) s = AttrStat{};
+        }
+    }
+}
+
 static bool ApplyAuroraArraysForDisplayList(const std::array<uint32_t, GX_VA_MAX_ATTR>& maxIdx,
                                             const std::array<bool, GX_VA_MAX_ATTR>& sawIdx,
                                             GXVtxFmt vtxfmt,
@@ -1485,55 +1558,8 @@ static bool ApplyAuroraArraysForDisplayList(const std::array<uint32_t, GX_VA_MAX
             ok = false;
             continue;
         }
-        if (gxAttr == GX_VA_POS && fmt.type == GX_F32 && VPosDiagEnabled()) {
-            const int n = fmt.cnt == GX_POS_XY ? 2 : 3;
-            for (uint32_t i = 0; i < count; ++i) {
-                float comps[3]{};
-                for (int c = 0; c < n; ++c) {
-                    comps[c] = ReadArrayComp(arr.base + i * arr.stride + c * 4u, GX_F32, 0);
-                }
-                VPosDiagRecord(arr.base, arr.stride, i, comps, n, true);
-            }
-        }
-        if ((gxAttr == GX_VA_NRM || gxAttr == GX_VA_CLR0) && VPosDiagEnabled()) {
-            struct AttrStat { uint64_t n = 0; double len = 0, rgba[4]{}; uint64_t shortLen = 0; uint32_t base = 0, stride = 0, type = 0; };
-            static AttrStat s_stat[2][2];
-            static auto s_last = std::chrono::steady_clock::now();
-            const uint32_t posBase = g_hleGxState.vtxArray[GX_VA_POS].base;
-            const int isChar = (posBase >= 0x81200000u && posBase < 0x81400000u) ? 1 : 0;
-            AttrStat& st = s_stat[gxAttr == GX_VA_NRM ? 0 : 1][isChar];
-            st.base = arr.base;
-            st.stride = arr.stride;
-            st.type = static_cast<uint32_t>(fmt.type) | (static_cast<uint32_t>(fmt.cnt) << 4) | (static_cast<uint32_t>(fmt.frac) << 8);
-            for (uint32_t i = 0; i < count; ++i) {
-                const uint32_t a = arr.base + i * arr.stride;
-                if (gxAttr == GX_VA_NRM) {
-                    const float x = ReadArrayComp(a, fmt.type, fmt.frac);
-                    const float y = ReadArrayComp(a + GetCompSizeBytes(fmt.type), fmt.type, fmt.frac);
-                    const float z = ReadArrayComp(a + 2 * GetCompSizeBytes(fmt.type), fmt.type, fmt.frac);
-                    const double l = std::sqrt(double(x) * x + double(y) * y + double(z) * z);
-                    st.len += l;
-                    st.shortLen += l < 0.5 ? 1 : 0;
-                } else {
-                    for (int c = 0; c < 4; ++c) st.rgba[c] += Memory::Read8(a + c);
-                }
-                ++st.n;
-            }
-            const auto now = std::chrono::steady_clock::now();
-            if (now - s_last >= std::chrono::seconds(2)) {
-                s_last = now;
-                for (int k = 0; k < 2; ++k) {
-                    const AttrStat& s = s_stat[0][k];
-                    const AttrStat& c = s_stat[1][k];
-                    RT_LOGF(RT_TAG_GX,
-                            "vattr %s nrm n=%llu avgLen=%.3f short=%llu base=%08X str=%u fmt=%X | clr0 n=%llu avg=(%.0f %.0f %.0f %.0f) base=%08X str=%u fmt=%X\n",
-                            k ? "CHAR" : "other", (unsigned long long)s.n, s.n ? s.len / s.n : 0.0,
-                            (unsigned long long)s.shortLen, s.base, s.stride, s.type, (unsigned long long)c.n,
-                            c.n ? c.rgba[0] / c.n : 0.0, c.n ? c.rgba[1] / c.n : 0.0, c.n ? c.rgba[2] / c.n : 0.0,
-                            c.n ? c.rgba[3] / c.n : 0.0, c.base, c.stride, c.type);
-                }
-                for (auto& row : s_stat) for (auto& s : row) s = AttrStat{};
-            }
+        if (VPosDiagEnabled()) {
+            RecordIndexedArrayDiag(gxAttr, fmt, arr, count);
         }
         // Aurora's storage-fetch shaders consume guest big-endian bytes directly
         // and honor the array stride. Keep the backing pointer stable so per-frame
@@ -1711,12 +1737,21 @@ static void LogDlWalkOnce(uint32_t listAddr, const uint8_t* data, uint32_t nbyte
             data[11]);
 }
 
+// The default path, BASARA_GX_SCAN_V2: split scan-cache records, arrays applied from the ones a list
+// uses. In a file of its own, so the body below stays the old path as it was.
+#include "gx_dl_scan_v2.inc"
+
 extern "C" void GX__CallDisplayList_80172f64(uint32_t listAddr, uint32_t nbytes) {
     ++g_gxHleCounters.dlCalls;
     if (nbytes == 0 || listAddr == 0) return;
+    CheckGxHleThread();
     try {
         const uint8_t* list = static_cast<const uint8_t*>(GuestToHostPtr(listAddr, nbytes));
         if (!list) return;
+        if (DlScanV2Enabled()) {
+            CallDisplayListV2(list, listAddr, nbytes);
+            return;
+        }
 
         const bool allowScanCache = nbytes <= kDlScanCacheMaxEntryBytes;
         const uint64_t scanLayoutHash = allowScanCache ? HashScanLayoutState() : 0;
