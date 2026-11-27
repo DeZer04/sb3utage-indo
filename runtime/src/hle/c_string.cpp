@@ -86,3 +86,22 @@ extern "C" uint32_t BreftSearchName_HLE_80294e90(uint32_t project, uint32_t name
 {
     return SearchEffectNameTable(project, name);
 }
+
+// S3HJ08's compiler helper at 0x8081D330 (CodeWarrior __cvt_sll_dbl): signed 64-bit r3:r4 to a double in
+// f1. The guest normalizes with cntlzw and rounds to nearest-even by hand, then stores r3:r4 to its stack
+// frame and reloads them as one lfd, a store pair -> 64-bit load that misses store forwarding on ARM (up to
+// ~0.8% of the game thread in a Poco battle window, ~1.2% in another port's profile). The host conversion
+// rounds the same way (FPCR stays round-to-nearest, and FZ cannot matter: the result is never denormal),
+// checked bit for bit against the translated routine on 2e8 values. As the guest does, r3:r4 are left
+// holding the double's bits; its scratch r5-r10, cr0, xer and dead stack words are volatile by the EABI.
+// After Cholifbima/basara-3-android (runtime/src/hle/s3h_cvt.cpp, GPL-3.0).
+extern "C" void S3hCvtSllDbl_HLE_8081d330(CpuContext* ctx)
+{
+    const uint64_t value = (static_cast<uint64_t>(ctx->gpr[3]) << 32) | ctx->gpr[4];
+    PPC_FPR result;
+    result.d = static_cast<double>(static_cast<int64_t>(value));
+    ctx->fpr[1] = result;
+    ctx->gpr[3] = static_cast<uint32_t>(result.raw >> 32);
+    ctx->gpr[4] = static_cast<uint32_t>(result.raw);
+}
+PPC_NATIVE_OVERRIDE_VOID(8081D330, S3hCvtSllDbl_HLE_8081d330, (CpuContext* ctx), (ctx));
