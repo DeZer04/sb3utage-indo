@@ -61,6 +61,7 @@ endif()
 
 option(MKW_BUILD_PRODUCTS "Build translated WiiCompiled product targets" ON)
 option(MKW_BUILD_PSQ_TESTS "Build focused PSQ ISA tests" OFF)
+option(MKW_BUILD_FP_TESTS "Build the single-precision fast path test" OFF)
 
 # Preprocessor definitions that belong to this project's own code (the runtime,
 # the translated shards and the product glue) and to nothing else. They are
@@ -404,6 +405,22 @@ if(MKW_BUILD_PSQ_TESTS)
     add_test(NAME mkw_psq_reserved_tests COMMAND "${CMAKE_COMMAND}"
         "-DPSQ_TEST_EXECUTABLE=$<TARGET_FILE:mkw_psq_helpers_tests>"
         -P "${CMAKE_CURRENT_LIST_DIR}/tests/psq_reserved_tests.cmake")
+endif()
+
+# The single-precision fast paths (MKW_FP_SINGLE_FAST) against the double-precision helpers, bit
+# for bit, NI off and on. Built like the translated code. On arm64 it is the check of the float
+# conversion's NI behaviour, so it is also run on phones (the file says how).
+if(MKW_BUILD_FP_TESTS)
+    add_executable(mkw_fp_single_tests "${CMAKE_CURRENT_LIST_DIR}/tests/fp_single_tests.cpp")
+    target_include_directories(mkw_fp_single_tests PRIVATE "${CMAKE_CURRENT_LIST_DIR}/include")
+    target_compile_features(mkw_fp_single_tests PRIVATE cxx_std_17)
+    target_compile_options(mkw_fp_single_tests PRIVATE
+        -O2 ${MKW_TRANSLATED_PPC_FP_OPTIONS} -fno-slp-vectorize)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64|X86_64)$")
+        target_compile_options(mkw_fp_single_tests PRIVATE -march=x86-64-v3)
+    endif()
+    set_target_properties(mkw_fp_single_tests PROPERTIES UNITY_BUILD OFF)
+    add_test(NAME mkw_fp_single_tests COMMAND mkw_fp_single_tests 10)
 endif()
 
 add_executable(mkw_platform_paths_tests "${CMAKE_CURRENT_LIST_DIR}/tests/platform_paths_tests.cpp")
