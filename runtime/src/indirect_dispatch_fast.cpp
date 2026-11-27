@@ -1,7 +1,10 @@
-// Indirect-call dispatch (1.0.7): the exact generated-table lookup (a rank bitmap) that an indirect
-// call whose target the memo does not hold uses instead of the per-page binary search.
+// Indirect-call dispatch for the translated code (1.0.7): the shared memo the shards' TLS-free fast
+// path reads (abi_bridge.h, MKW_TRANSLATED_FAST_DISPATCH), the cold path behind it, and the exact
+// generated-table lookup (a rank bitmap) that this memo and the runtime's thread-local one fall
+// back to on a miss.
 #include "abi_bridge.h"
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -9,6 +12,9 @@
 #include <new>
 
 #include "runtime_log.h"
+
+std::atomic<uint64_t> g_translatedIndirectMemo[kTranslatedIndirectMemoEntries];
+const RawDispatchRecord* g_translatedIndirectEntries = nullptr;
 
 // A named namespace around the anonymous one: this file shares a unity batch with others.
 namespace TranslatedDispatch {
@@ -36,6 +42,11 @@ const RawDispatchRecord* g_rankEntries = nullptr;
 const RankBlock* g_rankBlocks = nullptr;
 uint32_t g_rankBase = 0;
 uint32_t g_rankSpan = 0;  // bytes of guest address space the blocks cover
+
+// BASARA_DISPATCH_CHECK=1: the shared memo is never filled, so every indirect call from translated
+// code comes through InvokeMiss, which compares the thread's context with the one the call passes
+// (the assumption the fast path rests on).
+bool g_checkContext = false;
 
 bool EnvIsOne(const char* name) {
     const char* value = std::getenv(name);
@@ -135,6 +146,7 @@ uint64_t SelfTest(const StaticIndirectDispatchTable* table, uint64_t& checked) {
 }
 
 void Initialize(const StaticIndirectDispatchTable* table) {
+    g_checkContext = EnvIsOne("BASARA_DISPATCH_CHECK");
     char exactState[160];
     if (table == nullptr) {
         std::snprintf(exactState, sizeof(exactState), "unavailable (no generated table)");
@@ -162,7 +174,62 @@ void Initialize(const StaticIndirectDispatchTable* table) {
             }
         }
     }
-    RT_LOGF(RT_TAG_RUNTIME, "dispatch: exact table lookup %s\n", exactState);
+    // The memo's indexes refer to this table's entries; without one nothing is memoized.
+    g_translatedIndirectEntries = table != nullptr ? table->entries : nullptr;
+    RT_LOGF(RT_TAG_RUNTIME, "dispatch: translated code's indirect calls %s; exact table lookup %s; context check %s\n",
+            MKW_FAST_INDIRECT ? "TLS-free with a shared memo (MKW_FAST_INDIRECT=1)"
+                              : "checked as before (MKW_FAST_INDIRECT=0)",
+            exactState, g_checkContext ? "on (BASARA_DISPATCH_CHECK=1: every call checked, memo off)" : "off");
+}
+
+[[gnu::noinline]] void ReportContextMismatch(uint32_t target, CpuContext* ctx, bool jump) {
+    static std::atomic<bool> s_reported{false};
+    if (s_reported.exchange(true, std::memory_order_relaxed)) {
+        return;
+    }
+    RT_LOGF(RT_TAG_RUNTIME,
+            "dispatch check: translated code made an indirect %s to 0x%08X with context %p while the thread's "
+            "is %p (lr 0x%08X); the checked path took it. Logged once.\n",
+            jump ? "jump" : "call", target, static_cast<void*>(ctx), static_cast<void*>(TryGetCpuContext()),
+            ctx->lr);
+}
+
+void InvokeMiss(uint32_t target, CpuContext* ctx, bool jump) {
+    if (g_checkContext && TryGetCpuContext() != ctx) {
+        ReportContextMismatch(target, ctx, jump);
+        // The checked path opens the missing scope, as every translated call did before 1.0.7.
+        if (jump) {
+            InvokeIndirectJump(target, ctx);
+        } else {
+            InvokeIndirectCpu(target, ctx);
+        }
+        return;
+    }
+    const uint32_t index = TranslatedFunctionRegistry::ResolveGeneratedIndirectIndex(target);
+    if (index == TranslatedFunctionRegistry::kNoGeneratedIndirectIndex) {
+        // A runtime redirect, a native, a registry-only or missing target (0 among them): the runtime's
+        // checked path, unchanged, including its fatal reports.
+        if (jump) {
+            InvokeIndirectJump(target, ctx);
+        } else {
+            InvokeIndirectCpu(target, ctx);
+        }
+        return;
+    }
+    if (!g_checkContext) {
+        g_translatedIndirectMemo[TranslatedIndirectMemoSlot(target)].store((uint64_t{target} << 32) | index,
+                                                                           std::memory_order_relaxed);
+    }
+    if (!jump) {
+        ApplyRuntimeCallOptions(target, ctx);
+    }
+    // As TryDispatchRawCpuTarget, without its context check and with ctx->pc for the crash reports in
+    // place of ScopedTranslatedExecutionAddress, as on a memo hit.
+    const RawDispatchRecord& record = g_translatedIndirectEntries[index];
+    ctx->pc = target;
+    PpcNonvolatileGprGuard gprGuard(ctx, record.preserveNonvolatileGprs);
+    PpcNonvolatileFprGuard fprGuard(ctx, record.nonvolatileFprWriteMask);
+    record.entry(ctx);
 }
 
 } // namespace
@@ -175,4 +242,28 @@ const RawDispatchRecord* FindStaticIndirectDispatchEntryFast(const StaticIndirec
 
 void InitializeIndirectDispatchFastPaths(const StaticIndirectDispatchTable* table) {
     TranslatedDispatch::Initialize(table);
+}
+
+void InvokeIndirectFromTranslatedMiss(uint32_t target, CpuContext* ctx, bool jump) {
+    TranslatedDispatch::InvokeMiss(target, ctx, jump);
+}
+
+uint32_t TranslatedFunctionRegistry::ResolveGeneratedIndirectIndex(uint32_t address) noexcept {
+    // The same plain count as FindRawByAddressPtrMiss: the dispatch line's memo misses.
+    rawDispatchMisses_.store(rawDispatchMisses_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+    if (!lookupPublished_.load(std::memory_order_acquire)) {
+        return kNoGeneratedIndirectIndex;
+    }
+    // A redirect replaces the table's entry; FindRawByAddressPtrMiss checks them first too.
+    for (size_t i = 0; i < runtimeRedirectCount_; ++i) {
+        if (runtimeRedirects_[i]->address == address) {
+            return kNoGeneratedIndirectIndex;
+        }
+    }
+    const auto* table = g_publishedStaticIndirectDispatchTable.load(std::memory_order_acquire);
+    if (table == nullptr || table->entries != g_translatedIndirectEntries) {
+        return kNoGeneratedIndirectIndex;
+    }
+    const RawDispatchRecord* record = TranslatedDispatch::FindEntry(table, address);
+    return record != nullptr ? static_cast<uint32_t>(record - table->entries) : kNoGeneratedIndirectIndex;
 }

@@ -35,9 +35,16 @@ function(mkw_apply_common_compile_options target)
     target_compile_options(${target} PRIVATE -O3 -ffast-math -w -pipe)
 endfunction()
 
+# OFF compiles abi_bridge.h's checked dispatch path into the translated shards as well (no TLS-free
+# indirect-call fast path), for an A/B build pair from one tree. The runtime's "dispatch:" startup
+# line names the choice, so it is passed to the runtime too (mkw_configure_object_target).
+option(MKW_FAST_INDIRECT "Translated code reaches translated code through the TLS-free dispatch fast path" ON)
+
 function(mkw_apply_translated_compile_options target)
     target_compile_options(${target} PRIVATE
         -O2 ${MKW_TRANSLATED_PPC_FP_OPTIONS} -fno-slp-vectorize -w -pipe)
+    # Tells abi_bridge.h the TU is translated code, which gets its own dispatch entry points.
+    target_compile_definitions(${target} PRIVATE MKW_TRANSLATED_TU=1)
     if(ANDROID)
         # No debug info (after -gline-tables-only in CMakeLists.txt, so it wins).
         target_compile_options(${target} PRIVATE -g0)
@@ -58,6 +65,9 @@ function(mkw_configure_object_target target)
         "${MKW_RUNTIME_SOURCE_DIR}/../aurora/include")
     target_compile_definitions(${target} PRIVATE
         TARGET_PC)
+    if(NOT MKW_FAST_INDIRECT)
+        target_compile_definitions(${target} PRIVATE MKW_FAST_INDIRECT=0)
+    endif()
     set_target_properties(${target} PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 endfunction()
 
