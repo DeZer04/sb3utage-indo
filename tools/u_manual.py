@@ -2874,6 +2874,19 @@ FIXES = [
     ('src/host_suspend.cpp',
      '    static int s_dumps = 0;\n    if (s_dumps >= 2 || Clock::now() - s_start < std::chrono::seconds(30)) {\n        return;\n',
      '    static int s_dumps = 0;\n    if (!s_on || s_dumps >= 2 || Clock::now() - s_start < std::chrono::seconds(30)) {\n        return;\n'),
+    # 1.0.7 dispatch: indirect-call lookup, the generated table through a rank bitmap (stage 1 S1-B).
+    # 1.0.7 dispatch (S1-B): the generated table looked up through a rank bitmap (indirect_dispatch_fast.cpp)
+    # on a memo miss; BASARA_DISPATCH_EXACT=0 keeps the binary search.
+    ('include/abi_bridge.h',
+     'void RegisterStaticIndirectDispatchTable(const StaticIndirectDispatchTable* table);\n',
+     'void RegisterStaticIndirectDispatchTable(const StaticIndirectDispatchTable* table);\n// FindStaticIndirectDispatchEntry through the rank bitmap InitializeIndirectDispatchFastPaths builds\n// (indirect_dispatch_fast.cpp): one block load, a popcount and the entry, where the search reads a\n// page descriptor and then about ten entries 24 bytes apart, a likely cache miss each. The same\n// answer for every address; the search itself without the bitmap (BASARA_DISPATCH_EXACT=0) or for\n// another table.\nconst RawDispatchRecord* FindStaticIndirectDispatchEntryFast(const StaticIndirectDispatchTable* table,\n                                                             uint32_t address) noexcept;\n// Called by Finalize with the generated table (or null), before the registry is published.\nvoid InitializeIndirectDispatchFastPaths(const StaticIndirectDispatchTable* table);\n'),
+    ('include/abi_bridge.h',
+     '            record = FindStaticIndirectDispatchEntry(table, address);\n',
+     '            record = FindStaticIndirectDispatchEntryFast(table, address);\n'),
+    # 1.0.7 dispatch: indirect_dispatch_fast.cpp's startup work and its log line, before the registry is published.
+    ('src/abi_bridge.cpp',
+     '            addressEntries.rehash(0);\n            RegistryFrozen().store(true, std::memory_order_release);\n',
+     "            addressEntries.rehash(0);\n            // Indirect dispatch's startup work (indirect_dispatch_fast.cpp) is done before any lookup\n            // can see the registry published.\n            InitializeIndirectDispatchFastPaths(GeneratedIndirectDispatchTable());\n            RegistryFrozen().store(true, std::memory_order_release);\n"),
 ]
 
 

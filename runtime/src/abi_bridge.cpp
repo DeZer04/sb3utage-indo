@@ -360,6 +360,9 @@ void TranslatedFunctionRegistry::Finalize() {
             auto& addressEntries = AddressEntries();
             addressEntries.clear();
             addressEntries.rehash(0);
+            // Indirect dispatch's startup work (indirect_dispatch_fast.cpp) is done before any lookup
+            // can see the registry published.
+            InitializeIndirectDispatchFastPaths(GeneratedIndirectDispatchTable());
             RegistryFrozen().store(true, std::memory_order_release);
             lookupPublished_.store(true, std::memory_order_release);
         }

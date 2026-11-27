@@ -131,6 +131,15 @@ inline const RawDispatchRecord* FindStaticIndirectDispatchEntry(
 }
 
 void RegisterStaticIndirectDispatchTable(const StaticIndirectDispatchTable* table);
+// FindStaticIndirectDispatchEntry through the rank bitmap InitializeIndirectDispatchFastPaths builds
+// (indirect_dispatch_fast.cpp): one block load, a popcount and the entry, where the search reads a
+// page descriptor and then about ten entries 24 bytes apart, a likely cache miss each. The same
+// answer for every address; the search itself without the bitmap (BASARA_DISPATCH_EXACT=0) or for
+// another table.
+const RawDispatchRecord* FindStaticIndirectDispatchEntryFast(const StaticIndirectDispatchTable* table,
+                                                             uint32_t address) noexcept;
+// Called by Finalize with the generated table (or null), before the registry is published.
+void InitializeIndirectDispatchFastPaths(const StaticIndirectDispatchTable* table);
 inline std::atomic<const StaticIndirectDispatchTable*> g_publishedStaticIndirectDispatchTable{nullptr};
 
 class StaticIndirectDispatchTableRegistrar {
@@ -404,7 +413,7 @@ private:
         }
         if (const auto* table =
                 g_publishedStaticIndirectDispatchTable.load(std::memory_order_acquire)) {
-            record = FindStaticIndirectDispatchEntry(table, address);
+            record = FindStaticIndirectDispatchEntryFast(table, address);
         }
         if (record == nullptr) {
             record = FindRawByAddressPtrSlow(address);
