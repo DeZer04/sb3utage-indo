@@ -2528,7 +2528,7 @@ static float fill2d_screen_x(float x) noexcept {
 
 static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept {
   if ((!g_fill2DSqueezed && !g_orthoHorPlus) || g_gxState.projType != GX_ORTHOGRAPHIC || vtxCount < 3 ||
-      vtxCount > 256) LIKELY {
+      vtxCount > 1024) LIKELY {
     return {};
   }
   static const bool off = [] {
@@ -2627,12 +2627,13 @@ static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCo
   // edges, and a brush wipe's strips and black quads slide on past them. Widths in between blend the
   // two, and so do heights between 4% and 8% of the screen (a menu panel's white rules reached into the
   // black sides on dev10), so no draw jumps between two maps from one frame to the next. Not mapped: a
-  // movie (Mobiclip's 640x352 frame, its YUV planes and 3+ TEV stages keep the 16:9 picture) or a strip
-  // that decodes far outside the screen.
+  // movie, known by its texture sizes alone (Mobiclip's 640x352 frame and 320x176 chroma planes): the
+  // dev14/15 rule also took any draw with 3+ TEV stages that was not a known EFB copy, so a screen effect
+  // in an ultimate or Basara mode switched between movie and layer whenever its copy texture was or was
+  // not recognised (a suspect for that version's flicker). Nor a strip that decodes far outside the screen.
   const float width = maxX - minX;
   const float height = maxY - minY;
-  const bool movie = !efbCopy && (g_gxState.numTevStages >= 3 || (texW == 640 && texH == 352) ||
-                                  (texW == 320 && texH == 176));
+  const bool movie = (texW == 640 && texH == 352) || (texW == 320 && texH == 176);
   const auto ramp = [](float v, float lo, float hi) { return std::clamp((v - lo) / (hi - lo), 0.0f, 1.0f); };
   Fill2DMap map;
   if (!g_orthoHorPlus && !movie && width <= 4.5f) {
