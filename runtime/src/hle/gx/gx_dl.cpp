@@ -1317,6 +1317,16 @@ static bool AuroraVtxDescMatchesLive(GXAttr attr, GXAttrType expected) {
 }
 
 static void ApplyAuroraVtxDesc() {
+    // aurora keeps the source descriptor only for its own tests: nothing in it reads
+    // g_gxState.sourceVtxDesc, and with the GX thread on every GXSetSourceVtxDesc was a posted
+    // closure that also split the FIFO chunk. BASARA_GX_SKIP_SOURCE_DESC=0 sends it again. Read on
+    // the first call, after main() has applied env.txt.
+    static const bool s_skipSourceDesc = [] {
+        const char* env = std::getenv("BASARA_GX_SKIP_SOURCE_DESC");
+        const bool on = env == nullptr || env[0] != '0';
+        RT_LOGF(RT_TAG_GX, "GXSetSourceVtxDesc %s\n", on ? "skipped (state nothing reads)" : "sent");
+        return on;
+    }();
     const bool hadValidState = s_appliedVtxDescValid;
     if (!hadValidState) {
         s_appliedVtxStateMatchesHle = false;
@@ -1339,7 +1349,7 @@ static void ApplyAuroraVtxDesc() {
             s_appliedVtxDesc[attr] = type;
             sent = true;
         }
-        if (!hadValidState || s_appliedSourceVtxDesc[attr] != type) {
+        if (!s_skipSourceDesc && (!hadValidState || s_appliedSourceVtxDesc[attr] != type)) {
             GXSetSourceVtxDesc(gxAttr, type);
             s_appliedSourceVtxDesc[attr] = type;
             sent = true;

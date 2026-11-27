@@ -2978,6 +2978,15 @@ FIXES = [
     ('src/hle/c_string.cpp',
      'extern "C" uint32_t BreftSearchName_HLE_80294e90(uint32_t project, uint32_t name)\n{\n    return SearchEffectNameTable(project, name);\n}\n',
      'extern "C" uint32_t BreftSearchName_HLE_80294e90(uint32_t project, uint32_t name)\n{\n    return SearchEffectNameTable(project, name);\n}\n\n// S3HJ08\'s compiler helper at 0x8081D330 (CodeWarrior __cvt_sll_dbl): signed 64-bit r3:r4 to a double in\n// f1. The guest normalizes with cntlzw and rounds to nearest-even by hand, then stores r3:r4 to its stack\n// frame and reloads them as one lfd, a store pair -> 64-bit load that misses store forwarding on ARM (up to\n// ~0.8% of the game thread in a Poco battle window, ~1.2% in another port\'s profile). The host conversion\n// rounds the same way (FPCR stays round-to-nearest, and FZ cannot matter: the result is never denormal),\n// checked bit for bit against the translated routine on 2e8 values. As the guest does, r3:r4 are left\n// holding the double\'s bits; its scratch r5-r10, cr0, xer and dead stack words are volatile by the EABI.\n// After Cholifbima/basara-3-android (runtime/src/hle/s3h_cvt.cpp, GPL-3.0).\nextern "C" void S3hCvtSllDbl_HLE_8081d330(CpuContext* ctx)\n{\n    const uint64_t value = (static_cast<uint64_t>(ctx->gpr[3]) << 32) | ctx->gpr[4];\n    PPC_FPR result;\n    result.d = static_cast<double>(static_cast<int64_t>(value));\n    ctx->fpr[1] = result;\n    ctx->gpr[3] = static_cast<uint32_t>(result.raw >> 32);\n    ctx->gpr[4] = static_cast<uint32_t>(result.raw);\n}\nPPC_NATIVE_OVERRIDE_VOID(8081D330, S3hCvtSllDbl_HLE_8081d330, (CpuContext* ctx), (ctx));\n'),
+    # 1.0.7 gxa: game-thread GX HLE work (research107 stage 2: GX-1, GX-3, GX-6 steps 1-2).
+    # GX-1: GXSetSourceVtxDesc only feeds aurora state that nothing but its tests reads, and with the GX
+    # thread on each call was a posted closure. BASARA_GX_SKIP_SOURCE_DESC=0 sends it again.
+    ('src/hle/gx/gx_dl.cpp',
+     'static void ApplyAuroraVtxDesc() {\n    const bool hadValidState = s_appliedVtxDescValid;\n',
+     'static void ApplyAuroraVtxDesc() {\n    // aurora keeps the source descriptor only for its own tests: nothing in it reads\n    // g_gxState.sourceVtxDesc, and with the GX thread on every GXSetSourceVtxDesc was a posted\n    // closure that also split the FIFO chunk. BASARA_GX_SKIP_SOURCE_DESC=0 sends it again. Read on\n    // the first call, after main() has applied env.txt.\n    static const bool s_skipSourceDesc = [] {\n        const char* env = std::getenv("BASARA_GX_SKIP_SOURCE_DESC");\n        const bool on = env == nullptr || env[0] != \'0\';\n        RT_LOGF(RT_TAG_GX, "GXSetSourceVtxDesc %s\\n", on ? "skipped (state nothing reads)" : "sent");\n        return on;\n    }();\n    const bool hadValidState = s_appliedVtxDescValid;\n'),
+    ('src/hle/gx/gx_dl.cpp',
+     '        }\n        if (!hadValidState || s_appliedSourceVtxDesc[attr] != type) {\n            GXSetSourceVtxDesc(gxAttr, type);\n',
+     '        }\n        if (!s_skipSourceDesc && (!hadValidState || s_appliedSourceVtxDesc[attr] != type)) {\n            GXSetSourceVtxDesc(gxAttr, type);\n'),
 ]
 
 
