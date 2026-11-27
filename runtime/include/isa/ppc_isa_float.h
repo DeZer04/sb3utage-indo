@@ -249,6 +249,27 @@ inline float PpcForceSingleValueInline(double value)
     return converted;
 }
 
+// True when an FPR value is exactly a float - what lfs, every single-precision op and frsp leave
+// there - with that float in `single`. Never true for a NaN, so the fast paths below leave every
+// NaN to the double paths and their NaN rules. Where the value is a widened float the compiler can
+// see, the test is just "not NaN". Under NI it also takes a double denormal, as the zero the
+// conversion makes of it: the double path's arithmetic flushes that input to the same zero.
+inline bool PpcIsSingleExactInline(double value, float& single)
+{
+    single = static_cast<float>(value);
+    return static_cast<double>(single) == value;
+}
+
+// The same, comparing bits, for the C operand of fmuls and the fmadds family: the double path
+// rounds C to 25 bits before the multiply, which can turn a double denormal into the smallest
+// normal double instead of the zero NI flushes it to. A widened float still costs only "not NaN".
+inline bool PpcIsSingleExactBitsInline(double value, float& single)
+{
+    single = static_cast<float>(value);
+    return PpcBitCastToU64Inline(static_cast<double>(single)) == PpcBitCastToU64Inline(value) &&
+           single == single;
+}
+
 inline float PpcFlushSingleForNiInline(float value)
 {
     if (!MkwHostNiActiveInline())

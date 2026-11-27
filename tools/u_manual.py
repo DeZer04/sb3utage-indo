@@ -2917,6 +2917,14 @@ FIXES = [
     ('src/abi_bridge.cpp',
      '            addressEntries.rehash(0);\n            RegistryFrozen().store(true, std::memory_order_release);\n',
      "            addressEntries.rehash(0);\n            // Indirect dispatch's startup work (indirect_dispatch_fast.cpp) is done before any lookup\n            // can see the registry published.\n            InitializeIndirectDispatchFastPaths(GeneratedIndirectDispatchTable());\n            RegistryFrozen().store(true, std::memory_order_release);\n"),
+    # 1.0.7 fp: MKW_FP_SINGLE_FAST (default 1) switches the single-precision fast paths below (=0 builds
+    # the double paths everywhere, for an A/B pair), and the "exactly a float" tests they share.
+    ('include/isa/ppc_isa_config.h',
+     '#define MKW_PPC_COLD __attribute__((cold))\n\n',
+     '#define MKW_PPC_COLD __attribute__((cold))\n\n// Single-precision fast paths: fadds/fsubs/fdivs/frsp narrow with a plain float conversion on\n// AArch64, and fmuls, the fmadds family and stfs use float arithmetic when every input already is\n// exactly a float (ppc_isa_float.h, memory_access.h). They are inlined into every translated\n// function, so a toggle per call would cost more than it saves: building with\n// -DMKW_FP_SINGLE_FAST=0 keeps the double-precision paths everywhere, for an A/B pair of builds.\n#ifndef MKW_FP_SINGLE_FAST\n#define MKW_FP_SINGLE_FAST 1\n#endif\n'),
+    ('include/isa/ppc_isa_float.h',
+     '\ninline float PpcFlushSingleForNiInline(float value)\n',
+     '\n// True when an FPR value is exactly a float - what lfs, every single-precision op and frsp leave\n// there - with that float in `single`. Never true for a NaN, so the fast paths below leave every\n// NaN to the double paths and their NaN rules. Where the value is a widened float the compiler can\n// see, the test is just "not NaN". Under NI it also takes a double denormal, as the zero the\n// conversion makes of it: the double path\'s arithmetic flushes that input to the same zero.\ninline bool PpcIsSingleExactInline(double value, float& single)\n{\n    single = static_cast<float>(value);\n    return static_cast<double>(single) == value;\n}\n\n// The same, comparing bits, for the C operand of fmuls and the fmadds family: the double path\n// rounds C to 25 bits before the multiply, which can turn a double denormal into the smallest\n// normal double instead of the zero NI flushes it to. A widened float still costs only "not NaN".\ninline bool PpcIsSingleExactBitsInline(double value, float& single)\n{\n    single = static_cast<float>(value);\n    return PpcBitCastToU64Inline(static_cast<double>(single)) == PpcBitCastToU64Inline(value) &&\n           single == single;\n}\n\ninline float PpcFlushSingleForNiInline(float value)\n'),
 ]
 
 

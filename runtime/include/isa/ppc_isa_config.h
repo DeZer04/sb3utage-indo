@@ -34,5 +34,13 @@ inline constexpr bool MkwStateFreeAbiEnabled(uint32_t) noexcept
 #define MKW_PPC_ALWAYS_INLINE_BODY __attribute__((always_inline))
 #define MKW_PPC_COLD __attribute__((cold))
 
+// Single-precision fast paths: fadds/fsubs/fdivs/frsp narrow with a plain float conversion on
+// AArch64, and fmuls, the fmadds family and stfs use float arithmetic when every input already is
+// exactly a float (ppc_isa_float.h, memory_access.h). They are inlined into every translated
+// function, so a toggle per call would cost more than it saves: building with
+// -DMKW_FP_SINGLE_FAST=0 keeps the double-precision paths everywhere, for an A/B pair of builds.
+#ifndef MKW_FP_SINGLE_FAST
+#define MKW_FP_SINGLE_FAST 1
+#endif
 
 using MkwStateFreeResult2 = uint64_t __attribute__((ext_vector_type(2)));
