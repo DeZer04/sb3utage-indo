@@ -497,20 +497,60 @@ static void apply_xf_projection() {
     const float aspect = raw[2] / raw[0];
     const bool screenSized = g_gxState.projType != GX_ORTHOGRAPHIC || 2.0f / raw[2] > 150.0f;
     // Basara: a 4:3-only game (it never reads IPL.AR); every camera is 4:3 and is widened the same way.
-    const bool wideCamera = (aspect > 1.68f && aspect < 1.88f) || (aspect > 1.30f && aspect < 1.37f);
+    // Utage's cutscene, preparation-screen and menu cameras carry the Wii's 448/480 line correction in
+    // their aspect: 16:9 is 1.905 (1.778 * 480/448) and 4:3 1.429. Left out, they were stretched to the
+    // screen: on a 20:9 Poco a character on the preparation screen came out 17-19% wider than in Dolphin
+    // (user screenshots, 1.0.7-dev9). The 448 lines fill the screen's height here, so aspect / wide gives
+    // their true proportions, as for the others. (The battle camera is widened at its source, cheats.cpp.)
+    // BASARA_WIDE_CORRECTED=0 leaves the corrected ones stretched, as before.
+    static const bool corrected = [] {
+      const char* v = std::getenv("BASARA_WIDE_CORRECTED");
+      return !(v != nullptr && *v == '0');
+    }();
+    const bool wideCamera = (aspect > 1.68f && aspect < 1.88f) || (aspect > 1.30f && aspect < 1.37f) ||
+                            (corrected && ((aspect > 1.885f && aspect < 1.95f) || (aspect > 1.40f && aspect < 1.46f)));
     if (wideCamera && screenSized && aspect < wide) {
       widen = aspect / wide;
+    }
+    // Each distinct perspective aspect is logged once (32 at most) with its widening: which cameras the
+    // preparation screen, cutscenes and battles use on a phone, and whether they were widened.
+    if (g_gxState.projType != GX_ORTHOGRAPHIC) {
+      static std::array<std::atomic<int>, 32> s_seen{};
+      static std::atomic<int> s_count{0};
+      static std::mutex s_lock;
+      const int key = static_cast<int>(std::lround(aspect * 1000.0f)) | (1 << 30);
+      const int n = s_count.load(std::memory_order_acquire);
+      bool known = n >= 32;
+      for (int i = 0; i < n && !known; ++i) {
+        known = s_seen[i].load(std::memory_order_relaxed) == key;
+      }
+      if (!known) UNLIKELY {
+        std::lock_guard<std::mutex> lock(s_lock);
+        const int m = s_count.load(std::memory_order_relaxed);
+        bool again = false;
+        for (int i = 0; i < m && !again; ++i) {
+          again = s_seen[i].load(std::memory_order_relaxed) == key;
+        }
+        if (!again && m < 32) {
+          s_seen[m].store(key, std::memory_order_relaxed);
+          s_count.store(m + 1, std::memory_order_release);
+          Log.info("Widescreen 3D: camera aspect {:.3f} on a {:.3f} screen, widened x{:.3f}", aspect, wide, widen);
+        }
+      }
     }
   }
   // Basara: its 2D (HUD, text, menus) is drawn with screen-sized orthographic views made for the
   // Wii's anamorphic 16:9 (a 4:3-shaped view the TV stretched). Filling a screen wider than 16:9
-  // stretches it further; with Fill 2D on it is squeezed back to 16:9 around the centre instead.
+  // stretches it further; with Fill 2D on it is squeezed back around the centre instead, to the shape a
+  // 16:9 TV gave its 448 lines (1.905 = 16:9 * 480/448: squeezed to 1.778, the round button icons came
+  // out 0.93 as wide as high on 1.0.7-dev9).
+  constexpr float kFill2DAspect = 16.0f / 9.0f * 480.0f / 448.0f;
   g_fill2DSqueezed = false;
   g_orthoHorPlus = g_gxState.projType == GX_ORTHOGRAPHIC && widen != 1.0f;
   if (wide > 0.0f && widen == 1.0f && g_fill2D.load(std::memory_order_relaxed) &&
       g_gxState.projType == GX_ORTHOGRAPHIC && raw[0] != 0.0f && raw[2] != 0.0f && 2.0f / std::fabs(raw[2]) > 150.0f &&
-      wide > 16.0f / 9.0f + 0.01f) {
-    widen = (16.0f / 9.0f) / wide;
+      wide > kFill2DAspect + 0.01f) {
+    widen = kFill2DAspect / wide;
     g_fill2DSqueezed = true;
     g_fill2DSqueeze = widen;
   }
