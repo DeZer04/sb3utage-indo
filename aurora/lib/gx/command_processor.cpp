@@ -2487,7 +2487,7 @@ static float fill2d_read_comp(const u8* p, GXCompType type, bool le) noexcept {
 // texels (a solid colour), from the left edge of the game's screen to the right one. Pictures (movies,
 // backgrounds) keep their shape. BASARA_FILL2D_EDGES=0 turns it off.
 static bool fill2d_full_width_plain(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept {
-  if (!g_fill2DSqueezed || g_gxState.projType != GX_ORTHOGRAPHIC || vtxCount < 3 || vtxCount > 8) LIKELY {
+  if (!g_fill2DSqueezed || g_gxState.projType != GX_ORTHOGRAPHIC || vtxCount < 3 || vtxCount > 64) LIKELY {
     return false;
   }
   static const bool off = [] {
@@ -2497,13 +2497,24 @@ static bool fill2d_full_width_plain(GXVtxFmt fmt, const u8* vertices, u16 vtxCou
   if (off) {
     return false;
   }
+  u32 texW = 0;
+  u32 texH = 0;
   for (u32 i = 0; i < g_gxState.numTevStages && i < MaxTevStages; ++i) {
     const GXTexMapID id = g_gxState.tevStages[i].texMapId;
     if (id < GX_MAX_TEXMAP) {
-      if (const auto& tex = get_texture(id); tex && (tex.texObj.width() > 8 || tex.texObj.height() > 8)) {
-        return false;
+      if (const auto& tex = get_texture(id)) {
+        texW = std::max(texW, tex.texObj.width());
+        texH = std::max(texH, tex.texObj.height());
       }
     }
+  }
+  const bool plain = texW <= 8 && texH <= 8;
+  // The first 48 draws that cover most of the width are logged with what they are (1.0.7-dev12: the top
+  // bar of a stage intro stayed in the middle while the bottom one reached the edges); after that only a
+  // plain draw of at most 8 vertices is looked at.
+  static u32 s_logged = 0;
+  if (s_logged >= 48 && (vtxCount > 8 || !plain)) LIKELY {
+    return false;
   }
   const auto& attr = g_gxState.vtxFmts[fmt].attrs[GX_VA_POS];
   u32 compSize;
@@ -2564,7 +2575,15 @@ static bool fill2d_full_width_plain(GXVtxFmt fmt, const u8* vertices, u16 vtxCou
   // At least 4% of the screen's height (a clip-space span of 0.08 of 2): the bars of a victory pose are
   // ~10% each, a fade all of it. The white rules around a menu panel (a few lines) reached into the black
   // sides of a menu on dev10.
-  return minX <= -0.98f && maxX >= 0.98f && maxY - minY >= 0.08f;
+  const bool stretch = plain && vtxCount <= 8 && minX <= -0.98f && maxX >= 0.98f && maxY - minY >= 0.08f;
+  if (s_logged < 48 && maxX - minX >= 1.8f && maxY - minY >= 0.04f) UNLIKELY {
+    ++s_logged;
+    Log.info("Fill 2D: {} {} vertices, texture {}x{}, x {:.3f}..{:.3f}, y {:.3f}..{:.3f}, {} TEV stage(s), blend {}, "
+             "pos {}",
+             stretch ? "edge to edge:" : "kept in the middle:", vtxCount, texW, texH, minX, maxX, minY, maxY,
+             static_cast<u32>(g_gxState.numTevStages), static_cast<u32>(g_gxState.blendMode), posDesc);
+  }
+  return stretch;
 }
 
 // Draws one draw with the game's own horizontal scale (fill2d_full_width_plain), then puts the 16:9
