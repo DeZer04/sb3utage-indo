@@ -326,6 +326,22 @@ struct KnownTypedNativeCpuCall {
     static constexpr bool kAvailable = false;
 };
 
+// Natives that read and write only volatile registers of the context they are given (r0, r3-r12, f0-f13,
+// cr0/1/5-7, xer, ctr), never call guest code and never look up the current context: InvokeDirectCpu
+// calls them straight, without the non-volatile register guards or the context scope (those cost more
+// than such a small function). Keyed to Utage's own addresses.
+template <uint32_t Target>
+struct KnownLeafNativeCpuCall {
+    static constexpr bool kAvailable = false;
+};
+
+extern "C" void S3hCvtSllDbl_HLE_8081d330(CpuContext* ctx);
+template <>
+struct KnownLeafNativeCpuCall<0x8081D330u> {  // __cvt_sll_dbl, hle/c_string.cpp: r3, r4, f1
+    static constexpr bool kAvailable = true;
+    static constexpr void (*Entry)(CpuContext*) = &S3hCvtSllDbl_HLE_8081d330;
+};
+
 // The native call catalog names Mario Kart Wii's addresses. No Utage call site targets one (0 of
 // 12,055 direct call sites, 2026-11-26), but a later build that did would silently run that GX
 // function instead of its own code, so Utage leaves the catalog out.
@@ -662,6 +678,10 @@ inline void InvokeDirectCpu(CpuContext* ctx) {
     static_assert(Target != 0, "InvokeDirectCpu cannot target address 0");
     CpuContext* cpu = ctx ? ctx : &GetPersistentCpuContext();
     ApplyRuntimeCallOptions(Target, cpu);
+    if constexpr (KnownLeafNativeCpuCall<Target>::kAvailable) {
+        KnownLeafNativeCpuCall<Target>::Entry(cpu);
+        return;
+    }
     if constexpr (KnownNativeCpuCall<Target>::kAvailable) {
         const auto invokeKnownNative = [&]() {
             PpcNonvolatileGprGuard gprGuard(cpu);

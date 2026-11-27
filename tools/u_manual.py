@@ -3147,6 +3147,14 @@ FIXES = [
     ('src/hle/gx/gx_dl.cpp',
      '            auto& slot = s_xfPackedArrays[xfIdx][++s_xfPackedCursor[xfIdx] % kXfPackedSlots];\n            if (slot.fence != 0) {\n                if (!AuroraGxStreamMarkReached(slot.fence)) AuroraGxWaitStreamMark(slot.fence);\n',
      '            auto& slot = s_xfPackedArrays[xfIdx][++s_xfPackedCursor[xfIdx] % kXfPackedSlots];\n            if (slot.fence != 0) {\n                if (!AuroraGxStreamMarkReached(slot.fence)) {\n                    ++g_gxHleCounters.arrayPackWaits;\n                    AuroraGxWaitStreamMark(slot.fence);\n                }\n'),
+    # 1.0.7: leaf natives (the int64 -> double helper) called straight from InvokeDirectCpu, without the
+    # non-volatile guards and context scope the general native path adds.
+    ('include/abi_bridge.h',
+     'template <uint32_t Target>\nstruct KnownTypedNativeCpuCall {\n    static constexpr bool kAvailable = false;\n};\n',
+     'template <uint32_t Target>\nstruct KnownTypedNativeCpuCall {\n    static constexpr bool kAvailable = false;\n};\n\n// Natives that read and write only volatile registers of the context they are given (r0, r3-r12, f0-f13,\n// cr0/1/5-7, xer, ctr), never call guest code and never look up the current context: InvokeDirectCpu\n// calls them straight, without the non-volatile register guards or the context scope (those cost more\n// than such a small function). Keyed to Utage\'s own addresses.\ntemplate <uint32_t Target>\nstruct KnownLeafNativeCpuCall {\n    static constexpr bool kAvailable = false;\n};\n\nextern "C" void S3hCvtSllDbl_HLE_8081d330(CpuContext* ctx);\ntemplate <>\nstruct KnownLeafNativeCpuCall<0x8081D330u> {  // __cvt_sll_dbl, hle/c_string.cpp: r3, r4, f1\n    static constexpr bool kAvailable = true;\n    static constexpr void (*Entry)(CpuContext*) = &S3hCvtSllDbl_HLE_8081d330;\n};\n'),
+    ('include/abi_bridge.h',
+     '    CpuContext* cpu = ctx ? ctx : &GetPersistentCpuContext();\n    ApplyRuntimeCallOptions(Target, cpu);\n    if constexpr (KnownNativeCpuCall<Target>::kAvailable) {\n',
+     '    CpuContext* cpu = ctx ? ctx : &GetPersistentCpuContext();\n    ApplyRuntimeCallOptions(Target, cpu);\n    if constexpr (KnownLeafNativeCpuCall<Target>::kAvailable) {\n        KnownLeafNativeCpuCall<Target>::Entry(cpu);\n        return;\n    }\n    if constexpr (KnownNativeCpuCall<Target>::kAvailable) {\n'),
 ]
 
 
