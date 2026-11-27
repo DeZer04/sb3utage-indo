@@ -536,10 +536,7 @@ final class AppFiles {
                 + "\n[video]\n"
                 + "aspect_mode = " + settings.aspectMode() + "\n"
                 + "real_widescreen = " + settings.realWidescreen() + "\n"
-                // Fill Screen stretches the HUD and menus to the screen as Dolphin does. Proportional HUD
-                // (2D squeezed to 16:9, full-width layers picked out draw by draw) flickered in cutscenes,
-                // ultimates, Basara mode and brush wipes on 1.0.7-dev14/15; BASARA_FILL_2D=1 still tries it.
-                + "fill_2d = false\n"
+                + "fill_2d = " + settings.proportionalHud() + "\n"
                 + "gpu_compat = " + settings.gpuCompat() + "\n"
                 + "frameskip = " + (settings.fpsLock30() ? 2 : settings.frameskip() ? 1 : 0) + "\n"
                 + "fsr = " + settings.fsr() + "\n"
