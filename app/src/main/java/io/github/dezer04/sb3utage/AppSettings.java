@@ -204,14 +204,12 @@ final class AppSettings {
     /** Lock Target (Experimental): the LOCK button and R3. Off until the player turns it on. */
     /**
      * Fill Screen widens the game's own 3D view to the screen (Hor+) instead of stretching its 16:9
-     * picture, as Dolphin's widescreen does. It wakes the soldiers at the sides too (more game-thread
-     * work), so a Low-End preset turns it off; without a preset it is on.
+     * picture, as Dolphin's widescreen does; only the renderer's projection widens, so the game's
+     * culling and the soldiers it wakes stay as in 16:9, but the GPU draws more at the sides, so a
+     * Low-End preset turns it off; without a preset it is on.
      */
     boolean realWidescreen() { return prefs.getBoolean("real_widescreen", !lowEndApplied()); }
     void setRealWidescreen(boolean on) { prefs.edit().putBoolean("real_widescreen", on).commit(); }
-    /** Fill Screen keeps the HUD, text and menus in their 16:9 shape in the middle, as Dolphin shows them. */
-    boolean proportionalHud() { return prefs.getBoolean("fill_2d", true); }
-    void setProportionalHud(boolean on) { prefs.edit().putBoolean("fill_2d", on).commit(); }
     boolean lockTarget() { return prefs.getBoolean("lock_target", false); }
     void setLockTarget(boolean on) { prefs.edit().putBoolean("lock_target", on).commit(); }
     float cameraDistanceFactor() { return CAMERA_DISTANCES[cameraDistance()]; }

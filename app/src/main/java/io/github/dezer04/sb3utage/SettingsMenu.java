@@ -132,16 +132,11 @@ final class SettingsMenu {
                 which -> settings.setAspectMode(which));
         final boolean fill = settings.aspectMode() == AppSettings.ASPECT_FILL;
         toggleRow(Tr.t("Widescreen 3D (Hor+)"), fill
-                        ? Tr.t("Fill Screen shows more of the battlefield at the sides instead of stretching the picture, "
-                                + "as Dolphin's widescreen does. The soldiers there wake up too, so it costs some CPU in "
-                                + "battles. From the next start of the game.")
+                        ? Tr.t("Fill Screen shows more of the battlefield at the sides instead of stretching the 3D picture, "
+                                + "and stretches the HUD and menus to the screen, as Dolphin's widescreen does. From the next "
+                                + "start of the game.")
                         : Tr.t("Choose Fill Screen to use it."),
                 settings.realWidescreen(), fill, on -> settings.setRealWidescreen(on));
-        toggleRow(Tr.t("Proportional HUD"), fill
-                        ? Tr.t("Fill Screen keeps the portrait, map and bars in their own shape in the middle, as Dolphin "
-                                + "shows them, instead of stretching them to the edges. From the next start of the game.")
-                        : Tr.t("Choose Fill Screen to use it."),
-                settings.proportionalHud(), fill, on -> settings.setProportionalHud(on));
         resolutionRow();
         displayResolutionRow();
         final String[] cameraOptions = new String[AppSettings.CAMERA_DISTANCES.length];
