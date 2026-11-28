@@ -2638,8 +2638,12 @@ static Fill2DMap horplus_screen_plane(GXVtxFmt fmt, const u8* vertices, u16 vtxC
   const auto& raw = g_gxState.xfProjection;
   float minX = 1e9f;
   float maxX = -1e9f;
+  float minY = 1e9f;
+  float maxY = -1e9f;
   float minW = 1e9f;
   float maxW = 0.0f;
+  float px[8];
+  float py[8];
   for (u32 v = 0; v < vtxCount; ++v) {
     const u8* vtx = vertices + v * vtxSize;
     const u8* p = vtx + posOffset;
@@ -2662,14 +2666,20 @@ static Fill2DMap horplus_screen_plane(GXVtxFmt fmt, const u8* vertices, u16 vtxC
     const u32 slot = std::min<u32>(pnIndexed ? vtx[0] / 3u : g_gxState.currentPnMtx, MaxPnMtx - 1);
     const auto& mtx = g_gxState.pnMtx[slot].pos;
     const float vx = mtx.m0.m[0] * c[0] + mtx.m0.m[1] * c[1] + mtx.m0.m[2] * c[2] + mtx.m0.m[3];
+    const float vy = mtx.m1.m[0] * c[0] + mtx.m1.m[1] * c[1] + mtx.m1.m[2] * c[2] + mtx.m1.m[3];
     const float vz = mtx.m2.m[0] * c[0] + mtx.m2.m[1] * c[1] + mtx.m2.m[2] * c[2] + mtx.m2.m[3];
     const float w = -vz;  // GX perspective: clip w = -z
     if (!(w > 1e-4f)) {
       return {};
     }
     const float x = (raw[0] * vx + raw[1] * vz) / w;  // the game's own x, before the widening
+    const float y = (raw[2] * vy + raw[3] * vz) / w;
+    px[v] = x;
+    py[v] = y;
     minX = std::min(minX, x);
     maxX = std::max(maxX, x);
+    minY = std::min(minY, y);
+    maxY = std::max(maxY, y);
     minW = std::min(minW, w);
     maxW = std::max(maxW, w);
   }
@@ -2682,6 +2692,36 @@ static Fill2DMap horplus_screen_plane(GXVtxFmt fmt, const u8* vertices, u16 vtxC
   const float spread = effect ? 1.3f : 1.05f;
   if (maxW > minW * spread || width > 4.5f) {
     return {};  // not facing the screen (a floor, a wall), or a strip that decodes far outside it
+  }
+  // It fills its own box (its convex hull at least 60% of it): a wash or a backdrop. The title screen's brush
+  // strokes are long diagonal strips whose box spans the view; mapped, they were stretched out past the panels
+  // that hide them in 16:9 and showed at both sides (a Poco and an OPPO A54 on 1.0.7-dev18.7).
+  {
+    // Andrew's monotone chain over at most 8 points.
+    u32 order[8];
+    for (u32 i = 0; i < vtxCount; ++i) order[i] = i;
+    std::sort(order, order + vtxCount, [&](u32 a, u32 b) { return px[a] < px[b] || (px[a] == px[b] && py[a] < py[b]); });
+    u32 hull[16];
+    u32 k = 0;
+    const auto cross = [&](u32 o, u32 a, u32 b) {
+      return (px[a] - px[o]) * (py[b] - py[o]) - (py[a] - py[o]) * (px[b] - px[o]);
+    };
+    for (u32 i = 0; i < vtxCount; ++i) {
+      while (k >= 2 && cross(hull[k - 2], hull[k - 1], order[i]) <= 0.0f) --k;
+      hull[k++] = order[i];
+    }
+    for (u32 i = vtxCount - 1, t = k + 1; i-- > 0;) {
+      while (k >= t && cross(hull[k - 2], hull[k - 1], order[i]) <= 0.0f) --k;
+      hull[k++] = order[i];
+    }
+    float area = 0.0f;
+    for (u32 i = 0; i + 1 < k; ++i) {
+      area += px[hull[i]] * py[hull[i + 1]] - px[hull[i + 1]] * py[hull[i]];
+    }
+    const float box = (maxX - minX) * (maxY - minY);
+    if (!(box > 1e-6f) || std::fabs(area) * 0.5f < box * 0.6f) {
+      return {};
+    }
   }
   const float wide = std::clamp((width - 1.6f) / 0.35f, 0.0f, 1.0f);
   if (wide < 1.0f && effect && width >= 1.2f) UNLIKELY {
