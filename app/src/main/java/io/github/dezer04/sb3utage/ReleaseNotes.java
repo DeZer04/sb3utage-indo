@@ -59,6 +59,7 @@ final class ReleaseNotes {
                     "A voice line could keep repeating over the next ones on slower phones (a Helio G96, an OPPO A54) until another sound took its place: the game's sound thread now gets its turn on time, as on the Wii, and a line that still runs past its end stops there.",
                     "Two controllers connected at once were detected as one controller: each connected gamepad now gets a port of its own, so a Bluetooth and a wired gamepad no longer act as one player.",
                     "Dynamic Resolution steps down only when frames really come late, also at 60 FPS, and reacts within about two seconds at a battle start.",
+                    "The main menu was slow on some phones (14 to 20 FPS on an OPPO A54 right after it opens): its colours are now blended with lighter math on every GPU, and a drawing pass whose result nothing used is skipped.",
                     "With the OpenGL ES renderer the screen could stay black after coming back from another app.",
                     "A message when the app's data folder was deleted (by a cleaner app, for example) instead of a game that fails to start.",
                     "On PowerVR B-Series GPUs with a Vulkan 1.1 or 1.2 driver (an ADVAN S50), the game could close at every start while it rebuilt its shaders behind the game. The shaders there now build only when a scene first needs them, so a new scene can stutter briefly the first time.",
