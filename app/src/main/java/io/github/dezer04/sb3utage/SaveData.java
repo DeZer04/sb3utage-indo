@@ -115,8 +115,8 @@ final class SaveData {
     }
 
     /**
-     * The launcher's onActivityResult. `endGame` runs first on an import (the game must not be
-     * running while its save is replaced). True when the request was one of these.
+     * The system picker's answer (GameActivity.onActivityResult, Back Up only). `endGame` runs first on an
+     * import (the game must not be running while its save is replaced). True when the request was one of these.
      */
     static boolean onResult(Activity activity, int requestCode, int resultCode, Intent data, Runnable endGame) {
         if (requestCode != REQUEST_EXPORT && requestCode != REQUEST_IMPORT) return false;

@@ -331,6 +331,13 @@ public final class GameActivity extends SDLActivity
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        // Back Up with "Use System Picker" (no "All files access"): the picker has made an empty .zip, written
+        // here. Nothing handled it before, so the player was left with a 0-byte backup. Import's picker stays
+        // unhandled: a save must not be replaced while the game runs.
+        if (requestCode == SaveData.REQUEST_EXPORT) {
+            SaveData.onResult(this, requestCode, resultCode, data, null);
+            return;
+        }
         if (TouchSkins.onResult(this, requestCode, resultCode, data, this::touchSkinChanged)) return;
         TextureImport.onResult(this, requestCode, resultCode, data);
     }
