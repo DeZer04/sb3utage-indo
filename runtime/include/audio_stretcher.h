@@ -57,6 +57,8 @@ private:
     int64_t m_pushedFrames = 0;  // since the last segment
     bool m_draining = false;     // a backlog left over from a load being played off at tempo > 1
     float m_burstPeak = 0.0f;    // largest input between two segments lately, frames
+    float m_burstFast = 0.0f;    // the same, held about a second (a phone whose lumps are hitches)
+    float m_lumpRate = 0.0f;     // lumps over two segments, with a 4 s memory
     float m_pullPeak = 0.0f;     // largest output request lately (device burst), frames
 
     std::vector<int16_t> m_out;

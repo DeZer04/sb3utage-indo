@@ -21,6 +21,13 @@ constexpr float kBacklogSmoothing = 0.1f;
 // The largest lump lately is held for about 15 s: on a slow phone the long ones come every several
 // seconds, and a cushion that shrank in between ran dry at the next (OPPO A54 movies).
 constexpr float kBurstDecay = 0.999f;
+// A phone whose lumps are hitches (a load, a long frame) holds its cushion only about a second past one: held for
+// 15 s, one load on a Poco X6 kept the sound 140-165 ms behind the picture (1.0.7-dev18test2, the latency line).
+// Lumps over two segments (40 ms) counted with a 4 s memory: about one every 2.7 s or more is a slow phone's
+// regular delivery (OPPO A54: lumps 70-250 ms apart), which keeps the long hold.
+constexpr float kBurstFastDecay = 0.98f;
+constexpr float kLumpDecay = 0.995f;
+constexpr float kRegularLumps = 1.5f;
 constexpr float kPullDecay = 0.995f;
 constexpr float kTempoDeadBand = 0.12f;
 
@@ -52,6 +59,8 @@ void AudioStretcher::Reset(uint32_t sampleRate) {
     m_avgBacklog = 0.0f;
     m_pushedFrames = 0;
     m_burstPeak = 0.0f;
+    m_burstFast = 0.0f;
+    m_lumpRate = 0.0f;
     m_pullPeak = 0.0f;
     m_draining = false;
     m_out.clear();
@@ -146,6 +155,9 @@ bool AudioStretcher::MakeSegment() {
     // The largest burst lately (held about 15 s, kBurstDecay): at 30 fps a G99 delivers full-rate audio
     // in lumps big enough to drain a 40 ms cushion between them.
     m_burstPeak = std::max(static_cast<float>(m_pushedFrames), m_burstPeak * kBurstDecay);
+    m_burstFast = std::max(static_cast<float>(m_pushedFrames), m_burstFast * kBurstFastDecay);
+    m_lumpRate = m_lumpRate * kLumpDecay + (m_pushedFrames > 2 * m_hop ? 1.0f : 0.0f);
+    const float burstPeak = m_lumpRate >= kRegularLumps ? m_burstPeak : m_burstFast;
     m_pushedFrames = 0;
     // Between two bursts the backlog drains by about one burst whatever the speed, and a slow game
     // pushes bigger ones (several frames of audio at once): hold a deeper cushion when it runs slow.
@@ -156,7 +168,7 @@ bool AudioStretcher::MakeSegment() {
         m_maxBacklog / 2,
         static_cast<int64_t>(std::max(base *
                                           std::clamp(1.0f + (1.0f - m_inputRate) * 1.5f, 1.0f, 2.0f),
-                                      std::max(m_burstPeak, m_pullPeak) * 1.25f)));
+                                      std::max(burstPeak, m_pullPeak) * 1.25f)));
 
     if (!m_playing) {
         // Start (or restart after running dry) only with a full backlog, so a slow game does not
@@ -195,8 +207,8 @@ bool AudioStretcher::MakeSegment() {
     // sitting there with the voice late behind the picture. The backlog dips half a lump below its
     // average before the next lump: lumps longer than two segments (a slow phone's, 70-250 ms on an
     // OPPO A54) raise its average by their excess, which is no backlog to drain.
-    const float halfBurst = 0.5f * m_burstPeak / static_cast<float>(cushion);
-    const float excess = 0.5f * std::max(0.0f, m_burstPeak - 2.0f * static_cast<float>(m_hop)) / static_cast<float>(cushion);
+    const float halfBurst = 0.5f * burstPeak / static_cast<float>(cushion);
+    const float excess = 0.5f * std::max(0.0f, burstPeak - 2.0f * static_cast<float>(m_hop)) / static_cast<float>(cushion);
     if (avgFill >= 1.4f + excess) {
         m_draining = true;
     } else if (avgFill <= 1.05f + excess) {

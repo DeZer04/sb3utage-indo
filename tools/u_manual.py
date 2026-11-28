@@ -3261,6 +3261,27 @@ FIXES = [
     ('include/runtime_config.h',
      'inline bool SkipBoot() {\n',
      '// The game\'s 3D cutscenes at up to 60 fps in half steps instead of its own 30 (basara_frameskip.cpp). On unless\n// the app writes false; BASARA_CUTSCENE_60=1/0 forces it.\ninline bool Cutscene60() {\n    if (const char* env = std::getenv("BASARA_CUTSCENE_60"); env && *env) return *env != \'0\';\n    return Get().cutscene60.value_or(true);\n}\n\ninline bool SkipBoot() {\n'),
+    # Audio latency, part 2 (Poco X6 dev18test2: device 30 ms, stretcher 140-165 ms): a phone whose lumps are hitches
+    # holds its cushion about a second, not 15 s; regular lumps (a slow phone) keep the long hold. Simulated with the
+    # A54's frame timings: identical; a load then 60 fps: 276 -> 71 ms average.
+    ('src/audio_stretcher.cpp',
+     'constexpr float kBurstDecay = 0.999f;\n',
+     "constexpr float kBurstDecay = 0.999f;\n// A phone whose lumps are hitches (a load, a long frame) holds its cushion only about a second past one: held for\n// 15 s, one load on a Poco X6 kept the sound 140-165 ms behind the picture (1.0.7-dev18test2, the latency line).\n// Lumps over two segments (40 ms) counted with a 4 s memory: about one every 2.7 s or more is a slow phone's\n// regular delivery (OPPO A54: lumps 70-250 ms apart), which keeps the long hold.\nconstexpr float kBurstFastDecay = 0.98f;\nconstexpr float kLumpDecay = 0.995f;\nconstexpr float kRegularLumps = 1.5f;\n"),
+    ('src/audio_stretcher.cpp',
+     '    m_burstPeak = 0.0f;\n',
+     '    m_burstPeak = 0.0f;\n    m_burstFast = 0.0f;\n    m_lumpRate = 0.0f;\n'),
+    ('src/audio_stretcher.cpp',
+     '    m_burstPeak = std::max(static_cast<float>(m_pushedFrames), m_burstPeak * kBurstDecay);\n',
+     '    m_burstPeak = std::max(static_cast<float>(m_pushedFrames), m_burstPeak * kBurstDecay);\n    m_burstFast = std::max(static_cast<float>(m_pushedFrames), m_burstFast * kBurstFastDecay);\n    m_lumpRate = m_lumpRate * kLumpDecay + (m_pushedFrames > 2 * m_hop ? 1.0f : 0.0f);\n    const float burstPeak = m_lumpRate >= kRegularLumps ? m_burstPeak : m_burstFast;\n'),
+    ('src/audio_stretcher.cpp',
+     '                                      std::max(m_burstPeak, m_pullPeak) * 1.25f)));\n',
+     '                                      std::max(burstPeak, m_pullPeak) * 1.25f)));\n'),
+    ('src/audio_stretcher.cpp',
+     '    const float halfBurst = 0.5f * m_burstPeak / static_cast<float>(cushion);\n    const float excess = 0.5f * std::max(0.0f, m_burstPeak - 2.0f * static_cast<float>(m_hop)) / static_cast<float>(cushion);\n',
+     '    const float halfBurst = 0.5f * burstPeak / static_cast<float>(cushion);\n    const float excess = 0.5f * std::max(0.0f, burstPeak - 2.0f * static_cast<float>(m_hop)) / static_cast<float>(cushion);\n'),
+    ('include/audio_stretcher.h',
+     '    float m_burstPeak = 0.0f;    // largest input between two segments lately, frames\n',
+     '    float m_burstPeak = 0.0f;    // largest input between two segments lately, frames\n    float m_burstFast = 0.0f;    // the same, held about a second (a phone whose lumps are hitches)\n    float m_lumpRate = 0.0f;     // lumps over two segments, with a 4 s memory\n'),
 ]
 
 
