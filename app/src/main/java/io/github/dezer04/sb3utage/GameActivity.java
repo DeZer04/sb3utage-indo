@@ -74,6 +74,8 @@ public final class GameActivity extends SDLActivity
     static native void nativePointer(float x, float y, boolean held);
     /** Whether a menu that taps drive is up (the remote is hidden then). */
     static native boolean nativeTapScreen();
+    /** The game is on its title or menus (no battle, cutscene or movie): the credit mark shows. */
+    static native boolean nativeOnMenuScreen();
     /** {render scale, show FPS, aspect} after the game's own settings window changed them, else null. */
     static native float[] nativeTakeSettings();
     /**
@@ -318,6 +320,11 @@ public final class GameActivity extends SDLActivity
         applyControlSettings();
         addContentView(touch, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        // Credits over the game: the mark on the title and menus, the splash at a fresh start (not when Android
+        // brings the activity back).
+        creditMark = Credits.addMark(this, settings.showFps());
+        creditMarkBelow = settings.showFps();
+        if (savedInstanceState == null) Credits.showSplash(this, settings.activePatch());
         layoutEditor = new LayoutEditor(this, touch, new LayoutEditor.Host() {
             @Override public AppSettings settings() { return settings; }
             @Override public void onEditorClosed() { resumeFromMenu(); }
@@ -404,6 +411,9 @@ public final class GameActivity extends SDLActivity
     private final android.os.Handler menuPoll = new android.os.Handler(android.os.Looper.getMainLooper());
     private long lastTapScreen;
     private long lastBattery = -100000;
+    private android.widget.TextView creditMark;
+    private boolean creditMarkBelow;
+    private boolean menuScreenBridge = true;  // false once libmain turned out not to have it
     private boolean menuOpen;
     private LayoutEditor layoutEditor;
 
@@ -500,9 +510,31 @@ public final class GameActivity extends SDLActivity
             } else if (now - lastTapScreen > 600) {
                 touch.setMenuMode(false);
             }
+            updateCreditMark();
             menuPoll.postDelayed(this, 100);
         }
     };
+
+    /** The credit mark on the title and menus, under the performance overlay when that is on. */
+    private void updateCreditMark() {
+        if (creditMark == null) return;
+        boolean menu = false;
+        if (nativeReady && menuScreenBridge) {
+            try {
+                menu = nativeOnMenuScreen();
+            } catch (UnsatisfiedLinkError e) {
+                menuScreenBridge = false;
+            }
+        }
+        creditMark.setVisibility(menu && !menuOpen ? android.view.View.VISIBLE : android.view.View.GONE);
+        final boolean below = settings.showFps();
+        if (below != creditMarkBelow) {
+            creditMarkBelow = below;
+            final ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) creditMark.getLayoutParams();
+            params.topMargin = Ui.dp(this, below ? 30 : 6);
+            creditMark.setLayoutParams(params);
+        }
+    }
 
     @Override
     public void onTap(float x, float y) {
@@ -728,17 +760,7 @@ public final class GameActivity extends SDLActivity
         rows.reportRows(true);
         rows.actionRow(Tr.t("Support the Project"), "saweria.co/deozz", Tr.t("Open"),
                 () -> openUrl(LauncherActivity.SAWERIA_URL));
-        rows.valueRow(Tr.t("Credits"), "DeZer04", Tr.t("Open"), () ->
-                new Sheet(this, Tr.t("Credits"), null)
-                        .paragraph(Tr.t("SB3Utage: the Sengoku Basara 3 Utage port and its Indonesian translation, by DeZer04."))
-                        .paragraph(Tr.t("Based on the Sengoku Basara 2 Heroes port by xu@shiinobu; menu and touch button design by hikki@datfooldive."))
-                        .paragraph(Tr.t("Based on NSMB-Wii-Multiplayer-Recompilation (WitherBlitz) and WiiCompiled (GPLv3). Renderer techniques studied from Dolphin (GPLv2+)."))
-                        .note(Tr.t("Touch control icons from game-icons.net by Lorc, Delapouite and contributors "
-                                + "(CC BY 3.0)."))
-                        .action(Tr.t("Support the project on Saweria"), "saweria.co/deozz", true, false,
-                                () -> openUrl(LauncherActivity.SAWERIA_URL))
-                        .action(Tr.t("Close"), null, false, false, null)
-                        .show());
+        rows.valueRow(Tr.t("Credits"), Tr.t("Port & translation: DeZer04"), Tr.t("Open"), () -> Credits.show(this));
         // GPLv3: the license's notice, its text and the notices inside the APK, the source on the project page.
         rows.actionRow(Tr.t("Source Code & License"), LauncherActivity.PROJECT_URL.replace("https://", "") + " · GPLv3",
                 Tr.t("Open"), () -> new Sheet(this, Tr.t("Source Code & License"), "GNU GPL v3")

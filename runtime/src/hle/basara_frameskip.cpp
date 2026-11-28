@@ -792,6 +792,13 @@ extern "C" bool UtageLockOnToggle() {
 float UtageLockOnStickX() { return g_lockStickX.load(std::memory_order_relaxed); }
 void UtageLockOnPlayerStick(float x) { g_playerStickX.store(x, std::memory_order_relaxed); }
 
+// The title, the menus and the screens between battles: no player camera, no 30 fps cutscene, no movie. The
+// app shows its small credit there (GameActivity.nativeOnMenuScreen). Read from another thread: a hint only.
+// extern "C": android_bridge.cpp declares it inside its JNI extern "C" block.
+extern "C" bool BasaraOnMenuScreen() {
+    return !g_utageInBattle && g_utageFps != 30.0f && !g_utageMovieWait && !MovieOpen();
+}
+
 // Once a frame (UtageFpsApply_HLE, game thread).
 void UtageLockOnUpdate() {
     static const bool s_forced = std::getenv("BASARA_LOCKON") != nullptr;

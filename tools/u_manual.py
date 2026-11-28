@@ -4227,6 +4227,38 @@ struct ShownFps {
     ('src/display_settings.cpp',
      '        while (target + 1 < kDynStepCount && curLines * kDynSteps[target + 1] >= emergencyLines - 0.5f) {\n            ++target;\n        }\n        if (target > g_dynStep && (!g_dynEmergency || curLines * kDynSteps[g_dynStep] > emergencyLines)) {\n            g_dynEmergency = true;\n            g_dynCalm = 0;\n            g_dynSinceChange = 0;\n            RT_LOGF(RT_TAG_VI,\n                    "dynamic resolution: %.0f%% -> %.0f%% (gpu spike: gpu %.2f ms, prepare %.2f ms a frame, %llu "\n                    "dropped, emergency %.0f lines)\\n",\n                    kDynSteps[g_dynStep] * 100.0f, kDynSteps[target] * 100.0f, gpuMs, prepareMs,\n                    static_cast<unsigned long long>(dropped), curLines * kDynSteps[target]);\n',
      '        while (target + 1 < kDynStepCount && curLines * kDynSteps[target + 1] >= emergencyLines - 0.5f) {\n            ++target;\n        }\n        // ...or deeper, to the step predicted to fit (kDynJumpShare), never under the 240-line floor. The\n        // frame time is the worker\'s cycle when the GPU holds it in prepare (no timestamps on tier 0).\n        int predicted = -1;\n        double frameMs = 0.0;\n        if (DynJump()) {\n            frameMs = std::max(std::max(gpuMs, busyMs), prepareMs);\n            const double wantMs = kDynJumpShare * (1000.0 / 60.0) * budget;\n            const double share = (wantMs / std::max(frameMs, 1.0) - kDynJumpFixedShare) / (1.0 - kDynJumpFixedShare);\n            const float want = kDynSteps[g_dynStep] * static_cast<float>(std::sqrt(std::clamp(share, 0.0, 1.0)));\n            const float floorLines = std::min(emergencyLines, kDynMinLines);\n            predicted = g_dynStep;\n            while (predicted + 1 < kDynStepCount && kDynSteps[predicted] > want + 0.001f &&\n                   curLines * kDynSteps[predicted + 1] >= floorLines - 0.5f) {\n                ++predicted;\n            }\n            target = std::max(target, predicted);\n        }\n        if (target > g_dynStep &&\n            (predicted >= 0 || !g_dynEmergency || curLines * kDynSteps[g_dynStep] > emergencyLines)) {\n            g_dynEmergency = true;\n            g_dynCalm = 0;\n            g_dynSinceChange = 0;\n            char predictedNote[64] = "";\n            if (predicted >= 0) {\n                std::snprintf(predictedNote, sizeof(predictedNote), ", %.1f ms a frame predicts %.0f%%", frameMs,\n                              kDynSteps[predicted] * 100.0f);\n            }\n            RT_LOGF(RT_TAG_VI,\n                    "dynamic resolution: %.0f%% -> %.0f%% (gpu spike: gpu %.2f ms, prepare %.2f ms a frame, %llu "\n                    "dropped, emergency %.0f lines%s)\\n",\n                    kDynSteps[g_dynStep] * 100.0f, kDynSteps[target] * 100.0f, gpuMs, prepareMs,\n                    static_cast<unsigned long long>(dropped), curLines * kDynSteps[target], predictedNote);\n'),
+    # The menu credit (1.0.7): the app shows "SB3Utage · DeZer04" small while the game is on its menus.
+    ('src/hle/basara_frameskip.cpp',
+     '''void UtageLockOnPlayerStick(float x) { g_playerStickX.store(x, std::memory_order_relaxed); }
+''',
+     '''void UtageLockOnPlayerStick(float x) { g_playerStickX.store(x, std::memory_order_relaxed); }
+
+// The title, the menus and the screens between battles: no player camera, no 30 fps cutscene, no movie. The
+// app shows its small credit there (GameActivity.nativeOnMenuScreen). Read from another thread: a hint only.
+// extern "C": android_bridge.cpp declares it inside its JNI extern "C" block.
+extern "C" bool BasaraOnMenuScreen() {
+    return !g_utageInBattle && g_utageFps != 30.0f && !g_utageMovieWait && !MovieOpen();
+}
+'''),
+    ('src/android/android_bridge.cpp',
+     '''JNIEXPORT jboolean JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeGamePaused(JNIEnv*, jclass)
+{
+    return HostSuspend::Paused() ? JNI_TRUE : JNI_FALSE;
+}
+''',
+     '''JNIEXPORT jboolean JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeGamePaused(JNIEnv*, jclass)
+{
+    return HostSuspend::Paused() ? JNI_TRUE : JNI_FALSE;
+}
+
+bool BasaraOnMenuScreen();  // hle/basara_frameskip.cpp
+
+// The game is on its title, menus or between battles (no battle, cutscene or movie): the menu credit shows.
+JNIEXPORT jboolean JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeOnMenuScreen(JNIEnv*, jclass)
+{
+    return BasaraOnMenuScreen() ? JNI_TRUE : JNI_FALSE;
+}
+'''),
 ]
 
 

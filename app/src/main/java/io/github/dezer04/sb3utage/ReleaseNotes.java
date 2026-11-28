@@ -47,6 +47,8 @@ final class ReleaseNotes {
                     "Button Symbols for the touch controls in Settings › Controls: Default, PlayStation 3 (○ × △ □) or Xbox (A B X Y), each in its own colours.",
                     "Performance overlay: with Frameskip on, FPS shows the game's speed and the pictures drawn (30/15), and What the Numbers Mean explains CPU (80-100% is normal), GPU and the rest.",
                     "The app is now called SB3Utage, and so is its phone folder (Logs, Saves, Patch, Riivolution, Textures, TouchSkins): the SB3UtageINDO folder moves there by itself at the first start. New recordings go to Movies/SB3Utage.",
+                    "Send Log to Telegram: an error message (a patch that didn't install, a game file that couldn't load, a game that closed) has a button that opens Telegram with the newest log, the app's error log and the phone's details; choose deoexp and send. Also in Settings › System, with Support on Telegram.",
+                    "Credits: the start screen, a short splash when the game starts and a small mark on the game's title and menus show who made the port and the translation, and the Credits list each part with its author.",
                     "The launcher turns with the phone: landscape as well as portrait.",
                     "Cheats: Infinite Sengoku Boost, the ring around the portrait, full as soon as it grows.",
                 },

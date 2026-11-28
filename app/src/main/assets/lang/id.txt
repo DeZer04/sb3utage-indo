@@ -862,3 +862,19 @@ The newest game run, the app's error log and this phone's details as one zip, op
 Send	Kirim
 Support on Telegram	Bantuan di Telegram
 Questions, bugs and help: t.me/deoexp	Pertanyaan, bug, dan bantuan: t.me/deoexp
+Sin-Nohara, completed by DeZer04	Sin-Nohara, dilengkapi DeZer04
+Android port	Port Android
+The recompiled game, its renderer, sound and controls, and this app.	Game hasil rekompilasi, renderer, suara, kontrol, dan aplikasi ini.
+Indonesian translation	Terjemahan Indonesia
+The text, menus and subtitles, and the textures of Full Patch Indo.	Teks, menu, subtitle, dan tekstur Full Patch Indo.
+Most menu and title textures by Sin-Nohara, the rest by DeZer04.	Sebagian besar tekstur menu dan judul oleh Sin-Nohara, sisanya oleh DeZer04.
+Menu and touch button design	Desain menu dan tombol sentuh
+Based on	Berdasarkan
+The Sengoku Basara 2 Heroes port.	Port Sengoku Basara 2 Heroes.
+SB3Utage: Sengoku BASARA 3 Utage for Android	SB3Utage: Sengoku BASARA 3 Utage untuk Android
+Thanks to the testers, and to everyone who supports the project on Saweria.	Terima kasih kepada para tester, dan semua yang mendukung proyek ini di Saweria.
+Android port & Indonesian translation	Port Android & terjemahan Indonesia
+Port & translation: DeZer04	Port & terjemahan: DeZer04
+Android port & Indonesian translation by DeZer04	Port Android & terjemahan Indonesia oleh DeZer04
+Send Log to Telegram: an error message (a patch that didn't install, a game file that couldn't load, a game that closed) has a button that opens Telegram with the newest log, the app's error log and the phone's details; choose deoexp and send. Also in Settings › System, with Support on Telegram.	Kirim Log ke Telegram: pesan error (patch gagal dipasang, file game tidak bisa dimuat, game tertutup) punya tombol yang membuka Telegram dengan log terbaru, log error aplikasi, dan detail HP; pilih deoexp lalu kirim. Ada juga di Setelan › System, bersama Bantuan di Telegram.
+Credits: the start screen, a short splash when the game starts and a small mark on the game's title and menus show who made the port and the translation, and the Credits list each part with its author.	Kredit: layar awal, splash singkat saat game mulai, dan tanda kecil di layar judul dan menu game menunjukkan pembuat port dan terjemahannya, dan Credits merinci tiap bagian beserta pembuatnya.

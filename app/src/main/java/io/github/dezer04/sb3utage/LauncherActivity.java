@@ -314,6 +314,12 @@ public final class LauncherActivity extends Activity {
         final TextView version = text("Sengoku BASARA 3 Utage  ·  v" + versionText(), 12);
         version.setTextColor(FAINT);
         card.addView(version, matchWidth(dp(4)));
+        // Whose the port is, on the first screen; a tap opens the Credits.
+        final TextView author = text(Tr.t("Android port & Indonesian translation by DeZer04"), 13);
+        author.setTextColor(Ui.ACCENT);
+        author.setTypeface(Typeface.DEFAULT_BOLD);
+        author.setOnClickListener(v -> Credits.show(this));
+        card.addView(author, matchWidth(dp(6)));
         // The launcher's language (the game's menu has it too: Display > Language).
         final LinearLayout languages = new LinearLayout(this);
         languages.setGravity(Gravity.CENTER);
