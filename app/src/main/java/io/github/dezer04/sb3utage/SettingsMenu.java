@@ -784,6 +784,12 @@ final class SettingsMenu {
                         + "and sound keep full speed. For phones that cannot hold 60. Includes Frameskip "
                         + "Auto while on."),
                 settings.fpsLock30(), on -> settings.setFpsLock30(on));
+        toggleRow(Tr.t("Cutscene 60 FPS"), Tr.t("The game itself draws its 3D cutscenes at 30 FPS: on the Wii those "
+                        + "close-ups (detailed faces, more lights and characters) were too heavy for 60, so Capcom timed "
+                        + "every animation, camera cut and voice to steady 1/30 s steps. On: they are drawn at up to 60 FPS "
+                        + "in half steps, at the same speed and with the voices still in time. Only while the 30 FPS Lock "
+                        + "is off; movies stay at 30. From the next start of the game."),
+                settings.cutscene60(), !settings.fpsLock30(), on -> settings.setCutscene60(on));
         final String[] speeds = new String[AppSettings.GAME_SPEEDS.length];
         for (int i = 0; i < speeds.length; ++i) {
             speeds[i] = i == 0 ? Tr.t("Normal") : AppSettings.GAME_SPEEDS[i] + "%";

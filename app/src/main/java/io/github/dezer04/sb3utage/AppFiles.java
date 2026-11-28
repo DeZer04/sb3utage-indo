@@ -670,6 +670,7 @@ final class AppFiles {
                 + "fill_2d = " + settings.proportionalHud() + "\n"
                 + "gpu_compat = " + settings.gpuCompat() + "\n"
                 + "frameskip = " + (settings.fpsLock30() ? 2 : settings.frameskip() ? 1 : 0) + "\n"
+                + "cutscene_60 = " + settings.cutscene60() + "\n"
                 + "fsr = " + settings.fsr() + "\n"
                 + "texture_filter = " + settings.textureFilter() + "\n"
                 + "resolution_multiplier = " + String.format(Locale.ROOT, "%.2f", settings.resolutionScale()) + "\n"

@@ -234,6 +234,9 @@ final class AppSettings {
     void setFrameskip(boolean on) { prefs.edit().putBoolean("frameskip", on).commit(); }
     /** 30 FPS Lock: draw every other frame, game logic and audio still at full speed (off by default). */
     boolean fpsLock30() { return prefs.getBoolean("fps_lock_30", false); }
+    /** Cutscene 60 FPS: the game's 3D cutscenes drawn at up to 60 fps instead of its own 30 (on by default). */
+    boolean cutscene60() { return prefs.getBoolean("cutscene_60", true); }
+    void setCutscene60(boolean on) { prefs.edit().putBoolean("cutscene_60", on).commit(); }
     /** Game Speed (Settings > Performance): battles and menus at this many percent of normal. */
     static final int[] GAME_SPEEDS = {100, 110, 125, 150, 175, 200};
     int gameSpeedIndex() {

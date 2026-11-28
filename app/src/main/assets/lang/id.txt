@@ -41,6 +41,8 @@ Original	Asli
 Sharp	Tajam
 Sharpest	Paling Tajam
 30 FPS Lock	Kunci 30 FPS
+Cutscene 60 FPS	Cutscene 60 FPS
+The game itself draws its 3D cutscenes at 30 FPS: on the Wii those close-ups (detailed faces, more lights and characters) were too heavy for 60, so Capcom timed every animation, camera cut and voice to steady 1/30 s steps. On: they are drawn at up to 60 FPS in half steps, at the same speed and with the voices still in time. Only while the 30 FPS Lock is off; movies stay at 30. From the next start of the game.	Game aslinya menggambar cutscene 3D di 30 FPS: di Wii, adegan close-up itu (wajah detail, lebih banyak cahaya dan karakter) terlalu berat untuk 60, jadi Capcom menyusun semua animasi, perpindahan kamera, dan suara dalam langkah tetap 1/30 detik. Nyala: cutscene digambar sampai 60 FPS dengan setengah langkah, kecepatannya sama dan suara tetap pas. Hanya saat Kunci 30 FPS mati; video tetap 30. Berlaku mulai game dibuka lagi.
 Auto	Otomatis
 Off	Mati
 On	Nyala
