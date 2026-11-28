@@ -97,6 +97,8 @@ bool g_utageFpsSeen = false;
 float g_utageFps = 60.0f;  // the game's last fps request
 bool g_utageWaitSeen = false;
 uint8_t g_utageWait = 0;   // and frame wait request
+// The movie player set the frame wait itself since the last fps request: a movie, which Cutscene 60 leaves at 30.
+bool g_utageMovieWait = false;
 double g_utageGameSeconds = 0.0;
 uint32_t g_utageFrames = 0;
 Clock::time_point g_utageStatsStart{};
@@ -115,11 +117,23 @@ void WriteF32(uint32_t addr, float value) {
     Memory::Write32(addr, bits);
 }
 
+// Cutscene 60 (Config.toml [video] cutscene_60, on unless false; BASARA_CUTSCENE_60=0/1). The game runs its 3D
+// cutscenes at 30 fps with the frame wait, one 1/30 s step a frame: on the Wii those close-ups (detailed faces,
+// more lights and characters) could not hold 60, so animation, camera cuts and voices are timed in whole 1/30 s
+// steps. At a 60 fps target (frameskip off or auto) the wait is dropped and the cutscene draws up to 59.94 frames
+// a second in half steps, sMain's own variable time step that battles use: the same speed, twice the pictures.
+// A movie keeps its 30 (g_utageMovieWait).
+bool CutsceneSmooth(int mode) {
+    static const bool s_on = RuntimeConfigFile::Cutscene60();
+    return s_on && g_utageFps == 30.0f && mode <= 1 && !g_utageMovieWait;
+}
+
 // sMain's deferred requests, as its own setters write them (frame wait 0x807168F0, fps 0x8071691C,
 // max fps 0x80716944): its next timing pass applies them.
 void UtageRequestWait(uint32_t main) {
     Memory::Write8(main + 0x82u, 1);
-    Memory::Write8(main + 0x8Cu, (g_utageMode >= 0 ? g_utageMode : Mode()) != 0 ? 0 : g_utageWait);
+    const int mode = g_utageMode >= 0 ? g_utageMode : Mode();
+    Memory::Write8(main + 0x8Cu, mode != 0 || CutsceneSmooth(mode) ? 0 : g_utageWait);
 }
 
 // sMain::setFrameWait (0x8071696C): at once, restarting its frame clock.
@@ -144,7 +158,7 @@ void UtageApplyFps(uint32_t main, int mode) {
     Memory::Write8(main + 0x80u, 1);
     WriteF32(main + 0x84u, fps);
     Memory::Write8(main + 0x81u, 1);
-    WriteF32(main + 0x88u, mode == 2 && !cutscene ? std::min(fps, 30.0f) : fps);
+    WriteF32(main + 0x88u, CutsceneSmooth(mode) ? 59.94f : mode == 2 && !cutscene ? std::min(fps, 30.0f) : fps);
     WriteF32(main + 0x70u, cutscene ? 16.0f : std::min((mode != 0 ? 4.0f : 2.0f) * speed, 6.0f));  // mDeltaTimeLimite
     WriteF32(main + 0x6Cu, cutscene ? 10000.0f : 100.0f);                // mDeltaTimeBorder
 }
@@ -227,6 +241,7 @@ extern "C" void UtageFpsApply_HLE(CpuContext* ctx) {
     if (Memory::Read8(manager + 0x38u) == 1) {
         g_utageFps = ReadF32(manager + 0x3Cu);
         g_utageFpsSeen = true;
+        g_utageMovieWait = false;  // a new scene: a movie sets its own wait again
         Memory::Write8(manager + 0x38u, 0);
         apply = true;
     }
@@ -250,14 +265,24 @@ extern "C" void UtageFpsApply_HLE(CpuContext* ctx) {
         RT_LOGF(RT_TAG_VI, "utage speed: game speed %d%%\n", static_cast<int>(speed * 100.0f + 0.5f));
         apply = apply || g_utageFpsSeen;
     }
-    if (apply) UtageApplyFps(main, mode);
+    if (apply) {
+        UtageApplyFps(main, mode);
+        // The fps request can come after this frame's wait request: decide the wait again (Cutscene 60).
+        if (g_utageWaitSeen) UtageRequestWait(main);
+    }
     // A frame wait set some other way (MT's system properties at boot, the movie player's
-    // setFrameWait): kept as the game's choice for Off, cleared for the other modes.
-    if (mode != 0 && Memory::Read8(main + 0x40u) != 0 && Memory::Read8(main + 0x82u) == 0) {
-        g_utageWait = 1;
-        g_utageWaitSeen = true;
-        UtageSetWaitNow(main, 0);
-        RT_LOGF(RT_TAG_VI, "utage speed: frame wait cleared (scene %.0f fps)\n", ReadF32(main + 0x38u));
+    // setFrameWait): kept as the game's choice for Off, cleared for the other modes. Either way it marks a
+    // movie, which Cutscene 60 leaves at 30 pictures a second.
+    if (Memory::Read8(main + 0x40u) != 0 && Memory::Read8(main + 0x82u) == 0 && (mode != 0 || CutsceneSmooth(mode))) {
+        const bool smooth = CutsceneSmooth(mode);
+        g_utageMovieWait = true;
+        if (smooth) UtageApplyFps(main, mode);
+        if (mode != 0) {
+            g_utageWait = 1;
+            g_utageWaitSeen = true;
+            UtageSetWaitNow(main, 0);
+            RT_LOGF(RT_TAG_VI, "utage speed: frame wait cleared (scene %.0f fps)\n", ReadF32(main + 0x38u));
+        }
     }
     UtageSpeedStats(main);
     // UTAGE_SIM_FRAME_MS: a slow phone on a PC, this much longer every frame (testing the above).

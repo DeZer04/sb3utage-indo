@@ -42,6 +42,7 @@ struct RuntimeUserConfig {
     std::optional<bool> gxThread;  // run aurora GX on its own thread (BASARA_GX_THREAD)
     std::optional<bool> realWidescreen;  // Basara: [video] real_widescreen, Hor+ instead of stretching 4:3
     std::optional<bool> fill2D;          // Basara: [video] fill_2d, Fill keeps the HUD's 16:9 shape in the middle
+    std::optional<bool> cutscene60;      // Basara: [video] cutscene_60, 3D cutscenes drawn at up to 60 fps
     std::optional<bool> thermalControl;  // lower the render lines while the phone runs hot (thermal.h)
     std::optional<bool> skipBoot;  // run the logos at full speed, undrawn, up to the save check
     std::optional<int32_t> textureFilter;  // 0 as the game asks, 1 sharp, 2 sharpest (aurora_set_texture_filter)
@@ -617,6 +618,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.gxThread = FindConfigValue<bool>(document, "video", "gx_thread");
     config.realWidescreen = FindConfigValue<bool>(document, "video", "real_widescreen");
     config.fill2D = FindConfigValue<bool>(document, "video", "fill_2d");
+    config.cutscene60 = FindConfigValue<bool>(document, "video", "cutscene_60");
     config.dynamicResolution = FindConfigValue<bool>(document, "video", "dynamic_resolution");
     config.thermalControl = FindConfigValue<bool>(document, "video", "thermal_control");
     config.overlayItems = FindConfigUint(document, "video", "overlay_items");
@@ -1087,6 +1089,13 @@ inline bool RealWidescreen() {
 inline bool Fill2D() {
     if (const char* env = std::getenv("BASARA_FILL_2D"); env && *env) return *env == '1';
     return Get().fill2D.value_or(false);
+}
+
+// The game's 3D cutscenes at up to 60 fps in half steps instead of its own 30 (basara_frameskip.cpp). On unless
+// the app writes false; BASARA_CUTSCENE_60=1/0 forces it.
+inline bool Cutscene60() {
+    if (const char* env = std::getenv("BASARA_CUTSCENE_60"); env && *env) return *env != '0';
+    return Get().cutscene60.value_or(true);
 }
 
 inline bool SkipBoot() {
