@@ -19,7 +19,8 @@ android {
 
     defaultConfig {
         applicationId 'io.github.dezer04.sb3utage'
-        // Guest RAM uses memfd_create, which bionic has from Android 11 (API 30).
+        // Android 10: libmain is built against API 30, and the two bionic functions it needs from there
+        // (memfd_create for guest RAM among them) fall back to the syscall in api29_compat.cpp.
         minSdk 29
         targetSdk 34
         // -PbasaraVersionCode / -PbasaraVersionName: a newer build for testing the updater.
@@ -85,7 +86,7 @@ android {
 
     packagingOptions {
         jniLibs {
-            // libmain.so compressed in the APK (107 MB -> about 45 MB to download); Android extracts it
+            // libmain.so compressed in the APK (210 MB -> about 85 MB to download in 1.0.7); Android extracts it
             // once at install. Mapping it in place uncompressed saved that disk copy but made the
             // download more than twice as large.
             useLegacyPackaging true

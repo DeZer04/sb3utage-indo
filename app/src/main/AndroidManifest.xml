@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- The renderer is Dawn on Vulkan. -->
+    <!-- Vulkan, directly or under Dawn (WebGPU); OpenGL ES is only the experimental renderer. Only app
+         stores filter on this: a phone without Vulkan can still install the APK by hand. -->
     <uses-feature android:name="android.hardware.vulkan.level" android:version="0" android:required="true" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
