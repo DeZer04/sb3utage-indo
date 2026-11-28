@@ -510,8 +510,12 @@ static void apply_xf_projection() {
       const char* v = std::getenv("BASARA_WIDE_CORRECTED");
       return !(v != nullptr && *v == '0');
     }();
+    // Perspective ones only: a 2D view of 640x448 counted bottom-up has the 4:3 one's aspect (1.429), and the
+    // Basara gauge, drawn with one, was narrowed as a camera (x0.643) instead of squeezed with the rest of the
+    // HUD (x0.857): it stood apart from the portrait it belongs to (Poco X6, 1.0.7-dev18test2).
     const bool wideCamera = (aspect > 1.68f && aspect < 1.88f) || (aspect > 1.30f && aspect < 1.37f) ||
-                            (corrected && ((aspect > 1.885f && aspect < 1.95f) || (aspect > 1.40f && aspect < 1.46f)));
+                            (corrected && g_gxState.projType != GX_ORTHOGRAPHIC &&
+                             ((aspect > 1.885f && aspect < 1.95f) || (aspect > 1.40f && aspect < 1.46f)));
     if (wideCamera && screenSized && aspect < wide) {
       widen = aspect / wide;
     }
