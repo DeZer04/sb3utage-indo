@@ -136,6 +136,23 @@ const char* aurora_renderer_name();
 void aurora_set_reduce_effects(bool on);
 bool aurora_get_reduce_effects();
 
+// Texture mod tools, the app's Settings > Textures in the game (gfx/texture_replacement.cpp). Any thread.
+// Save On-Screen Textures: every texture the next few frames draw is written as a PNG under its replacement
+// name, with an index.txt (most drawn first), to <dump folder>/Snapshot_<date-time>; Dump Textures may be off.
+// Copies that folder's path to `folder` (`size` bytes at most) and returns true; false when there is no dump
+// folder or the last snapshot is still being taken or written.
+bool aurora_texture_snapshot(char* folder, size_t size);
+// -1 while a snapshot is taken or written, else the number of textures the last one wrote.
+int aurora_texture_snapshot_result();
+// Reload Textures, at the next draw: the texture packs are indexed again (`packs` as AuroraConfig.texturePacks;
+// null keeps the list) and every replacement is dropped, so edited files show. False when texture replacement
+// is off in this run (it is set up at start only).
+bool aurora_reload_textures(const char* packs);
+// -1 while a reload waits for the next draw, else the replacements the last one indexed.
+int aurora_texture_reload_result();
+// Texture Creator Mode: the packs' files are looked at every 2 s and reloaded a moment after one changes.
+void aurora_set_texture_watch(bool on);
+
 // Guest-RAM write tracking. `generation` changes whenever guest RAM covering a host range was
 // written (or returns AURORA_GUEST_WRITE_UNTRACKED); `notify` reports writes aurora made itself.
 #define AURORA_GUEST_WRITE_UNTRACKED UINT64_MAX
