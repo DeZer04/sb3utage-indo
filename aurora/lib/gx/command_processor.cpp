@@ -609,7 +609,7 @@ static void handle_bp(u32 value, bool bigEndian);
 static void handle_cp(u8 addr, u32 value, bool bigEndian);
 static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian);
 static bool handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndian);
-static bool skip_additive_2d() noexcept;
+static bool skip_additive_2d(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept;
 static bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian);
 
 // NSMBW: time spent decoding GX commands (and waiting for the renderer lock first), and draws
@@ -2550,6 +2550,7 @@ struct Fill2DMap {
   float offset = 0.0f;  // added after
   bool perspective = false;  // a Hor+ screen plane (horplus_screen_plane): offset goes into the z column
   bool clip = false;         // a squeezed draw cut at the game's own edges (Fill2DStretch)
+  bool layer = false;        // an orthographic draw under Fill 2D: the game's own scissor follows its map
 };
 
 // The game's |x| up to BASARA_FILL2D_INNER (0.92) stays squeezed; the band out to BASARA_FILL2D_EDGE (0.95)
@@ -2687,6 +2688,71 @@ static Fill2DMap horplus_screen_plane(GXVtxFmt fmt, const u8* vertices, u16 vtxC
   return map;
 }
 
+// An orthographic draw's extent in the game's own clip space (its projection, before any Fill 2D map), or false
+// when its positions can't be read (an index past its array, an unusual position format).
+struct Ortho2DBounds {
+  float minX = 2.0f;
+  float maxX = -2.0f;
+  float minY = 2.0f;
+  float maxY = -2.0f;
+};
+
+static bool ortho_2d_bounds(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize, Ortho2DBounds& b) noexcept {
+  const auto& attr = g_gxState.vtxFmts[fmt].attrs[GX_VA_POS];
+  u32 compSize;
+  switch (attr.type) {
+  case GX_U8:
+  case GX_S8:
+    compSize = 1;
+    break;
+  case GX_U16:
+  case GX_S16:
+    compSize = 2;
+    break;
+  case GX_F32:
+    compSize = 4;
+    break;
+  default:
+    return false;
+  }
+  const u32 comps = attr.cnt == GX_POS_XYZ ? 3 : 2;
+  const float scale = attr.type == GX_F32 ? 1.0f : 1.0f / static_cast<float>(1u << attr.frac);
+  const u32 posDesc = g_gxState.vtxDesc[GX_VA_POS];
+  const u32 posOffset = matrix_index_prefix_size(fmt);
+  const bool pnIndexed = g_gxState.vtxDesc[GX_VA_PNMTXIDX] != GX_NONE;
+  const auto& array = g_gxState.arrays[GX_VA_POS];
+  const auto& raw = g_gxState.xfProjection;
+  for (u32 v = 0; v < vtxCount; ++v) {
+    const u8* vtx = vertices + v * vtxSize;
+    const u8* p = vtx + posOffset;
+    bool le = false;  // the vertex stream is big-endian
+    if (posDesc == GX_INDEX8 || posDesc == GX_INDEX16) {
+      const u32 idx = posDesc == GX_INDEX8 ? p[0] : (u32{p[0]} << 8 | p[1]);
+      const u32 at = idx * array.stride;
+      if (array.data == nullptr || at + comps * compSize > array.size) {
+        return false;
+      }
+      p = static_cast<const u8*>(array.data) + at;
+      le = array.le;
+    } else if (posDesc != GX_DIRECT) {
+      return false;
+    }
+    float c[3] = {0.0f, 0.0f, 0.0f};
+    for (u32 k = 0; k < comps; ++k) {
+      c[k] = fill2d_read_comp(p + k * compSize, attr.type, le) * scale;
+    }
+    const u32 slot = std::min<u32>(pnIndexed ? vtx[0] / 3u : g_gxState.currentPnMtx, MaxPnMtx - 1);
+    const auto& mtx = g_gxState.pnMtx[slot].pos;
+    const float x = raw[0] * (mtx.m0.m[0] * c[0] + mtx.m0.m[1] * c[1] + mtx.m0.m[2] * c[2] + mtx.m0.m[3]) + raw[1];
+    const float y = raw[2] * (mtx.m1.m[0] * c[0] + mtx.m1.m[1] * c[1] + mtx.m1.m[2] * c[2] + mtx.m1.m[3]) + raw[3];
+    b.minX = std::min(b.minX, x);
+    b.maxX = std::max(b.maxX, x);
+    b.minY = std::min(b.minY, y);
+    b.maxY = std::max(b.maxY, y);
+  }
+  return true;
+}
+
 static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept {
   if (g_gxState.projType != GX_ORTHOGRAPHIC) {
     return horplus_screen_plane(fmt, vertices, vtxCount, vtxSize);
@@ -2728,62 +2794,15 @@ static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCo
   if (s_logged.size() >= kMaxLogged && g_orthoHorPlus) LIKELY {
     return {};
   }
-  const auto& attr = g_gxState.vtxFmts[fmt].attrs[GX_VA_POS];
-  u32 compSize;
-  switch (attr.type) {
-  case GX_U8:
-  case GX_S8:
-    compSize = 1;
-    break;
-  case GX_U16:
-  case GX_S16:
-    compSize = 2;
-    break;
-  case GX_F32:
-    compSize = 4;
-    break;
-  default:
+  Ortho2DBounds bounds;
+  if (!ortho_2d_bounds(fmt, vertices, vtxCount, vtxSize, bounds)) {
     return {};
   }
-  const u32 comps = attr.cnt == GX_POS_XYZ ? 3 : 2;
-  const float scale = attr.type == GX_F32 ? 1.0f : 1.0f / static_cast<float>(1u << attr.frac);
-  const u32 posDesc = g_gxState.vtxDesc[GX_VA_POS];
-  const u32 posOffset = matrix_index_prefix_size(fmt);
-  const bool pnIndexed = g_gxState.vtxDesc[GX_VA_PNMTXIDX] != GX_NONE;
-  const auto& array = g_gxState.arrays[GX_VA_POS];
-  const auto& raw = g_gxState.xfProjection;
-  float minX = 2.0f;
-  float maxX = -2.0f;
-  float minY = 2.0f;
-  float maxY = -2.0f;
-  for (u32 v = 0; v < vtxCount; ++v) {
-    const u8* vtx = vertices + v * vtxSize;
-    const u8* p = vtx + posOffset;
-    bool le = false;  // the vertex stream is big-endian
-    if (posDesc == GX_INDEX8 || posDesc == GX_INDEX16) {
-      const u32 idx = posDesc == GX_INDEX8 ? p[0] : (u32{p[0]} << 8 | p[1]);
-      const u32 at = idx * array.stride;
-      if (array.data == nullptr || at + comps * compSize > array.size) {
-        return {};
-      }
-      p = static_cast<const u8*>(array.data) + at;
-      le = array.le;
-    } else if (posDesc != GX_DIRECT) {
-      return {};
-    }
-    float c[3] = {0.0f, 0.0f, 0.0f};
-    for (u32 k = 0; k < comps; ++k) {
-      c[k] = fill2d_read_comp(p + k * compSize, attr.type, le) * scale;
-    }
-    const u32 slot = std::min<u32>(pnIndexed ? vtx[0] / 3u : g_gxState.currentPnMtx, MaxPnMtx - 1);
-    const auto& mtx = g_gxState.pnMtx[slot].pos;
-    const float x = raw[0] * (mtx.m0.m[0] * c[0] + mtx.m0.m[1] * c[1] + mtx.m0.m[2] * c[2] + mtx.m0.m[3]) + raw[1];
-    const float y = raw[2] * (mtx.m1.m[0] * c[0] + mtx.m1.m[1] * c[1] + mtx.m1.m[2] * c[2] + mtx.m1.m[3]) + raw[3];
-    minX = std::min(minX, x);
-    maxX = std::max(maxX, x);
-    minY = std::min(minY, y);
-    maxY = std::max(maxY, y);
-  }
+  const float minX = bounds.minX;
+  const float maxX = bounds.maxX;
+  const float minY = bounds.minY;
+  const float maxY = bounds.maxY;
+  const auto& raw = g_gxState.xfProjection;  // for the log's ortho size
   // A narrow draw (most of the HUD) keeps the squeeze wherever it is, so the pieces of a gauge or a
   // portrait frame stay together. A draw across most of the game's width maps its two ends through
   // fill2d_screen_x: bars, fades, panels, menu backgrounds and EFB copies (which hold the whole widened
@@ -2802,8 +2821,16 @@ static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCo
   Fill2DMap map;
   if (!g_orthoHorPlus && !movie && width <= 4.5f) {
     // Also mapped, whatever its width: a screen-high draw (a brush wipe's 64x256 strips: squeezed while the
-    // black quads beside them were mapped, they tore at the sides).
-    const float wide = std::max(ramp(width, 1.0f, 1.7f) * ramp(height, 0.04f, 0.08f), ramp(height, 1.5f, 1.9f));
+    // black quads beside them were mapped, they tore at the sides), and a piece that reaches the game's side
+    // (an end at |x| 0.96 or past it): the halves or tiles of a band or bar across the screen, which stopped
+    // at the game's edges (the save screen's bands, the help bar under a menu or the character select: an
+    // OPPO A54 on 1.0.7-dev18.2), and a piece the game parks past the side (a strip of the loading screen's
+    // picture showed at the left). Its ends go through fill2d_screen_x, so the inner end stays where the
+    // squeezed pieces beside it end and only the piece widens; one past the side stays past the screen's edge.
+    // The game keeps its HUD inside |x| 0.92 (title safe), which this leaves alone.
+    const float side = ramp(std::max(-minX, maxX), 0.96f, 0.99f) * ramp(height, 0.04f, 0.08f);
+    const float wide =
+        std::max({ramp(width, 1.0f, 1.7f) * ramp(height, 0.04f, 0.08f), ramp(height, 1.5f, 1.9f), side});
     if (wide > 0.0f) {
       const float s = g_fill2DSqueeze;
       const float left = fill2d_screen_x(minX, s);
@@ -2821,7 +2848,9 @@ static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCo
   // 1.0.7-dev18.1). It is cut at the game's own edges instead (Fill2DStretch). dev18 mapped such draws part-way
   // to the screen's edges, which still showed the part.
   map.clip = !map.on && !g_orthoHorPlus && !movie && (minX < -1.0f || maxX > 1.0f);
-  if (s_logged.size() < kMaxLogged && width >= 1.8f && height >= 0.04f) UNLIKELY {
+  map.layer = !g_orthoHorPlus;
+  // Logged: a draw across most of the width, and one near the game's side (dev18.3: the pieces of a band).
+  if (s_logged.size() < kMaxLogged && (width >= 1.8f || std::max(-minX, maxX) >= 0.9f) && height >= 0.04f) UNLIKELY {
     const auto bucket = [](float v) { return static_cast<u64>(static_cast<s64>(std::lround(v * 20.0f)) & 0xFF); };
     const u64 key = static_cast<u64>(g_orthoHorPlus ? 2 : map.on ? 1 : 0) | u64{vtxCount} << 2 |
                     u64{std::min(texW, 1023u)} << 9 | u64{std::min(texH, 1023u)} << 19 | u64{usesTexture} << 29 |
@@ -2853,19 +2882,42 @@ struct Fill2DStretch {
   float offset = 0.0f;
   gfx::ClipRect scissor{};
   explicit Fill2DStretch(const Fill2DMap& map) noexcept : on(map.on), perspective(map.perspective) {
-    if (map.clip) UNLIKELY {
-      // The squeezed picture's span in the viewport, intersected with the game's own scissor.
-      const auto& vp = g_gxState.renderViewport;
-      const float s = g_fill2DSqueeze;
-      scissor = g_gxState.renderScissor;
-      const int32_t left = std::max(scissor.x, static_cast<int32_t>(std::floor(vp.left + vp.width * (1.0f - s) * 0.5f)));
-      const int32_t right = std::min(scissor.x + scissor.width,
-                                     static_cast<int32_t>(std::ceil(vp.left + vp.width * (1.0f + s) * 0.5f)));
+    // The game's own scissor follows a 2D draw's map when the game narrowed it: it was sized for the game's
+    // picture, so on a squeezed draw it let through what the game cut away (the loading screen's picture
+    // showed a strip at its left, an OPPO A54 on 1.0.7-dev18.2). A squeezed draw past the game's side is
+    // also cut at the squeezed picture's edges (map.clip).
+    const auto& vp = g_gxState.renderViewport;
+    const auto& game = g_gxState.renderScissor;
+    const bool narrow = map.layer && vp.width > 0.0f &&
+                        (static_cast<float>(game.x) > vp.left + 2.0f ||
+                         static_cast<float>(game.x + game.width) < vp.left + vp.width - 2.0f);
+    if (map.clip || narrow) UNLIKELY {
+      const float sc = map.on ? map.scale : g_fill2DSqueeze;
+      const float of = map.on ? map.offset : 0.0f;
+      const auto px = [&](float x) {
+        const float ndc = (x - vp.left) / vp.width * 2.0f - 1.0f;
+        return vp.left + ((sc * ndc + of) + 1.0f) * 0.5f * vp.width;
+      };
+      scissor = game;
+      float left = px(static_cast<float>(game.x));
+      float right = px(static_cast<float>(game.x + game.width));
+      if (map.clip) {
+        const float s = g_fill2DSqueeze;
+        left = std::max(left, vp.left + vp.width * (1.0f - s) * 0.5f);
+        right = std::min(right, vp.left + vp.width * (1.0f + s) * 0.5f);
+      }
       gfx::ClipRect cut = scissor;
-      cut.x = left;
-      cut.width = std::max(0, right - left);
+      cut.x = static_cast<int32_t>(std::floor(left));
+      cut.width = std::max(0, static_cast<int32_t>(std::ceil(right)) - cut.x);
       set_render_scissor(cut);
       clipped = true;
+      static std::atomic<int> s_logged{0};
+      if (narrow && s_logged.load(std::memory_order_relaxed) < 16) UNLIKELY {
+        s_logged.fetch_add(1, std::memory_order_relaxed);
+        Log.info("Fill 2D: the game's scissor x {}..{} (viewport {:.0f}..{:.0f}) follows the draw's map x{:.3f}{:+.3f}: "
+                 "{}..{}",
+                 game.x, game.x + game.width, vp.left, vp.left + vp.width, sc, of, cut.x, cut.x + cut.width);
+      }
     }
     if (on) UNLIKELY {
       const int col = perspective ? 2 : 3;
@@ -2935,7 +2987,7 @@ bool submit_raw_draw(GXPrimitive prim, GXVtxFmt fmt, const uint8_t* vertices, ui
     return false;
   }
 
-  if (!has_complete_primitive(prim, vtxCount) || skip_additive_2d()) return true;
+  if (!has_complete_primitive(prim, vtxCount) || skip_additive_2d(fmt, vertices, vtxCount, vtxSize)) return true;
   const Fill2DStretch fill2DStretch{fill2d_screen_layer(fmt, vertices, vtxCount, vtxSize)};
 
   // This entry point bypasses process(), so it owns the renderer lock itself.
@@ -3043,13 +3095,39 @@ static u32 blended_2d_class() noexcept {
 
 // PowerVR (webgpu::g_skipAdditive2D): the 2D glows that add light, around a character in an ultimate or
 // Basara mode, flash yellow there; they are not drawn. The OPPO A54 ran without them (the debug aid
-// AURORA_DBG_SKIP_2D=add below) with no flash and the HUD whole.
-static bool skip_additive_2d() noexcept {
+// AURORA_DBG_SKIP_2D=add below) with no flash and the HUD whole. A short one is drawn: the full Basara gauge
+// adds light too, and vanished with them (an OPPO A54 on 1.0.7-dev18.2). Short is under an eighth of the
+// screen's height (BASARA_GLOW_SKIP_HEIGHT, in clip units of 2 for the screen). Each new kind kept or skipped
+// is logged, 32 at most.
+static bool skip_additive_2d(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept {
   if (!webgpu::g_skipAdditive2D) LIKELY {
     return false;
   }
-  return g_gxState.projType == GX_ORTHOGRAPHIC && g_gxState.blendMode == GX_BM_BLEND &&
-         g_gxState.blendFacDst == GX_BL_ONE && blended_2d_class() == 2u;
+  if (!(g_gxState.projType == GX_ORTHOGRAPHIC && g_gxState.blendMode == GX_BM_BLEND &&
+        g_gxState.blendFacDst == GX_BL_ONE && blended_2d_class() == 2u)) {
+    return false;
+  }
+  static const float minHeight = [] {
+    const char* v = std::getenv("BASARA_GLOW_SKIP_HEIGHT");
+    const float f = v != nullptr ? static_cast<float>(std::atof(v)) : 0.0f;
+    return f > 0.0f && f <= 2.5f ? f : 0.25f;
+  }();
+  Ortho2DBounds b;
+  if (!ortho_2d_bounds(fmt, vertices, vtxCount, vtxSize, b)) {
+    return true;
+  }
+  const bool skip = b.maxY - b.minY >= minHeight;
+  static absl::flat_hash_set<u64> s_logged;
+  if (s_logged.size() < 32) UNLIKELY {
+    const auto bucket = [](float v) { return static_cast<u64>(static_cast<s64>(std::lround(v * 10.0f)) & 0xFF); };
+    const u64 key = u64{skip} | bucket(b.minX) << 1 | bucket(b.maxX) << 9 | bucket(b.minY) << 17 | bucket(b.maxY) << 25 |
+                    u64{vtxCount} << 33;
+    if (s_logged.insert(key).second) {
+      Log.info("PowerVR additive 2D {}: {} vertices, x {:.3f}..{:.3f}, y {:.3f}..{:.3f}", skip ? "skipped" : "drawn",
+               vtxCount, b.minX, b.maxX, b.minY, b.maxY);
+    }
+  }
+  return skip;
 }
 
 // Debug aids for the OPPO A54's ultimate flicker (PowerVR GE8320), off unless set in env.txt.
@@ -3199,7 +3277,8 @@ static bool handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndi
   }
 
 
-  if (!has_complete_primitive(prim, vtxCount) || skip_effect_draw(vtxCount) || skip_additive_2d() ||
+  if (!has_complete_primitive(prim, vtxCount) || skip_effect_draw(vtxCount) ||
+      skip_additive_2d(fmt, data + pos, vtxCount, vtxSize) ||
       debug_skip_draw()) {
     pos += totalVtxBytes;
     return true;
