@@ -610,6 +610,7 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian);
 static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian);
 static bool handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndian);
 static bool skip_additive_2d(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept;
+static bool skip_effect_draw(u16 vtxCount) noexcept;
 static bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian);
 
 // NSMBW: time spent decoding GX commands (and waiting for the renderer lock first), and draws
@@ -3061,7 +3062,10 @@ bool submit_raw_draw(GXPrimitive prim, GXVtxFmt fmt, const uint8_t* vertices, ui
     return false;
   }
 
-  if (!has_complete_primitive(prim, vtxCount) || skip_additive_2d(fmt, vertices, vtxCount, vtxSize)) return true;
+  if (!has_complete_primitive(prim, vtxCount) || skip_effect_draw(vtxCount) ||
+      skip_additive_2d(fmt, vertices, vtxCount, vtxSize)) {
+    return true;
+  }
   const Fill2DStretch fill2DStretch{fill2d_screen_layer(fmt, vertices, vtxCount, vtxSize)};
 
   // This entry point bypasses process(), so it owns the renderer lock itself.
@@ -3130,13 +3134,38 @@ static void note_effect_skip(u16 vtxCount) noexcept {
   }
 }
 
+// PowerVR (webgpu::g_skipAdditive2D): the 3D glows that add light (sparks, a character's aura, glints in the sky)
+// flickered orange or blue there for a frame now and then, as the 2D ones flashed yellow, and Reduce Effects ended
+// it (an OPPO A54 on 1.0.7-dev21, Sasuke's third story stage). So on PowerVR they are skipped as Reduce Effects
+// skips them, but those drawn from the game's own pictures (_GX_TF_PC), which the 2D rule keeps for the gauge.
+// BASARA_GLOW3D=1 draws them all again.
 static bool skip_effect_draw(u16 vtxCount) noexcept {
-  if (!g_reduceEffects.load(std::memory_order_relaxed)) LIKELY {
+  const bool reduce = g_reduceEffects.load(std::memory_order_relaxed);
+  if (!reduce && !webgpu::g_skipAdditive2D) LIKELY {
     return false;
   }
   if (g_gxState.blendMode != GX_BM_BLEND || g_gxState.blendFacDst != GX_BL_ONE || g_gxState.depthUpdate ||
       g_gxState.projType == GX_ORTHOGRAPHIC) {
     return false;
+  }
+  if (!reduce) {
+    static const bool drawAll = [] {
+      const char* v = std::getenv("BASARA_GLOW3D");
+      return v != nullptr && *v == '1';
+    }();
+    if (drawAll) {
+      return false;
+    }
+    for (u32 i = 0; i < g_gxState.numTevStages && i < MaxTevStages; ++i) {
+      const auto& stage = g_gxState.tevStages[i];
+      if (stage.texMapId >= GX_MAX_TEXMAP || !tev_stage_combiner_uses_texture(stage)) continue;
+      if (const auto& tex = get_texture(stage.texMapId)) {
+        if ((tex.texObj.format() & _GX_TF_PC) != 0) {
+          return false;
+        }
+        break;
+      }
+    }
   }
   note_effect_skip(vtxCount);
   return true;
