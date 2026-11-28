@@ -107,6 +107,7 @@ Reset	Reset
 Fixed Left Stick	Stik Kiri Tetap
 On: the stick moves only when touched where it is drawn. Off: a thumb anywhere on the empty left side grabs it.	Nyala: stik hanya bergerak bila disentuh di tempat gambarnya. Mati: ibu jari di mana saja di sisi kiri yang kosong langsung memegangnya.
 Vibration	Getar
+The phone vibrates: a short buzz when a touch button is pressed, and the game's rumble with Rumble on Controller and Phone. Off: the phone never vibrates.	HP bergetar: getaran pendek saat tombol sentuh ditekan, dan getar game bila Getar Game diatur ke Controller dan HP. Mati: HP tidak pernah bergetar.
 A short buzz when a touch button is pressed.	Getar singkat saat tombol sentuh ditekan.
 Touch camera	Kamera sentuh
 Invert Camera	Balik Kamera

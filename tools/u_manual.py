@@ -3611,6 +3611,10 @@ PPC_NATIVE_OVERRIDE_VOID(8071AFC4, UtageRenderEnd_HLE, (CpuContext* ctx), (ctx))
     ('src/hle/basara_frameskip.cpp',
      '        apply = apply || g_utageFpsSeen;\n    }\n    if (apply) {\n',
      '        apply = apply || g_utageFpsSeen;\n    }\n    // Cutscene 60 follows a movie opening or closing mid-scene (CutsceneSmooth reads MovieOpen).\n    static bool s_movieOpen = false;\n    if (const bool movie = MovieOpen(); movie != s_movieOpen) {\n        s_movieOpen = movie;\n        apply = apply || g_utageFpsSeen;\n    }\n    if (apply) {\n'),
+    # Rumble off in the app stops the GameCube pad motor too (it followed only the PC overlay's switch).
+    ('src/hle/input/wpad.cpp',
+     'extern "C" void WPAD_HLE_SetRumbleMode(int mode) {\n    g_wpadRumbleMode.store(mode, std::memory_order_relaxed);\n    if (mode == 0) WPAD_HLE_StopMotors();\n}\n',
+     'extern "C" void PAD_HLE_SetRumbleEnabled(bool enabled);\n\n// The app\'s Rumble covers the GameCube pad motor too (PAD__ControlMotor_HLE): it only followed the PC overlay\'s\n// "Controller vibration", so with Rumble off a gamepad still shook when the game drove the PAD motor.\nextern "C" void WPAD_HLE_SetRumbleMode(int mode) {\n    g_wpadRumbleMode.store(mode, std::memory_order_relaxed);\n    PAD_HLE_SetRumbleEnabled(mode != 0);\n    if (mode == 0) WPAD_HLE_StopMotors();\n}\n'),
 ]
 
 

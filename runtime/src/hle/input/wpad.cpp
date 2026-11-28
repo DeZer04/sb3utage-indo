@@ -173,8 +173,13 @@ extern "C" void WPAD_HLE_StopMotors() {
     }
 }
 
+extern "C" void PAD_HLE_SetRumbleEnabled(bool enabled);
+
+// The app's Rumble covers the GameCube pad motor too (PAD__ControlMotor_HLE): it only followed the PC overlay's
+// "Controller vibration", so with Rumble off a gamepad still shook when the game drove the PAD motor.
 extern "C" void WPAD_HLE_SetRumbleMode(int mode) {
     g_wpadRumbleMode.store(mode, std::memory_order_relaxed);
+    PAD_HLE_SetRumbleEnabled(mode != 0);
     if (mode == 0) WPAD_HLE_StopMotors();
 }
 

@@ -435,7 +435,9 @@ public final class GameActivity extends SDLActivity
         public void run() {
             final long now = android.os.SystemClock.uptimeMillis();
             boolean on = false;
-            if (nativeReady && settings.rumble() == AppSettings.RUMBLE_PHONE) {
+            // Vibration off is the phone's own switch: no buzz from it at all, the game's rumble included (a
+            // player turned Vibration off and the phone still shook with Rumble on Controller and Phone).
+            if (nativeReady && settings.rumble() == AppSettings.RUMBLE_PHONE && settings.haptics()) {
                 try {
                     on = (nativeRumbleBits() & 1) != 0;
                 } catch (UnsatisfiedLinkError e) {

@@ -1048,7 +1048,9 @@ final class SettingsMenu {
         toggleRow(Tr.t("Fixed Left Stick"), Tr.t("On: the stick moves only when touched where it is drawn. "
                         + "Off: a thumb anywhere on the empty left side grabs it."),
                 settings.fixedStick(), on -> settings.setFixedStick(on));
-        toggleRow(Tr.t("Vibration"), Tr.t("A short buzz when a touch button is pressed."), settings.haptics(),
+        toggleRow(Tr.t("Vibration"), Tr.t("The phone vibrates: a short buzz when a touch button is pressed, and the "
+                        + "game's rumble with Rumble on Controller and Phone. Off: the phone never vibrates."),
+                settings.haptics(),
                 on -> settings.setHaptics(on));
         choiceRow(Tr.t("Rumble"), Tr.t("The game's own rumble (hits, BASARA arts) on a gamepad that can rumble. "
                         + "Controller and Phone also buzzes the phone in short pulses, for playing on touch."),
