@@ -48,7 +48,7 @@ final class ReleaseNotes {
                 new String[] {
                     "The sound was late behind the picture on every phone: the app asked Android for 32 kHz, which no phone gives its low-latency path. It now plays at the phone's own rate on that path, and one long frame (a load) no longer keeps the sound behind for many seconds after.",
                     "Fill Screen flickered at the left and right in ultimates, Basara mode and cutscenes, and brush strokes of a cutscene change stayed at the sides: screen effects and backdrops now reach the edges.",
-                    "Fill Screen: bands and bars across the screen reach its edges (the save screen, the help bar under the menus, the character select), and the loading screen no longer shows a strip of its picture at the left.",
+                    "Fill Screen: bands and bars across the screen reach its edges (the save screen, the help bar under the menus, the character select).",
                     "Widescreen 3D left the preparation screen, cutscenes and battles stretched wide (characters looked wider than in Dolphin): those cameras are now widened, so characters keep their shape. Round icons are round again.",
                     "Objects and effects could be missing for a moment when a cutscene or a battle starts, longest on slower phones: the game now waits a little longer for their shaders right then.",
                     "A voice line could keep repeating over the next ones on slower phones (a Helio G96, an OPPO A54) until another sound took its place: the game's sound thread now gets its turn on time, as on the Wii, and a line that still runs past its end stops there.",

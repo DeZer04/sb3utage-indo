@@ -2821,14 +2821,17 @@ static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCo
   Fill2DMap map;
   if (!g_orthoHorPlus && !movie && width <= 4.5f) {
     // Also mapped, whatever its width: a screen-high draw (a brush wipe's 64x256 strips: squeezed while the
-    // black quads beside them were mapped, they tore at the sides), and a piece that reaches the game's side
-    // (an end at |x| 0.96 or past it): the halves or tiles of a band or bar across the screen, which stopped
-    // at the game's edges (the save screen's bands, the help bar under a menu or the character select: an
-    // OPPO A54 on 1.0.7-dev18.2), and a piece the game parks past the side (a strip of the loading screen's
-    // picture showed at the left). Its ends go through fill2d_screen_x, so the inner end stays where the
-    // squeezed pieces beside it end and only the piece widens; one past the side stays past the screen's edge.
-    // The game keeps its HUD inside |x| 0.92 (title safe), which this leaves alone.
-    const float side = ramp(std::max(-minX, maxX), 0.96f, 0.99f) * ramp(height, 0.04f, 0.08f);
+    // black quads beside them were mapped, they tore at the sides), and one half of a band or bar across the
+    // screen: a piece from the game's side (|x| 0.97 to 1.05) to its middle (within 0.03). The save screen's
+    // quarters and the help bar under the menus and the character select are drawn as halves and stopped at
+    // the game's edges (an OPPO A54 on 1.0.7-dev18.2). Its ends go through fill2d_screen_x, so the middle end
+    // stays put and the half reaches the screen's edge. dev18.3 took any piece at the side, which pulled the
+    // loading screen's sliding pieces apart from the black quads that mask them (strips at both sides) and a
+    // minimap tile away from its markers.
+    const float outer = std::max(-minX, maxX);
+    const float inner = -minX > maxX ? std::fabs(maxX) : std::fabs(minX);
+    const float side = ramp(outer, 0.97f, 0.99f) * (1.0f - ramp(outer, 1.05f, 1.1f)) *
+                       (1.0f - ramp(inner, 0.03f, 0.06f)) * ramp(height, 0.04f, 0.08f);
     const float wide =
         std::max({ramp(width, 1.0f, 1.7f) * ramp(height, 0.04f, 0.08f), ramp(height, 1.5f, 1.9f), side});
     if (wide > 0.0f) {
