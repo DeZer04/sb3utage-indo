@@ -72,8 +72,8 @@ final class Credits {
     private static void open(Activity activity, String url) {
         try {
             activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-        } catch (ActivityNotFoundException ignored) {
-            // no browser
+        } catch (ActivityNotFoundException e) {
+            android.widget.Toast.makeText(activity, url, android.widget.Toast.LENGTH_LONG).show();  // no browser
         }
     }
 

@@ -73,8 +73,9 @@ public final class LauncherActivity extends Activity {
                 v -> {
                     try {
                         activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(SAWERIA_URL)));
-                    } catch (ActivityNotFoundException ignored) {
-                        // no browser
+                    } catch (ActivityNotFoundException e) {
+                        // No browser: the address, so the tap does not just do nothing (as LogShare.openTelegram).
+                        Toast.makeText(activity, SAWERIA_URL, Toast.LENGTH_LONG).show();
                     }
                 });
         button.setBackground(Ui.touchBox(activity, SAWERIA_COLOR, 0, Ui.RADIUS_CONTROL + 2));
@@ -488,8 +489,8 @@ public final class LauncherActivity extends Activity {
         page.addView(Ui.button(this, 0, Tr.t("Project Page") + "  ·  GPLv3", Ui.PLAIN, v -> {
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(PROJECT_URL)));
-            } catch (ActivityNotFoundException ignored) {
-                // no browser
+            } catch (ActivityNotFoundException e) {
+                Toast.makeText(this, PROJECT_URL, Toast.LENGTH_LONG).show();  // no browser
             }
         }), matchWidth(dp(8)));
         return page;
@@ -1110,7 +1111,12 @@ public final class LauncherActivity extends Activity {
         intent.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, android.provider.DocumentsContract
                 .buildDocumentUri("com.android.externalstorage.documents", "primary:Download"));
         intent.putExtra("android.content.extra.SHOW_ADVANCED", true);  // list the phone's own storage
-        startActivityForResult(intent, REQUEST_DISC);
+        try {
+            startActivityForResult(intent, REQUEST_DISC);
+        } catch (ActivityNotFoundException e) {
+            // A phone without the system's picker (DocumentsUI taken out): say so instead of closing.
+            Toast.makeText(this, Tr.t("This phone has no file picker."), Toast.LENGTH_LONG).show();
+        }
     }
 
     @Override

@@ -760,8 +760,8 @@ public final class GameActivity extends SDLActivity
     private void openUrl(String url) {
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)));
-        } catch (android.content.ActivityNotFoundException ignored) {
-            // no browser
+        } catch (android.content.ActivityNotFoundException e) {
+            Toast.makeText(this, url, Toast.LENGTH_LONG).show();  // no browser: at least the address
         }
     }
 

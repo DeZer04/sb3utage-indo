@@ -103,7 +103,17 @@ final class SaveData {
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("application/zip");
         intent.putExtra(Intent.EXTRA_TITLE, BACKUP_PREFIX + stamp() + ".zip");
-        activity.startActivityForResult(intent, REQUEST_EXPORT);
+        startPicker(activity, intent, REQUEST_EXPORT);
+    }
+
+    /** A phone without the system's picker: a message instead of a crash. */
+    private static void startPicker(Activity activity, Intent intent, int request) {
+        try {
+            activity.startActivityForResult(intent, request);
+        } catch (android.content.ActivityNotFoundException e) {
+            android.widget.Toast.makeText(activity, Tr.t("This phone has no file picker."),
+                    android.widget.Toast.LENGTH_LONG).show();
+        }
     }
 
     static void startImport(Activity activity) {
@@ -111,7 +121,7 @@ final class SaveData {
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
         intent.putExtra("android.content.extra.SHOW_ADVANCED", true);
-        activity.startActivityForResult(intent, REQUEST_IMPORT);
+        startPicker(activity, intent, REQUEST_IMPORT);
     }
 
     /**
