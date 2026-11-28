@@ -991,6 +991,22 @@ struct WGPUDeviceImpl : Object {
   bool legacy = false;
   // Tier 0 on PowerVR Rogue: no CLEAR load op in any pass; clears go through vkCmdClearAttachments.
   bool clearByAttachments = false;
+  // ...and what an attachment the pass clears in full loads before that clear (AURORA_VK_PVR_LOADOP).
+  // LOAD (the default since 1.2) reads the whole attachment into tile memory only to clear it: on an
+  // OPPO A54 (GE8320, 1066x480) 4 MB per EFB pass (RGBA8 + D32) and 2 MB per surface-size pass, several
+  // times a frame. DONT_CARE skips the read and keeps the vkCmdClearAttachments; CLEAR goes back to
+  // the clear load op with the pipelines still made against the LOAD/STORE pass. Opt-in for A/B: the
+  // CPH2209 (GM9446) that showed only the clear colour was fixed by both halves of the 1.2 change at
+  // once, so which load ops a Rogue driver gets wrong is not known.
+  enum class ClearLoad : uint8_t { Load, DontCare, Clear };
+  ClearLoad clearLoad = ClearLoad::Load;
+  // Tier 0 pass traffic (BeginRenderPass, logged every 5 s): what the load and store ops move through
+  // tile memory, counted from the attachments' sizes. The GE8320 has no GPU timestamps to show it.
+  struct PassTraffic {
+    std::mutex mutex;
+    std::chrono::steady_clock::time_point windowStart{};
+    uint64_t passes = 0, frames = 0, loadBytes = 0, storeBytes = 0, clears = 0;
+  } traffic;
   // One pipeline build in the driver at a time (pipelineBuildMutex): PowerVR on a Vulkan 1.1/1.2
   // driver. An ADVAN S50 (BXM-8-256, Vulkan 1.1.170) crashed inside the driver's shader compiler
   // (libufwriter.so) with four workers building the boot prewarm (1.0.5).
@@ -2994,6 +3010,35 @@ VkRenderPass LegacyCompatiblePass(WGPUDeviceImpl* dev, const std::vector<VkForma
   return LegacyRenderPass(dev, colors, {}, depth);
 }
 
+// Adds one tier 0 pass to the traffic log and writes the log line every 5 s: per presented frame (a
+// pass on a swapchain image), the passes, the bytes their LOAD and STORE ops move between memory and
+// tile memory, and the attachments cleared. On a tile-based GPU every pass break costs its loads and
+// stores at full size; the GE8320 has no timestamps, so this is the only measure of it on the phone.
+void NoteLegacyPassTraffic(WGPUDeviceImpl* dev, uint64_t loadBytes, uint64_t storeBytes, uint64_t cleared,
+                           bool presents) {
+  auto& t = dev->traffic;
+  std::lock_guard lock(t.mutex);
+  const auto now = std::chrono::steady_clock::now();
+  if (t.windowStart.time_since_epoch().count() == 0) {
+    t.windowStart = now;
+  }
+  ++t.passes;
+  t.frames += presents ? 1 : 0;
+  t.loadBytes += loadBytes;
+  t.storeBytes += storeBytes;
+  t.clears += cleared;
+  if (now - t.windowStart < std::chrono::seconds(5) || t.frames == 0) {
+    return;
+  }
+  const double frames = static_cast<double>(t.frames);
+  constexpr double kMiB = 1024.0 * 1024.0;
+  Log("tier 0 passes: %.1f a frame, loads %.1f MB, stores %.1f MB, %.1f attachments cleared a frame (%llu frames)",
+      t.passes / frames, t.loadBytes / kMiB / frames, t.storeBytes / kMiB / frames, t.clears / frames,
+      static_cast<unsigned long long>(t.frames));
+  t.windowStart = now;
+  t.passes = t.frames = t.loadBytes = t.storeBytes = t.clears = 0;
+}
+
 // A tier 0 pass's framebuffer, cached on the device and evicted when any of its views is destroyed.
 VkFramebuffer GetCachedFramebuffer(WGPUDeviceImpl* dev, VkRenderPass renderPass, const std::vector<VkImageView>& views,
                                    uint32_t width, uint32_t height) {
@@ -3487,7 +3532,18 @@ WGPUDeviceImpl* CreateDevice() {
     }
     dev->clearByAttachments = want;
     if (want) {
-      Log("tier 0: passes load and clear with vkCmdClearAttachments (PowerVR clear load op bug)");
+      using ClearLoad = WGPUDeviceImpl::ClearLoad;
+      if (const char* v = std::getenv("AURORA_VK_PVR_LOADOP"); v != nullptr) {
+        const std::string_view mode(v);
+        dev->clearLoad = mode == "dontcare" ? ClearLoad::DontCare : mode == "clear" ? ClearLoad::Clear : ClearLoad::Load;
+      }
+      // The driver version too: Dolphin dates the ImgTec bug by it (1.7-1.10; the CPH2209 had 1.13).
+      Log("tier 0: passes load and clear with vkCmdClearAttachments (PowerVR clear load op bug, driver 0x%08x); "
+          "a cleared attachment loads as %s (AURORA_VK_PVR_LOADOP=load|dontcare|clear)",
+          dev->props.driverVersion,
+          dev->clearLoad == ClearLoad::DontCare ? "DONT_CARE"
+          : dev->clearLoad == ClearLoad::Clear  ? "CLEAR, no vkCmdClearAttachments"
+                                                : "LOAD");
     }
   }
   g_device = dev;
@@ -5020,24 +5076,32 @@ WGPURenderPassEncoder wgpuCommandEncoderBeginRenderPass(WGPUCommandEncoder encod
       fbHeight = std::max(1u, height);
     }
     // PowerVR Rogue (clearByAttachments): CLEAR becomes LOAD here and the clear runs right after
-    // the pass begins, so every pass on these attachments has the same load ops.
+    // the pass begins, so every pass on these attachments has the same load ops. AURORA_VK_PVR_LOADOP
+    // (dev->clearLoad) may make it DONT_CARE (the clear still runs) or leave the CLEAR load op.
     std::vector<VkClearAttachment> lateClears;
-    if (encoder->dev->clearByAttachments) {
+    if (encoder->dev->clearByAttachments && encoder->dev->clearLoad != WGPUDeviceImpl::ClearLoad::Clear) {
+      const VkAttachmentLoadOp clearedLoad = encoder->dev->clearLoad == WGPUDeviceImpl::ClearLoad::DontCare
+                                                 ? VK_ATTACHMENT_LOAD_OP_DONT_CARE
+                                                 : VK_ATTACHMENT_LOAD_OP_LOAD;
       for (size_t i = 0; i < legacyColors.size(); ++i) {
         LegacyAttachment& c = legacyColors[i];
         if (c.format != VK_FORMAT_UNDEFINED && c.load == VK_ATTACHMENT_LOAD_OP_CLEAR) {
-          c.load = VK_ATTACHMENT_LOAD_OP_LOAD;
+          c.load = clearedLoad;
           lateClears.push_back(VkClearAttachment{VK_IMAGE_ASPECT_COLOR_BIT, static_cast<uint32_t>(i),
                                                  colors[i].clearValue});
         }
       }
       VkImageAspectFlags aspects = 0;
+      // A packed depth/stencil keeps its two aspects alike (DONT_CARE only when both are cleared).
+      const bool bothCleared = legacyDepth.load == VK_ATTACHMENT_LOAD_OP_CLEAR &&
+                               (!hasStencil || legacyDepth.stencilLoad == VK_ATTACHMENT_LOAD_OP_CLEAR);
+      const VkAttachmentLoadOp depthClearedLoad = bothCleared ? clearedLoad : VK_ATTACHMENT_LOAD_OP_LOAD;
       if (legacyDepth.format != VK_FORMAT_UNDEFINED && legacyDepth.load == VK_ATTACHMENT_LOAD_OP_CLEAR) {
-        legacyDepth.load = VK_ATTACHMENT_LOAD_OP_LOAD;
+        legacyDepth.load = depthClearedLoad;
         aspects |= VK_IMAGE_ASPECT_DEPTH_BIT;
       }
       if (legacyDepth.format != VK_FORMAT_UNDEFINED && legacyDepth.stencilLoad == VK_ATTACHMENT_LOAD_OP_CLEAR) {
-        legacyDepth.stencilLoad = VK_ATTACHMENT_LOAD_OP_LOAD;
+        legacyDepth.stencilLoad = depthClearedLoad;
         aspects |= VK_IMAGE_ASPECT_STENCIL_BIT;
       }
       if (aspects != 0) {
@@ -5046,6 +5110,34 @@ WGPURenderPassEncoder wgpuCommandEncoderBeginRenderPass(WGPUCommandEncoder encod
         clear.depthStencil.stencil = stencil.clearValue.depthStencil.stencil;
         lateClears.push_back(VkClearAttachment{aspects, 0, clear});
       }
+    }
+    {
+      // What this pass moves through tile memory (the tier 0 traffic log).
+      const uint64_t pixels = static_cast<uint64_t>(fbWidth) * fbHeight;
+      uint64_t loadBytes = 0, storeBytes = 0, cleared = lateClears.size();
+      bool presents = false;
+      for (size_t i = 0; i < descriptor->colorAttachmentCount; ++i) {
+        const auto& a = descriptor->colorAttachments[i];
+        if (a.view == nullptr) {
+          continue;
+        }
+        const uint64_t bytes = pixels * a.view->texture->info.blockBytes * a.view->texture->samples;
+        loadBytes += legacyColors[i].load == VK_ATTACHMENT_LOAD_OP_LOAD ? bytes : 0;
+        storeBytes += legacyColors[i].store == VK_ATTACHMENT_STORE_OP_STORE ? bytes : 0;
+        cleared += legacyColors[i].load == VK_ATTACHMENT_LOAD_OP_CLEAR ? 1 : 0;
+        presents = presents || a.view->texture->swapchain;
+        if (a.resolveTarget != nullptr) {
+          storeBytes += pixels * a.resolveTarget->texture->info.blockBytes;
+        }
+      }
+      if (legacyDepth.format != VK_FORMAT_UNDEFINED) {
+        const auto* dt = descriptor->depthStencilAttachment->view->texture;
+        const uint64_t bytes = pixels * dt->info.blockBytes * dt->samples;
+        loadBytes += legacyDepth.load == VK_ATTACHMENT_LOAD_OP_LOAD ? bytes : 0;
+        storeBytes += legacyDepth.store == VK_ATTACHMENT_STORE_OP_STORE ? bytes : 0;
+        cleared += legacyDepth.load == VK_ATTACHMENT_LOAD_OP_CLEAR ? 1 : 0;
+      }
+      NoteLegacyPassTraffic(encoder->dev, loadBytes, storeBytes, cleared, presents);
     }
     const VkRenderPass renderPass = LegacyRenderPass(encoder->dev, legacyColors, legacyResolves, legacyDepth);
     const VkFramebuffer fb = GetCachedFramebuffer(encoder->dev, renderPass, views, fbWidth, fbHeight);
