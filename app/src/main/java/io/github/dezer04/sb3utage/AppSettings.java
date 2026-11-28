@@ -202,6 +202,10 @@ final class AppSettings {
     boolean disableFog() { return prefs.getBoolean("disable_fog", false); }
     void setDisableFog(boolean on) { prefs.edit().putBoolean("disable_fog", on).commit(); }
     boolean reduceEffects() { return prefs.getBoolean("reduce_effects", false); }
+    /** A PowerVR GPU (GL_RENDERER from the device profile): some 3D glows flicker there, Reduce Effects removes them. */
+    boolean powerVr() { return gpuName().toLowerCase(java.util.Locale.ROOT).contains("powervr"); }
+    boolean powerVrFxNoticeShown() { return prefs.getBoolean("powervr_fx_notice", false); }
+    void setPowerVrFxNoticeShown() { prefs.edit().putBoolean("powervr_fx_notice", true).commit(); }
     void setReduceEffects(boolean on) { prefs.edit().putBoolean("reduce_effects", on).commit(); }
     /** Lock Target (Experimental): the LOCK button and R3. Off until the player turns it on. */
     /**

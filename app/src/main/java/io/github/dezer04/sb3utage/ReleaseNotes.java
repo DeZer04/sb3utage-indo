@@ -64,11 +64,12 @@ final class ReleaseNotes {
                     "Share Log now picks the newest run as well as the last crash: a game that froze and was closed by hand was left out when an older run had crashed, and a run without a crash report no longer says \"Closed normally\".",
                     "A patch update now downloads only the files that changed when there is a small update from the version you have (Full Patch Indo 1.3 to 1.3.1: 5.5 MB instead of 256 MB); otherwise the whole patch, as before.",
                     "On an ADVAN S50 the game could close at the title screen when Android caught a file handle being closed twice (fdsan). Android now only notes it in its log and the game goes on.",
-                    "On PowerVR GPUs (an OPPO A54), ultimates, Basara mode and some effects flickered yellow, orange or blue. The glows that flickered are no longer drawn on PowerVR, as with Reduce Effects, and Reduce Effects can stay off: the ultimate itself and the HUD, the full Sengoku Boost ring included, show as before.",
+                    "On PowerVR GPUs (an OPPO A54), ultimates and Basara mode flashed yellow on some frames. Those 2D glows are no longer drawn on PowerVR: the ultimate itself and the HUD, the full Sengoku Boost ring included, show as before.",
                 },
                 new String[] {
                     "With Widescreen 3D, enemies at the far left and right of a battle can appear a moment late: the game itself only looks at its own 16:9 view.",
                     "Busy battles may still drop below 30 FPS on slower phones.",
+                    "On PowerVR GPUs, some effects can flicker orange or blue for a moment in battle (in the sky, near the player): turn on Reduce Effects in Settings › Performance to remove them.",
                 }),
         new Entry("1.0.6.1", "Story cutscenes play to the end", "2026-11-26",
                 new String[] {

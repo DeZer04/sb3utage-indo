@@ -809,7 +809,9 @@ final class SettingsMenu {
                         + "A small saving on slow GPUs."),
                 settings.disableFog(), on -> settings.setDisableFog(on));
         toggleRow(Tr.t("Reduce Effects (Experimental)"), Tr.t("Skips glow and spark effects, such as the flashes of "
-                        + "special attacks, so slow GPUs keep up in busy battles. Some effects disappear."),
+                        + "special attacks, so slow GPUs keep up in busy battles. Some effects disappear.")
+                        + (settings.powerVr() ? " " + Tr.t("On this PowerVR GPU it also removes effects that flicker "
+                                + "orange or blue for a moment.") : ""),
                 settings.reduceEffects(), on -> settings.setReduceEffects(on));
         restart(null);
         toggleRow(Tr.t("GX Thread"), Tr.t("Runs the graphics work on its own CPU core, so busy battles run faster on "

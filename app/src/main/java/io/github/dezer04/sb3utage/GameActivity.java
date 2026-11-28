@@ -196,6 +196,13 @@ public final class GameActivity extends SDLActivity
             Toast.makeText(this, Tr.t("Your save was restored from SB3UtageINDO/Saves/Auto."), Toast.LENGTH_LONG).show();
         }
         SaveData.autoBackup(this);
+        // PowerVR: some 3D glows flicker orange or blue for a moment in battle there (an OPPO A54); Reduce Effects
+        // removes them. Said once, while it is off.
+        if (settings.powerVr() && !settings.reduceEffects() && !settings.powerVrFxNoticeShown()) {
+            settings.setPowerVrFxNoticeShown();
+            Toast.makeText(this, Tr.t("PowerVR GPU: if effects flicker orange or blue for a moment in battle, turn on "
+                    + "Reduce Effects in Settings > Performance."), Toast.LENGTH_LONG).show();
+        }
         try {
             DevTools.onGameStart(this);  // before the runtime reads env.txt
         } catch (Exception e) {
