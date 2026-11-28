@@ -105,7 +105,10 @@ final class DiscArt {
                 http.setConnectTimeout(8000);
                 http.setReadTimeout(8000);
                 http.setRequestProperty("User-Agent", "SB3Utage/" + BuildConfig.VERSION_NAME);
-                if (http.getResponseCode() != 200) return;
+                if (http.getResponseCode() != 200) {
+                    http.disconnect();  // outside the finally below: let the socket go here too
+                    return;
+                }
                 final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
                 try (InputStream in = http.getInputStream()) {
                     final byte[] buffer = new byte[16 << 10];
