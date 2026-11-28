@@ -2548,9 +2548,10 @@ struct Fill2DMap {
   bool clip = false;         // a squeezed draw cut at the game's own edges (Fill2DStretch)
 };
 
-// The game's |x| up to BASARA_FILL2D_INNER (0.92) stays squeezed; the band out to 0.98 stretches to the
-// screen's edge; a point between there and the game's side sits on the edge, and one past the side goes
-// on unsqueezed (a sliding layer). Continuous, so two draws that meet still meet. `s` is the squeeze (Fill 2D)
+// The game's |x| up to BASARA_FILL2D_INNER (0.92) stays squeezed; the band out to BASARA_FILL2D_EDGE (0.95)
+// stretches to the screen's edge; a point between there and the game's side sits on the edge, and one past the
+// side goes on unsqueezed (a sliding layer). Only a wide draw's ends go through it. The edge was 0.98: the save
+// screen's bars end near 0.96 and stopped short of the edges (an OPPO A54 and a Poco, 1.0.7-dev18.1). Continuous, so two draws that meet still meet. `s` is the squeeze (Fill 2D)
 // or the camera's widening (Hor+ screen planes).
 static float fill2d_screen_x(float x, float s) noexcept {
   static const float inner = [] {
@@ -2558,7 +2559,11 @@ static float fill2d_screen_x(float x, float s) noexcept {
     const float f = v != nullptr ? static_cast<float>(std::atof(v)) : 0.0f;
     return f >= 0.3f && f <= 0.97f ? f : 0.92f;
   }();
-  constexpr float edge = 0.98f;
+  static const float edge = [] {
+    const char* v = std::getenv("BASARA_FILL2D_EDGE");
+    const float f = v != nullptr ? static_cast<float>(std::atof(v)) : 0.0f;
+    return f > inner + 0.01f && f <= 1.0f ? f : std::max(0.95f, inner + 0.02f);
+  }();
   const float ax = std::fabs(x);
   float out;
   if (ax <= inner) {
