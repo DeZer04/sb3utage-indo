@@ -18,7 +18,8 @@ import android.graphics.Typeface;
  * outside of the diamond, pill shoulders and a cross D-pad.</li>
  * </ul>
  * Every control is drawn in an 80x80 box centred on 40,40 and scaled onto the screen, so the shaders
- * are made once in box space. Alphas follow the opacity setting; held controls stay clear.
+ * are made once in box space. Alphas follow the opacity setting; held controls stay clear. A touch
+ * skin (TouchSkins) puts the player's pictures in place of any of these; TouchControlsView draws them.
  */
 final class TouchIcons {
     /** One set of colours and the shaders made from it. */
@@ -422,18 +423,27 @@ final class TouchIcons {
         text.setShader(null);
     }
 
-    /** A stick ("minimal"): a clean circle line well with a sleek lit knob moved by vx, vy (-1..1). */
-    void stick(Canvas c, float cx, float cy, float r, float vx, float vy, boolean active) {
+    /**
+     * A stick ("minimal"): a clean circle line well with a sleek lit knob moved by vx, vy (-1..1).
+     * `base` or `knob` false leaves that part out: a touch skin draws its own picture there.
+     */
+    void stick(Canvas c, float cx, float cy, float r, float vx, float vy, boolean active, boolean base, boolean knob) {
         enter(c, cx, cy, r / WELL, false);
 
-        // Clean dark translucent well backing
-        tint(fill, 0x050810, active ? 0.30f : 0.20f, active);
-        c.drawCircle(40f, 40f, WELL, fill);
+        if (base) {
+            // Clean dark translucent well backing
+            tint(fill, 0x050810, active ? 0.30f : 0.20f, active);
+            c.drawCircle(40f, 40f, WELL, fill);
 
-        // Well boundary circle line
-        tint(line, active ? 0xFFFFFF : 0xE6EDF5, active ? 1.0f : 0.85f, active);
-        line.setStrokeWidth(active ? 2.5f : 1.8f);
-        c.drawCircle(40f, 40f, WELL - 1.2f, line);
+            // Well boundary circle line
+            tint(line, active ? 0xFFFFFF : 0xE6EDF5, active ? 1.0f : 0.85f, active);
+            line.setStrokeWidth(active ? 2.5f : 1.8f);
+            c.drawCircle(40f, 40f, WELL - 1.2f, line);
+        }
+        if (!knob) {
+            c.restore();
+            return;
+        }
 
         // Knob
         final float travel = WELL - KNOB;
@@ -459,8 +469,11 @@ final class TouchIcons {
         c.restore();
     }
 
-    /** Modern D-pad: 4 separate cross arrow buttons with clean thin circle lines and clear spacing. */
-    void pad(Canvas c, float cx, float cy, float r, int heldBits) {
+    /**
+     * Modern D-pad: 4 separate cross arrow buttons with clean thin circle lines and clear spacing. The
+     * directions in `skipBits` are left out: a touch skin draws its own pictures for them.
+     */
+    void pad(Canvas c, float cx, float cy, float r, int heldBits, int skipBits) {
         enter(c, cx, cy, r / R, false);
 
         final float C = 40f;
@@ -471,6 +484,7 @@ final class TouchIcons {
         final float[][] dirs = {{0f, -1f}, {0f, 1f}, {-1f, 0f}, {1f, 0f}};
 
         for (int i = 0; i < 4; i++) {
+            if ((skipBits & bits[i]) != 0) continue;
             final float bx = C + dirs[i][0] * dist;
             final float by = C + dirs[i][1] * dist;
             final boolean lit = (heldBits & bits[i]) != 0;

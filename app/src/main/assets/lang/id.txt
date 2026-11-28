@@ -727,3 +727,46 @@ Touch Camera Sensitivity	Sensitivitas Kamera Sentuh
 The app's data folder is missing	Folder data aplikasi hilang
 Android/data/io.github.dezer04.sb3utage, where the settings, saves and caches live, is gone and Android did not make it again. A cleaner app (Phone Master, for example) or a file manager may have deleted it. Restart the phone and try again. If it is still missing, clear this app's storage in Android's settings (Apps > SB3 UTAGE:INDO > Storage) or reinstall it; a save backed up in SB3UtageINDO/Saves can be imported afterwards. Keep this app out of cleaner apps.	Android/data/io.github.dezer04.sb3utage, tempat pengaturan, save, dan cache disimpan, hilang dan Android tidak membuatnya lagi. Kemungkinan terhapus oleh aplikasi pembersih (misalnya Phone Master) atau file manager. Restart HP lalu coba lagi. Kalau masih hilang, hapus penyimpanan aplikasi ini di pengaturan Android (Aplikasi > SB3 UTAGE:INDO > Penyimpanan) atau pasang ulang; save yang dicadangkan di SB3UtageINDO/Saves bisa diimpor setelahnya. Kecualikan aplikasi ini dari aplikasi pembersih.
 Try Again	Coba Lagi
+Touch Skin	Skin Kontrol Sentuh
+Your own pictures for the touch buttons and sticks, from 	Gambar buatanmu untuk tombol dan stik sentuh, dari 
+ (how: README.txt there). Applies at once.	 (caranya: README.txt di sana). Langsung berlaku.
+The built-in icons.	Ikon bawaan.
+Pictures for %d of %d controls; the rest look as by default.	Gambar untuk %d dari %d kontrol; sisanya tampil seperti bawaan.
+Import skin (.zip)…	Impor skin (.zip)…
+A .zip of pictures named as in README.txt, from Download or anywhere: it becomes a skin of its own.	File .zip berisi gambar yang dinamai seperti di README.txt, dari Download atau di mana saja: jadi skin tersendiri.
+Make or edit your own…	Buat atau edit skin sendiri…
+In the layout editor, tap a control, then Change image: your pictures go into the Custom skin.	Di editor tata letak, ketuk sebuah kontrol, lalu Ganti gambar: gambarmu masuk ke skin Custom.
+While playing: Back > Layout, tap a control, Change image.	Saat bermain: Kembali > Tata Letak, ketuk sebuah kontrol, Ganti gambar.
+Change image	Ganti gambar
+Reset image	Reset gambar
+All of them	Semuanya
+Pictures need "All files access".	Gambar perlu "Akses semua file".
+Skin: 	Skin: 
+Recording badge	Lencana rekaman
+Stick base	Dasar stik
+Stick knob	Kenop stik
+Stick base (both sticks)	Dasar stik (kedua stik)
+Stick knob (both sticks)	Kenop stik (kedua stik)
+Whole D-pad	Seluruh D-pad
+Up	Atas
+Down	Bawah
+Left	Kiri
+Right	Kanan
+Could not make the skin's folder.	Folder skin tidak bisa dibuat.
+That is not a picture the app can read (PNG, WebP or JPG).	Itu bukan gambar yang bisa dibaca aplikasi (PNG, WebP, atau JPG).
+Could not save the picture.	Gambar tidak bisa disimpan.
+Needs "All files access" for this app, to write 	Perlu "Akses semua file" untuk aplikasi ini, untuk menulis ke 
+This phone has no file picker.	HP ini tidak punya pemilih file.
+Skin not imported	Skin tidak diimpor
+Image not changed	Gambar tidak diganti
+Image changed (Custom skin).	Gambar diganti (skin Custom).
+Skin imported	Skin diimpor
+It has pictures for %d of the %d controls; the others keep the default look. It is in use now.	Berisi gambar untuk %d dari %d kontrol; sisanya tetap memakai tampilan bawaan. Skin ini sekarang dipakai.
+%d pictures could not be read	%d gambar tidak bisa dibaca
+Save them again as PNG, WebP or JPG.	Simpan ulang sebagai PNG, WebP, atau JPG.
+%d other files were left out: not pictures, or names that are not in README.txt.	%d file lain dilewati: bukan gambar, atau namanya tidak ada di README.txt.
+It has no pictures named for the controls (a.png, stick_base.png …): the names are in README.txt in 	Tidak ada gambar yang dinamai sesuai kontrol (a.png, stick_base.png …): daftar namanya ada di README.txt di 
+The file could not be opened.	File tidak bisa dibuka.
+It has more than %d files: a skin needs one picture per control.	Isinya lebih dari %d file: skin hanya butuh satu gambar per kontrol.
+It has a file that points outside its folder.	Ada file yang mengarah ke luar foldernya.
+It is larger than 30 MB unpacked: make the pictures smaller (512 px is plenty).	Ukurannya lebih dari 30 MB setelah diekstrak: perkecil gambarnya (512 px sudah cukup).

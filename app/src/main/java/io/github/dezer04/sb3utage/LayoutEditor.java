@@ -11,18 +11,25 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * The touch layout editor's panel, over the paused game: what is selected, its size (or every
- * control's), the controls' opacity, the left stick's mode, Reset, Cancel and Save. The controls
- * themselves are dragged and pinched on TouchControlsView. The panel sits at the top and moves to the
- * bottom when the selected control is under it, and fades while a control is being dragged.
+ * control's), the controls' opacity, the selected control's picture in the touch skin, the left
+ * stick's mode, Reset, Cancel and Save. The controls themselves are dragged and pinched on
+ * TouchControlsView. The panel sits at the top and moves to the bottom when the selected control is
+ * under it, and fades while a control is being dragged.
  */
 final class LayoutEditor implements TouchControlsView.EditListener {
     interface Host {
         AppSettings settings();
         /** The editor closed (saved or cancelled): the game can carry on. */
         void onEditorClosed();
+        /** Reset image changed the skin's pictures: the controls load them again. */
+        void onSkinChanged();
     }
 
     private static final int SIZE_MIN = Math.round(TouchControlsView.MIN_SCALE * 100);
@@ -34,7 +41,7 @@ final class LayoutEditor implements TouchControlsView.EditListener {
     private final Host host;
     private final FrameLayout root;
     private final LinearLayout panel;
-    private final TextView selection, sizeValue, opacityValue, stickChip, resetChip;
+    private final TextView selection, sizeValue, opacityValue, stickChip, resetChip, imageChip, resetImageChip, skinLabel;
     private final SeekBar size, opacity;
     private boolean open, atBottom, quiet;
     private String savedLayout = "";
@@ -109,7 +116,25 @@ final class LayoutEditor implements TouchControlsView.EditListener {
             }
         });
 
-        // 3: stick mode and resets on the left, Cancel and Save on the right.
+        // 3: the selected control's picture in the touch skin (TouchSkins): one picked with the system's
+        // picker goes into the Custom skin, Reset image takes it out again. Saved at once (Cancel keeps it).
+        final LinearLayout images = new LinearLayout(activity);
+        images.setGravity(Gravity.CENTER_VERTICAL);
+        imageChip = chip(Tr.t("Change image"), v -> choosePart(false));
+        images.addView(imageChip);
+        resetImageChip = chip(Tr.t("Reset image"), v -> choosePart(true));
+        images.addView(resetImageChip, margins(dp(6), 0));
+        skinLabel = Ui.text(activity, "", 11, Ui.MUTED);
+        skinLabel.setGravity(Gravity.END);
+        skinLabel.setSingleLine(true);
+        skinLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        final LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        labelParams.leftMargin = dp(10);
+        images.addView(skinLabel, labelParams);
+        panel.addView(images, Ui.matchWidth(dp(8)));
+
+        // 4: stick mode and resets on the left, Cancel and Save on the right.
         final LinearLayout actions = new LinearLayout(activity);
         actions.setGravity(Gravity.CENTER_VERTICAL);
         stickChip = chip("", v -> {
@@ -205,6 +230,56 @@ final class LayoutEditor implements TouchControlsView.EditListener {
         showSize(Math.round(touch.scaleOf(key) * 100));
     }
 
+    @Override
+    public void onEditSkin() {
+        refresh();
+    }
+
+    /**
+     * Change image or Reset image for the selected control. A stick or the D-pad has more than one
+     * picture (TouchSkins.parts): which one is asked first, by its name and file name.
+     */
+    private void choosePart(boolean reset) {
+        final String key = touch.selected();
+        if (key == null) return;
+        if (!AppFiles.hasFileAccess(activity)) {
+            Toast.makeText(activity, Tr.t("Needs \"All files access\" for this app, to write ") + AppFiles.HOME
+                    + "/TouchSkins.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        final List<String> offered = reset ? shownParts(key) : java.util.Arrays.asList(TouchSkins.parts(key));
+        if (offered.isEmpty()) return;
+        if (offered.size() == 1) {
+            if (reset) TouchSkins.resetPictures(activity, offered.toArray(new String[0]), host::onSkinChanged);
+            else TouchSkins.pickImage(activity, offered.get(0));
+            return;
+        }
+        final Sheet sheet = new Sheet(activity, reset ? Tr.t("Reset image") : Tr.t("Change image"),
+                TouchControlsView.nameOf(key));
+        for (String id : offered) {
+            sheet.action(TouchSkins.partName(id), id + ".png", false, false, () -> {
+                if (reset) TouchSkins.resetPictures(activity, new String[] {id}, host::onSkinChanged);
+                else TouchSkins.pickImage(activity, id);
+            });
+        }
+        if (reset) {
+            sheet.action(Tr.t("All of them"), null, false, false,
+                    () -> TouchSkins.resetPictures(activity, offered.toArray(new String[0]), host::onSkinChanged));
+        }
+        sheet.action(Tr.t("Cancel"), null, false, false, null).show();
+    }
+
+    /** The skin's pictures the control shows now: a stick's own part, else the one both sticks share. */
+    private List<String> shownParts(String key) {
+        final List<String> shown = new ArrayList<>();
+        for (String id : TouchSkins.parts(key)) {
+            final String shared = TouchSkins.shared(id);
+            if (touch.hasPicture(id)) shown.add(id);
+            else if (shared != null && touch.hasPicture(shared)) shown.add(shared);
+        }
+        return shown;
+    }
+
     /** Size: the selected control's, or every control's together (relative, from 100%). */
     private void applySize(int percent) {
         final String key = touch.selected();
@@ -222,6 +297,16 @@ final class LayoutEditor implements TouchControlsView.EditListener {
         stickChip.setText(touch.fixedStick() ? Tr.t("Left Stick: Fixed") : Tr.t("Left Stick: Floating"));
         resetChip.setEnabled(key != null);
         resetChip.setAlpha(key != null ? 1f : 0.4f);
+        // Pictures: for a selected control, with file access; Reset image where the skin has one.
+        final boolean files = AppFiles.hasFileAccess(activity);
+        final boolean pictured = key != null && !shownParts(key).isEmpty();
+        imageChip.setEnabled(key != null && files);
+        imageChip.setAlpha(key != null && files ? 1f : 0.4f);
+        resetImageChip.setEnabled(files && pictured);
+        resetImageChip.setAlpha(files && pictured ? 1f : 0.4f);
+        final String skin = host.settings().touchSkin();
+        skinLabel.setText(!files ? Tr.t("Pictures need \"All files access\".")
+                : Tr.t("Skin: ") + (skin.isEmpty() ? Tr.t("Default") : skin));
     }
 
     private void showSize(int percent) {

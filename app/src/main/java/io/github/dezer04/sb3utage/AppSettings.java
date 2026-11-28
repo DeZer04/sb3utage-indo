@@ -352,6 +352,10 @@ final class AppSettings {
 
     String touchLayout() { return prefs.getString("touch_layout", ""); }
 
+    /** Settings > Controls > Touch Skin: a folder in SB3UtageINDO/TouchSkins (TouchSkins), "" for the built-in look. */
+    String touchSkin() { return prefs.getString("touch_skin", ""); }
+    void setTouchSkin(String name) { prefs.edit().putString("touch_skin", name == null ? "" : name).commit(); }
+
     /** The installed GPU driver (GpuDrivers id) the game loads; "" = the phone's own. */
     String gpuDriver() { return prefs.getString("gpu_driver", ""); }
 

@@ -56,6 +56,8 @@ final class SettingsMenu {
     SystemRows systemRows;
     /** The owner draws its own frame (tabs, title, buttons) again in the new language. */
     Runnable languageChanged;
+    /** Closes the menu and opens the touch layout editor (the game's menu), or null. */
+    Runnable layoutEditor;
 
     SettingsMenu(Activity activity, LinearLayout rows, boolean inGame, Runnable onChanged) {
         this.activity = activity;
@@ -990,6 +992,7 @@ final class SettingsMenu {
                         ? Tr.t("Move and resize the controls while playing: Back > Edit Controls Layout.")
                         : Tr.t("Arranged by you. Change it while playing: Back > Edit Controls Layout."),
                 settings.touchLayout().isEmpty() ? null : Tr.t("Reset"), () -> settings.setTouchLayout(""));
+        touchSkinRow();
         toggleRow(Tr.t("Swap ○ and ×"), Tr.t("The touch × becomes OK in the menus and BASARA in battle, and ○ "
                         + "becomes Back and Jump, as PlayStation players confirm with ×. Gamepads: Gamepad Buttons."),
                 settings.touchSwapCircleCross(), settings.touchControls(), on -> settings.setTouchSwapCircleCross(on));
@@ -1015,6 +1018,54 @@ final class SettingsMenu {
         toggleRow(Tr.t("Invert Camera"), Tr.t("On: the scene follows the finger (drag right, the view turns left), and the "
                         + "right touch stick is reversed both ways. Off: the game's own directions."),
                 settings.invertCamera(), on -> settings.setInvertCamera(on));
+    }
+
+    /** Touch Skin: the built-in icons or a skin folder (TouchSkins), applied to the controls at once. */
+    private void touchSkinRow() {
+        final String folder = folderName("TouchSkins");
+        final boolean files = AppFiles.hasFileAccess(activity);
+        final String current = settings.touchSkin();
+        final boolean found = !current.isEmpty() && files && TouchSkins.names().contains(current);
+        valueRow(Tr.t("Touch Skin"), files
+                        ? Tr.t("Your own pictures for the touch buttons and sticks, from ") + folder
+                                + Tr.t(" (how: README.txt there). Applies at once.")
+                        : Tr.t("Needs \"All files access\" for this app, to read ") + folder + ".",
+                found ? current : Tr.t("Default"), Tr.t("Change"), files, this::chooseTouchSkin);
+    }
+
+    /** The skins to choose from (with how much of the controls each covers), Import and the layout editor. */
+    private void chooseTouchSkin() {
+        final String current = settings.touchSkin();
+        final java.util.List<String> names = TouchSkins.names();
+        final java.io.File root = AppFiles.touchSkinDir();
+        final Sheet sheet = new Sheet(activity, Tr.t("Touch Skin"), folderName("TouchSkins"));
+        final boolean builtIn = current.isEmpty() || !names.contains(current);  // a deleted skin draws as the default
+        sheet.action((builtIn ? "✓ " : "") + Tr.t("Default"), Tr.t("The built-in icons."), builtIn, false,
+                () -> pickTouchSkin(""));
+        for (String name : names) {
+            final int covered = TouchSkins.covered(TouchSkins.pictures(new java.io.File(root, name)));
+            final boolean inUse = name.equals(current);
+            sheet.action((inUse ? "✓ " : "") + name, String.format(java.util.Locale.ROOT,
+                    Tr.t("Pictures for %d of %d controls; the rest look as by default."), covered, TouchSkins.IDS.length),
+                    inUse, false, () -> pickTouchSkin(name));
+        }
+        sheet.action(Tr.t("Import skin (.zip)…"), Tr.t("A .zip of pictures named as in README.txt, from Download or "
+                + "anywhere: it becomes a skin of its own."), false, false, () -> TouchSkins.pickZip(activity));
+        sheet.action(Tr.t("Make or edit your own…"), Tr.t("In the layout editor, tap a control, then Change image: "
+                        + "your pictures go into the Custom skin."), false, false, () -> {
+                    if (layoutEditor != null) {
+                        layoutEditor.run();
+                    } else {
+                        new Sheet(activity, Tr.t("Make or edit your own…"), Tr.t("While playing: Back > Layout, tap a "
+                                + "control, Change image.")).action(Tr.t("OK"), null, true, false, null).show();
+                    }
+                });
+        sheet.action(Tr.t("Cancel"), null, false, false, null).show();
+    }
+
+    private void pickTouchSkin(String name) {
+        settings.setTouchSkin(name);
+        changed();  // the game applies it to the controls at once (applyLiveSettings)
     }
 
     /** RAM under 4.5 GB, or a render scale below 1x: HD Textures costs a lot and shows little. */

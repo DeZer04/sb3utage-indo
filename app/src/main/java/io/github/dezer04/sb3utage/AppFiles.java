@@ -143,6 +143,7 @@ final class AppFiles {
             "SB3 UTAGE:INDO (Sengoku Basara 3 Utage): what each folder is for\n"
             + "\n"
             + "Textures/  Texture mods, one folder per mod. How: Textures/README.txt.\n"
+            + "TouchSkins/ Your own pictures for the touch controls, one folder per skin. How: TouchSkins/README.txt.\n"
             + "HD-Cache/  Textures made sharper by HD Textures. Safe to delete: made again while playing.\n"
             + "Saves/     Save backups (game menu > Save Data).\n"
             + "Logs/      A log of each game run, for bug reports (game menu > System > Share Log).\n"
@@ -153,6 +154,7 @@ final class AppFiles {
             + "--- Bahasa Indonesia ---\n"
             + "\n"
             + "Textures/  Mod tekstur, satu folder per mod. Caranya: Textures/README.txt.\n"
+            + "TouchSkins/ Gambar buatanmu untuk kontrol sentuh, satu folder per skin. Caranya: TouchSkins/README.txt.\n"
             + "HD-Cache/  Tekstur yang dipertajam HD Textures. Aman dihapus: dibuat lagi saat bermain.\n"
             + "Saves/     Cadangan save (menu game > Save Data).\n"
             + "Logs/      Log tiap kali game dijalankan, untuk lapor bug (menu game > System > Share Log).\n"
@@ -194,6 +196,88 @@ final class AppFiles {
             + "Membuat mod: nyalakan Dump Textures lalu main. Tiap tekstur yang tampil disimpan ke Textures/Dump\n"
             + "dengan nama yang dibutuhkan penggantinya. Edit salinannya, taruh di folder mod-mu, lalu matikan\n"
             + "Dump Textures. File yang ditaruh langsung di Textures/ tampil sebagai \"Loose files\".\n";
+
+    /** TouchSkins/README.txt: every id TouchSkins.IDS has, in the order the controls sit on screen. */
+    private static final String TOUCH_SKINS_README =
+            "Touch skins: your own pictures for the touch controls\n"
+            + "\n"
+            + "1. Make a folder here for your skin, for example TouchSkins/My Skin/.\n"
+            + "2. Put one picture per control in it, named by the control's id below (a.png, stick_knob.png ...).\n"
+            + "   PNG or WebP with a transparent background; JPG works too, without transparency.\n"
+            + "   A control without a picture keeps its default look, so a skin can change only the stick.\n"
+            + "3. Game menu > Controls > Touch Skin: choose your skin. It shows at once.\n"
+            + "   A .zip of the pictures (at its root or in one folder inside) can be imported there too.\n"
+            + "\n"
+            + "Ids (the file name without .png):\n"
+            + "  a            right face button (circle, BASARA)\n"
+            + "  b            bottom face button (cross, Jump)\n"
+            + "  x            top face button (triangle, Skill)\n"
+            + "  y            left face button (square, Attack)\n"
+            + "  lx           the small L1+triangle button up and left of them (Skill 4)\n"
+            + "  l, zl        L1 (Guard) and L2 (Boost / Drive), top left\n"
+            + "  r, zr        R1 (Skill 3) and R2 (Ougi), top right\n"
+            + "  minus, plus  SELECT and START, bottom centre\n"
+            + "  menu         the gear between them (game menu)\n"
+            + "  zoom         camera zoom, right of START\n"
+            + "  lock         lock target (only shown with Lock Target on)\n"
+            + "  dpad         the whole D-pad\n"
+            + "  dpad_up, dpad_down, dpad_left, dpad_right\n"
+            + "               one arrow each, in a 3x3 grid over the D-pad (drawn over dpad, or alone)\n"
+            + "  stick_base, stick_knob     both sticks\n"
+            + "  lstick_base, lstick_knob   left stick only (used before stick_base / stick_knob)\n"
+            + "  rstick_base, rstick_knob   right stick only (used before stick_base / stick_knob)\n"
+            + "  record       the REC badge while the built-in recorder runs: a wide strip, about 3.4 : 1;\n"
+            + "               the time is written over its right part, so keep that part plain\n"
+            + "\n"
+            + "Held look: <id>_pressed.png (for example a_pressed.png) shows while the control is held (a stick\n"
+            + "while it is held, lock while the lock is on). Without one, the picture darkens and shrinks a little.\n"
+            + "\n"
+            + "Size: square pictures, 256 x 256 px is plenty (larger ones are shrunk to 512 px as they load);\n"
+            + "D-pad arrows 128 x 128, record 340 x 100. The knob is drawn at 40% of the stick's width. Each\n"
+            + "picture is fitted into its control keeping its shape, so the sizes and places you set in the\n"
+            + "layout editor still apply, and so does Touch Control Opacity.\n"
+            + "\n"
+            + "One picture at a time: Back > Layout, tap a control, Change image. Those go into TouchSkins/Custom.\n"
+            + "\n"
+            + "--- Bahasa Indonesia ---\n"
+            + "\n"
+            + "1. Buat folder untuk skin-mu di sini, misalnya TouchSkins/Skin Saya/.\n"
+            + "2. Taruh satu gambar per kontrol di dalamnya, dinamai dengan id kontrol di bawah (a.png, stick_knob.png ...).\n"
+            + "   PNG atau WebP dengan latar transparan; JPG juga bisa, tapi tanpa transparansi.\n"
+            + "   Kontrol tanpa gambar tetap memakai tampilan bawaan, jadi skin boleh hanya mengganti stik.\n"
+            + "3. Menu game > Kontrol > Skin Kontrol Sentuh: pilih skin-mu. Langsung tampil.\n"
+            + "   File .zip berisi gambar-gambarnya (di akar .zip atau di satu folder di dalamnya) juga bisa diimpor di sana.\n"
+            + "\n"
+            + "Id (nama file tanpa .png):\n"
+            + "  a            tombol wajah kanan (lingkaran, BASARA)\n"
+            + "  b            tombol wajah bawah (silang, Lompat)\n"
+            + "  x            tombol wajah atas (segitiga, Skill)\n"
+            + "  y            tombol wajah kiri (kotak, Serang)\n"
+            + "  lx           tombol kecil L1+segitiga di kiri atasnya (Skill 4)\n"
+            + "  l, zl        L1 (Guard) dan L2 (Boost / Drive), kiri atas\n"
+            + "  r, zr        R1 (Skill 3) dan R2 (Ougi), kanan atas\n"
+            + "  minus, plus  SELECT dan START, tengah bawah\n"
+            + "  menu         roda gigi di antaranya (menu game)\n"
+            + "  zoom         zoom kamera, kanan START\n"
+            + "  lock         kunci target (hanya tampil bila Lock Target aktif)\n"
+            + "  dpad         seluruh D-pad\n"
+            + "  dpad_up, dpad_down, dpad_left, dpad_right\n"
+            + "               satu panah masing-masing, di grid 3x3 di atas D-pad (di atas dpad, atau sendiri)\n"
+            + "  stick_base, stick_knob     kedua stik\n"
+            + "  lstick_base, lstick_knob   hanya stik kiri (didahulukan dari stick_base / stick_knob)\n"
+            + "  rstick_base, rstick_knob   hanya stik kanan (didahulukan dari stick_base / stick_knob)\n"
+            + "  record       lencana REC saat perekam bawaan berjalan: strip lebar, sekitar 3,4 : 1;\n"
+            + "               durasinya ditulis di bagian kanannya, jadi biarkan bagian itu polos\n"
+            + "\n"
+            + "Tampilan ditekan: <id>_pressed.png (misalnya a_pressed.png) tampil selama kontrol ditekan (stik\n"
+            + "selama dipegang, lock selama kunci aktif). Tanpa itu, gambar sedikit digelapkan dan dikecilkan.\n"
+            + "\n"
+            + "Ukuran: gambar persegi, 256 x 256 px sudah cukup (yang lebih besar dikecilkan ke 512 px saat dimuat);\n"
+            + "panah D-pad 128 x 128, record 340 x 100. Kenop digambar 40% dari lebar stik. Tiap gambar\n"
+            + "dimuat pas ke kontrolnya dengan bentuk tetap, jadi ukuran dan posisi dari editor tata letak tetap\n"
+            + "berlaku, begitu juga Transparansi Kontrol Sentuh.\n"
+            + "\n"
+            + "Satu gambar saja: Kembali > Tata Letak, ketuk kontrol, Ganti gambar. Gambarnya masuk ke TouchSkins/Custom.\n";
 
     /**
      * Shared storage ignores case, so an older "sb3utageindo" (or "hd-cache") would be used as is and
@@ -304,6 +388,15 @@ final class AppFiles {
         fixCase(dir, new File(dir, "Dump"));  // 1.1: textures/dump
         noMedia(dir);
         writeIfChanged(new File(dir, "README.txt"), TEXTURES_README);
+        return dir;
+    }
+
+    /** Touch skins (TouchSkins): <homeDir>/TouchSkins with its README.txt, or null without "All files access". */
+    static File touchSkinDir() {
+        final File dir = homeSub("TouchSkins");
+        if (dir == null) return null;
+        noMedia(dir);
+        writeIfChanged(new File(dir, "README.txt"), TOUCH_SKINS_README);
         return dir;
     }
 

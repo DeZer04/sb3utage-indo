@@ -1,9 +1,12 @@
 package io.github.dezer04.sb3utage;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorFilter;
 import android.graphics.DashPathEffect;
+import android.graphics.LightingColorFilter;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
@@ -12,7 +15,13 @@ import android.util.SparseIntArray;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.WindowInsets;
+
+import java.io.File;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * The on-screen Classic Controller, laid out like the Classic Controller Pro: left stick and face
@@ -30,7 +39,11 @@ import android.view.WindowInsets;
  * </ul>
  *
  * <p>Layout editing (setEditMode): every control, each face button on its own, can be dragged, and
- * resized by pinching or from the editor panel (LayoutEditor) between MIN_SCALE and MAX_SCALE.
+ * resized by pinching or from the editor panel (LayoutEditor) between MIN_SCALE and MAX_SCALE. The
+ * REC badge of the in-app recorder is one of them too; while recording, a long press on it moves it.
+ *
+ * <p>A touch skin (setSkin, TouchSkins) draws the player's pictures in place of the vector icons, each
+ * fitted into its control's bounds, so the layout and the hit areas stay as they are.
  */
 final class TouchControlsView extends View {
     /** Bits as the native side expects them (VirtualRemote::TouchButton). */
@@ -44,6 +57,8 @@ final class TouchControlsView extends View {
     static final int ZOOM = 0x10000;
     /** Lock target: never sent to the game; toggles the lock when lifted on it, lit while it is on. */
     static final int LOCK = 0x20000;
+    /** The REC badge while recording: never sent to the game; a tap stops the recording. */
+    static final int REC = 0x40000;
     // Utage: one button for the guard + skill technique (L+X in the move list), so a thumb can do it.
     static final int GUARD_SKILL = 0x0400 | 0x0040;
 
@@ -80,6 +95,10 @@ final class TouchControlsView extends View {
         /** A finger held on the game's menus (menu mode), as fractions of the view; held is false
          *  when it is lifted. The game's sliders follow it. */
         void onPointer(float x, float y, boolean held);
+        /** The REC badge was tapped: stop the recording. */
+        void onRecordTap();
+        /** A control was moved while playing (the REC badge, after a long press): save layout(). */
+        void onLayoutChanged();
     }
 
     /** What the layout editor's panel follows. */
@@ -90,11 +109,14 @@ final class TouchControlsView extends View {
         void onEditDrag(boolean active);
         /** The selected control's size changed by a pinch. */
         void onEditScaled(String key);
+        /** The touch skin's pictures changed (hasPicture). */
+        void onEditSkin();
     }
 
     private static final class Button {
         final int bit;
         final String key;      // the editor's name for it
+        final String skinId;   // its picture in a touch skin (TouchSkins.IDS)
         final Path glyph;
         final String caption;  // inside the button, null for none
         final String letter;   // badge, null for none
@@ -104,6 +126,7 @@ final class TouchControlsView extends View {
         Button(int bit, String key, Path glyph, String caption, String letter, boolean hot, boolean small, float reach) {
             this.bit = bit;
             this.key = key;
+            this.skinId = TouchSkins.parts(key)[0];
             this.glyph = glyph;
             this.caption = caption;
             this.letter = letter;
@@ -149,7 +172,7 @@ final class TouchControlsView extends View {
     // The player's layout: element key -> {centre x / width, centre y / height, size multiplier}.
     // "face" (all four face buttons together) is only read from older layouts.
     static final String[] ELEMENTS = {"lstick", "rstick", "pad", "A", "B", "X", "Y", "L", "ZL", "R", "ZR",
-        "LX", "minus", "menu", "plus", "zoom", "lock"};  // no "home": see onDraw
+        "LX", "minus", "menu", "plus", "zoom", "lock", "rec"};  // no "home": see onDraw
     private final java.util.HashMap<String, float[]> custom = new java.util.HashMap<>();
     private boolean editing;
     private String selected;
@@ -167,8 +190,47 @@ final class TouchControlsView extends View {
     private final TouchIcons icons = new TouchIcons();
     private final RectF rect = new RectF();
 
+    // The REC badge while the in-app recorder runs (GameActivity gives the time, setRecordTime).
+    /** The REC badge's own alpha, at any controls' opacity: it stays as readable as before it was a control. */
+    private static final float REC_ALPHA = 0.7f;
+    private long recordMs = -1;      // the recording's length, -1 while none runs
+    private String recTime = "0:00";
+    private int recFinger = -1;      // the finger on the badge, or -1
+    private boolean recDragging;     // that finger was held still for a long press: the badge follows it
+    private float recDownX, recDownY, recGrabDx, recGrabDy;
+    private final int touchSlop;
+    private final Runnable recLongPress = () -> {
+        if (recFinger < 0) return;
+        recDragging = true;
+        if (haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        invalidate();
+    };
+
+    // The touch skin (TouchSkins): the player's pictures, decoded off the UI thread, never in onDraw.
+    private static final ExecutorService SKIN_LOADER = Executors.newSingleThreadExecutor(r -> {
+        final Thread thread = new Thread(r, "touch-skin-load");
+        thread.setDaemon(true);
+        return thread;
+    });
+    /** A held picture without a _pressed one is darkened, as a key pressed in. */
+    private static final ColorFilter HELD = new LightingColorFilter(0xFFC4C4C4, 0);
+    /** A stick's own knob picture: its half size and travel as fractions of the stick's radius. */
+    private static final float KNOB_HALF = 0.4f, KNOB_TRAVEL = 0.6f;
+    private static final int[] PAD_BITS = {UP, DOWN, LEFT, RIGHT};
+    private static final String[] PAD_IDS = {"dpad_up", "dpad_down", "dpad_left", "dpad_right"};
+    private static final float[][] PAD_DIRS = {{0f, -1f}, {0f, 1f}, {-1f, 0f}, {1f, 0f}};
+    private TouchSkins.Skin skin = TouchSkins.Skin.EMPTY;
+    private File skinDir;            // the skin in use, null for the built-in icons
+    private boolean skinPending;     // asked for before the first layout: loaded once the sizes are known
+    private int skinGeneration;      // the newest load: an older one's pictures are thrown away
+    private Map<String, Integer> requestedSizes = java.util.Collections.emptyMap();  // what it decoded for
+    private float drawOpacity = 0.6f;  // the pictures' alpha, as the icons' opacity
+    private final Paint picture = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final RectF pictureRect = new RectF();
+
     TouchControlsView(Context context) {
         super(context);
+        touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         stroke.setStyle(Paint.Style.STROKE);
         stroke.setStrokeCap(Paint.Cap.ROUND);
         text.setTextAlign(Paint.Align.CENTER);
@@ -200,6 +262,7 @@ final class TouchControlsView extends View {
             new Button(PLUS, "plus", TouchGlyphs.PLUS, null, "START", false, true, 1.25f),
             new Button(ZOOM, "zoom", TouchGlyphs.ZOOM, null, null, false, true, 1.3f),
             new Button(LOCK, "lock", TouchGlyphs.LOCK, null, null, false, true, 1.3f),
+            new Button(REC, "rec", null, null, null, false, true, 1.5f),  // drawn by drawRec
         };
     }
 
@@ -236,6 +299,100 @@ final class TouchControlsView extends View {
     }
 
     void setColor(int color) { icons.setColor(color); invalidate(); }
+
+    /** The in-app recorder's time (GameActivity, twice a second), -1 while it is not recording: the REC badge. */
+    void setRecordTime(long ms) {
+        if (ms < 0 && recFinger >= 0) endRec();  // stopped from the menu with a finger on the badge
+        if ((ms < 0) == (recordMs < 0) && ms / 1000 == recordMs / 1000) return;
+        recordMs = ms;
+        final long shown = Math.max(0, ms);
+        recTime = String.format(java.util.Locale.ROOT, "%d:%02d", shown / 60000, shown / 1000 % 60);
+        invalidate();
+    }
+
+    /**
+     * The touch skin to draw (null: the built-in icons). Its pictures are decoded off the UI thread for
+     * the controls' sizes now and swapped in when ready, and the old ones let go. This runs on every
+     * settings change: a folder whose pictures did not change is not decoded again, unless `force`.
+     */
+    void setSkin(File dir, boolean force) {
+        skinDir = dir;
+        if (getWidth() == 0 || getHeight() == 0) {
+            skinPending = true;  // the sizes come from the first layout
+            return;
+        }
+        loadSkin(force);
+    }
+
+    /** The skin in use has a picture for `id` (TouchSkins.IDS), held or not. */
+    boolean hasPicture(String id) { return skin.has(id); }
+
+    private void loadSkin(boolean force) {
+        skinPending = false;
+        final int generation = ++skinGeneration;
+        final File dir = skinDir;
+        final Map<String, Integer> sizes = pictureSizes();
+        requestedSizes = sizes;
+        final TouchSkins.Skin current = skin;
+        SKIN_LOADER.execute(() -> {
+            final TouchSkins.Skin next;
+            if (dir == null) {
+                if (current == TouchSkins.Skin.EMPTY) return;
+                next = TouchSkins.Skin.EMPTY;
+            } else {
+                final String signature = TouchSkins.signature(dir);
+                if (!force && signature.equals(current.signature) && current.fits(sizes)) return;  // as it is
+                next = TouchSkins.load(dir, signature, sizes);
+            }
+            post(() -> {
+                if (generation != skinGeneration) {  // a newer load is on its way
+                    next.recycle();
+                    return;
+                }
+                final TouchSkins.Skin old = skin;
+                skin = next;
+                invalidate();
+                // Not drawn any more: the next frame draws from `next` (the last one keeps its own reference).
+                if (old != next) old.recycle();
+                if (editing && editListener != null) editListener.onEditSkin();
+            });
+        });
+    }
+
+    /** Each picture's size on screen now (px across), to decode it at about that size. */
+    private Map<String, Integer> pictureSizes() {
+        final Map<String, Integer> sizes = new java.util.HashMap<>();
+        for (Button b : buttons) sizes.put(b.skinId, Math.round(2f * Math.max(b.r, b.halfWidth)));
+        sizes.put("lstick_base", Math.round(2f * leftStick.r));
+        sizes.put("rstick_base", Math.round(2f * rightStick.r));
+        sizes.put("stick_base", Math.round(2f * Math.max(leftStick.r, rightStick.r)));
+        sizes.put("lstick_knob", Math.round(2f * KNOB_HALF * leftStick.r));
+        sizes.put("rstick_knob", Math.round(2f * KNOB_HALF * rightStick.r));
+        sizes.put("stick_knob", Math.round(2f * KNOB_HALF * Math.max(leftStick.r, rightStick.r)));
+        sizes.put("dpad", Math.round(2f * padR));
+        for (String arm : PAD_IDS) sizes.put(arm, Math.round(2f * padR / 3f));
+        return sizes;
+    }
+
+    /**
+     * After a layout change: the first load once the sizes are known, or (while playing, not on every step
+     * of an editor drag) pictures far from their control's new size decoded again.
+     */
+    private void checkSkinSizes() {
+        if (skinPending) {
+            loadSkin(false);
+            return;
+        }
+        if (editing || skinDir == null || skin.sides.isEmpty()) return;
+        final Map<String, Integer> now = pictureSizes();
+        for (String id : skin.sides.keySet()) {
+            final Integer want = now.get(id), asked = requestedSizes.get(id);
+            if (want != null && asked != null && !TouchSkins.near(TouchSkins.side(want), TouchSkins.side(asked))) {
+                loadSkin(false);
+                return;
+            }
+        }
+    }
 
     private boolean touchCamera = false;
     private boolean invertCamera = true;
@@ -334,7 +491,11 @@ final class TouchControlsView extends View {
         selected = null;
         editFinger = pinchFinger = -1;
         guideX = guideY = Float.NaN;
+        removeCallbacks(recLongPress);
+        recFinger = -1;
+        recDragging = false;
         if (on) bakeFace();
+        else checkSkinSizes();  // sizes changed in the editor: pictures decoded for them
         release();
         invalidate();
     }
@@ -447,6 +608,9 @@ final class TouchControlsView extends View {
         place(PLUS, w / 2f + centreGap, centreY, centreR);
         // Camera zoom, one step right of +.
         place(ZOOM, w / 2f + 2f * centreGap, centreY, centreR);
+        // The REC badge, small in the top right corner (where it sat before it could be moved).
+        final float recR = 0.025f * u, recHalf = 3.4f * recR;
+        placePill(REC, w - right - 0.015f * u - recHalf, 0.015f * u + recR, recR, recHalf);
 
         final float[] group = custom.get("face");
         if (group != null) transformFace(group[0] * w, group[1] * h, group[2], fx, fy);
@@ -461,6 +625,7 @@ final class TouchControlsView extends View {
         }
         measureFace();
         excludeSystemGestures();
+        checkSkinSizes();
         invalidate();
     }
 
@@ -519,6 +684,7 @@ final class TouchControlsView extends View {
             case "menu": return MENU;
             case "zoom": return ZOOM;
             case "lock": return LOCK;
+            case "rec": return REC;
             default: return 0;
         }
     }
@@ -556,6 +722,7 @@ final class TouchControlsView extends View {
             case "home": return "HOME";
             case "zoom": return Tr.t("Camera zoom");
             case "lock": return Tr.t("Lock target");
+            case "rec": return Tr.t("Recording badge");
             default: return Tr.t("Menu");
         }
     }
@@ -744,6 +911,7 @@ final class TouchControlsView extends View {
             gearFinger = -1;
             zoomFinger = -1;
             lockFinger = -1;
+            if (recFinger >= 0) endRec();
             release();
             return true;
         }
@@ -762,6 +930,36 @@ final class TouchControlsView extends View {
             invalidate();
             if (button(MENU).hit(e.getX(i), e.getY(i)) && listener != null) listener.onMenu();
             return true;
+        }
+        // The REC badge while recording, in every mode. A tap stops the recording; held still for a long
+        // press, the badge follows the finger and stays where it is let go (saved with the layout), and
+        // that lift is no tap. Its finger does nothing else.
+        if ((action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) && recFinger < 0
+                && recordMs >= 0 && button(REC).hit(e.getX(e.getActionIndex()), e.getY(e.getActionIndex()))) {
+            final int i = e.getActionIndex();
+            final Button b = button(REC);
+            recFinger = e.getPointerId(i);
+            recDragging = false;
+            recDownX = e.getX(i);
+            recDownY = e.getY(i);
+            recGrabDx = b.x - recDownX;
+            recGrabDy = b.y - recDownY;
+            postDelayed(recLongPress, ViewConfiguration.getLongPressTimeout());
+            invalidate();
+            return true;
+        }
+        if (recFinger >= 0) {
+            if (action == MotionEvent.ACTION_MOVE) {
+                final int i = e.findPointerIndex(recFinger);
+                if (i >= 0) moveRec(e.getX(i), e.getY(i));  // the other fingers carry on below
+            } else if ((action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP)
+                    && e.getPointerId(e.getActionIndex()) == recFinger) {
+                final int i = e.getActionIndex();
+                final boolean tap = !recDragging && button(REC).hit(e.getX(i), e.getY(i));
+                endRec();
+                if (tap && listener != null) listener.onRecordTap();
+                return true;
+            }
         }
         // The zoom button, while the controls show: its finger does nothing else either.
         if ((action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) && zoomFinger < 0
@@ -853,6 +1051,29 @@ final class TouchControlsView extends View {
             dragId = -1;
             sendPointer(x, y, false);
         }
+    }
+
+    /** The finger on the REC badge moved: before the long press, too far cancels it; after, the badge follows. */
+    private void moveRec(float x, float y) {
+        if (!recDragging) {
+            if (Math.hypot(x - recDownX, y - recDownY) > touchSlop) removeCallbacks(recLongPress);
+            return;
+        }
+        final Button b = button(REC);
+        final float cx = Math.max(b.halfWidth, Math.min(getWidth() - b.halfWidth, x + recGrabDx));
+        final float cy = Math.max(b.r, Math.min(getHeight() - b.r, y + recGrabDy));
+        custom.put("rec", new float[] {cx / getWidth(), cy / getHeight(), scaleOf("rec")});
+        layoutControls(getWidth(), getHeight());
+    }
+
+    /** The finger on the REC badge lifted (or the recording ended under it): a moved badge is saved. */
+    private void endRec() {
+        removeCallbacks(recLongPress);
+        final boolean moved = recDragging;
+        recFinger = -1;
+        recDragging = false;
+        invalidate();
+        if (moved && listener != null) listener.onLayoutChanged();
     }
 
     private void press(int id, float x, float y) {
@@ -1019,7 +1240,9 @@ final class TouchControlsView extends View {
         if (!showsControls()) return 0;
         int bits = 0;
         for (Button b : buttons) {
-            if (b.bit != MENU && b.bit != HOME && b.bit != ZOOM && b.bit != LOCK && b.hit(x, y)) bits |= b.bit;
+            if (b.bit != MENU && b.bit != HOME && b.bit != ZOOM && b.bit != LOCK && b.bit != REC && b.hit(x, y)) {
+                bits |= b.bit;
+            }
         }
         return bits;
     }
@@ -1065,29 +1288,147 @@ final class TouchControlsView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         if (!showsControls()) {
-            // Only the gear, kept readable: the way back to the menu.
-            icons.setOpacity(Math.max(opacity, 0.47f));
+            // Only the gear, kept readable: the way back to the menu (and the REC badge while recording).
+            drawOpacity = Math.max(opacity, 0.47f);
+            icons.setOpacity(drawOpacity);
             drawButton(canvas, button(MENU));
+            if (recordMs >= 0) drawRec(canvas);
             return;
         }
         if (editing) drawEditBackdrop(canvas);
+        drawOpacity = opacity;
         icons.setOpacity(opacity);
-        icons.stick(canvas, leftStick.x, leftStick.y, leftStick.r, leftStick.valueX, leftStick.valueY,
-                leftStick.finger >= 0);
-        if (rightStickShown()) {
-            icons.stick(canvas, rightStick.x, rightStick.y, rightStick.r, rightStick.valueX, rightStick.valueY,
-                    rightStick.finger >= 0);
-        }
-        if (style == STYLE_CLASSIC) icons.classicPad(canvas, padX, padY, padR, held & (LEFT | RIGHT | UP | DOWN));
-        else icons.pad(canvas, padX, padY, padR, held & (LEFT | RIGHT | UP | DOWN));
+        drawStick(canvas, leftStick, "lstick_base", "lstick_knob");
+        if (rightStickShown()) drawStick(canvas, rightStick, "rstick_base", "rstick_knob");
+        drawPad(canvas);
         // No HOME: Utage's Wii HOME Menu is a module this port cannot run (the runtime drops HOME too).
-        for (Button b : buttons) if (b.bit != HOME && (b.bit != LOCK || lockShown)) drawButton(canvas, b);
+        for (Button b : buttons) if (b.bit != HOME && b.bit != REC && (b.bit != LOCK || lockShown)) drawButton(canvas, b);
+        // The REC badge in the editor too, so it can be placed before a recording.
+        if (recordMs >= 0 || editing) drawRec(canvas);
         if (editing) drawEditMarks(canvas);
+    }
+
+    /**
+     * The skin's picture for `id`, fitted into the halfW x halfH box around (cx, cy) keeping its shape:
+     * its _pressed picture while held, else the icons' held look (a little smaller, clear) darkened. False
+     * when the skin has no picture for this state: the vector icon is drawn instead.
+     */
+    private boolean drawPicture(Canvas canvas, String id, float cx, float cy, float halfW, float halfH, boolean down) {
+        final Bitmap pressed = down ? skin.pressed(id) : null;
+        final Bitmap bitmap = pressed != null ? pressed : skin.get(id);
+        if (bitmap == null) return false;
+        final boolean pressIn = down && pressed == null;
+        final float k = Math.min(2f * halfW / bitmap.getWidth(), 2f * halfH / bitmap.getHeight()) * (pressIn ? 0.94f : 1f);
+        final float w = bitmap.getWidth() * k / 2f, h = bitmap.getHeight() * k / 2f;
+        pictureRect.set(cx - w, cy - h, cx + w, cy + h);
+        picture.setAlpha(Math.round(255 * Math.min(1f, down ? Math.max(drawOpacity, 0.95f) : drawOpacity)));
+        picture.setColorFilter(pressIn ? HELD : null);
+        canvas.drawBitmap(bitmap, null, pictureRect, picture);
+        return true;
+    }
+
+    /** The skin has a picture for `id` in this state. */
+    private boolean shows(String id, boolean down) {
+        return skin.get(id) != null || (down && skin.pressed(id) != null);
+    }
+
+    /** A stick: the skin's base and knob where it has them (this stick's own first), the vector parts elsewhere. */
+    private void drawStick(Canvas canvas, Stick stick, String ownBase, String ownKnob) {
+        final boolean active = stick.finger >= 0;
+        final String base = skin.has(ownBase) ? ownBase : "stick_base";
+        final String knob = skin.has(ownKnob) ? ownKnob : "stick_knob";
+        final boolean pictureBase = shows(base, active), pictureKnob = shows(knob, active);
+        if (pictureBase) drawPicture(canvas, base, stick.x, stick.y, stick.r, stick.r, active);
+        if (!pictureBase || !pictureKnob) {
+            icons.stick(canvas, stick.x, stick.y, stick.r, stick.valueX, stick.valueY, active, !pictureBase, !pictureKnob);
+        }
+        if (pictureKnob) {
+            final float travel = KNOB_TRAVEL * stick.r, half = KNOB_HALF * stick.r;
+            drawPicture(canvas, knob, stick.x + stick.valueX * travel, stick.y + stick.valueY * travel, half, half, active);
+        }
+    }
+
+    /**
+     * The D-pad: the skin's whole picture (dpad) in place of the vector one, then each arrow's own picture
+     * in its cell of a 3x3 grid over the pad's square. A held arrow without one is lit as the icons light it.
+     */
+    private void drawPad(Canvas canvas) {
+        final int padHeld = held & (LEFT | RIGHT | UP | DOWN);
+        int own = 0;  // the arrows with pictures: the vector pad leaves them out
+        for (int i = 0; i < 4; ++i) if (shows(PAD_IDS[i], (padHeld & PAD_BITS[i]) != 0)) own |= PAD_BITS[i];
+        final boolean heldPicture = padHeld != 0 && skin.pressed("dpad") != null;
+        final boolean whole = shows("dpad", heldPicture);
+        if (whole) drawPicture(canvas, "dpad", padX, padY, padR, padR, heldPicture);
+        else if (style == STYLE_CLASSIC) icons.classicPad(canvas, padX, padY, padR, padHeld);
+        else icons.pad(canvas, padX, padY, padR, padHeld, own);
+        if (own == 0 && !whole) return;
+        final float cell = padR / 3f;  // half a cell
+        for (int i = 0; i < 4; ++i) {
+            final boolean lit = (padHeld & PAD_BITS[i]) != 0;
+            final float cx = padX + PAD_DIRS[i][0] * 2f * cell, cy = padY + PAD_DIRS[i][1] * 2f * cell;
+            if ((own & PAD_BITS[i]) != 0) {
+                drawPicture(canvas, PAD_IDS[i], cx, cy, cell, cell, lit);
+            } else if (whole && lit && !heldPicture) {
+                fill.setStyle(Paint.Style.FILL);
+                fill.setColor(Color.WHITE);
+                fill.setAlpha(Math.round(255 * 0.28f * Math.max(drawOpacity, 0.95f)));
+                canvas.drawCircle(cx, cy, 0.9f * cell, fill);
+            }
+        }
+    }
+
+    /**
+     * The REC badge: a faint red pill with "● REC m:ss", or the skin's record picture with the time over
+     * its right part. Outlined while a long press moves it.
+     */
+    private void drawRec(Canvas canvas) {
+        final Button b = button(REC);
+        final boolean down = recFinger >= 0;
+        final float alpha = down ? 0.95f : REC_ALPHA;
+        final float opacityNow = drawOpacity;
+        drawOpacity = REC_ALPHA;
+        final boolean own = drawPicture(canvas, "record", b.x, b.y, b.halfWidth, b.r, down);
+        drawOpacity = opacityNow;
+        final float k = down && !own ? 0.94f : 1f;  // the icons' held look
+        final float hw = b.halfWidth * k, hh = b.r * k;
+        if (own) {
+            // Over the picture's right part (TouchSkins/README.txt: keep it plain), shadowed to stay readable.
+            text.setTextSize(hh);
+            final float width = text.measureText(recTime);
+            if (width > 0.5f * hw) text.setTextSize(hh * 0.5f * hw / width);
+            text.setColor(Color.WHITE);
+            text.setAlpha(Math.round(255 * alpha));
+            text.setShadowLayer(0.25f * hh, 0f, 0.08f * hh, Color.BLACK);
+            canvas.drawText(recTime, b.x + 0.4f * hw, b.y - (text.descent() + text.ascent()) / 2f, text);
+            text.clearShadowLayer();
+        } else {
+            rect.set(b.x - hw, b.y - hh, b.x + hw, b.y + hh);
+            fill.setStyle(Paint.Style.FILL);
+            fill.setColor(0xFFB71C1C);
+            fill.setAlpha(Math.round(255 * 0.5f * alpha));
+            canvas.drawRoundRect(rect, hh, hh, fill);
+            final String label = "● REC " + recTime;
+            text.setTextSize(hh);
+            final float width = text.measureText(label);
+            if (width > 1.7f * hw) text.setTextSize(hh * 1.7f * hw / width);
+            text.setColor(Color.WHITE);
+            text.setAlpha(Math.round(255 * alpha));
+            canvas.drawText(label, b.x, b.y - (text.descent() + text.ascent()) / 2f, text);
+        }
+        if (recDragging) {
+            final float gap = 3f * getResources().getDisplayMetrics().density;
+            stroke.setPathEffect(null);
+            stroke.setStrokeWidth(gap * 0.7f);
+            stroke.setColor(Color.WHITE);
+            rect.set(b.x - hw - gap, b.y - hh - gap, b.x + hw + gap, b.y + hh + gap);
+            canvas.drawRoundRect(rect, hh + gap, hh + gap, stroke);
+        }
     }
 
     private void drawButton(Canvas canvas, Button b) {
         final boolean down = (held & b.bit) == b.bit || (b.bit == MENU && gearFinger >= 0)
                 || (b.bit == ZOOM && zoomFinger >= 0) || (b.bit == LOCK && (lockFinger >= 0 || lockOn));
+        if (drawPicture(canvas, b.skinId, b.x, b.y, Math.max(b.r, b.halfWidth), b.r, down)) return;
         // Swapped ○ and ×: each shows what it does now (its badge stays with its place).
         final Button look = swapCircleCross && (b.bit == A || b.bit == B) ? button(b.bit == A ? B : A) : b;
         if (style != STYLE_CLASSIC) {

@@ -92,11 +92,11 @@ public final class GameActivity extends SDLActivity
     private WifiManager.MulticastLock multicastLock;
 
     private AppSettings settings;
+    /**
+     * The touch controls, and the "● REC 1:23" badge while the in-app recorder runs (GameRecorder): a tap
+     * on it stops the recording, a long press moves it, and the layout editor places it like a control.
+     */
     private TouchControlsView touch;
-    /** "● REC 1:23" while the in-app recorder runs (GameRecorder); a tap stops it. */
-    private android.widget.TextView recBadge;
-    /** The badge with a wider touch area around it (it sits at the screen's edge). */
-    private android.widget.FrameLayout recArea;
     private final android.os.Handler recTick = new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean nativeReady;
     private boolean lockOn;  // lock target is on (onLock)
@@ -166,6 +166,11 @@ public final class GameActivity extends SDLActivity
             notePrepareError(prepareErrors, "newRunLogDir", e);
         }
         final java.io.File logs = runLogs;
+        try {
+            AppFiles.touchSkinDir();  // TouchSkins/ and its README.txt, for a player looking in a file manager
+        } catch (RuntimeException ignored) {
+            // only a help file; the skin setting says what it needs
+        }
         try {
             AppFiles.prepareRuntime(this);
         } catch (Exception e) {
@@ -299,24 +304,25 @@ public final class GameActivity extends SDLActivity
         applyControlSettings();
         addContentView(touch, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        // Small and faint in the top right corner, over the bar beside the picture: it is not recorded.
-        recBadge = Ui.text(this, "", 10, android.graphics.Color.WHITE);
-        recBadge.setTypeface(Ui.MEDIUM);
-        recBadge.setPadding(dp(7), dp(2), dp(7), dp(2));
-        recBadge.setBackground(Ui.box(this, 0x80B71C1C, 0, Ui.RADIUS_PILL));
-        recBadge.setAlpha(0.7f);
-        recArea = new android.widget.FrameLayout(this);
-        recArea.setPadding(dp(16), dp(4), dp(8), dp(16));
-        recArea.addView(recBadge);
-        recArea.setVisibility(android.view.View.GONE);
-        recArea.setOnClickListener(v -> stopRecording());
-        addContentView(recArea, new android.widget.FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                android.view.Gravity.TOP | android.view.Gravity.END));
         layoutEditor = new LayoutEditor(this, touch, new LayoutEditor.Host() {
             @Override public AppSettings settings() { return settings; }
             @Override public void onEditorClosed() { resumeFromMenu(); }
+            @Override public void onSkinChanged() { touchSkinChanged(); }
         });
+    }
+
+    /** The system's file picker came back: a touch skin .zip or a control's picture (TouchSkins). */
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        TouchSkins.onResult(this, requestCode, resultCode, data, this::touchSkinChanged);
+    }
+
+    /** A skin imported or chosen, or a picture changed: the controls draw it and an open menu shows it. */
+    private void touchSkinChanged() {
+        settings = new AppSettings(this);
+        touch.setSkin(TouchSkins.dir(settings.touchSkin()), true);
+        if (pauseMenu != null) pauseMenu.refresh();
     }
 
     // --- the in-app recorder ----------------------------------------------------------------------
@@ -340,13 +346,8 @@ public final class GameActivity extends SDLActivity
         @Override
         public void run() {
             final long ms = GameRecorder.elapsedMs();
-            if (ms < 0) {
-                recArea.setVisibility(android.view.View.GONE);
-                return;
-            }
-            recBadge.setText(String.format(java.util.Locale.ROOT, "\u25CF REC %d:%02d", ms / 60000, ms / 1000 % 60));
-            recArea.setVisibility(android.view.View.VISIBLE);
-            recTick.postDelayed(this, 500);
+            touch.setRecordTime(ms);
+            if (ms >= 0) recTick.postDelayed(this, 500);
         }
     };
 
@@ -354,7 +355,7 @@ public final class GameActivity extends SDLActivity
     private void stopRecording() {
         if (!GameRecorder.recording()) return;
         recTick.removeCallbacks(tickRecording);
-        recArea.setVisibility(android.view.View.GONE);
+        touch.setRecordTime(-1);
         final Context app = getApplicationContext();
         new Thread(() -> {
             final java.io.File saved = GameRecorder.stop(app);
@@ -495,6 +496,18 @@ public final class GameActivity extends SDLActivity
         if (nativeReady) nativePointer(x, y, held);
     }
 
+    @Override
+    public void onRecordTap() {
+        stopRecording();
+    }
+
+    /** The REC badge was moved while playing: it is kept with the rest of the layout. */
+    @Override
+    public void onLayoutChanged() {
+        if (layoutEditor != null && layoutEditor.isOpen()) return;  // the editor saves its own
+        settings.setTouchLayout(touch.layout());
+    }
+
     /** GameSessionService asked for by this activity (on its first resume, while it is on screen). */
     private boolean sessionService;
 
@@ -530,7 +543,7 @@ public final class GameActivity extends SDLActivity
         // process ends, on Quit).
         if (GameRecorder.recording()) {
             recTick.removeCallbacks(tickRecording);
-            recArea.setVisibility(android.view.View.GONE);
+            touch.setRecordTime(-1);
             showSaved(getApplicationContext(), GameRecorder.stop(this));
         }
         if (nativeReady) {
@@ -850,6 +863,8 @@ public final class GameActivity extends SDLActivity
         touch.setSwapCircleCross(settings.touchSwapCircleCross());
         touch.setLockShown(settings.lockTarget());
         if (!settings.lockTarget() && lockOn) onLock();  // turned off in the settings while locked
+        // Live: a new skin, or pictures changed in its folder meanwhile, are decoded off the UI thread.
+        touch.setSkin(TouchSkins.dir(settings.touchSkin()), false);
         if (layoutEditor != null && layoutEditor.isOpen()) return;  // the editor holds unsaved changes
         touch.setOpacity(settings.touchOpacity());
         touch.setFixedStick(settings.fixedStick());
@@ -938,8 +953,12 @@ public final class GameActivity extends SDLActivity
         // The game stands still while the menu is open (no backup save: it isn't leaving the screen).
         menuOpen = true;
         setMenuPause(true);
-        new PauseMenu(inSession).show();
+        pauseMenu = new PauseMenu(inSession);
+        pauseMenu.show();
     }
+
+    /** The menu opened last (it may be closed by now): touchSkinChanged draws its section again. */
+    private PauseMenu pauseMenu;
 
     /**
      * R3 or the touch LOCK button (Settings: Lock Target, experimental): the camera turns toward an
@@ -1105,8 +1124,14 @@ public final class GameActivity extends SDLActivity
                 PauseMenu.this.dialog.dismiss();
                 final PauseMenu again = new PauseMenu(inSession);
                 again.select(open);
+                pauseMenu = again;
                 again.show();
             });
+            // Touch Skin > Make or edit your own: straight into the layout editor.
+            menu.layoutEditor = () -> {
+                close();
+                startLayoutEdit();
+            };
 
             // The game shows dimmed around the window, as DefJam's panel (most of the screen's height).
             final android.widget.FrameLayout backdrop = new android.widget.FrameLayout(a);
@@ -1134,6 +1159,11 @@ public final class GameActivity extends SDLActivity
         }
 
         void show() { dialog.show(); }
+
+        /** Its section drawn again with what changed meanwhile (a touch skin imported), while it is open. */
+        void refresh() {
+            if (dialog.isShowing()) menu.show(menu.section());
+        }
 
         private void close() {
             dialog.dismiss();
