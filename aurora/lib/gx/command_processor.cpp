@@ -3202,15 +3202,52 @@ static bool skip_additive_2d(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32
   if (!ortho_2d_bounds(fmt, vertices, vtxCount, vtxSize, b)) {
     return true;
   }
-  const bool skip = b.maxY - b.minY >= minHeight;
-  static absl::flat_hash_set<u64> s_logged;
-  if (s_logged.size() < 32) UNLIKELY {
-    const auto bucket = [](float v) { return static_cast<u64>(static_cast<s64>(std::lround(v * 10.0f)) & 0xFF); };
-    const u64 key = u64{skip} | bucket(b.minX) << 1 | bucket(b.maxX) << 9 | bucket(b.minY) << 17 | bucket(b.maxY) << 25 |
-                    u64{vtxCount} << 33;
-    if (s_logged.insert(key).second) {
-      Log.info("PowerVR additive 2D {}: {} vertices, x {:.3f}..{:.3f}, y {:.3f}..{:.3f}", skip ? "skipped" : "drawn",
-               vtxCount, b.minX, b.maxX, b.minY, b.maxY);
+  // BASARA_GLOW_SKIP_ALL=1 skips every one but those whose texture's Dolphin name (tex1_...) contains an entry of
+  // BASARA_GLOW_KEEP (comma-separated), to find which glows flash and which belong to the HUD (the full Sengoku
+  // Boost ring) without a new build. The name is only made when it is logged or the list is in use.
+  static const bool skipAll = [] {
+    const char* v = std::getenv("BASARA_GLOW_SKIP_ALL");
+    return v != nullptr && *v == '1';
+  }();
+  static const std::vector<std::string> keep = [] {
+    std::vector<std::string> out;
+    if (const char* v = std::getenv("BASARA_GLOW_KEEP")) {
+      std::string_view rest{v};
+      while (!rest.empty()) {
+        const size_t comma = rest.find(',');
+        const std::string_view item = rest.substr(0, comma);
+        if (!item.empty()) out.emplace_back(item);
+        rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
+      }
+    }
+    return out;
+  }();
+  static absl::flat_hash_set<std::string> s_logged;
+  const bool logging = s_logged.size() < 64;
+  std::string name;
+  if (logging || !keep.empty()) {
+    for (u32 i = 0; i < g_gxState.numTevStages && i < MaxTevStages; ++i) {
+      const auto& stage = g_gxState.tevStages[i];
+      if (stage.texMapId >= GX_MAX_TEXMAP || !tev_stage_combiner_uses_texture(stage)) continue;
+      if (const auto& tex = get_texture(stage.texMapId)) {
+        name = gfx::texture_replacement::build_texture_replacement_name(tex.texObj);
+        break;
+      }
+    }
+  }
+  bool kept = false;
+  for (const auto& k : keep) {
+    if (!name.empty() && name.find(k) != std::string::npos) {
+      kept = true;
+      break;
+    }
+  }
+  const bool skip = !kept && (skipAll || b.maxY - b.minY >= minHeight);
+  if (logging) UNLIKELY {
+    // Each texture once per decision, with where it was first seen.
+    if (s_logged.insert(name + (skip ? "|s" : "|d")).second) {
+      Log.info("PowerVR additive 2D {}: {}, {} vertices, x {:.3f}..{:.3f}, y {:.3f}..{:.3f}", skip ? "skipped" : "drawn",
+               name.empty() ? std::string("no texture") : name, vtxCount, b.minX, b.maxX, b.minY, b.maxY);
     }
   }
   return skip;
