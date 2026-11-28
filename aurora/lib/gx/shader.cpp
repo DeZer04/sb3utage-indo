@@ -407,7 +407,7 @@ static std::string tev_op(GXTevOp op, GXTevBias bias, GXTevScale scale, std::str
   }
 }
 
-// Fast TEV (webgpu::g_fastTev, PowerVR by default): an ADD/SUB stage in float math,
+// Fast TEV (webgpu::g_fastTev, on by default): an ADD/SUB stage in float math,
 // (D + bias +/- mix(A, B, C)) * scale, instead of tev_regular_*'s 8-bit integer emulation. The integer
 // form costs ~130 scalar instructions a colour stage (A/B/C wrapped, all four rounded and converted to
 // i32, an integer lerp with GX's rounding, converted back) where this is ~10, and the menus and screen

@@ -1686,14 +1686,15 @@ static const char* render_pass_label(u32 index) noexcept {
 static void render_pass_impl(const wgpu::RenderPassEncoder& pass, const std::vector<RenderPass>& passes, u32 idx,
                              int32_t interpolatedFrame, DebugFrameData& debugFrame);
 
-// AURORA_EFB_SKIP_FINAL_CLEAR (render_impl): =0 never, =1 on every GPU, unset on tier 0 Vulkan only.
+// AURORA_EFB_SKIP_FINAL_CLEAR (render_impl): =0 never; on by default on every GPU (first tier 0 Vulkan only,
+// then everywhere at the player's request: the pass is a load, two clears and a store that nothing reads).
 static bool skip_final_clear_enabled() noexcept {
   static const bool enabled = [] {
     const char* v = std::getenv("AURORA_EFB_SKIP_FINAL_CLEAR");
     if (v != nullptr && v[0] != '\0') {
       return v[0] == '1';
     }
-    return webgpu::vulkan_tier0();
+    return true;
   }();
   return enabled;
 }

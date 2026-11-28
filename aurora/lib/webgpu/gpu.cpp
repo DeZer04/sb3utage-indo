@@ -353,21 +353,22 @@ static void choose_gpu_compat() {
   if (g_skipAdditive2D) {
     Log.info("2D additive glows are not drawn (PowerVR yellow flash)");
   }
-  // Fast TEV and texcoords (gx/shader.cpp): every PowerVR. The integer-exact TEV emulation is ~130
-  // scalar instructions a colour stage against ~10 in float, and an OPPO A54 (GE8320, Vulkan 1.1.131)
-  // spent 60-70 ms of GPU a frame at 1066x480 on the 3D main menu's stacked translucent layers (1.0.7,
-  // 2026-11-28). AURORA_GX_FAST_TEV / AURORA_GX_FAST_UV =0 turn either off, =1 turn it on anywhere
-  // (gfx flags fasttev / nofasttev, fastuv / nofastuv do the same).
+  // Fast TEV and texcoords (gx/shader.cpp): every GPU. The integer-exact TEV emulation is ~130 scalar
+  // instructions a colour stage against ~10 in float, and an OPPO A54 (GE8320, Vulkan 1.1.131) spent
+  // 60-70 ms of GPU a frame at 1066x480 on the 3D main menu's stacked translucent layers (1.0.7,
+  // 2026-11-28); first on PowerVR only, then everywhere at the player's request, as every phone draws that
+  // menu (a Poco's Adreno 710 spent 16-20 ms on it). AURORA_GX_FAST_TEV / AURORA_GX_FAST_UV =0 turn either
+  // off (gfx flags nofasttev / nofastuv do the same).
   {
-    const auto choose = [powervr](const char* env, std::string_view on, std::string_view off) {
-      bool want = (powervr || gfx_flag(on)) && !gfx_flag(off);
+    const auto choose = [](const char* env, std::string_view off) {
+      bool want = !gfx_flag(off);
       if (const char* v = std::getenv(env); v != nullptr && v[0] != '\0') {
         want = v[0] == '1';
       }
       return want;
     };
-    g_fastTev = choose("AURORA_GX_FAST_TEV", "fasttev", "nofasttev");
-    g_fastTexcoords = choose("AURORA_GX_FAST_UV", "fastuv", "nofastuv");
+    g_fastTev = choose("AURORA_GX_FAST_TEV", "nofasttev");
+    g_fastTexcoords = choose("AURORA_GX_FAST_UV", "nofastuv");
     Log.info("GX TEV: {} math, texcoords {} (AURORA_GX_FAST_TEV, AURORA_GX_FAST_UV)",
              g_fastTev ? "float" : "8-bit integer", g_fastTexcoords ? "float" : "s24 fixed point");
   }
