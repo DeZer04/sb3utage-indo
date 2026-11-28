@@ -48,7 +48,7 @@ final class ReleaseNotes {
                 },
                 new String[] {
                     "The sound was late behind the picture on every phone: the app asked Android for 32 kHz, which no phone gives its low-latency path. It now plays at the phone's own rate on that path, and one long frame (a load) no longer keeps the sound behind for many seconds after.",
-                    "Fill Screen flickered at the left and right in ultimates, Basara mode and cutscenes, and brush strokes of a cutscene change stayed at the sides: screen effects and backdrops now reach the edges.",
+                    "Fill Screen flickered at the left and right in ultimates, Basara mode and cutscenes, and brush strokes of a cutscene change stayed at the sides: backdrops reach the edges, and the colour wash of an ultimate or Basara mode now stays on the game's own 16:9 view instead of flickering at the sides.",
                     "Fill Screen: bands and bars across the screen reach its edges (the save screen, the help bar under the menus, the character select).",
                     "Widescreen 3D left the preparation screen, cutscenes and battles stretched wide (characters looked wider than in Dolphin): those cameras are now widened, so characters keep their shape. Round icons are round again.",
                     "Objects and effects could be missing for a moment when a cutscene or a battle starts, longest on slower phones: the game now waits a little longer for their shaders right then.",
@@ -64,7 +64,7 @@ final class ReleaseNotes {
                     "Share Log now picks the newest run as well as the last crash: a game that froze and was closed by hand was left out when an older run had crashed, and a run without a crash report no longer says \"Closed normally\".",
                     "A patch update now downloads only the files that changed when there is a small update from the version you have (Full Patch Indo 1.3 to 1.3.1: 5.5 MB instead of 256 MB); otherwise the whole patch, as before.",
                     "On an ADVAN S50 the game could close at the title screen when Android caught a file handle being closed twice (fdsan). Android now only notes it in its log and the game goes on.",
-                    "On PowerVR GPUs (an OPPO A54), an ultimate or Basara mode flashed yellow on some frames. The two screen-wide flashes behind it are no longer drawn on PowerVR: the ultimate itself and the HUD, the full Sengoku Boost ring included, show as before.",
+                    "On PowerVR GPUs (an OPPO A54), ultimates, Basara mode and some effects flickered yellow, orange or blue. The glows that flickered are no longer drawn on PowerVR, as with Reduce Effects, and Reduce Effects can stay off: the ultimate itself and the HUD, the full Sengoku Boost ring included, show as before.",
                 },
                 new String[] {
                     "With Widescreen 3D, enemies at the far left and right of a battle can appear a moment late: the game itself only looks at its own 16:9 view.",
