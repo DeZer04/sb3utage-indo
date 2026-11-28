@@ -99,8 +99,8 @@ Touch Controls	Kontrol Sentuh
 The on-screen Classic Controller.	Classic Controller di layar.
 Touch Control Opacity	Transparansi Kontrol Sentuh
 Touch Control Layout	Tata Letak Kontrol Sentuh
-Move and resize the controls while playing: Back > Edit Controls Layout.	Pindah dan ubah ukuran kontrol saat main: Kembali > Edit Controls Layout.
-Arranged by you. Change it while playing: Back > Edit Controls Layout.	Diatur olehmu. Ubah saat main: Kembali > Edit Controls Layout.
+Move and resize the controls while playing: Back > Layout.	Pindah dan ubah ukuran kontrol saat main: Kembali > Tata Letak.
+Arranged by you. Change it while playing: Back > Layout.	Diatur olehmu. Ubah saat main: Kembali > Tata Letak.
 Reset	Reset
 Fixed Left Stick	Stik Kiri Tetap
 On: the stick moves only when touched where it is drawn. Off: a thumb anywhere on the empty left side grabs it.	Nyala: stik hanya bergerak bila disentuh di tempat gambarnya. Mati: ibu jari di mana saja di sisi kiri yang kosong langsung memegangnya.

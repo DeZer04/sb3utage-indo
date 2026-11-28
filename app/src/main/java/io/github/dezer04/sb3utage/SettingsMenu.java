@@ -1066,8 +1066,8 @@ final class SettingsMenu {
         sliderRow(Tr.t("Touch Control Opacity"), opacities, opacity,
                 settings.touchControls(), which -> settings.setTouchOpacity((which + 1) / 5f));
         actionRow(Tr.t("Touch Control Layout"), settings.touchLayout().isEmpty()
-                        ? Tr.t("Move and resize the controls while playing: Back > Edit Controls Layout.")
-                        : Tr.t("Arranged by you. Change it while playing: Back > Edit Controls Layout."),
+                        ? Tr.t("Move and resize the controls while playing: Back > Layout.")
+                        : Tr.t("Arranged by you. Change it while playing: Back > Layout."),
                 settings.touchLayout().isEmpty() ? null : Tr.t("Reset"), () -> settings.setTouchLayout(""));
         touchSkinRow();
         toggleRow(Tr.t("Swap ○ and ×"), Tr.t("The touch × becomes OK in the menus and BASARA in battle, and ○ "
