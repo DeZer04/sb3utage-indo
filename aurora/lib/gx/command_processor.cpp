@@ -2822,16 +2822,18 @@ static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCo
   if (!g_orthoHorPlus && !movie && width <= 4.5f) {
     // Also mapped, whatever its width: a screen-high draw (a brush wipe's 64x256 strips: squeezed while the
     // black quads beside them were mapped, they tore at the sides), and one half of a band or bar across the
-    // screen: a piece from the game's side (|x| 0.97 to 1.05) to its middle (within 0.03). The save screen's
+    // screen: a piece from the game's side (|x| 0.97 to 1.05) to its very middle (within 0.002). The save screen's
     // quarters and the help bar under the menus and the character select are drawn as halves and stopped at
     // the game's edges (an OPPO A54 on 1.0.7-dev18.2). Its ends go through fill2d_screen_x, so the middle end
     // stays put and the half reaches the screen's edge. dev18.3 took any piece at the side, which pulled the
     // loading screen's sliding pieces apart from the black quads that mask them (strips at both sides) and a
-    // minimap tile away from its markers.
+    // minimap tile away from its markers. A piece sliding past the middle is not a half: one the HUD slides in
+    // from the left passed within 0.006..0.045 of it and jumped between stretched and squeezed (a Poco on
+    // dev18.4, with 0.03..0.06); the game puts the halves' inner ends on the middle exactly.
     const float outer = std::max(-minX, maxX);
     const float inner = -minX > maxX ? std::fabs(maxX) : std::fabs(minX);
     const float side = ramp(outer, 0.97f, 0.99f) * (1.0f - ramp(outer, 1.05f, 1.1f)) *
-                       (1.0f - ramp(inner, 0.03f, 0.06f)) * ramp(height, 0.04f, 0.08f);
+                       (1.0f - ramp(inner, 0.002f, 0.004f)) * ramp(height, 0.04f, 0.08f);
     const float wide =
         std::max({ramp(width, 1.0f, 1.7f) * ramp(height, 0.04f, 0.08f), ramp(height, 1.5f, 1.9f), side});
     if (wide > 0.0f) {
