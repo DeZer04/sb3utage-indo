@@ -85,14 +85,12 @@ Temperature °C	Suhu °C
 Details (ms, draws, RAM)	Detail (ms, draw, RAM)
 Frametime Graph	Grafik Frametime
 Overlay Items	Isi Overlay
-Tap to show or hide each one. FPS counts the frames the game really draws a second. CPU is how busy the game's thread is: near 100% means the phone's CPU is the limit.	Ketuk untuk menampilkan atau menyembunyikan. FPS menghitung frame yang benar-benar digambar game per detik. CPU = seberapa sibuk thread game: mendekati 100% berarti CPU HP yang membatasi.
 Turn Performance Overlay on to choose.	Nyalakan Overlay Performa untuk memilih.
 Texture Detail	Detail Tekstur
 Keeps the ground, walls and characters sharp at low Render Resolution and when seen at an angle. Sharpest costs a little more on a small phone GPU.	Menjaga tanah, dinding, dan karakter tetap tajam di Resolusi Render rendah dan saat dilihat miring. Paling Tajam sedikit lebih berat di GPU HP kecil.
 Graphics Compatibility	Kompatibilitas Grafis
 Fixes for phone GPUs whose drivers break the 3D models (scrambled textures, stretched characters). Auto uses them where needed.	Perbaikan untuk GPU HP yang driver-nya merusak model 3D (tekstur acak, karakter melar). Otomatis memakainya bila perlu.
 Frames go out in step with the display: smoother motion.	Frame dikirim seirama dengan layar: gerakan lebih halus.
-Off: a phone that cannot hold the scene's frame rate plays in slow motion. Auto moves the game by the real time each frame took, so it keeps full speed down to 15 FPS.	Mati: HP yang tidak kuat menahan frame rate adegan akan bermain gerak lambat. Otomatis menggerakkan game sesuai waktu nyata tiap frame, jadi kecepatan tetap penuh sampai 15 FPS.
 At most 30 frames a second, evenly paced, while the game and sound keep full speed. For phones that cannot hold 60. Includes Frameskip Auto while on.	Paling banyak 30 frame per detik dengan jeda rata, sementara game dan suara tetap kecepatan penuh. Untuk HP yang tidak kuat 60. Sudah termasuk Frameskip Otomatis selama nyala.
 Thermal Control	Kontrol Termal
 When the phone warms up, draws at 30 fps (the game itself keeps full speed) for at least a minute, and lowers the resolution if the GPU is the one working hard. Back to normal once it cools down.	Saat HP mulai panas, menggambar di 30 fps (game tetap kecepatan penuh) minimal satu menit, dan menurunkan resolusi bila GPU yang bekerja keras. Kembali normal setelah dingin.
@@ -108,7 +106,6 @@ Fixed Left Stick	Stik Kiri Tetap
 On: the stick moves only when touched where it is drawn. Off: a thumb anywhere on the empty left side grabs it.	Nyala: stik hanya bergerak bila disentuh di tempat gambarnya. Mati: ibu jari di mana saja di sisi kiri yang kosong langsung memegangnya.
 Vibration	Getar
 The phone vibrates: a short buzz when a touch button is pressed, and the game's rumble with Rumble on Controller and Phone. Off: the phone never vibrates.	HP bergetar: getaran pendek saat tombol sentuh ditekan, dan getar game bila Getar Game diatur ke Controller dan HP. Mati: HP tidak pernah bergetar.
-A short buzz when a touch button is pressed.	Getar singkat saat tombol sentuh ditekan.
 Touch camera	Kamera sentuh
 Invert Camera	Balik Kamera
 Drag on the empty right side of the screen to turn the camera. The right stick is hidden while this is on.	Seret di sisi kanan layar yang kosong untuk memutar kamera. Stik kanan disembunyikan selama ini aktif.
@@ -229,8 +226,6 @@ Updates are sent by hand for now.	Untuk sekarang update dikirim manual.
 Money set.	Uang sudah diatur.
 With your save loaded, tap Set Now: the money becomes 	Dengan save sudah dimuat, ketuk Atur Sekarang: uang menjadi 
 this version	versi ini
-Quit Game	Keluar Game
-Leave LAN Game	Keluar Game LAN
 Layout	Tata Letak
 Leave LAN	Keluar LAN
 Quit	Keluar
@@ -329,7 +324,6 @@ Display Resolution	Resolusi Layar
 The picture the game sends to the screen, which stretches it for free. Lower takes GPU work off every frame, menus too: steadier fps on a slow phone, blurrier picture. This screen: 	Gambar yang dikirim game ke layar, lalu direntangkan layar tanpa biaya. Lebih rendah mengurangi kerja GPU di setiap frame, menu juga: fps lebih stabil di HP lemah, gambar lebih buram. Layar ini: 
  (a size at or above it changes nothing).	 (ukuran sama atau di atasnya tidak mengubah apa-apa).
 Frameskip	Frameskip
-Applies when the game starts again.	Berlaku saat game dimulai lagi.
 Set by the Preset: turn the preset off to change it.	Diatur oleh Preset: matikan preset untuk mengubahnya.
 Sustained Performance	Performa Stabil
 Keeps the CPU and GPU at speeds the phone can hold for hours: a little slower at the start, but no sudden drop once it gets hot in a long session. The game no longer asks for the fastest cores.	Menjaga CPU dan GPU di kecepatan yang bisa ditahan HP berjam-jam: sedikit lebih lambat di awal, tapi tidak tiba-tiba turun saat HP panas di sesi panjang. Game tidak lagi meminta inti tercepat.
@@ -496,7 +490,6 @@ Plays straight from the ISO or RVZ, which must stay where it is. Needs no space;
 Plays straight from the ISO or RVZ, which must stay where it is. Needs no space.	Main langsung dari ISO atau RVZ, yang harus tetap di tempatnya. Tidak butuh ruang.
 This file's location can't be kept for later. Move it to the phone's storage (Download), or choose Extract.	Lokasi file ini tidak bisa diingat. Pindahkan ke memori HP (Download), atau pilih Ekstrak.
 The game file can't be opened: it was moved, renamed or deleted. Choose it again.	File game tidak bisa dibuka: sudah dipindah, diganti nama, atau dihapus. Pilih lagi.
-The GPU stopped responding and the game closed. A lower Render Resolution or Renderer may help.	GPU berhenti merespons dan game tertutup. Render Resolution atau Renderer yang lebih rendah mungkin membantu.
 The GPU stopped responding and the game closed. Render Resolution lowered to 	GPU berhenti merespons dan game tertutup. Render Resolution diturunkan ke 
 Changes are saved as you make them. ⟳ Restart = applies after Restart.	Perubahan langsung tersimpan. ⟳ Restart = berlaku setelah Mulai Ulang.
 Restart the game? Progress since your last save is lost.	Mulai ulang game? Progres sejak save terakhir hilang.
@@ -587,8 +580,6 @@ Game Speed, no more Preparing shaders, Thermal Control	Kecepatan Game, tanpa Pre
 Thermal Control is back (Settings > Performance, off at first). On phones that report a temperature forecast (most on Android 12 and newer), the game draws at 30 FPS for at least a minute when the phone warms up while it keeps full speed; elsewhere it only lowers the resolution when the battery runs hot.	Kontrol Termal kembali (Pengaturan > Performa, mati di awal). Di HP yang melaporkan ramalan suhu (kebanyakan Android 12 ke atas), game menggambar di 30 FPS minimal satu menit saat HP mulai panas dengan kecepatan tetap penuh; di HP lain fitur ini hanya menurunkan resolusi saat baterai panas.
 Swiping the game out of Recents while the shaders built in the background threw away the ones already built. They are now saved when the game leaves the screen and every 30 seconds while they build, and the next start builds the rest instead of taking the half-done list for finished.	Menutup game dengan swipe dari Recent saat shader dibangun di latar belakang membuang shader yang sudah jadi. Kini shader disimpan saat game meninggalkan layar dan setiap 30 detik selama dibangun, dan start berikutnya melanjutkan sisanya alih-alih menganggap daftar setengah jadi sudah selesai.
 After a system update or a change of GPU driver, the shaders build again in the background instead of one by one in the middle of the game.	Setelah update sistem atau ganti driver GPU, shader dibangun ulang di latar belakang, bukan satu per satu di tengah permainan.
-SB3Utage: the Sengoku Basara 3 Utage port and its Indonesian translation, by DeZer04.	SB3Utage: port Sengoku Basara 3 Utage beserta terjemahan Indonesianya, oleh DeZer04.
-Based on the Sengoku Basara 2 Heroes port by xu@shiinobu; menu and touch button design by hikki@datfooldive.	Berdasarkan port Sengoku Basara 2 Heroes oleh xu@shiinobu; desain menu dan tombol sentuh oleh hikki@datfooldive.
 Based on NSMB-Wii-Multiplayer-Recompilation (WitherBlitz) and WiiCompiled (GPLv3). Renderer techniques studied from Dolphin (GPLv2+).	Berdasarkan NSMB-Wii-Multiplayer-Recompilation (WitherBlitz) dan WiiCompiled (GPLv3). Teknik renderer dipelajari dari Dolphin (GPLv2+).
 New touch button icons, one for each move: attack, skills, BASARA, jump, guard, Sengoku Boost, ougi and taunt. Credits now name this port.	Ikon tombol sentuh baru, satu untuk tiap gerakan: serangan, jurus, BASARA, lompat, guard, Sengoku Boost, ougi dan taunt. Kredit kini menyebut port ini.
 Auto picks one for this phone (the Vulkan renderer on most). Vulkan: the game talks to the Vulkan driver directly. WebGPU 1.2: the WebGPU (Dawn) renderer. OpenGL ES (Experimental): WebGPU on OpenGL ES, for phones whose Vulkan driver shows a black screen or closes the game.	Auto memilih untuk HP ini (renderer Vulkan di kebanyakan HP). Vulkan: game langsung memakai driver Vulkan. WebGPU 1.2: renderer WebGPU (Dawn). OpenGL ES (Eksperimental): WebGPU di atas OpenGL ES, untuk HP yang driver Vulkan-nya layar hitam atau menutup game.
@@ -675,7 +666,6 @@ Translation patches on the first page: choose No Patch, Full Patch Indo or Descr
 The app now opens on a first page with the game's details (file, how it is loaded, the patch in use) and Play, instead of going straight into the game.	Aplikasi sekarang dibuka di halaman awal berisi info game (file, cara dimuat, patch yang dipakai) dan tombol Main, tidak langsung masuk ke game.
 The Cheats tab was missing from the game's menu, so the cheats could not be turned on. It is there again (Settings > Cheats).	Tab Cheats tidak muncul di menu game, jadi cheat tidak bisa dinyalakan. Sekarang sudah ada lagi (Pengaturan > Cheats).
 Code left over from the Sengoku Basara 2 Heroes port is gone: unused parts and settings, a disc check that called every Utage dump changed, a camera value written to the wrong memory each frame, and Basara 2 addresses in the thread and sound setup.	Sisa kode dari port Sengoku Basara 2 Heroes sudah dibuang: bagian dan pengaturan yang tidak terpakai, cek disc yang menganggap semua dump Utage sudah diubah, nilai kamera yang ditulis ke memori yang salah tiap frame, serta alamat Basara 2 di pengaturan thread dan suara.
-The game closed unexpectedly: 	Game tertutup tiba-tiba: 
 Loading your game…	Memuat game…
 Checking for updates…	Mengecek update…
 The app is in Indonesian from the start. Bahasa Indonesia or English can be picked on the first page (and in Settings > Display > Language).	Aplikasi langsung berbahasa Indonesia. Bahasa Indonesia atau English bisa dipilih di halaman pertama (juga di Pengaturan > Tampilan > Bahasa).
@@ -747,7 +737,6 @@ On slower phones (a Helio G96) the game could close when you came back to it aft
 Busy battles take a little less CPU: display lists and vertex arrays reach the GPU thread with less work on the game's own thread.	Battle yang ramai sedikit lebih ringan di CPU: display list dan array vertex sampai ke thread GPU dengan kerja yang lebih sedikit di thread utama game.
 Story cutscenes play to the end	Cutscene cerita diputar sampai selesai
 With Full Patch Indo or Full Indo + Sin-Nohara Textures 1.3, the screen stayed black after a subtitled story cutscene that was left to play to its end (Kojuro, Matsunaga and the other characters whose cutscenes have Indonesian subtitles); skipping it worked. Those cutscenes now end properly, with no new patch to download.	Dengan Full Patch Indo atau Full Indo + Tekstur Sin-Nohara 1.3, layar tetap hitam setelah cutscene cerita bersubtitle yang dibiarkan diputar sampai selesai (Kojuro, Matsunaga, dan karakter lain yang cutscene-nya bersubtitle Indonesia); kalau di-skip, game lanjut. Kini cutscene itu selesai dengan benar, tanpa perlu mengunduh patch baru.
-Steadier start on older PowerVR drivers	Start lebih stabil di driver PowerVR lama
 On PowerVR B-Series GPUs with a Vulkan 1.1 or 1.2 driver (an ADVAN S50), the game could close at every start while it rebuilt its shaders behind the game. The shaders there now build only when a scene first needs them, so a new scene can stutter briefly the first time.	Di GPU PowerVR B-Series dengan driver Vulkan 1.1 atau 1.2 (ADVAN S50), game bisa tertutup di setiap start saat membuat ulang shader di latar. Kini shader di sana dibuat hanya saat sebuah adegan pertama kali membutuhkannya, jadi adegan baru bisa tersendat sebentar pada kali pertama.
 Update required for your GPU	Update wajib untuk GPU kamu
 Your phone: 	HP kamu: 
@@ -761,7 +750,6 @@ On an ADVAN S50 the game could close at the title screen when Android caught a f
 Widescreen 3D (Hor+)	Widescreen 3D (Hor+)
 Fill Screen shows more of the battlefield at the sides instead of stretching the 3D picture, as Dolphin's widescreen does. From the next start of the game.	Penuhi Layar menampilkan medan perang lebih luas ke samping alih-alih menarik gambar 3D, seperti widescreen di Dolphin. Berlaku mulai game dibuka lagi.
 Choose Fill Screen to use it.	Pilih Penuhi Layar untuk memakainya.
-Proportional HUD	HUD Proporsional
 Proportional HUD (Experimental)	HUD Proporsional (Eksperimental)
 Fill Screen keeps the HUD, text, menus and movies in their own shape instead of stretching them; bars, fades and screen effects still reach the edges. Off: everything 2D stretches to the screen, as in Dolphin. From the next start of the game.	Penuhi Layar menjaga HUD, teks, menu, dan video dalam bentuk aslinya, tidak ditarik melebar; bar, efek gelap-terang, dan efek layar tetap sampai ke tepi. Mati: semua 2D ditarik ke seluruh layar, seperti di Dolphin. Berlaku mulai game dibuka lagi.
 
@@ -800,7 +788,6 @@ Could not make the skin's folder.	Folder skin tidak bisa dibuat.
 That is not a picture the app can read (PNG, WebP or JPG).	Itu bukan gambar yang bisa dibaca aplikasi (PNG, WebP, atau JPG).
 Could not save the picture.	Gambar tidak bisa disimpan.
 Needs "All files access" for this app, to write 	Perlu "Akses semua file" untuk aplikasi ini, untuk menulis ke 
-This phone has no file picker.	HP ini tidak punya pemilih file.
 Skin not imported	Skin tidak diimpor
 Image not changed	Gambar tidak diganti
 Image changed (Custom skin).	Gambar diganti (skin Custom).
@@ -810,7 +797,6 @@ It has pictures for %d of the %d controls; the others keep the default look. It 
 Save them again as PNG, WebP or JPG.	Simpan ulang sebagai PNG, WebP, atau JPG.
 %d other files were left out: not pictures, or names that are not in README.txt.	%d file lain dilewati: bukan gambar, atau namanya tidak ada di README.txt.
 It has no pictures named for the controls (a.png, stick_base.png …): the names are in README.txt in 	Tidak ada gambar yang dinamai sesuai kontrol (a.png, stick_base.png …): daftar namanya ada di README.txt di 
-The file could not be opened.	File tidak bisa dibuka.
 It has more than %d files: a skin needs one picture per control.	Isinya lebih dari %d file: skin hanya butuh satu gambar per kontrol.
 It has a file that points outside its folder.	Ada file yang mengarah ke luar foldernya.
 It is larger than 30 MB unpacked: make the pictures smaller (512 px is plenty).	Ukurannya lebih dari 30 MB setelah diekstrak: perkecil gambarnya (512 px sudah cukup).
@@ -829,7 +815,6 @@ Fill Screen: bands and bars across the screen reach its edges (the save screen, 
 Widescreen 3D left the preparation screen, cutscenes and battles stretched wide (characters looked wider than in Dolphin): those cameras are now widened, so characters keep their shape. Round icons are round again.	Widescreen 3D membuat layar persiapan, cutscene, dan battle tertarik melebar (karakter tampak lebih lebar dari di Dolphin): kamera itu kini dilebarkan dengan benar, jadi karakter tetap proporsional. Ikon bundar kembali bundar.
 Objects and effects could be missing for a moment when a cutscene or a battle starts, longest on slower phones: the game now waits a little longer for their shaders right then.	Objek dan efek bisa hilang sesaat ketika cutscene atau battle dimulai, paling lama di HP yang lebih lambat: kini game menunggu shader-nya sedikit lebih lama di saat itu.
 A voice line could keep repeating over the next ones on slower phones (a Helio G96, an OPPO A54) until another sound took its place: the game's sound thread now gets its turn on time, as on the Wii, and a line that still runs past its end stops there.	Suara dialog bisa terus berulang menimpa kalimat berikutnya di HP yang lebih lambat (Helio G96, OPPO A54) sampai ada suara lain yang menggantikannya: kini thread suara game mendapat gilirannya tepat waktu seperti di Wii, dan kalimat yang masih melewati akhirnya berhenti di sana.
-Every connected gamepad gets a port of its own: a Bluetooth and a wired gamepad no longer act as one player.	Setiap gamepad yang tersambung mendapat port sendiri: gamepad Bluetooth dan kabel tidak lagi terbaca sebagai satu pemain.
 Dynamic Resolution steps down only when frames really come late, also at 60 FPS, and reacts within about two seconds at a battle start.	Resolusi Dinamis hanya turun saat frame benar-benar telat, juga di 60 FPS, dan bereaksi dalam sekitar dua detik di awal battle.
 With the OpenGL ES renderer the screen could stay black after coming back from another app.	Dengan renderer OpenGL ES layar bisa tetap hitam setelah kembali dari aplikasi lain.
 A message when the app's data folder was deleted (by a cleaner app, for example) instead of a game that fails to start.	Ada pesan jelas saat folder data aplikasi terhapus (misalnya oleh aplikasi pembersih), bukan game yang gagal dibuka.
