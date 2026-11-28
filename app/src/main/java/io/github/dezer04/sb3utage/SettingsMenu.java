@@ -1165,7 +1165,11 @@ final class SettingsMenu {
     }
 
     private void confirmClearHdCache() {
-        new Sheet(activity, Tr.t("Clear HD Texture Cache?"), Tr.t("The sharper textures are made again while you play."))
+        // In the game it goes through the start screen, which ends the game first: say so, as Reset and Clear does.
+        new Sheet(activity, Tr.t("Clear HD Texture Cache?"), inGame
+                ? Tr.t("The game closes first (progress since your last save is lost). The sharper textures are made "
+                        + "again while you play.")
+                : Tr.t("The sharper textures are made again while you play."))
                 .action(Tr.t("Clear"), null, true, true, () -> {
                     if (inGame && activity instanceof GameActivity) {
                         // In use while the game runs: the start screen ends it first (ACTION_RESET).

@@ -878,3 +878,4 @@ The textures of installed patches (Full Indo + Sin-Nohara Textures: 677 pictures
 Turning Rumble off now stops a gamepad's motor too, and Vibration off keeps the phone itself still even with Rumble on Controller and Phone.	Mematikan Getar Game kini juga menghentikan getaran gamepad, dan Getar yang mati membuat HP tetap diam meski Getar Game diatur ke Controller dan HP.
 Layout editor: its chips sit in one row that scrolls sideways, and Cancel and Save stay in view.	Editor tata letak: chip-nya kini satu baris yang bisa digeser ke samping, dan tombol Batal serta Simpan selalu terlihat.
 Could not prepare the game's files: 	File game tidak bisa disiapkan: 
+The game closes first (progress since your last save is lost). The sharper textures are made again while you play.	Game ditutup lebih dulu (progres sejak save terakhir hilang). Tekstur tajam akan dibuat lagi selama main.
