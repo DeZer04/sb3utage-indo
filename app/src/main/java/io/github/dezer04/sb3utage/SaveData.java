@@ -147,13 +147,20 @@ final class SaveData {
     /** Puts back the save the last import replaced (itself backed up first, like any import). */
     static void undoLastImport(Activity activity, Runnable endGame, Runnable done) {
         final File backup = latestBackup(activity);
-        if (backup == null) return;
+        // Both early ends still run `done`: the launcher hides Play until it does.
+        if (backup == null) {
+            if (done != null) done.run();
+            LogShare.errorSheet(activity, Tr.t("Import failed"), Tr.t("Nothing to undo"), null, null).show();
+            return;
+        }
         // Copied out first: the import's own backup must not count as the newest one being read.
         final File copy = new File(activity.getCacheDir(), "undo-import.zip");
         try (InputStream in = new FileInputStream(backup); OutputStream out = new FileOutputStream(copy)) {
             copy(in, out);
         } catch (IOException e) {
-            Log.e(TAG, "undo import failed", e);
+            if (done != null) done.run();
+            LogShare.errorSheet(activity, Tr.t("Import failed"), e.getMessage() != null ? e.getMessage() : e.toString(),
+                    backup.getPath(), e).show();
             return;
         }
         //noinspection ResultOfMethodCallIgnored
@@ -167,6 +174,7 @@ final class SaveData {
         if (!export && endGame != null) endGame.run();
         new Thread(() -> {
             String error;
+            Throwable cause = null;
             try {
                 if (export) {
                     export(activity, uri);
@@ -178,8 +186,10 @@ final class SaveData {
             } catch (Exception e) {
                 Log.e(TAG, "save " + (export ? "backup" : "import") + " failed", e);
                 error = e.getMessage() != null ? e.getMessage() : e.toString();
+                cause = e;
             }
             final String failure = error;
+            final Throwable why = cause;
             // Undo Last Import goes through the same import, from its cache copy.
             final boolean restore = !export && "undo-import.zip".equals(uri.getLastPathSegment());
             activity.runOnUiThread(() -> {
@@ -193,7 +203,9 @@ final class SaveData {
                         : Tr.t("Start the game to play from the imported save. The save it replaced can be put "
                                 + "back with Undo Last Import.");
                 if (done != null) done.run();  // e.g. Settings > Save Data shows the new dates
-                new Sheet(activity, title, about).action(Tr.t("OK"), null, true, false, null).show();
+                // A failed backup or import goes into launcher.log with its trace, and gets Send Log to Telegram.
+                if (failure != null) LogShare.errorSheet(activity, title, about, uri.toString(), why).show();
+                else new Sheet(activity, title, about).action(Tr.t("OK"), null, true, false, null).show();
             });
         }, "save-data").start();
     }
