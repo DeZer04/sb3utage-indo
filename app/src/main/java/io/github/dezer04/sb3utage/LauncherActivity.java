@@ -330,6 +330,11 @@ public final class LauncherActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         buttonParams.topMargin = dp(18);
         card.addView(primary, buttonParams);
+        // Support stays on the first screen, under Play (the user, 2026-11-28).
+        final LinearLayout.LayoutParams supportParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        supportParams.topMargin = dp(10);
+        card.addView(saweriaButton(this), supportParams);
         // One line of state, and the launcher's language beside it (the game's menu has it too: Display >
         // Language).
         final LinearLayout bottom = new LinearLayout(this);
@@ -468,7 +473,7 @@ public final class LauncherActivity extends Activity {
         tabBody.addView(page, matchWidth(0));
     }
 
-    /** The About tab: who made it, support, what each version brought and the source. */
+    /** The About tab: who made it, Telegram, what each version brought and the source (Saweria: the hero). */
     private View aboutPage() {
         final LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -478,7 +483,6 @@ public final class LauncherActivity extends Activity {
         page.addView(credit(Tr.t("Full Indo + Sin-Nohara Textures"), "Sin-Nohara · " + Credits.AUTHOR), matchWidth(dp(10)));
         page.addView(credit(Tr.t("Menu and touch button design"), "hikki@datfooldive"), matchWidth(dp(10)));
         page.addView(Ui.button(this, 0, Tr.t("Full Credits"), Ui.PLAIN, v -> Credits.show(this)), matchWidth(dp(14)));
-        page.addView(saweriaButton(this), matchWidth(dp(14)));
         page.addView(Ui.button(this, 0, "✈  " + Tr.t("Support on Telegram") + "  ·  t.me/deoexp", Ui.PLAIN,
                 v -> LogShare.openTelegram(this)), matchWidth(dp(8)));
         page.addView(Ui.button(this, 0, Tr.t("What's New"), Ui.PLAIN, v -> ReleaseNotes.showAll(this)), matchWidth(dp(8)));
