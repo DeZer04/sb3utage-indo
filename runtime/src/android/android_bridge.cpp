@@ -292,6 +292,44 @@ JNIEXPORT jboolean JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeGa
     return HostSuspend::Paused() ? JNI_TRUE : JNI_FALSE;
 }
 
+// TextureTools.nativeSnapshot: Settings > Textures > Save On-Screen Textures. The folder the next frames'
+// textures go to (aurora gfx.h), or null when there is none or the last snapshot is still busy.
+JNIEXPORT jstring JNICALL Java_io_github_dezer04_sb3utage_TextureTools_nativeSnapshot(JNIEnv* env, jclass)
+{
+    char folder[1024];
+    return aurora_texture_snapshot(folder, sizeof(folder)) ? env->NewStringUTF(folder) : nullptr;
+}
+
+// TextureTools.nativeSnapshotResult: -1 while the snapshot is taken or written, else the textures it wrote.
+JNIEXPORT jint JNICALL Java_io_github_dezer04_sb3utage_TextureTools_nativeSnapshotResult(JNIEnv*, jclass)
+{
+    return static_cast<jint>(aurora_texture_snapshot_result());
+}
+
+// TextureTools.nativeReload: Settings > Textures > Reload Textures, with the packs ticked now (one folder a
+// line, as BASARA_TEXTURE_PACKS). False when texture replacement is off in this run.
+JNIEXPORT jboolean JNICALL Java_io_github_dezer04_sb3utage_TextureTools_nativeReload(JNIEnv* env, jclass, jstring packs)
+{
+    const char* text = packs != nullptr ? env->GetStringUTFChars(packs, nullptr) : nullptr;
+    const bool reloading = aurora_reload_textures(text);
+    if (text != nullptr) {
+        env->ReleaseStringUTFChars(packs, text);
+    }
+    return reloading ? JNI_TRUE : JNI_FALSE;
+}
+
+// TextureTools.nativeReloadResult: -1 until the game has reloaded, else the replacements it indexed.
+JNIEXPORT jint JNICALL Java_io_github_dezer04_sb3utage_TextureTools_nativeReloadResult(JNIEnv*, jclass)
+{
+    return static_cast<jint>(aurora_texture_reload_result());
+}
+
+// TextureTools.nativeSetWatch: Settings > Textures > Texture Creator Mode while playing.
+JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_TextureTools_nativeSetWatch(JNIEnv*, jclass, jboolean on)
+{
+    aurora_set_texture_watch(on == JNI_TRUE);
+}
+
 } // extern "C"
 
 #endif // __ANDROID__

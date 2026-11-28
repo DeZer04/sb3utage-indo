@@ -3282,6 +3282,49 @@ FIXES = [
     ('include/audio_stretcher.h',
      '    float m_burstPeak = 0.0f;    // largest input between two segments lately, frames\n',
      '    float m_burstPeak = 0.0f;    // largest input between two segments lately, frames\n    float m_burstFast = 0.0f;    // the same, held about a second (a phone whose lumps are hitches)\n    float m_lumpRate = 0.0f;     // lumps over two segments, with a 4 s memory\n'),
+    # Texture mod tools (1.0.7): Save On-Screen Textures, Reload Textures and Texture Creator Mode from the
+    # app's in-game Settings > Textures (TextureTools.java), to aurora's texture_replacement.cpp.
+    ('src/android/android_bridge.cpp',
+     '    return HostSuspend::Paused() ? JNI_TRUE : JNI_FALSE;\n}\n',
+     '    return HostSuspend::Paused() ? JNI_TRUE : JNI_FALSE;\n}\n'
+     '\n'
+     '// TextureTools.nativeSnapshot: Settings > Textures > Save On-Screen Textures. The folder the next frames\'\n'
+     '// textures go to (aurora gfx.h), or null when there is none or the last snapshot is still busy.\n'
+     'JNIEXPORT jstring JNICALL Java_io_github_dezer04_sb3utage_TextureTools_nativeSnapshot(JNIEnv* env, jclass)\n'
+     '{\n'
+     '    char folder[1024];\n'
+     '    return aurora_texture_snapshot(folder, sizeof(folder)) ? env->NewStringUTF(folder) : nullptr;\n'
+     '}\n'
+     '\n'
+     '// TextureTools.nativeSnapshotResult: -1 while the snapshot is taken or written, else the textures it wrote.\n'
+     'JNIEXPORT jint JNICALL Java_io_github_dezer04_sb3utage_TextureTools_nativeSnapshotResult(JNIEnv*, jclass)\n'
+     '{\n'
+     '    return static_cast<jint>(aurora_texture_snapshot_result());\n'
+     '}\n'
+     '\n'
+     '// TextureTools.nativeReload: Settings > Textures > Reload Textures, with the packs ticked now (one folder a\n'
+     '// line, as BASARA_TEXTURE_PACKS). False when texture replacement is off in this run.\n'
+     'JNIEXPORT jboolean JNICALL Java_io_github_dezer04_sb3utage_TextureTools_nativeReload(JNIEnv* env, jclass, jstring packs)\n'
+     '{\n'
+     '    const char* text = packs != nullptr ? env->GetStringUTFChars(packs, nullptr) : nullptr;\n'
+     '    const bool reloading = aurora_reload_textures(text);\n'
+     '    if (text != nullptr) {\n'
+     '        env->ReleaseStringUTFChars(packs, text);\n'
+     '    }\n'
+     '    return reloading ? JNI_TRUE : JNI_FALSE;\n'
+     '}\n'
+     '\n'
+     '// TextureTools.nativeReloadResult: -1 until the game has reloaded, else the replacements it indexed.\n'
+     'JNIEXPORT jint JNICALL Java_io_github_dezer04_sb3utage_TextureTools_nativeReloadResult(JNIEnv*, jclass)\n'
+     '{\n'
+     '    return static_cast<jint>(aurora_texture_reload_result());\n'
+     '}\n'
+     '\n'
+     '// TextureTools.nativeSetWatch: Settings > Textures > Texture Creator Mode while playing.\n'
+     'JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_TextureTools_nativeSetWatch(JNIEnv*, jclass, jboolean on)\n'
+     '{\n'
+     '    aurora_set_texture_watch(on == JNI_TRUE);\n'
+     '}\n'),
 ]
 
 
