@@ -264,7 +264,7 @@ Clear HD texture cache	Hapus cache tekstur HD
 Clear shader cache	Hapus cache shader
 Clear testing options (env.txt)	Hapus opsi uji (env.txt)
 Delete logs	Hapus log
-Every setting back to its default for this phone, touch layout too. The language, game file, saves and installed GPU drivers stay.	Semua pengaturan kembali ke bawaan untuk HP ini, termasuk tata letak sentuh. Bahasa, file game, save dan driver GPU yang terpasang tetap ada.
+Every setting back to its default for this phone, touch layout too. The language, game file, translation patch, saves and installed GPU drivers stay.	Semua pengaturan kembali ke bawaan untuk HP ini, termasuk tata letak sentuh. Bahasa, file game, patch terjemahan, save dan driver GPU yang terpasang tetap ada.
 The sharper HD textures are made again while you play.	Tekstur HD dibuat lagi selama main.
 The first battles stutter a little while it is built again. Try it when graphics look broken after an update.	Pertempuran pertama sedikit tersendat selama cache dibuat lagi. Coba bila grafis terlihat rusak setelah update.
 Removes every line from env.txt.	Menghapus semua baris di env.txt.

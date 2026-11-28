@@ -317,8 +317,12 @@ final class DevTools {
 
     // --- reset and clear --------------------------------------------------------------------------
 
-    /** Kept through Reset All Settings: the language. */
-    private static final String[] KEEP = {"language"};
+    /**
+     * Kept through Reset All Settings: the language and the translation patch in use (active_patch, and
+     * 1.0.0's translation_patch it falls back to). Without them a reset played the game in Japanese: the
+     * default is the hand-copied package, which most players do not have, while the patch stays installed.
+     */
+    private static final String[] KEEP = {"language", "active_patch", "translation_patch"};
 
     /** One sheet: tick what to reset or clear, then do it all at once. */
     static void showReset(Activity activity, boolean gameRunning, Runnable after) {
@@ -326,7 +330,7 @@ final class DevTools {
             Tr.t("Clear shader cache"), Tr.t("Clear testing options (env.txt)"), Tr.t("Delete logs")};
         final String[] abouts = {
             Tr.t("Every setting back to its default for this phone, touch layout too. The language, game "
-                    + "file, saves and installed GPU drivers stay."),
+                    + "file, translation patch, saves and installed GPU drivers stay."),
             Tr.t("The sharper HD textures are made again while you play."),
             Tr.t("The first battles stutter a little while it is built again. Try it when graphics look broken "
                     + "after an update."),
