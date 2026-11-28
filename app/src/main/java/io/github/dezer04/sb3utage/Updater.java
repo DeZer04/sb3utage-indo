@@ -234,8 +234,10 @@ final class Updater {
                 return x > y;
             }
         }
-        // Same numbers: the release "1.2.1-hotfix" is newer than a staging build "1.2.1-hotfix-staging1".
-        return local.contains("staging") && !remote.contains("staging");
+        // Same numbers: the release "1.2.1-hotfix" is newer than a staging build "1.2.1-hotfix-staging1", and
+        // "1.0.7" than the test builds "1.0.7-devNN" before it (they read as 1.0.7: testers were never offered it).
+        return (local.contains("staging") && !remote.contains("staging"))
+                || (local.contains("-dev") && !remote.contains("-dev"));
     }
 
     /** May the app hand APKs to the installer? If not, the player turns it on in system settings. */
