@@ -879,3 +879,7 @@ Turning Rumble off now stops a gamepad's motor too, and Vibration off keeps the 
 Layout editor: its chips sit in one row that scrolls sideways, and Cancel and Save stay in view.	Editor tata letak: chip-nya kini satu baris yang bisa digeser ke samping, dan tombol Batal serta Simpan selalu terlihat.
 Could not prepare the game's files: 	File game tidak bisa disiapkan: 
 The game closes first (progress since your last save is lost). The sharper textures are made again while you play.	Game ditutup lebih dulu (progres sejak save terakhir hilang). Tekstur tajam akan dibuat lagi selama main.
+Its files are incomplete. Choose your ISO or RVZ again.	File-nya tidak lengkap. Pilih ISO atau RVZ-mu lagi.
+Its sys/boot.bin is too short, so the game can't be identified.	sys/boot.bin-nya terlalu pendek, jadi game tidak bisa dikenali.
+It has no sys/boot.bin, so the game can't be identified.	Tidak ada sys/boot.bin, jadi game tidak bisa dikenali.
+That is %s, not Sengoku Basara 3 Utage (S3HJ08). This port runs only the Japanese disc.	Itu %s, bukan Sengoku Basara 3 Utage (S3HJ08). Port ini hanya menjalankan disc Jepang.

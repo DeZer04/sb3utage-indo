@@ -578,16 +578,17 @@ final class AppFiles {
 
     /** Why the extracted game at `root` can't be played, or null when it can. */
     static String gameProblem(File root) {
+        // These follow "The game can't be played." on the start screen and in "Couldn't load the game".
         if (!isGameRoot(root)) {
-            return "Its files are incomplete. Choose your ISO or RVZ again.";
+            return Tr.t("Its files are incomplete. Choose your ISO or RVZ again.");
         }
         final byte[] header = new byte[8];
         try (InputStream in = new FileInputStream(new File(root, "sys/boot.bin"))) {
             if (readFully(in, header) < header.length) {
-                return "Its sys/boot.bin is too short, so the game can't be identified.";
+                return Tr.t("Its sys/boot.bin is too short, so the game can't be identified.");
             }
         } catch (IOException e) {
-            return "It has no sys/boot.bin, so the game can't be identified.";
+            return Tr.t("It has no sys/boot.bin, so the game can't be identified.");
         }
         return headerProblem(header);
     }
@@ -599,8 +600,8 @@ final class AppFiles {
     static String headerProblem(byte[] header) {
         final String id = new String(header, 0, 6, StandardCharsets.US_ASCII);
         if (!id.equals("S3HJ08")) {
-            return "That is " + id.trim() + ", not Sengoku Basara 3 Utage (S3HJ08). "
-                    + "This port runs only the Japanese disc.";
+            return String.format(Locale.ROOT, Tr.t("That is %s, not Sengoku Basara 3 Utage (S3HJ08). "
+                    + "This port runs only the Japanese disc."), id.trim());
         }
         return null;
     }
