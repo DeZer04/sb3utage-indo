@@ -9,7 +9,7 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 #### Baru
 - Battle yang ramai memakai CPU lebih sedikit: pemanggilan kode game, perhitungan angka float, dan jalur grafis dibuat lebih ringan, dan profil optimasi baru kini mencakup kode grafis juga.
 - Reverb suara game kini berjalan sebagai kode native, hasilnya persis sama: CPU lebih ringan di semua HP (sekitar 9% thread game di OPPO A54).
-- Widescreen 3D di Setelan › Display, di bawah Fill Screen: tampilan 3D game diperlebar ke layar HP alih-alih ditarik, seperti di Dolphin; aktif secara bawaan kecuali dengan preset Low-End. Berlaku saat game dijalankan lagi.
+- Widescreen 3D di Pengaturan › Tampilan, di bawah Penuhi Layar: tampilan 3D game diperlebar ke layar HP alih-alih ditarik, seperti di Dolphin; aktif secara bawaan kecuali dengan preset Low-End. Berlaku saat game dijalankan lagi.
 - HUD Proporsional (Eksperimental) di Penuhi Layar, mati sejak awal: saat menyala, HUD, teks, menu, dan video tetap dalam bentuk aslinya, sementara bar, efek gelap-terang, dan efek layar tetap sampai ke tepi; di beberapa layar masih bisa ada potongan di sisi. Mati: semua 2D ditarik ke seluruh layar seperti di Dolphin.
 - Cutscene 60 FPS di Pengaturan › Performa, menyala sejak awal: cutscene 3D digambar sampai 60 FPS, bukan 30 bawaan game, dengan kecepatan sama dan suara tetap pas. Video tetap 30.
 - Skin Kontrol Sentuh di Pengaturan › Kontrol: gambar sendiri untuk tombol dan stik sentuh, dari folder atau .zip, atau satu per satu lewat Ganti gambar di editor tata letak. Daftar namanya ada di TouchSkins/README.txt.
@@ -21,8 +21,8 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 - Simbol Tombol untuk kontrol sentuh di Pengaturan › Kontrol: Bawaan, PlayStation 3 (○ × △ □), atau Xbox (A B X Y), masing-masing dengan warnanya sendiri.
 - Overlay performa: dengan Frameskip menyala, FPS menampilkan kecepatan game dan gambar yang digambar (30/15), dan Arti Angka-angka menjelaskan CPU (80-100% itu normal), GPU, dan lainnya.
 - Aplikasi kini bernama SB3Utage, begitu juga foldernya di HP (Logs, Saves, Patch, Riivolution, Textures, TouchSkins): folder SB3UtageINDO pindah ke sana dengan sendirinya saat pertama dibuka. Rekaman baru masuk ke Movies/SB3Utage.
-- Kirim Log ke Telegram: pesan error (patch gagal dipasang, file game tidak bisa dimuat, game tertutup) punya tombol yang membuka Telegram dengan log terbaru, log error aplikasi, dan detail HP; pilih deoexp lalu kirim. Ada juga di Setelan › System, bersama Bantuan di Telegram.
-- Kredit: layar awal dan splash singkat saat game mulai menunjukkan pembuat port dan terjemahannya, dan Credits merinci tiap bagian beserta pembuatnya.
+- Kirim Log ke Telegram: pesan error (patch gagal dipasang, file game tidak bisa dimuat, game tertutup) punya tombol yang membuka Telegram dengan log terbaru, log error aplikasi, dan detail HP; pilih deoexp lalu kirim. Ada juga di Pengaturan › Sistem, bersama Bantuan di Telegram.
+- Kredit: layar awal dan splash singkat saat game mulai menunjukkan pembuat port dan terjemahannya, dan daftar Kredit merinci tiap bagian beserta pembuatnya.
 - Launcher ikut berputar dengan HP: landscape maupun portrait.
 - Layar awal baru: disc game (diunduh sekali dari GameTDB, seperti Dolphin), tombol Main, dukungan Saweria, dan bahasa di atas, dengan patch, file game, dan Tentang (kredit, Telegram, Yang Baru, halaman proyek) dalam tab. Ikon aplikasi baru, tanpa tulisan INDO.
 - Lembar update kini menampilkan apa saja yang berubah di tiap versi baru sebelum kamu memperbarui.
@@ -37,7 +37,7 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 - Suara dialog bisa terus berulang menimpa kalimat berikutnya di HP yang lebih lambat (Helio G96, OPPO A54) sampai ada suara lain yang menggantikannya: kini thread suara game mendapat gilirannya tepat waktu seperti di Wii, dan kalimat yang masih melewati akhirnya berhenti di sana.
 - Dua controller yang tersambung bersamaan terdeteksi sebagai satu controller: kini setiap gamepad mendapat port sendiri, jadi gamepad Bluetooth dan kabel tidak lagi terbaca sebagai satu pemain.
 - Resolusi Dinamis hanya turun saat frame benar-benar telat, juga di 60 FPS, dan bereaksi dalam sekitar dua detik di awal battle.
-- Adegan yang tiba-tiba berat kini menurunkan Dynamic Resolution sekali langkah ke ukuran yang pas, bukan selangkah tiap beberapa detik (menu utama OPPO A54 sempat tertahan di 14-20 FPS sekitar 18 detik).
+- Adegan yang tiba-tiba berat kini menurunkan Resolusi Dinamis sekali langkah ke ukuran yang pas, bukan selangkah tiap beberapa detik (menu utama OPPO A54 sempat tertahan di 14-20 FPS sekitar 18 detik).
 - Menu utama lambat di beberapa HP (14 sampai 20 FPS di OPPO A54 tepat setelah dibuka): pencampuran warnanya kini memakai perhitungan yang lebih ringan di semua GPU, dan satu tahap gambar yang hasilnya tidak dipakai dilewati.
 - Dengan renderer OpenGL ES layar bisa tetap hitam setelah kembali dari aplikasi lain.
 - Dengan OpenGL ES di GPU Mali, game bisa tertutup saat sebuah gambar butuh shader yang tidak bisa dibuat GPU dengan cara itu; gambar tersebut kini lewat jalur lain.
@@ -45,7 +45,7 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 - Ada pesan jelas saat folder data aplikasi terhapus (misalnya oleh aplikasi pembersih), bukan game yang gagal dibuka.
 - File game yang rusak atau belum selesai diunduh kini mengakhiri pesannya dengan kode singkat (misalnya [D555 @0xC9EEFE2C]) yang menunjukkan letak kerusakan di file; Kirim Log ke Telegram ikut mengirimnya bersama log.
 - Tekstur dari patch yang terpasang (Full Indo + Tekstur Sin-Nohara: 677 gambar) dan hasil dump tekstur tidak lagi muncul di Galeri HP.
-- Mematikan Rumble kini juga menghentikan getaran gamepad, dan Vibration mati membuat HP tidak bergetar meski Rumble diatur ke Controller dan HP.
+- Mematikan Getar Game kini juga menghentikan getaran gamepad, dan Getar yang mati membuat HP tetap diam meski Getar Game diatur ke Controller dan HP.
 - Editor tata letak: chip-nya kini satu baris yang bisa digeser ke samping, dan tombol Batal serta Simpan selalu terlihat.
 - Di GPU PowerVR B-Series dengan driver Vulkan 1.1 atau 1.2 (ADVAN S50), game bisa tertutup di setiap start saat membuat ulang shader di latar. Kini shader di sana dibuat hanya saat sebuah adegan pertama kali membutuhkannya, jadi adegan baru bisa tersendat sebentar pada kali pertama.
 - Di GPU PowerVR tersebut, shader yang sebelumnya membuat driver crash tidak dibuat lagi: game melewati beberapa gambar yang membutuhkannya, jadi sebuah adegan bisa kehilangan satu efek alih-alih game tertutup.
