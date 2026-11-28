@@ -1484,16 +1484,14 @@ final class TouchControlsView extends View {
         if (style != STYLE_CLASSIC) {
             icons.button(canvas, look.bit, look.glyph, look.caption, b.letter, b.x, b.y, b.r, down, look.hot, b.small);
         } else if (b.halfWidth > b.r * 1.01f) {
-            icons.classicPill(canvas, b.bit, letterOf(b), b.caption, b.x, b.y, b.halfWidth, b.r, down, b.hot);
-        } else if (b.small) {
-            icons.classicSystem(canvas, b.bit, letterOf(b), b.bit == MENU || b.bit == ZOOM || b.bit == LOCK ? b.glyph : null,
-                    b.x, b.y, b.r, down);
+            // PlayStation 3 and Xbox symbols: the symbol alone, no word under it.
+            icons.classicPill(canvas, b.bit, letterOf(b), null, b.x, b.y, b.halfWidth, b.r, down, b.hot);
+        } else if (b.small || b.bit == GUARD_SKILL || b.bit == SWITCH_CHAR) {
+            // System and macro buttons show their icon (SELECT, START, Skill 4, Switch character), not a word.
+            icons.classicSystem(canvas, b.bit, letterOf(b), b.glyph, b.x, b.y, b.r, down);
         } else {
             final int seal = b.bit == A ? 1 : b.bit == B ? 2 : b.bit == X ? 3 : b.bit == Y ? 4 : 0;
-            // A button without a letter of its own (L+X) shows its caption in the letter's place.
-            final String own = letterOf(b);
-            final String letter = own != null ? own : b.caption;
-            icons.classic(canvas, b.bit, letter, own != null ? b.caption : null, b.x, b.y, b.r, down, b.hot, seal);
+            icons.classic(canvas, b.bit, letterOf(b), null, b.x, b.y, b.r, down, b.hot, seal);
         }
     }
 
