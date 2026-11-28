@@ -3207,6 +3207,14 @@ FIXES = [
     ('src/audio_backend.cpp',
      '    if (m_stretch) {\n        ReopenIfStalledLocked();\n        std::lock_guard<std::mutex> lock(m_stretchMutex);\n',
      '    if (m_stretch) {\n        ReopenIfStalledLocked();\n#if defined(__ANDROID__)\n        LogLatencyLocked();\n#endif\n        std::lock_guard<std::mutex> lock(m_stretchMutex);\n'),
+    # 1.0.7: every vertex array a display list's scan saw indexed is applied, not only those the descriptor
+    # indexes at apply time (BASARA_GX_APPLY_SEEN=0 restores that); gx_dl_scan_v2.inc does the same.
+    ('src/hle/gx/gx_dl.cpp',
+     'static bool ApplyAuroraArraysForDisplayList(const std::array<uint32_t, GX_VA_MAX_ATTR>& maxIdx,\n',
+     '// A display list that changes its vertex layout mid-way (a nested call with another layout) can index an\n// attribute in its early draws and not at its end; the arrays were applied by the descriptor at apply time,\n// so that attribute\'s array was skipped and those draws read its previous array, possibly a recycled packed\n// copy: garbage geometry (found by the 1.0.7 GX harness, old and new path alike). Every vertex array the\n// scan saw indexed is applied now; BASARA_GX_APPLY_SEEN=0 skips them by the descriptor as before.\nstatic bool ApplySeenIndexedArrays() {\n    static const bool s_on = [] {\n        const char* env = std::getenv("BASARA_GX_APPLY_SEEN");\n        return env == nullptr || env[0] != \'0\';\n    }();\n    return s_on;\n}\n\nstatic bool ApplyAuroraArraysForDisplayList(const std::array<uint32_t, GX_VA_MAX_ATTR>& maxIdx,\n'),
+    ('src/hle/gx/gx_dl.cpp',
+     '        const GXAttrType type = g_hleGxState.vtxDesc[attr]; if (type != GX_INDEX8 && type != GX_INDEX16) continue;\n        if (!sawIdx[attr]) continue;\n',
+     '        const GXAttrType type = g_hleGxState.vtxDesc[attr];\n        if (!sawIdx[attr]) continue;\n        if (type != GX_INDEX8 && type != GX_INDEX16 && !ApplySeenIndexedArrays()) continue;\n'),
 ]
 
 

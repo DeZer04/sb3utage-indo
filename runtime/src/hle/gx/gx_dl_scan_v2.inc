@@ -393,7 +393,9 @@ static bool ApplyAuroraArraysForUses(const DlScanUse* uses, uint32_t useCount, G
     for (uint32_t i = 0; i < useCount; ++i) {
         const int attr = uses[i].attr;
         const GXAttrType type = g_hleGxState.vtxDesc[attr];
-        if (type != GX_INDEX8 && type != GX_INDEX16) continue;
+        // A vertex array the scan saw indexed is applied whatever the descriptor now says
+        // (ApplySeenIndexedArrays, gx_dl.cpp); an XF array (xfBytes) as before.
+        if (type != GX_INDEX8 && type != GX_INDEX16 && (uses[i].xfBytes != 0 || !ApplySeenIndexedArrays())) continue;
         const auto& arr = g_hleGxState.vtxArray[attr];
         if (arr.base == 0 || arr.stride == 0) { ok = false; continue; }
         const uint32_t count = static_cast<uint32_t>(uses[i].maxIdx) + 1u;

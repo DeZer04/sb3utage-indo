@@ -1493,6 +1493,19 @@ static void RecordIndexedArrayDiag(GXAttr gxAttr, const VtxAttrFmt& fmt, const H
     }
 }
 
+// A display list that changes its vertex layout mid-way (a nested call with another layout) can index an
+// attribute in its early draws and not at its end; the arrays were applied by the descriptor at apply time,
+// so that attribute's array was skipped and those draws read its previous array, possibly a recycled packed
+// copy: garbage geometry (found by the 1.0.7 GX harness, old and new path alike). Every vertex array the
+// scan saw indexed is applied now; BASARA_GX_APPLY_SEEN=0 skips them by the descriptor as before.
+static bool ApplySeenIndexedArrays() {
+    static const bool s_on = [] {
+        const char* env = std::getenv("BASARA_GX_APPLY_SEEN");
+        return env == nullptr || env[0] != '0';
+    }();
+    return s_on;
+}
+
 static bool ApplyAuroraArraysForDisplayList(const std::array<uint32_t, GX_VA_MAX_ATTR>& maxIdx,
                                             const std::array<bool, GX_VA_MAX_ATTR>& sawIdx,
                                             GXVtxFmt vtxfmt,
@@ -1528,8 +1541,9 @@ static bool ApplyAuroraArraysForDisplayList(const std::array<uint32_t, GX_VA_MAX
         vtxfmt = g_hleGxState.currentVtxFmt;
     }
     for (int attr = 0; attr < 26; ++attr) {
-        const GXAttrType type = g_hleGxState.vtxDesc[attr]; if (type != GX_INDEX8 && type != GX_INDEX16) continue;
+        const GXAttrType type = g_hleGxState.vtxDesc[attr];
         if (!sawIdx[attr]) continue;
+        if (type != GX_INDEX8 && type != GX_INDEX16 && !ApplySeenIndexedArrays()) continue;
         const auto& arr = g_hleGxState.vtxArray[attr];
         if (arr.base == 0 || arr.stride == 0) { ok = false; continue; }
         const uint32_t count = maxIdx[attr] + 1u;
