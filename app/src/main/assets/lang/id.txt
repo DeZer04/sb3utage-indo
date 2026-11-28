@@ -427,13 +427,13 @@ Reload	Muat Ulang
 Import Mod (.zip)	Impor Mod (.zip)
 A texture mod shared as a .zip: unpacked into its own folder here, then shown above, not ticked.	Mod tekstur yang dibagikan sebagai .zip: diekstrak ke foldernya sendiri di sini, lalu tampil di atas, belum dicentang.
 Session Folders	Folder per Sesi
-Each start of the game dumps into its own folder, 	Tiap kali game dibuka, dump masuk ke foldernya sendiri,
+Each start of the game dumps into its own folder, 	Tiap kali game dibuka, dump masuk ke foldernya sendiri, 
 /Dump/Session_<date>: it holds only what that session showed (one hero in Free Battle, for example).	/Dump/Session_<tanggal>: isinya hanya yang tampil di sesi itu (misalnya satu hero di Free Battle).
 Turn Dump Textures on to choose.	Nyalakan Dump Tekstur untuk memilih.
 Texture Creator Mode	Mode Pembuat Tekstur
 While playing, a ticked mod is reloaded a moment after one of its files changes (looked at every 2 s): save a PNG and see it in the game. Turn it off when done.	Saat bermain, mod yang dicentang dimuat ulang sesaat setelah salah satu filenya berubah (dicek tiap 2 detik): simpan PNG dan lihat hasilnya di game. Matikan bila sudah selesai.
 The last snapshot is still being saved. Try again in a moment.	Snapshot sebelumnya masih disimpan. Coba lagi sebentar lagi.
-Saving the textures on screen to 	Menyimpan tekstur di layar ke
+Saving the textures on screen to 	Menyimpan tekstur di layar ke 
 Saved %d textures to %s. Its index.txt lists them, most used first.	%d tekstur disimpan ke %s. index.txt di sana mencantumkannya, yang paling sering dipakai di atas.
 Custom Textures was off when the game started: Restart to use the mods.	Tekstur Custom mati saat game dimulai: Mulai Ulang untuk memakai mod.
 Textures reloaded: %d replacements from the ticked mods.	Tekstur dimuat ulang: %d pengganti dari mod yang dicentang.
@@ -447,11 +447,11 @@ Mod imported	Mod diimpor
 %d files, %d of them textures the game can match. It is in the Mods list, not ticked: tick it to use it (in the game, then press Reload Textures).	%d file, %d di antaranya tekstur yang dikenali game. Mod ada di daftar Mod, belum dicentang: centang untuk memakainya (di dalam game, lalu tekan Muat Ulang Tekstur).
 No texture names found	Tidak ada nama tekstur
 No file in it is named the way the game matches textures (tex1_…png or .dds). It may hold another .zip, or be made for another game.	Tidak ada file yang namanya dikenali game (tex1_…png atau .dds). Mungkin isinya .zip lain, atau dibuat untuk game lain.
-Could not make a folder in 	Tidak bisa membuat folder di
+Could not make a folder in 	Tidak bisa membuat folder di 
 The file could not be opened.	File tidak bisa dibuka.
 Cancelled.	Dibatalkan.
 More than %d files in the .zip.	Lebih dari %d file di dalam .zip.
-The .zip has a file that would land outside its folder: 	Ada file di .zip yang akan keluar dari foldernya:
+The .zip has a file that would land outside its folder: 	Ada file di .zip yang akan keluar dari foldernya: 
 The .zip unpacks to more than a texture mod can be.	Isi .zip terlalu besar untuk sebuah mod tekstur.
 The phone's storage is almost full.	Penyimpanan HP hampir penuh.
 The file is empty or not a .zip.	File kosong atau bukan .zip.
