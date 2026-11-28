@@ -730,7 +730,7 @@ public final class GameActivity extends SDLActivity
                 () -> openUrl(LauncherActivity.SAWERIA_URL));
         rows.valueRow(Tr.t("Credits"), "DeZer04", Tr.t("Open"), () ->
                 new Sheet(this, Tr.t("Credits"), null)
-                        .paragraph(Tr.t("SB3 UTAGE:INDO: the Sengoku Basara 3 Utage port and its Indonesian translation, by DeZer04."))
+                        .paragraph(Tr.t("SB3Utage: the Sengoku Basara 3 Utage port and its Indonesian translation, by DeZer04."))
                         .paragraph(Tr.t("Based on the Sengoku Basara 2 Heroes port by xu@shiinobu; menu and touch button design by hikki@datfooldive."))
                         .paragraph(Tr.t("Based on NSMB-Wii-Multiplayer-Recompilation (WitherBlitz) and WiiCompiled (GPLv3). Renderer techniques studied from Dolphin (GPLv2+)."))
                         .note(Tr.t("Touch control icons from game-icons.net by Lorc, Delapouite and contributors "
@@ -742,7 +742,7 @@ public final class GameActivity extends SDLActivity
         // GPLv3: the license's notice, its text and the notices inside the APK, the source on the project page.
         rows.actionRow(Tr.t("Source Code & License"), LauncherActivity.PROJECT_URL.replace("https://", "") + " · GPLv3",
                 Tr.t("Open"), () -> new Sheet(this, Tr.t("Source Code & License"), "GNU GPL v3")
-                        .paragraph(Tr.t("SB3 UTAGE:INDO is free software: you may share and change it under the terms of "
+                        .paragraph(Tr.t("SB3Utage is free software: you may share and change it under the terms of "
                                 + "the GNU General Public License, version 3. It comes with ABSOLUTELY NO WARRANTY."))
                         .paragraph(Tr.t("The source code of each version is on the project page, at that version's release."))
                         .action(Tr.t("Open the Project Page"), LauncherActivity.PROJECT_URL.replace("https://", ""), true,
@@ -1062,7 +1062,7 @@ public final class GameActivity extends SDLActivity
             window.setBackground(Ui.box(a, Ui.WINDOW, Ui.BORDER, Ui.RADIUS_WINDOW));
             window.setClipToOutline(true);
             window.setElevation(dp(12));
-            window.addView(Ui.titleBar(a, Tr.t("Settings"), "SB3 UTAGE:INDO"), Ui.matchWidth(0));
+            window.addView(Ui.titleBar(a, Tr.t("Settings"), "SB3Utage"), Ui.matchWidth(0));
 
             // The sections down the left (icon and name), their settings as cards on the right.
             final android.widget.LinearLayout body = new android.widget.LinearLayout(a);

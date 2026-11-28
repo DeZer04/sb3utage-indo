@@ -60,7 +60,7 @@ public final class LauncherActivity extends Activity {
     static final String EXTRA_FILE = "file";
 
     /** The app's name wherever it is shown; never translated. */
-    static final String APP = "SB3 UTAGE:INDO";
+    static final String APP = "SB3Utage";
     /** The project: its releases (the APKs) and, at each release's tag, their source (GPLv3). */
     static final String PROJECT_URL = "https://github.com/DeZer04/sb3utage-indo";
     static final String SAWERIA_URL = "https://saweria.co/deozz";
@@ -308,7 +308,7 @@ public final class LauncherActivity extends Activity {
         final View mark = new View(this);
         mark.setBackground(Ui.box(this, Ui.ACCENT, 0, Ui.RADIUS_PILL));
         card.addView(mark, new LinearLayout.LayoutParams(dp(36), dp(4)));
-        final TextView title = text("SB3 UTAGE:INDO", 24);
+        final TextView title = text("SB3Utage", 24);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         card.addView(title, matchWidth(dp(14)));
         final TextView version = text("Sengoku BASARA 3 Utage  ·  v" + versionText(), 12);
@@ -617,7 +617,7 @@ public final class LauncherActivity extends Activity {
                 Tr.t("Android/data/io.github.dezer04.sb3utage, where the settings, saves and caches live, is gone "
                         + "and Android did not make it again. A cleaner app (Phone Master, for example) or a file "
                         + "manager may have deleted it. Restart the phone and try again. If it is still missing, "
-                        + "clear this app's storage in Android's settings (Apps > SB3 UTAGE:INDO > Storage) or "
+                        + "clear this app's storage in Android's settings (Apps > SB3Utage > Storage) or "
                         + "reinstall it; a save backed up in SB3Utage/Saves can be imported afterwards. Keep "
                         + "this app out of cleaner apps."))
                 .action(Tr.t("Try Again"), null, true, false, this::next)
@@ -865,7 +865,7 @@ public final class LauncherActivity extends Activity {
         final boolean required = release == requiredUpdate;
         if (!Updater.canInstall(this)) {
             final Sheet allow = new Sheet(this, APP + " " + release.version + Tr.t(" is available"),
-                    Tr.t("To install updates, let SB3 UTAGE:INDO install apps."))
+                    Tr.t("To install updates, let SB3Utage install apps."))
                     .step("1", Tr.t("Open Settings"), Tr.t("Turn on Allow from this source."))
                     .step("2", Tr.t("Come back"), Tr.t("The update carries on by itself."))
                     .action(Tr.t("Open Settings"), null, true, false, () -> {
@@ -912,7 +912,7 @@ public final class LauncherActivity extends Activity {
                 // install fails or the player cancels, UpdateReceiver closes it (installEnded).
                 bar.setIndeterminate(false);
                 bar.setProgress(1000);
-                label.setText(Tr.t("Installing… SB3 UTAGE:INDO closes when the update is in."));
+                label.setText(Tr.t("Installing… SB3Utage closes when the update is in."));
                 showState(Tr.t("Installing ") + APP + " " + release.version + "…");
                 installing = sheet;
                 afterInstall = requiredUpdate != null ? () -> requireUpdate(requiredUpdate) : this::finishCheck;

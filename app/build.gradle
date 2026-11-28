@@ -3,9 +3,9 @@ plugins {
 }
 
 // -PbasaraPgo: the instrumented build that collects a PGO profile (tools/b-pgo.ps1 gen): its own package
-// (io.github.dezer04.sb3utage.pgo, "SB3 UTAGE PGO"), so it installs next to the release.
+// (io.github.dezer04.sb3utage.pgo, "SB3Utage PGO"), so it installs next to the release.
 def pgo = project.hasProperty('basaraPgo')
-// SB3 UTAGE:INDO: Sengoku Basara 3 Utage (S3HJ08) on this runtime, its own app (io.github.dezer04.sb3utage,
+// SB3Utage (SB3 UTAGE:INDO up to 1.0.6): Sengoku Basara 3 Utage (S3HJ08) on this runtime, its own app (io.github.dezer04.sb3utage,
 // next to the patcher io.github.dezer04.sbh2). The Java package is the same since 0.6.0, and so are
 // the native JNI names (Java_io_github_dezer04_sb3utage_*).
 
@@ -34,7 +34,7 @@ android {
         if (pgo) {
             applicationIdSuffix '.pgo'
         }
-        manifestPlaceholders = [appLabel: pgo ? 'SB3 UTAGE PGO' : 'SB3 UTAGE:INDO']
+        manifestPlaceholders = [appLabel: pgo ? 'SB3Utage PGO' : 'SB3Utage']
         ndk {
             abiFilters 'arm64-v8a'
         }

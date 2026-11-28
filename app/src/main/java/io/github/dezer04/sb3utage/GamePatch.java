@@ -93,7 +93,7 @@ final class GamePatch {
         try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
             final byte[] magic = new byte[8];
             in.readFully(magic);
-            if (!Arrays.equals(magic, MAGIC)) throw new IOException(Tr.t("Not a patch for SB3 UTAGE:INDO."));
+            if (!Arrays.equals(magic, MAGIC)) throw new IOException(Tr.t("Not a patch for SB3Utage."));
             final int length = in.readInt();
             if (length <= 0 || length > (16 << 20)) throw new IOException(Tr.t("The patch is damaged."));
             final byte[] header = new byte[length];
@@ -117,8 +117,8 @@ final class GamePatch {
         try {
             final JSONObject o = new JSONObject(json);
             final int format = o.optInt("format");
-            if (format < 1 || format > 3) throw new IOException(Tr.t("This patch needs a newer SB3 UTAGE:INDO."));
-            if (!"S3HJ08".equals(o.optString("game"))) throw new IOException(Tr.t("Not a patch for SB3 UTAGE:INDO."));
+            if (format < 1 || format > 3) throw new IOException(Tr.t("This patch needs a newer SB3Utage."));
+            if (!"S3HJ08".equals(o.optString("game"))) throw new IOException(Tr.t("Not a patch for SB3Utage."));
             final Info info = new Info();
             info.id = o.getString("id");
             if (!info.id.matches("[a-z0-9_-]{1,32}") || info.id.equals(MANUAL)) throw new IOException(Tr.t("The patch is damaged."));

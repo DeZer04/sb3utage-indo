@@ -142,7 +142,7 @@ final class AppFiles {
     }
 
     private static final String HOME_README =
-            "SB3 UTAGE:INDO (Sengoku Basara 3 Utage): what each folder is for\n"
+            "SB3Utage (Sengoku Basara 3 Utage): what each folder is for\n"
             + "\n"
             + "Textures/  Texture mods, one folder per mod. How: Textures/README.txt.\n"
             + "TouchSkins/ Your own pictures for the touch controls, one folder per skin. How: TouchSkins/README.txt.\n"
