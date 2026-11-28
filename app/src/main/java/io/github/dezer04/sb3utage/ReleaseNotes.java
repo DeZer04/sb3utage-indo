@@ -48,9 +48,10 @@ final class ReleaseNotes {
                 new String[] {
                     "The sound was late behind the picture on every phone: the app asked Android for 32 kHz, which no phone gives its low-latency path. It now plays at the phone's own rate on that path, and one long frame (a load) no longer keeps the sound behind for many seconds after.",
                     "Fill Screen flickered at the left and right in ultimates, Basara mode and cutscenes, and brush strokes of a cutscene change stayed at the sides: screen effects and backdrops now reach the edges.",
+                    "Fill Screen: bands and bars across the screen reach its edges (the save screen, the help bar under the menus, the character select), and the loading screen no longer shows a strip of its picture at the left.",
                     "Widescreen 3D left the preparation screen, cutscenes and battles stretched wide (characters looked wider than in Dolphin): those cameras are now widened, so characters keep their shape. Round icons are round again.",
                     "Objects and effects could be missing for a moment when a cutscene or a battle starts, longest on slower phones: the game now waits a little longer for their shaders right then.",
-                    "A voice line could keep repeating over the next ones on some phones (a Helio G96, until another sound took its place): such a line now stops at its end.",
+                    "A voice line could keep repeating over the next ones on slower phones (a Helio G96, an OPPO A54) until another sound took its place: the game's sound thread now gets its turn on time, as on the Wii, and a line that still runs past its end stops there.",
                     "Every connected gamepad gets a port of its own: a Bluetooth and a wired gamepad no longer act as one player.",
                     "Dynamic Resolution steps down only when frames really come late, also at 60 FPS, and reacts within about two seconds at a battle start.",
                     "With the OpenGL ES renderer the screen could stay black after coming back from another app.",
@@ -62,7 +63,7 @@ final class ReleaseNotes {
                     "Share Log now picks the newest run as well as the last crash: a game that froze and was closed by hand was left out when an older run had crashed, and a run without a crash report no longer says \"Closed normally\".",
                     "A patch update now downloads only the files that changed when there is a small update from the version you have (Full Patch Indo 1.3 to 1.3.1: 5.5 MB instead of 256 MB); otherwise the whole patch, as before.",
                     "On an ADVAN S50 the game could close at the title screen when Android caught a file handle being closed twice (fdsan). Android now only notes it in its log and the game goes on.",
-                    "On PowerVR GPUs (an OPPO A54), the glow around a character in an ultimate or Basara mode flashed yellow on some frames. That glow is no longer drawn on PowerVR: the ultimate itself and the HUD show as before.",
+                    "On PowerVR GPUs (an OPPO A54), the glow around a character in an ultimate or Basara mode flashed yellow on some frames. That glow is no longer drawn on PowerVR: the ultimate itself, the HUD and the full Basara gauge show as before.",
                 },
                 new String[] {
                     "With Widescreen 3D, enemies at the far left and right of a battle can appear a moment late: the game itself only looks at its own 16:9 view.",
