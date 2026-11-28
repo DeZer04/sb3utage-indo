@@ -1636,19 +1636,32 @@ bool wait_pipeline(PipelineRef ref, wgpu::RenderPipeline& pipeline) {
 // 16 ms (AURORA_PIPELINE_WAIT_MS, 6 by default, as gu-native's Android build does), then is skipped
 // for this frame. Built from the caches a pipeline takes about 4 ms, so most first uses now show at
 // once instead of a frame or more later.
+// A burst of first uses (a scene change: battle to cutscene and back, a stage start) ran through that
+// budget at once and left objects missing for frames: 1045 draws skipped in one cutscene start on a
+// Poco X6, and longer on a low-end phone, where a pipeline takes 10-30 ms even from the caches (1.0.7
+// user report). After a 16 ms window with 8 or more skipped draws the budget is
+// AURORA_PIPELINE_BURST_MS (20, 0 = off) for the next second: the change runs a little slower and its
+// objects show.
 bool wait_pipeline_briefly(PipelineRef ref, wgpu::RenderPipeline& pipeline) {
   static const auto budget = std::chrono::milliseconds([] {
     const char* env = std::getenv("AURORA_PIPELINE_WAIT_MS");
     return env != nullptr ? std::clamp(std::atoi(env), 0, 50) : 6;
   }());
+  static const auto burstBudget = std::chrono::milliseconds([] {
+    const char* env = std::getenv("AURORA_PIPELINE_BURST_MS");
+    return env != nullptr ? std::clamp(std::atoi(env), 0, 50) : 20;
+  }());
   static std::chrono::steady_clock::time_point s_window{};
   static std::chrono::nanoseconds s_left{};
+  static uint32_t s_windowSkips = 0;
+  static std::chrono::steady_clock::time_point s_burstUntil{};
   // Every 30 s with any: draws that waited for their pipeline, how long, and those skipped.
   static uint32_t s_waited = 0, s_skipped = 0;
   static std::chrono::nanoseconds s_waitedFor{};
   static std::chrono::steady_clock::time_point s_logged = std::chrono::steady_clock::now();
   const auto note = [](bool ready, std::chrono::nanoseconds waited) {
     ++(ready ? s_waited : s_skipped);
+    s_windowSkips += ready ? 0u : 1u;
     s_waitedFor += waited;
     const auto now = std::chrono::steady_clock::now();
     if (now - s_logged >= std::chrono::seconds(30)) {
@@ -1673,8 +1686,12 @@ bool wait_pipeline_briefly(PipelineRef ref, wgpu::RenderPipeline& pipeline) {
   }
   const auto now = std::chrono::steady_clock::now();
   if (now - s_window >= std::chrono::milliseconds(16)) {
+    if (s_windowSkips >= 8 && burstBudget > budget) {
+      s_burstUntil = now + std::chrono::seconds(1);
+    }
+    s_windowSkips = 0;
     s_window = now;
-    s_left = budget;
+    s_left = now < s_burstUntil ? burstBudget : budget;
   }
   if (s_left.count() <= 0) {
     note(false, {});
