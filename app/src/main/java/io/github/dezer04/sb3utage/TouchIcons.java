@@ -430,6 +430,10 @@ final class TouchIcons {
             return;
         }
         text.setTextSize(size);
+        // A word ("SKILL 4", "SWITCH") shrinks to fit inside the button (it overflowed a small one in the
+        // PlayStation 3 and Xbox symbols).
+        final float width = text.measureText(letter);
+        if (width > 0.74f * D) text.setTextSize(size * 0.74f * D / width);
         final float y = centreY - (text.descent() + text.ascent()) / 2f;
         tint(text, 0, 0.75f, down);
         c.drawText(letter, 40f, y + 1.8f, text);
