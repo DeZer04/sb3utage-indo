@@ -310,9 +310,8 @@ public final class LauncherActivity extends Activity {
         card.setBackground(Ui.box(this, Ui.CARD, Ui.BORDER, Ui.RADIUS_WINDOW));
         card.setPadding(dp(24), dp(22), dp(24), dp(18));
         card.setElevation(dp(8));
-        final View mark = new View(this);
-        mark.setBackground(Ui.box(this, Ui.ACCENT, 0, Ui.RADIUS_PILL));
-        card.addView(mark, new LinearLayout.LayoutParams(dp(36), dp(4)));
+        // The game's disc, turning (DiscArt: from GameTDB once there is a game file, never in the APK).
+        card.addView(DiscArt.view(this, dp(96), AppFiles.hasGameData(this)), new LinearLayout.LayoutParams(dp(96), dp(96)));
         final TextView title = text("SB3Utage", 28);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         card.addView(title, matchWidth(dp(12)));
