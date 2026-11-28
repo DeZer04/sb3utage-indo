@@ -367,7 +367,8 @@ final class HomePage {
                         final GamePatch.Info info = GamePatch.read(file);
                         main.post(() -> confirmFile(info));
                     } catch (IOException e) {
-                        main.post(() -> message(Tr.t("Can't use this file"), e.getMessage()));
+                        main.post(() -> LogShare.errorSheet(activity, Tr.t("Can't use this file"), e.getMessage(),
+                                file.getPath(), e).show());
                     }
                 }, "patch-read").start());
     }
@@ -413,6 +414,7 @@ final class HomePage {
         activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         new Thread(() -> {
             String failure = null;
+            Throwable cause = null;
             GamePatch.Info info = file;
             try {
                 if (info == null) {
@@ -456,14 +458,17 @@ final class HomePage {
                 }
             } catch (IOException e) {
                 failure = e.getMessage() != null ? e.getMessage() : e.toString();
+                cause = e;
             } catch (RuntimeException | OutOfMemoryError e) {
                 failure = e.toString();
+                cause = e;
             }
             // Which .patch it was, when the player brought it (Download, a picked file): that file may be the fault.
             if (failure != null && info != null && info.file != null && !PatchCatalog.isDownload(info.file)) {
                 failure += "\n\n" + String.format(Tr.t("Patch file: %s"), info.file.getPath());
             }
             final String error = failure;
+            final Throwable why = cause;
             final GamePatch.Info done = info;
             main.post(() -> {
                 busy = false;
@@ -473,8 +478,9 @@ final class HomePage {
                 reload();
                 changed.run();
                 if (error != null) {
-                    message(Tr.t("The patch couldn't be installed"), error
-                            + Tr.t("\n\nWhat was done is kept: Install again carries on from there."));
+                    LogShare.errorSheet(activity, Tr.t("The patch couldn't be installed"), error
+                            + Tr.t("\n\nWhat was done is kept: Install again carries on from there."), null, why)
+                            .show();
                 } else if (cancel.get()) {
                     Toast.makeText(activity, Tr.t("Stopped. Install again to carry on."), Toast.LENGTH_LONG).show();
                 } else if (done != null) {

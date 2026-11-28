@@ -328,6 +328,11 @@ final class SettingsMenu {
                                 + "info, as one zip: to Discord, Telegram, WhatsApp or anywhere else.")
                         : Tr.t("Needs \"All files access\" for this app, to read the logs."),
                 files ? Tr.t("Share") : null, () -> LogShare.show(activity));
+        actionRow(Tr.t("Send Log to Telegram"), Tr.t("The newest game run, the app's error log and this phone's "
+                        + "details as one zip, opened in Telegram: choose deoexp and send."), Tr.t("Send"),
+                () -> LogShare.sendToTelegram(activity, null));
+        actionRow(Tr.t("Support on Telegram"), Tr.t("Questions, bugs and help: t.me/deoexp"), Tr.t("Open"),
+                () -> LogShare.openTelegram(activity));
         actionRow(Tr.t("Device Info"), LogShare.deviceInfo(activity).trim(), Tr.t("Copy"),
                 () -> LogShare.copyDeviceInfo(activity));
         actionRow(Tr.t("Reset and Clear"), Tr.t("Reset all settings, clear the HD texture and shader caches, "

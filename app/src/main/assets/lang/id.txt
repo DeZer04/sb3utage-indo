@@ -853,3 +853,12 @@ FPS: frames a second at the game's own speed; 30 or 60, as set, is full speed. W
 Performance overlay: with Frameskip on, FPS shows the game's speed and the pictures drawn (30/15), and What the Numbers Mean explains CPU (80-100% is normal), GPU and the rest.	Overlay performa: dengan Frameskip menyala, FPS menampilkan kecepatan game dan gambar yang digambar (30/15), dan Arti Angka-angka menjelaskan CPU (80-100% itu normal), GPU, dan lainnya.
 The app is now called SB3Utage, and so is its phone folder (Logs, Saves, Patch, Riivolution, Textures, TouchSkins): the SB3UtageINDO folder moves there by itself at the first start. New recordings go to Movies/SB3Utage.	Aplikasi kini bernama SB3Utage, begitu juga foldernya di HP (Logs, Saves, Patch, Riivolution, Textures, TouchSkins): folder SB3UtageINDO pindah ke sana dengan sendirinya saat pertama dibuka. Rekaman baru masuk ke Movies/SB3Utage.
 The main menu was slow on some phones (14 to 20 FPS on an OPPO A54 right after it opens): its colours are now blended with lighter math on every GPU, and a drawing pass whose result nothing used is skipped.	Menu utama lambat di beberapa HP (14 sampai 20 FPS di OPPO A54 tepat setelah dibuka): pencampuran warnanya kini memakai perhitungan yang lebih ringan di semua GPU, dan satu tahap gambar yang hasilnya tidak dipakai dilewati.
+Send Log to Telegram	Kirim Log ke Telegram
+The log and this phone's details, to the developer (t.me/deoexp)	Log dan detail HP ini, ke developer (t.me/deoexp)
+In Telegram, choose deoexp (search for it if it isn't listed), then send.	Di Telegram, pilih deoexp (cari jika belum ada di daftar), lalu kirim.
+Telegram isn't installed: send the log to t.me/deoexp from another app.	Telegram belum terpasang: kirim log ke t.me/deoexp lewat aplikasi lain.
+The game closed unexpectedly	Game tertutup tiba-tiba
+The newest game run, the app's error log and this phone's details as one zip, opened in Telegram: choose deoexp and send.	Sesi game terbaru, log error aplikasi, dan detail HP ini dalam satu zip, dibuka di Telegram: pilih deoexp lalu kirim.
+Send	Kirim
+Support on Telegram	Bantuan di Telegram
+Questions, bugs and help: t.me/deoexp	Pertanyaan, bug, dan bantuan: t.me/deoexp

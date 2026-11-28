@@ -2,6 +2,7 @@ package io.github.dezer04.sb3utage;
 
 import android.app.Activity;
 import android.content.ClipData;
+import android.content.ActivityNotFoundException;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
@@ -31,6 +32,11 @@ import java.util.zip.ZipOutputStream;
  * newest one that crashed (or ran out of memory) in the last day: a tester often starts the game again after
  * a crash, which pushes the crashed run down, while a freeze ends in a run closed by hand that reads as no
  * crash at all. Picking only the crash sent an older run's boot crash with a freeze report (issue #3).
+ *
+ * <p>Send Log to Telegram (an error's sheet, the crash notice) makes the same zip with those default runs, the
+ * error and the launcher's error log (ErrorLog), and hands it to the Telegram app with the phone's details as
+ * its caption: the player picks the developer's chat (t.me/deoexp) and sends. Android gives no way to send a
+ * file into one chat by itself without a bot, whose token would sit in the APK.
  */
 final class LogShare {
     private LogShare() {}
@@ -187,12 +193,7 @@ final class LogShare {
                     .action(Tr.t("OK"), null, true, false, null).show();
             return;
         }
-        final boolean[] picked = new boolean[runs.size()];
-        picked[0] = true;
-        int crash = -1;
-        for (int i = 0; i < runs.size() && crash < 0; ++i) if (runs.get(i).crashed) crash = i;
-        for (int i = 0; i < runs.size() && crash < 0; ++i) if (runs.get(i).lowMemory()) crash = i;
-        if (crash > 0 && System.currentTimeMillis() - runs.get(crash).start < 24L * 60 * 60 * 1000) picked[crash] = true;
+        final boolean[] picked = defaultPicks(runs);
         final LinearLayout list = new LinearLayout(activity);
         list.setOrientation(LinearLayout.VERTICAL);
         final Runnable[] draw = new Runnable[1];
@@ -241,12 +242,24 @@ final class LogShare {
                 .show();
     }
 
+    /** The newest run, and the newest that crashed (or ran out of memory) when that was in the last day. */
+    private static boolean[] defaultPicks(List<Run> runs) {
+        final boolean[] picked = new boolean[runs.size()];
+        if (runs.isEmpty()) return picked;
+        picked[0] = true;
+        int crash = -1;
+        for (int i = 0; i < runs.size() && crash < 0; ++i) if (runs.get(i).crashed) crash = i;
+        for (int i = 0; i < runs.size() && crash < 0; ++i) if (runs.get(i).lowMemory()) crash = i;
+        if (crash > 0 && System.currentTimeMillis() - runs.get(crash).start < 24L * 60 * 60 * 1000) picked[crash] = true;
+        return picked;
+    }
+
     private static void share(Activity activity, List<Run> runs) {
         Toast.makeText(activity, Tr.t("Preparing the log..."), Toast.LENGTH_SHORT).show();
         final Context app = activity.getApplicationContext();
         new Thread(() -> {
             try {
-                final File zip = makeZip(app, runs);
+                final File zip = makeZip(app, runs, null);
                 activity.runOnUiThread(() -> {
                     if (zip.length() > DISCORD_LIMIT) {
                         Toast.makeText(activity, String.format(Locale.ROOT, Tr.t("The log is %.1f MB, over "
@@ -270,8 +283,102 @@ final class LogShare {
         }, "log-share").start();
     }
 
-    /** cache/share/basara-log-<time>.zip: each run under its folder name, plus device.txt and Config.toml. */
-    private static File makeZip(Context context, List<Run> runs) throws IOException {
+    // --- Telegram -----------------------------------------------------------------------------------
+
+    /** The developer's Telegram: help, and where Send Log to Telegram goes. */
+    static final String TELEGRAM_URL = "https://t.me/deoexp";
+    /** Telegram and its common forks, tried in this order; with none of them, the share sheet. */
+    private static final String[] TELEGRAM_APPS = {"org.telegram.messenger", "org.telegram.messenger.web",
+            "org.telegram.messenger.beta", "org.thunderdog.challegram", "tw.nekomimi.nekogram", "nekox.messenger",
+            "org.telegram.plus"};
+
+    /** The developer's chat in Telegram (or the browser). */
+    static void openTelegram(Activity activity) {
+        try {
+            activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(TELEGRAM_URL)));
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(activity, TELEGRAM_URL, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /**
+     * An error the player sees, noted in the error log first, with Send Log to Telegram above OK. `detail` (the
+     * file's path, a version; may be null) goes only into the log and the report, `cause` (may be null) into the
+     * log with its stack trace.
+     */
+    static Sheet errorSheet(Activity activity, String title, String body, String detail, Throwable cause) {
+        final String report = detail == null ? body : body + "\n\n" + detail;
+        ErrorLog.write(activity, title, report, cause);
+        return new Sheet(activity, title, body)
+                .action(Tr.t("Send Log to Telegram"), Tr.t("The log and this phone's details, to the developer "
+                        + "(t.me/deoexp)"), true, false, () -> sendToTelegram(activity, title + "\n" + report))
+                .action(Tr.t("OK"), null, false, false, null);
+    }
+
+    /** The default runs, the launcher's log and `error` (may be null) in a zip, handed to Telegram. */
+    static void sendToTelegram(Activity activity, String error) {
+        Toast.makeText(activity, Tr.t("Preparing the log..."), Toast.LENGTH_SHORT).show();
+        final Context app = activity.getApplicationContext();
+        new Thread(() -> {
+            try {
+                final List<Run> all = runs();
+                final boolean[] picked = defaultPicks(all);
+                final List<Run> chosen = new ArrayList<>();
+                for (int i = 0; i < all.size(); ++i) if (picked[i]) chosen.add(all.get(i));
+                final File zip = makeZip(app, chosen, error);
+                final String caption = caption(app, error);
+                activity.runOnUiThread(() -> toTelegram(activity, zip, caption));
+            } catch (IOException e) {
+                activity.runOnUiThread(() -> Toast.makeText(activity, Tr.t("Could not make the log: ")
+                        + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        }, "log-telegram").start();
+    }
+
+    /** The message under the zip: the app, the phone and the error's first lines. */
+    private static String caption(Context context, String error) {
+        final StringBuilder text = new StringBuilder("SB3Utage log (t.me/deoexp)\n");
+        for (String line : CrashReport.header(context).split("\n")) {
+            if (line.startsWith("app: ") || line.startsWith("device: ") || line.startsWith("android: ")
+                    || line.startsWith("ram: ")) text.append(line).append('\n');
+        }
+        if (gpu == null) gpu = DeviceProfile.gpuName();
+        if (!gpu.isEmpty()) text.append("gpu: ").append(gpu).append('\n');
+        if (error != null && !error.trim().isEmpty()) {
+            final String e = error.trim();
+            text.append('\n').append(e.length() > 600 ? e.substring(0, 600) + "…" : e);
+        }
+        return text.toString();
+    }
+
+    private static void toTelegram(Activity activity, File zip, String caption) {
+        final Uri uri = Uri.parse("content://" + LogShareProvider.authority() + "/" + zip.getName());
+        final Intent send = new Intent(Intent.ACTION_SEND)
+                .setType("application/zip")
+                .putExtra(Intent.EXTRA_STREAM, uri)
+                .putExtra(Intent.EXTRA_TEXT, caption)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        send.setClipData(ClipData.newRawUri(zip.getName(), uri));
+        // startActivity reaches an app by its package without a <queries> entry; a missing one throws.
+        for (String app : TELEGRAM_APPS) {
+            try {
+                activity.startActivity(new Intent(send).setPackage(app));
+                Toast.makeText(activity, Tr.t("In Telegram, choose deoexp (search for it if it isn't listed), "
+                        + "then send."), Toast.LENGTH_LONG).show();
+                return;
+            } catch (ActivityNotFoundException ignored) {
+            }
+        }
+        Toast.makeText(activity, Tr.t("Telegram isn't installed: send the log to t.me/deoexp from another app."),
+                Toast.LENGTH_LONG).show();
+        activity.startActivity(Intent.createChooser(send, Tr.t("Share Log")));
+    }
+
+    /**
+     * cache/share/basara-log-<time>.zip: each run under its folder name, plus device.txt, Config.toml, the
+     * launcher's error log and crash, and error.txt with `error` (may be null).
+     */
+    private static File makeZip(Context context, List<Run> runs, String error) throws IOException {
         final File dir = LogShareProvider.dir(context);
         final File[] old = dir.listFiles();
         if (old != null) {
@@ -285,6 +392,11 @@ final class LogShare {
         final StringBuilder skipped = new StringBuilder();
         try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(zip))) {
             put(out, "device.txt", deviceInfo(context).getBytes(StandardCharsets.UTF_8));
+            if (error != null) put(out, "error.txt", error.getBytes(StandardCharsets.UTF_8));
+            final File errors = ErrorLog.file(context);
+            if (errors.isFile()) addFile(out, errors, ErrorLog.NAME, skipped);
+            final File launcherCrash = new File(errors.getParentFile(), "launcher_crash.txt");
+            if (launcherCrash.isFile()) addFile(out, launcherCrash, launcherCrash.getName(), skipped);
             final File config = new File(AppFiles.dataDir(context), "Config.toml");
             if (config.isFile()) addFile(out, config, "Config.toml", skipped);
             for (Run run : runs) addTree(out, run.dir, run.dir.getName(), skipped);

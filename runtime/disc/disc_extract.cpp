@@ -48,11 +48,30 @@ constexpr u32 kGameCubeMagic = 0xC2339F3D;
 constexpr const char* kUnreadable = "Couldn't read all of that file. If it is still copying, wait for it to finish, then try again.";
 constexpr const char* kDamaged = "That disc image looks damaged. Make the ISO or RVZ again from your disc.";
 
+// The image offset of this thread's last read: a failure notes it, so a report shows how far into the file
+// the damage is (all of it read: a damaged copy; near the end only: a download or copy that didn't finish).
+thread_local u64 tl_lastRead = ~u64{0};
+
 struct Failure {
     std::string message;
+    unsigned line = 0;  // where in this file it was raised
+    u64 at = ~u64{0};   // tl_lastRead then
 };
 
-[[noreturn]] void Fail(std::string message) { throw Failure{std::move(message)}; }
+[[noreturn]] void Fail(std::string message, unsigned line = __builtin_LINE()) {
+    throw Failure{std::move(message), line, tl_lastRead};
+}
+
+// The message with a trace code for reports: " [D535 @0xC1F2A000]", the line and the image offset.
+std::string Describe(const Failure& failure) {
+    char code[48];
+    if (failure.at == ~u64{0}) {
+        std::snprintf(code, sizeof(code), " [D%u]", failure.line);
+    } else {
+        std::snprintf(code, sizeof(code), " [D%u @0x%llX]", failure.line, static_cast<unsigned long long>(failure.at));
+    }
+    return failure.message + code;
+}
 
 u16 Be16(const u8* p) { return static_cast<u16>(p[0] << 8 | p[1]); }
 u32 Be32(const u8* p) {
@@ -61,6 +80,7 @@ u32 Be32(const u8* p) {
 u64 Be64(const u8* p) { return static_cast<u64>(Be32(p)) << 32 | Be32(p + 4); }
 
 void ReadExact(const ReadAt& read, u64 offset, void* out, size_t size) {
+    tl_lastRead = offset;
     if (size != 0 && !read(offset, out, size)) Fail(kUnreadable);
 }
 
@@ -781,7 +801,7 @@ bool ReadHeader(const ReadAt& read, uint8_t header[8], std::string& message) {
         OpenImage(read)->ReadRaw(0, header, 8);
         return true;
     } catch (const Failure& failure) {
-        message = failure.message;
+        message = Describe(failure);
         return false;
     }
 }
@@ -839,7 +859,7 @@ public:
             image_->ReadData(offset, static_cast<u8*>(out), size);
             return true;
         } catch (const Failure& failure) {
-            if (error != nullptr) *error = failure.message;
+            if (error != nullptr) *error = Describe(failure);
         } catch (const std::exception& e) {
             if (error != nullptr) *error = e.what();
         }
@@ -861,7 +881,7 @@ std::unique_ptr<GameDisc> GameDisc::Open(ReadAt read, std::string& message) {
         disc->Open();
         return disc;
     } catch (const Failure& failure) {
-        message = failure.message;
+        message = Describe(failure);
     } catch (const std::exception& e) {
         message = e.what();
     }
@@ -937,7 +957,7 @@ Result Extract(const ReadAt& read, const std::string& outDir, uint64_t freeBytes
         writer.Report();
         return {};
     } catch (const Failure& failure) {
-        return {Result::Status::Failed, failure.message};
+        return {Result::Status::Failed, Describe(failure)};
     } catch (const std::exception& e) {
         return {Result::Status::Failed, e.what()};
     }

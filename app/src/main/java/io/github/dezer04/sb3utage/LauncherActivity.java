@@ -503,7 +503,7 @@ public final class LauncherActivity extends Activity {
         // The game died (maybe before its own log opened): say why and where the report is.
         final String crash = CrashReport.checkLastGameExit(this);
         if (crash != null) {
-            Toast.makeText(this, Tr.t("The game closed unexpectedly: ") + crash, Toast.LENGTH_LONG).show();
+            LogShare.errorSheet(this, Tr.t("The game closed unexpectedly"), crash, null, null).show();
         }
         // A custom GPU driver that failed or crashed the last start is switched back to the system one.
         if (gameProcess() == 0) {
@@ -799,7 +799,8 @@ public final class LauncherActivity extends Activity {
                     }
                 } else if (!automatic) {
                     if (error != null) {
-                        message(Tr.t("Couldn't check for updates"), error, this::finishCheck);
+                        LogShare.errorSheet(this, Tr.t("Couldn't check for updates"), error, null, null)
+                                .onDismiss(this::finishCheck).show();
                     } else if (release == null || release.apkUrl == null) {
                         message(Tr.t("No Android download"), Tr.t("The latest release has no Android download."),
                                 this::finishCheck);
@@ -888,6 +889,7 @@ public final class LauncherActivity extends Activity {
         sheet.show();
         new Thread(() -> {
             String failure = null;
+            Throwable cause = null;
             try {
                 Updater.downloadAndInstall(getApplicationContext(), release, (done, total) -> main.post(() -> {
                     bar.setIndeterminate(total <= 0);
@@ -898,14 +900,17 @@ public final class LauncherActivity extends Activity {
                     }
                 }));
             } catch (Exception e) {
-                failure = e.getMessage();
+                failure = e.getMessage() != null ? e.getMessage() : e.toString();
+                cause = e;
             }
             final String error = failure;
+            final Throwable why = cause;
             main.post(() -> {
                 if (error != null) {
                     sheet.dismiss();
-                    message(Tr.t("The update failed"), error,
-                            requiredUpdate != null ? () -> requireUpdate(requiredUpdate) : this::finishCheck);
+                    LogShare.errorSheet(this, Tr.t("The update failed"), error, release.version, why)
+                            .onDismiss(requiredUpdate != null ? () -> requireUpdate(requiredUpdate) : this::finishCheck)
+                            .show();
                     return;
                 }
                 // The sheet stays up while Android installs: on success it ends this app; if the
@@ -1051,18 +1056,22 @@ public final class LauncherActivity extends Activity {
         refresh();
         new Thread(() -> {
             String result;
+            Throwable cause = null;
             try {
                 result = useInPlace(disc);
             } catch (Exception e) {
                 result = e.getMessage() != null ? e.getMessage() : e.toString();
+                cause = e;
             }
             final String failure = result;
+            final Throwable why = cause;
             main.post(() -> {
                 importing = false;
                 dialog.dismiss();
                 refresh();
                 if (failure != null) {
-                    message(Tr.t("Couldn't load the game"), failure + Tr.t("\n\nNothing was changed."), null);
+                    LogShare.errorSheet(this, Tr.t("Couldn't load the game"), failure
+                            + Tr.t("\n\nNothing was changed."), String.valueOf(disc), why).show();
                 } else {
                     warned = false;
                     launched = false;
@@ -1117,6 +1126,7 @@ public final class LauncherActivity extends Activity {
 
         new Thread(() -> {
             String result;
+            Throwable cause = null;
             try {
                 result = unpack(disc, (done, total) -> {
                     main.post(() -> {
@@ -1132,16 +1142,19 @@ public final class LauncherActivity extends Activity {
                 });
             } catch (Exception e) {
                 AppFiles.deleteRecursively(stagingDir());
-                result = e.getMessage();
+                result = e.getMessage() != null ? e.getMessage() : e.toString();
+                cause = e;
             }
             final String failure = result;
+            final Throwable why = cause;
             main.post(() -> {
                 importing = false;
                 dialog.dismiss();
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 refresh();
                 if (failure != null && !failure.equals(DiscImport.CANCELLED)) {
-                    message(Tr.t("Couldn't load the game"), failure + Tr.t("\n\nNothing was changed."), null);
+                    LogShare.errorSheet(this, Tr.t("Couldn't load the game"), failure
+                            + Tr.t("\n\nNothing was changed."), String.valueOf(disc), why).show();
                 } else if (failure == null) {
                     // A new game file: its notices again, then the game.
                     warned = false;
