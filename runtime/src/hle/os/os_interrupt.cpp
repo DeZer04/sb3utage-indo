@@ -54,8 +54,8 @@ inline void UpdateCurrentContextInterruptFlag(bool enabled)
 // Basara: hardware takes a pending VI/alarm interrupt as soon as the guest sets EE again. The HLE
 // otherwise delivers them only from the scheduler idle loop and GXBegin, so a thread that
 // busy-polls without sleeping (the middleware load loop at 0x8002CEB4) starves the VSync threads
-// waiting on the retrace queue forever. Same deferred pump as gx_vertex.cpp; thread switches
-// wait for the guest's next reschedule.
+// waiting on the retrace queue forever. Same deferred pump as gx_vertex.cpp, with the scheduler
+// held; the thread switch it calls for comes after it (preemption, os_scheduler.cpp).
 thread_local bool g_inEnablePump = false;
 thread_local std::chrono::steady_clock::time_point g_nextEnablePump{};
 thread_local uint32_t g_enablePumpCalls = 0;
@@ -89,6 +89,9 @@ void ServicePendingInterruptsOnEnable()
         throw;
     }
     g_inEnablePump = false;
+    // Then what the console's interrupt return does: switch to a higher-priority thread a sleep
+    // timer, an alarm or a retrace made ready (os_scheduler.cpp, BASARA_PREEMPT).
+    PreemptAtSafePoint(kPreemptRestoreInterrupts);
 }
 } // namespace
 

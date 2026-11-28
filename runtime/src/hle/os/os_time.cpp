@@ -57,6 +57,10 @@ extern "C" void OS__GetTime_HLE(CpuContext* ctx)
     uint32_t hi = 0;
     uint32_t lo = 0;
     ReadTimeBaseRegisters(hi, lo);
+    // A safe point for preemption (os_scheduler.cpp): sMain's frame pacing spins on this call.
+    if (OsHleInternal::PreemptAtTimeBase((static_cast<uint64_t>(hi) << 32) | lo)) {
+        ReadTimeBaseRegisters(hi, lo);  // the time after the higher-priority thread ran
+    }
     ctx->gpr[3] = hi;
     ctx->gpr[4] = lo;
 }

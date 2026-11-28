@@ -3615,6 +3615,404 @@ PPC_NATIVE_OVERRIDE_VOID(8071AFC4, UtageRenderEnd_HLE, (CpuContext* ctx), (ctx))
     ('src/hle/input/wpad.cpp',
      'extern "C" void WPAD_HLE_SetRumbleMode(int mode) {\n    g_wpadRumbleMode.store(mode, std::memory_order_relaxed);\n    if (mode == 0) WPAD_HLE_StopMotors();\n}\n',
      'extern "C" void PAD_HLE_SetRumbleEnabled(bool enabled);\n\n// The app\'s Rumble covers the GameCube pad motor too (PAD__ControlMotor_HLE): it only followed the PC overlay\'s\n// "Controller vibration", so with Rumble off a gamepad still shook when the game drove the PAD motor.\nextern "C" void WPAD_HLE_SetRumbleMode(int mode) {\n    g_wpadRumbleMode.store(mode, std::memory_order_relaxed);\n    PAD_HLE_SetRumbleEnabled(mode != 0);\n    if (mode == 0) WPAD_HLE_StopMotors();\n}\n'),
+    # Preemption at safe points (issue #5, voice lines repeating on slow phones; BASARA_PREEMPT=0 turns it
+    # off, never in deterministic mode). On the console a sleep alarm or any interrupt that readies a
+    # higher-priority thread switches to it on the way out of the interrupt (__OSReschedule). The HLE's
+    # fibers switched only where the running thread blocked, and sleep timers were delivered only in
+    # SelectThread and the idle loop, so a game thread that works or spins without blocking (sMain's
+    # frame pacing busy-waits on OSGetTime; GXCopyDisp waits for the GPU and the retrace on the host)
+    # kept sSound::StreamThread (priority 2, 1 ms OSSleepTicks) off the CPU for seconds and its voice
+    # looped its ring. OSGetTime, the OSRestoreInterrupts pump and the end of OSUnlockMutex now deliver
+    # due sleep timers and switch to a higher-priority ready thread, at most every 0.5 ms.
+    ('src/hle/os/os_internal.h',
+     r'''// Defined in os_time.cpp.
+uint64_t ReadSystemTime();
+
+} // namespace OsHleInternal
+''',
+     r'''// Defined in os_time.cpp.
+uint64_t ReadSystemTime();
+
+// Defined in os_scheduler.cpp: preemption at safe points (BASARA_PREEMPT=0 turns it off; the notes
+// are there). The guest calls where the console could take an interrupt and reschedule call these.
+enum PreemptSite : int {
+    kPreemptGetTime = 0,
+    kPreemptRestoreInterrupts = 1,
+    kPreemptUnlockMutex = 2,
+    kPreemptSiteCount = 3,
+};
+// OSGetTime, with the time base it read: one look every 0.5 ms of it at most. True when a
+// higher-priority thread ran before the call went on.
+bool PreemptAtTimeBase(uint64_t timeBase);
+// A caller that keeps its own pace (the OSRestoreInterrupts pump, every 1 ms at most).
+void PreemptAtSafePoint(PreemptSite site);
+// Any other caller: one call in 8 reads the clock, one look every 0.5 ms at most.
+void PreemptAtSafePointGated(PreemptSite site);
+// For the minute's log, kept by ProcessSleepTimers so it comes with preemption off too: a sleeper
+// woken this long after its deadline, and the log itself.
+void NoteSleepTimerWake(uint32_t threadPtr, int64_t lateNanos);
+void PreemptStatsTick(std::chrono::steady_clock::time_point now);
+
+// Defined in os_sleep.cpp: the earliest armed sleep deadline, time_point::max() with none.
+std::chrono::steady_clock::time_point EarliestSleepDeadline();
+
+} // namespace OsHleInternal
+'''),
+    ('src/hle/os/os_sleep.cpp',
+     r'''    return next;
+}
+
+bool SleepTimerIsPending(uint32_t threadPtr)
+''',
+     r'''    return next;
+}
+
+std::chrono::steady_clock::time_point EarliestSleepDeadline()
+{
+    const SleepRep ticks = gEarliestDeadline.load(std::memory_order_relaxed);
+    return ticks == kNoDeadline ? std::chrono::steady_clock::time_point::max()
+                                : std::chrono::steady_clock::time_point(std::chrono::steady_clock::duration(ticks));
+}
+
+bool SleepTimerIsPending(uint32_t threadPtr)
+'''),
+    ('src/hle/os/os_sleep.cpp',
+     r'''        ClearOutstandingPark(threadPtr);
+        cpu->gpr[3] = threadPtr;
+        OSResumeThread_HLE_801aa58c(cpu);
+''',
+     r'''        ClearOutstandingPark(threadPtr);
+        if (!DetClock::Enabled()) {
+            NoteSleepTimerWake(threadPtr,
+                               std::chrono::duration_cast<std::chrono::nanoseconds>(now - timer.deadline).count());
+        }
+        cpu->gpr[3] = threadPtr;
+        OSResumeThread_HLE_801aa58c(cpu);
+'''),
+    ('src/hle/os/os_sleep.cpp',
+     r'''    return processedAny;
+}
+} // namespace OsHleInternal
+''',
+     r'''    if (processedAny && !DetClock::Enabled()) {
+        PreemptStatsTick(now);
+    }
+    return processedAny;
+}
+} // namespace OsHleInternal
+'''),
+    ('src/hle/os/os_time.cpp',
+     r'''    ReadTimeBaseRegisters(hi, lo);
+    ctx->gpr[3] = hi;
+    ctx->gpr[4] = lo;
+}
+''',
+     r'''    ReadTimeBaseRegisters(hi, lo);
+    // A safe point for preemption (os_scheduler.cpp): sMain's frame pacing spins on this call.
+    if (OsHleInternal::PreemptAtTimeBase((static_cast<uint64_t>(hi) << 32) | lo)) {
+        ReadTimeBaseRegisters(hi, lo);  // the time after the higher-priority thread ran
+    }
+    ctx->gpr[3] = hi;
+    ctx->gpr[4] = lo;
+}
+'''),
+    ('src/hle/os/os_interrupt.cpp',
+     r'''// waiting on the retrace queue forever. Same deferred pump as gx_vertex.cpp; thread switches
+// wait for the guest's next reschedule.
+''',
+     r'''// waiting on the retrace queue forever. Same deferred pump as gx_vertex.cpp, with the scheduler
+// held; the thread switch it calls for comes after it (preemption, os_scheduler.cpp).
+'''),
+    ('src/hle/os/os_interrupt.cpp',
+     r'''    g_inEnablePump = false;
+}
+} // namespace
+''',
+     r'''    g_inEnablePump = false;
+    // Then what the console's interrupt return does: switch to a higher-priority thread a sleep
+    // timer, an alarm or a retrace made ready (os_scheduler.cpp, BASARA_PREEMPT).
+    PreemptAtSafePoint(kPreemptRestoreInterrupts);
+}
+} // namespace
+'''),
+    ('src/hle/os/os_scheduler.cpp',
+     r'''#include <array>
+#include <chrono>
+#include <string>
+''',
+     r'''#include <array>
+#include <chrono>
+#include <cstdlib>
+#include <string>
+'''),
+    ('src/hle/os/os_scheduler.cpp',
+     r'''namespace {
+// Utage: RunQueueBits from the RunQueue heads (see tools/u_manual.py).
+''',
+     r'''namespace {
+// Switches SelectThread made to another thread: preemption (below) tells its own by this.
+std::atomic<uint64_t> g_schedulerSwitches{0};
+
+// Utage: RunQueueBits from the RunQueue heads (see tools/u_manual.py).
+'''),
+    ('src/hle/os/os_scheduler.cpp',
+     r'''    // Invoke switch callback
+    TryInvokeSwitchCallback(runningContext, nextThread, cpu);
+''',
+     r'''    if (nextThread != runningContext) {
+        g_schedulerSwitches.fetch_add(1, std::memory_order_relaxed);
+    }
+    // Invoke switch callback
+    TryInvokeSwitchCallback(runningContext, nextThread, cpu);
+'''),
+    ('src/hle/os/os_scheduler.cpp',
+     r'''    } catch (const ::Memory::AccessViolation& e) {
+        LogMemoryError(RT_TAG_OS, "OSUnlockMutex", e);
+    }
+
+    OS__RestoreInterrupts_801a65d4(irqState);
+}
+PPC_NATIVE_OVERRIDE_VOID(805C0B80, OSUnlockMutex_HLE_801a7fc0, (CpuContext* ctx), (ctx));
+''',
+     r'''    } catch (const ::Memory::AccessViolation& e) {
+        LogMemoryError(RT_TAG_OS, "OSUnlockMutex", e);
+    }
+
+    OS__RestoreInterrupts_801a65d4(irqState);
+    if (irqState != 0) {
+        PreemptAtSafePointGated(kPreemptUnlockMutex);  // interrupts back on: a safe point (below)
+    }
+}
+PPC_NATIVE_OVERRIDE_VOID(805C0B80, OSUnlockMutex_HLE_801a7fc0, (CpuContext* ctx), (ctx));
+
+// ============================================================================
+// Preemption at safe points (BASARA_PREEMPT=0 turns it off; never in deterministic mode)
+// ============================================================================
+// On the console a thread runs until a higher-priority one becomes ready: OSSleepTicks' alarm, a
+// retrace or any other interrupt that readies one switches to it on the way out of the interrupt
+// (__OSReschedule), whatever the running thread was doing. Here guest threads are fibers that switch
+// only where the running one blocks (OSSleepThread, OSSleepTicks, a wakeup, the idle loop), and sleep
+// timers are delivered only in SelectThread and the idle loop: the interrupt pumps (OSRestoreInterrupts,
+// GXBegin, the retrace pacing in GXCopyDisp, Aurora's frame waits) deliver alarms, retraces and audio
+// with the scheduler held. So a thread that works or spins without blocking kept every higher-priority
+// one off the CPU. Utage's game thread paces its frames itself: sMain's timing pass (0x80716A60)
+// busy-waits on OSGetTime, GXCopyDisp waits for the GPU and the retrace on the host. On slow phones
+// sSound::StreamThread (priority 2, a 1 ms OSSleepTicks loop, the only thread that refills a voice's
+// ring and stops it at its end) went unserved for 1 to 12 seconds, and the voice looped its ring
+// (issue #5). Now the guest calls where interrupts come back on (the OSRestoreInterrupts pump, the
+// end of OSUnlockMutex) and OSGetTime do what the interrupt return would, at most every 0.5 ms:
+// deliver the sleep timers that came due and switch to a higher-priority ready thread. The running
+// thread goes back on its run queue and comes back later with its registers as they were.
+// Not here: interrupts off, the scheduler held (OSDisableScheduler, a deferred callback batch, an
+// alarm handler), inside a retrace or an interrupt callback (those run on a private copy of the
+// registers), or a running thread the OS does not show as running. Suspended threads stay off the
+// run queues, so they never run. Natives calling these keep their translator contracts: the full
+// register file is put back before the guest call returns.
+namespace {
+constexpr int64_t kPreemptIntervalNanos = 500'000;
+constexpr uint64_t kPreemptTimeBaseTicks = TimeBaseContract::kTicksPerSecond / 2000u;  // 0.5 ms
+constexpr int64_t kPreemptLogNanos = 60'000'000'000;
+
+bool PreemptOn()
+{
+    static const bool s_on = [] {
+        const char* v = std::getenv("BASARA_PREEMPT");
+        const bool on = v == nullptr || v[0] != '0';
+        RT_LOGF(RT_TAG_OS, "preempt: %s (a higher-priority guest thread runs at the next safe point; "
+                "BASARA_PREEMPT=0 turns it off)\n", on ? "on" : "off");
+        return on;
+    }();
+    return s_on;
+}
+
+int64_t PreemptNanos(std::chrono::steady_clock::time_point t)
+{
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch()).count();
+}
+
+void PreemptNoteMax(std::atomic<int64_t>& slot, int64_t value)
+{
+    int64_t seen = slot.load(std::memory_order_relaxed);
+    while (value > seen && !slot.compare_exchange_weak(seen, value, std::memory_order_relaxed)) {
+    }
+}
+
+std::atomic<uint64_t> g_preemptLastTimeBase{0};
+std::atomic<int64_t> g_preemptNextNanos{0};
+// The last look, and the scheduler's switch count then: a look with the same count finds the same
+// thread running since, so a higher-priority one readied in between waited at most that long.
+std::atomic<int64_t> g_preemptLastCheckNanos{0};
+std::atomic<uint64_t> g_preemptLastCheckSwitches{0};
+thread_local uint32_t g_preemptCalls = 0;
+thread_local bool g_inPreempt = false;
+// The minute's log (PreemptStatsTick).
+std::atomic<uint32_t> g_preemptSwitches[kPreemptSiteCount] = {};
+std::atomic<int64_t> g_preemptLongestWaitNanos{0};
+std::atomic<int64_t> g_sleepLatestNanos{0};
+std::atomic<uint32_t> g_sleepLatestThread{0};
+std::atomic<int64_t> g_preemptLogDueNanos{0};
+
+// One look: true when a higher-priority thread ran before this one came back.
+bool PreemptNow(PreemptSite site, std::chrono::steady_clock::time_point now)
+{
+    if (g_inPreempt || DetClock::Enabled() || !Fiber::GuestFiberManager::IsInitialized() ||
+        !g_interrupts_enabled.load(std::memory_order_relaxed) || VI_HLE_IsAdvancingRetrace()) {
+        return false;
+    }
+    // The live register file: all guest threads share the persistent context, and an interrupt
+    // callback's private copy means this is not the running thread's own code.
+    CpuContext* cpu = TryGetCpuContext();
+    if (cpu == nullptr || cpu != &GetPersistentCpuContext() || ::Memory::Read32(kSchedulerIdleFlagAddr) != 0) {
+        return false;
+    }
+    const uint32_t running = ::Memory::Read32(kOSRunningContextAddr);
+    if (running == 0 || ::Memory::Read32(kOSCurrentContextAddr) != running ||
+        ::Memory::Read16(running + kThreadStateOffset) != kThreadStateRunning) {
+        return false;
+    }
+    const uint32_t fiberThread = Fiber::GuestFiberManager::GetCurrentGuestThread();
+    if (fiberThread != 0 && fiberThread != running) {
+        return false;
+    }
+    const int32_t priority = static_cast<int32_t>(::Memory::Read32(running + kThreadPriorityOffset));
+    if (priority <= 0 || priority > 31) {
+        return false;
+    }
+
+    const int64_t nowNanos = PreemptNanos(now);
+    const int64_t lastCheck = g_preemptLastCheckNanos.exchange(nowNanos, std::memory_order_relaxed);
+    const uint64_t switchesNow = g_schedulerSwitches.load(std::memory_order_relaxed);
+    const bool ranSinceCheck =
+        lastCheck != 0 && g_preemptLastCheckSwitches.exchange(switchesNow, std::memory_order_relaxed) == switchesNow;
+    const auto earliestSleep = EarliestSleepDeadline();
+    const CpuContext saved = *cpu;
+
+    // The sleep timers that came due, as their alarms would: the sleepers become ready here with the
+    // scheduler held, so nothing switches inside; the switch is below.
+    g_inPreempt = true;
+    OS_HLE_BeginDeferredGuestCallbacks();
+    try {
+        ProcessSleepTimers(cpu);
+    } catch (...) {
+        OS_HLE_EndDeferredGuestCallbacks();
+        g_inPreempt = false;
+        *cpu = saved;
+        throw;
+    }
+    OS_HLE_EndDeferredGuestCallbacks();
+    g_inPreempt = false;
+
+    ResyncRunQueueBits();  // the bits as SelectThread will see them
+    const uint32_t ready = ::Memory::Read32(kSchedulerPendingFlagAddr);
+    if (ready == 0 || static_cast<int32_t>(PPC_Cntlzw(ready)) >= priority) {
+        *cpu = saved;
+        return false;
+    }
+
+    // SelectThread(0) puts this thread back on its run queue and switches to the higher-priority one;
+    // the switch keeps this thread's registers and brings them back when it runs again. The copy
+    // above undoes what the scheduler wrote into them meanwhile (r3, the switch callback's).
+    const int32_t level = OS__DisableInterrupts_801a65ac();
+    cpu->gpr[3] = 0;
+    SelectThread_801a9c08(cpu);
+    const uint64_t switchesAfter = g_schedulerSwitches.load(std::memory_order_relaxed);
+    const bool switched = switchesAfter != switchesNow;
+    *cpu = saved;
+    MkwApplyHostNiMode(cpu->fpscr);
+    OS__RestoreInterrupts_801a65d4(level);
+
+    if (switched) {
+        g_preemptSwitches[site].fetch_add(1, std::memory_order_relaxed);
+        // How long the thread it ran had been ready: from its sleep deadline, or (readied some other
+        // way) at most since the previous look, if this thread ran all along since.
+        int64_t wait = ranSinceCheck ? nowNanos - lastCheck : 0;
+        if (earliestSleep <= now) {
+            wait = nowNanos - PreemptNanos(earliestSleep);
+        }
+        PreemptNoteMax(g_preemptLongestWaitNanos, wait);
+        // This thread runs again from here.
+        g_preemptLastCheckSwitches.store(switchesAfter, std::memory_order_relaxed);
+        g_preemptLastCheckNanos.store(PreemptNanos(std::chrono::steady_clock::now()), std::memory_order_relaxed);
+    }
+    return switched;
+}
+} // namespace
+
+bool OsHleInternal::PreemptAtTimeBase(uint64_t timeBase)
+{
+    // Unsigned: a time base that went back (a pause) starts a new interval at once.
+    if (timeBase - g_preemptLastTimeBase.load(std::memory_order_relaxed) < kPreemptTimeBaseTicks) {
+        return false;
+    }
+    g_preemptLastTimeBase.store(timeBase, std::memory_order_relaxed);
+    return PreemptOn() && PreemptNow(kPreemptGetTime, std::chrono::steady_clock::now());
+}
+
+void OsHleInternal::PreemptAtSafePoint(PreemptSite site)
+{
+    if (!PreemptOn()) {
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    g_preemptNextNanos.store(PreemptNanos(now) + kPreemptIntervalNanos, std::memory_order_relaxed);
+    PreemptNow(site, now);
+}
+
+void OsHleInternal::PreemptAtSafePointGated(PreemptSite site)
+{
+    // A clock read on every call would cost more than some of the calls: one in 8 looks.
+    if ((++g_preemptCalls & 7u) != 0 || !PreemptOn()) {
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    const int64_t nowNanos = PreemptNanos(now);
+    if (nowNanos < g_preemptNextNanos.load(std::memory_order_relaxed)) {
+        return;
+    }
+    g_preemptNextNanos.store(nowNanos + kPreemptIntervalNanos, std::memory_order_relaxed);
+    PreemptNow(site, now);
+}
+
+void OsHleInternal::NoteSleepTimerWake(uint32_t threadPtr, int64_t lateNanos)
+{
+    if (lateNanos > g_sleepLatestNanos.load(std::memory_order_relaxed)) {
+        g_sleepLatestNanos.store(lateNanos, std::memory_order_relaxed);
+        g_sleepLatestThread.store(threadPtr, std::memory_order_relaxed);
+    }
+}
+
+// Once a minute: the switches made at safe points, the longest a ready higher-priority thread waited
+// for one, and the latest a sleep timer was delivered (with preemption off too, for comparison).
+void OsHleInternal::PreemptStatsTick(std::chrono::steady_clock::time_point now)
+{
+    const int64_t nowNanos = PreemptNanos(now);
+    int64_t due = g_preemptLogDueNanos.load(std::memory_order_relaxed);
+    if (due == 0) {
+        g_preemptLogDueNanos.compare_exchange_strong(due, nowNanos + kPreemptLogNanos, std::memory_order_relaxed);
+        return;
+    }
+    if (nowNanos < due ||
+        !g_preemptLogDueNanos.compare_exchange_strong(due, nowNanos + kPreemptLogNanos, std::memory_order_relaxed)) {
+        return;
+    }
+    uint32_t switches[kPreemptSiteCount] = {};
+    uint32_t total = 0;
+    for (int i = 0; i < kPreemptSiteCount; ++i) {
+        switches[i] = g_preemptSwitches[i].exchange(0, std::memory_order_relaxed);
+        total += switches[i];
+    }
+    const int64_t wait = g_preemptLongestWaitNanos.exchange(0, std::memory_order_relaxed);
+    const int64_t late = g_sleepLatestNanos.exchange(0, std::memory_order_relaxed);
+    const uint32_t lateThread = g_sleepLatestThread.exchange(0, std::memory_order_relaxed);
+    RT_LOGF(RT_TAG_OS,
+            "preempt (60 s): %u switches to a higher-priority thread at safe points (OSGetTime %u, "
+            "OSRestoreInterrupts %u, OSUnlockMutex %u), longest wait of a ready higher-priority thread %.1f ms; "
+            "sleep timers delivered up to %.1f ms late (thread 0x%08X)%s\n",
+            total, switches[kPreemptGetTime], switches[kPreemptRestoreInterrupts], switches[kPreemptUnlockMutex],
+            static_cast<double>(wait) / 1e6, static_cast<double>(late) / 1e6, lateThread,
+            PreemptOn() ? "" : "; preemption off (BASARA_PREEMPT=0)");
+}
+'''),
 ]
 
 

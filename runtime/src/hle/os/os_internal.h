@@ -145,6 +145,29 @@ uint64_t NextAlarmTicks();
 // Defined in os_time.cpp.
 uint64_t ReadSystemTime();
 
+// Defined in os_scheduler.cpp: preemption at safe points (BASARA_PREEMPT=0 turns it off; the notes
+// are there). The guest calls where the console could take an interrupt and reschedule call these.
+enum PreemptSite : int {
+    kPreemptGetTime = 0,
+    kPreemptRestoreInterrupts = 1,
+    kPreemptUnlockMutex = 2,
+    kPreemptSiteCount = 3,
+};
+// OSGetTime, with the time base it read: one look every 0.5 ms of it at most. True when a
+// higher-priority thread ran before the call went on.
+bool PreemptAtTimeBase(uint64_t timeBase);
+// A caller that keeps its own pace (the OSRestoreInterrupts pump, every 1 ms at most).
+void PreemptAtSafePoint(PreemptSite site);
+// Any other caller: one call in 8 reads the clock, one look every 0.5 ms at most.
+void PreemptAtSafePointGated(PreemptSite site);
+// For the minute's log, kept by ProcessSleepTimers so it comes with preemption off too: a sleeper
+// woken this long after its deadline, and the log itself.
+void NoteSleepTimerWake(uint32_t threadPtr, int64_t lateNanos);
+void PreemptStatsTick(std::chrono::steady_clock::time_point now);
+
+// Defined in os_sleep.cpp: the earliest armed sleep deadline, time_point::max() with none.
+std::chrono::steady_clock::time_point EarliestSleepDeadline();
+
 } // namespace OsHleInternal
 
 using namespace OsHleInternal;

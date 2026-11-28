@@ -115,6 +115,13 @@ uint64_t NextSleepTimerTicks()
     return next;
 }
 
+std::chrono::steady_clock::time_point EarliestSleepDeadline()
+{
+    const SleepRep ticks = gEarliestDeadline.load(std::memory_order_relaxed);
+    return ticks == kNoDeadline ? std::chrono::steady_clock::time_point::max()
+                                : std::chrono::steady_clock::time_point(std::chrono::steady_clock::duration(ticks));
+}
+
 bool SleepTimerIsPending(uint32_t threadPtr)
 {
     std::lock_guard<std::mutex> lock(gSleepTimerMutex);
@@ -237,6 +244,10 @@ bool ProcessSleepTimers(CpuContext* cpu)
         }
 
         ClearOutstandingPark(threadPtr);
+        if (!DetClock::Enabled()) {
+            NoteSleepTimerWake(threadPtr,
+                               std::chrono::duration_cast<std::chrono::nanoseconds>(now - timer.deadline).count());
+        }
         cpu->gpr[3] = threadPtr;
         OSResumeThread_HLE_801aa58c(cpu);
 
@@ -325,6 +336,9 @@ bool ProcessSleepTimers(CpuContext* cpu)
         }
     }
 
+    if (processedAny && !DetClock::Enabled()) {
+        PreemptStatsTick(now);
+    }
     return processedAny;
 }
 } // namespace OsHleInternal
