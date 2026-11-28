@@ -32,6 +32,8 @@ final class Updater {
     /** Newest first. Not releases/latest: GitHub leaves pre-releases out of it, and releases go out as those first. */
     private static final String RELEASES =
             "https://api.github.com/repos/DeZer04/sb3utage-indo/releases?per_page=20";
+    /** Every version out there looks for this ending (and so does the site's download button): a release
+     *  APK named otherwise is never offered. tools/u-apk.ps1 writes sb3utage-<version>-android-arm64.apk. */
     private static final String APK_SUFFIX = "-android-arm64.apk";
     private static final int TIMEOUT_MS = 15000;
 

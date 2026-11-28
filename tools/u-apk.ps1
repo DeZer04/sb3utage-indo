@@ -1,5 +1,7 @@
 # Release APK: the native build (generated\android-build: PGO use + ThinLTO), staged into the app, then
-# gradle, signed with apk_work/keys. Output: F:\basara_work\apk_work\utage\sb3utage-<version>-arm64.apk.
+# gradle, signed with apk_work/keys. Output: F:\basara_work\apk_work\utage\sb3utage-<version>-android-arm64.apk,
+# the name the release asset must keep: every app's Updater (APK_SUFFIX) and the site's download button
+# only take an asset whose name ends in -android-arm64.apk.
 #   powershell -File tools\u-apk.ps1 -Version 1.0.0 -Code 63
 # With -Profile, the release tree is configured to that merged PGO profile first (a new file name, so
 # every object is rebuilt with it: ninja does not track the profile's content).
@@ -26,6 +28,6 @@ $ErrorActionPreference = 'Continue'
 Pop-Location
 $apk = Get-ChildItem "$root\app\build\outputs\apk\release" -Filter *.apk | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if ($apk.LastWriteTime -lt $t) { 'gradle produced no new APK'; exit 1 }
-$out = "F:\basara_work\apk_work\utage\sb3utage-$Version-arm64.apk"
+$out = "F:\basara_work\apk_work\utage\sb3utage-$Version-android-arm64.apk"
 Copy-Item $apk.FullName $out -Force
 "built $out ($([int]((Get-Date) - $t).TotalMinutes) min) sha256 $((Get-FileHash $out -Algorithm SHA256).Hash)"
