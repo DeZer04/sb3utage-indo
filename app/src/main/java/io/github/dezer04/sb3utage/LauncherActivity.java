@@ -1012,6 +1012,7 @@ public final class LauncherActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (TextureImport.onResult(this, requestCode, resultCode, data)) return;
         if (requestCode == REQUEST_DISC && resultCode == RESULT_OK && data != null && data.getData() != null) {
             chooseHow(data.getData());
         }

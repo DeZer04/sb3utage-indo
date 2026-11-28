@@ -428,6 +428,12 @@ final class AppSettings {
     /** With custom textures: every texture the game uses goes to Textures/Dump, named for its replacement. */
     boolean dumpTextures() { return prefs.getBoolean("dump_textures", false); }
     void setDumpTextures(boolean on) { prefs.edit().putBoolean("dump_textures", on).commit(); }
+    /** Session Folders: each start of the game dumps into Textures/Dump/Session_<date-time> (AURORA_DUMP_SESSION). */
+    boolean dumpSessions() { return prefs.getBoolean("dump_sessions", false); }
+    void setDumpSessions(boolean on) { prefs.edit().putBoolean("dump_sessions", on).commit(); }
+    /** Texture Creator Mode: the game reloads the ticked mods a moment after one of their files changes. */
+    boolean textureCreator() { return prefs.getBoolean("texture_creator", false); }
+    void setTextureCreator(boolean on) { prefs.edit().putBoolean("texture_creator", on).commit(); }
 
     /** HD Textures: 0 off, 1 live (upscaled 2x while playing, kept in HD-Cache). */
     int hdTextures() { return Math.max(0, Math.min(1, prefs.getInt("hd_textures", 0))); }

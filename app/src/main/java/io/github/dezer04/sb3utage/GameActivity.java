@@ -244,11 +244,16 @@ public final class GameActivity extends SDLActivity
             if (textures != null) Os.setenv("BASARA_TEXTURE_DIR", textures.getAbsolutePath(), true);
             // The patch's textures first, then only the mods ticked in Settings, in their order (TexturePacks).
             if (replacing && textures != null) {
-                final String mods = settings.customTextures()
-                        ? TexturePacks.envValue(TexturePacks.load(settings, textures), textures) : "";
-                Os.setenv("BASARA_TEXTURE_PACKS",
-                        (patchTextures != null ? patchTextures.getAbsolutePath() + "\n" : "") + mods, true);
+                Os.setenv("BASARA_TEXTURE_PACKS", TexturePacks.gamePacks(settings, textures), true);
             }
+            // Dumps and Save On-Screen Textures go to Textures/Dump, Custom Textures on or not; Session Folders
+            // and Texture Creator Mode (texture_replacement.cpp).
+            final java.io.File modFolder = AppFiles.textureDir();
+            if (modFolder != null) {
+                Os.setenv("AURORA_TEXTURE_DUMP_DIR", new java.io.File(modFolder, "Dump").getAbsolutePath(), true);
+            }
+            Os.setenv("AURORA_DUMP_SESSION", settings.dumpTextures() && settings.dumpSessions() ? "1" : "0", true);
+            Os.setenv("AURORA_TEXTURE_WATCH", settings.customTextures() && settings.textureCreator() ? "1" : "0", true);
             if (hdCache != null) Os.setenv("BASARA_HD_CACHE_DIR", hdCache.getAbsolutePath(), true);
             // Texture Size: replacements over N times their texture are halved as they load (texture_replacement.cpp).
             Os.setenv("AURORA_REPLACEMENT_MAX_SCALE", String.valueOf(settings.textureScale()), true);
@@ -381,6 +386,13 @@ public final class GameActivity extends SDLActivity
     @Override
     protected String[] getLibraries() {
         return new String[] {"main"};
+    }
+
+    /** Settings > Textures > Import Mod picks its .zip with the system's picker (TextureImport). */
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        TextureImport.onResult(this, requestCode, resultCode, data);
     }
 
     // The game's menus take taps and the remote hides while they are up; it comes back a moment
@@ -1118,6 +1130,7 @@ public final class GameActivity extends SDLActivity
             menu.pendingChanged = this::showPending;
             showPending();
             menu.systemRows = GameActivity.this::systemRows;
+            menu.resumeGame = this::close;  // Settings > Textures: Save On-Screen Textures, Reload Textures
             // A new language: the window is made again around the same tab (the game stays paused).
             menu.languageChanged = () -> tabs.post(() -> {
                 final int open = menu.section();

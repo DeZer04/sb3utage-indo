@@ -58,6 +58,8 @@ final class SettingsMenu {
     Runnable languageChanged;
     /** Closes the menu and opens the touch layout editor (the game's menu), or null. */
     Runnable layoutEditor;
+    /** In the game: closes the menu and the game goes on (Save On-Screen Textures needs its next frames). */
+    Runnable resumeGame;
 
     SettingsMenu(Activity activity, LinearLayout rows, boolean inGame, Runnable onChanged) {
         this.activity = activity;
@@ -317,6 +319,11 @@ final class SettingsMenu {
 
     /** Everything about the game's textures: packs, dump, the key report and HD Textures. */
     private void showTextures() {
+        if (inGame && resumeGame != null && AppFiles.hasFileAccess(activity)) {
+            group(Tr.t("Texture Creator"));
+            showTextureCreator();
+            group(Tr.t("Custom Textures"));
+        }
         showCustomTextures();
         group(Tr.t("Texture Size"));
         showTextureScale();
@@ -324,6 +331,23 @@ final class SettingsMenu {
         showTextureTools();
         group(Tr.t("HD Textures"));
         showHdTextures();
+    }
+
+    /**
+     * In the game, first: what a skin maker presses most. Pause on the hero, save what is on screen, edit
+     * the PNGs into a mod, reload (TextureTools; the steps are in Textures/README.txt).
+     */
+    private void showTextureCreator() {
+        explainedActionRow(Tr.t("Save On-Screen Textures"), Tr.t("Closes the menu and saves every texture of the "
+                        + "next frames as a PNG, with an index.txt (most used first), to Textures/Dump/Snapshot_<date>. "
+                        + "Pause on your hero first."),
+                Tr.t("Save"), () -> TextureTools.snapshot(activity, resumeGame));
+        explainedActionRow(Tr.t("Reload Textures"), settings.customTextures()
+                        ? Tr.t("Reads the ticked mods again, ticks changed below too, so an edited PNG shows "
+                                + "without a restart.")
+                        : Tr.t("Turn Custom Textures on to choose."),
+                settings.customTextures() ? Tr.t("Reload") : null,
+                () -> TextureTools.reload(activity, settings, resumeGame));
     }
 
     /**
@@ -440,6 +464,9 @@ final class SettingsMenu {
             rows.addView(bulk, Ui.matchWidth(dp(4)));
         }
         valueRow(Tr.t("Mods Folder"), folder, Tr.t("Rescan"), () -> TexturePacks.recount());
+        explainedActionRow(Tr.t("Import Mod (.zip)"), Tr.t("A texture mod shared as a .zip: unpacked into its own "
+                        + "folder here, then shown above, not ticked."),
+                Tr.t("Import"), () -> TextureImport.start(activity, this::changed));
     }
 
     /** A wrapped line of text between rows (cards do not show their descriptions in this menu). */
@@ -665,6 +692,21 @@ final class SettingsMenu {
                                 + "storage: turn it off when done.")
                         : Tr.t("Turn Custom Textures on to choose."),
                 settings.dumpTextures(), settings.customTextures(), on -> settings.setDumpTextures(on));
+        final boolean dumping = settings.customTextures() && settings.dumpTextures();
+        restart(null);
+        toggleRow(Tr.t("Session Folders"), dumping
+                        ? Tr.t("Each start of the game dumps into its own folder, ") + folder + Tr.t("/Dump/Session_<date>: "
+                                + "it holds only what that session showed (one hero in Free Battle, for example).")
+                        : Tr.t("Turn Dump Textures on to choose."),
+                settings.dumpSessions(), dumping, on -> settings.setDumpSessions(on));
+        toggleRow(Tr.t("Texture Creator Mode"), settings.customTextures()
+                        ? Tr.t("While playing, a ticked mod is reloaded a moment after one of its files changes "
+                                + "(looked at every 2 s): save a PNG and see it in the game. Turn it off when done.")
+                        : Tr.t("Turn Custom Textures on to choose."),
+                settings.textureCreator(), settings.customTextures(), on -> {
+                    settings.setTextureCreator(on);
+                    if (inGame) TextureTools.setWatch(on);
+                });
         restart(null);
         toggleRow(Tr.t("Report Texture Keys"), Tr.t("Lists the name of every texture the game uses in the log (only "
                         + "the names, no pictures), so testers can check that texture packs match the game."),
