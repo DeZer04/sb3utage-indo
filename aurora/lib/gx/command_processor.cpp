@@ -2856,11 +2856,20 @@ static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCo
     const float wide =
         std::max({ramp(width, 1.0f, 1.7f) * ramp(height, 0.04f, 0.08f), ramp(height, 1.5f, 1.9f), side});
     if (wide > 0.0f) {
+      // An end past the game's side is taken at the side: the game's x = +-1 lands on the screen's edge, so what
+      // the game keeps past its side stays out of view. Mapped through its own far end, a long piece reaching past
+      // the side (the main menu's diagonal rods and bands, the title's strokes) pulled its hidden part into view
+      // (a Poco on 1.0.7-dev18.5, against the same screens in 16:9). A draw wholly past one side keeps its ends.
       const float s = g_fill2DSqueeze;
-      const float left = fill2d_screen_x(minX, s);
-      const float right = fill2d_screen_x(maxX, s);
-      const float endsScale = width > 1e-4f ? (right - left) / width : s;
-      const float endsOffset = left - endsScale * minX;
+      const float l = std::max(minX, -1.0f);
+      const float r = std::min(maxX, 1.0f);
+      const bool inView = r - l > 1e-3f;
+      const float x0 = inView ? l : minX;
+      const float x1 = inView ? r : maxX;
+      const float left = fill2d_screen_x(x0, s);
+      const float right = fill2d_screen_x(x1, s);
+      const float endsScale = x1 - x0 > 1e-4f ? (right - left) / (x1 - x0) : s;
+      const float endsOffset = left - endsScale * x0;
       map.scale = s + (endsScale - s) * wide;
       map.offset = endsOffset * wide;
       map.on = std::fabs(map.scale - s) > 1e-5f || std::fabs(map.offset) > 1e-5f;
