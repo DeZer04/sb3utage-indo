@@ -3136,9 +3136,9 @@ static void note_effect_skip(u16 vtxCount) noexcept {
 
 // PowerVR (webgpu::g_skipAdditive2D): the 3D glows that add light (sparks, a character's aura, glints in the sky)
 // flickered orange or blue there for a frame now and then, as the 2D ones flashed yellow, and Reduce Effects ended
-// it (an OPPO A54 on 1.0.7-dev21, Sasuke's third story stage). So on PowerVR they are skipped as Reduce Effects
-// skips them, but those drawn from the game's own pictures (_GX_TF_PC), which the 2D rule keeps for the gauge.
-// BASARA_GLOW3D=1 draws them all again.
+// it (an OPPO A54 on 1.0.7-dev21, Sasuke's third story stage). So on PowerVR they are skipped exactly as Reduce
+// Effects skips them. dev22 kept those drawn from the game's own pictures (_GX_TF_PC), as the 2D rule keeps the
+// gauge's, and the flicker stayed: the gauge is 2D, and in 3D nothing needs keeping. BASARA_GLOW3D=1 draws them all.
 static bool skip_effect_draw(u16 vtxCount) noexcept {
   const bool reduce = g_reduceEffects.load(std::memory_order_relaxed);
   if (!reduce && !webgpu::g_skipAdditive2D) LIKELY {
@@ -3155,16 +3155,6 @@ static bool skip_effect_draw(u16 vtxCount) noexcept {
     }();
     if (drawAll) {
       return false;
-    }
-    for (u32 i = 0; i < g_gxState.numTevStages && i < MaxTevStages; ++i) {
-      const auto& stage = g_gxState.tevStages[i];
-      if (stage.texMapId >= GX_MAX_TEXMAP || !tev_stage_combiner_uses_texture(stage)) continue;
-      if (const auto& tex = get_texture(stage.texMapId)) {
-        if ((tex.texObj.format() & _GX_TF_PC) != 0) {
-          return false;
-        }
-        break;
-      }
     }
   }
   note_effect_skip(vtxCount);
