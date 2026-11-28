@@ -991,6 +991,9 @@ final class SettingsMenu {
         toggleRow(Tr.t("Infinite Basara"), Tr.t("Your BASARA gauge fills up as soon as it grows; a BASARA art still "
                         + "empties it."),
                 settings.cheatInfiniteBasara(), on -> settings.setCheatInfiniteBasara(on));
+        toggleRow(Tr.t("Infinite Sengoku Boost"), Tr.t("The ring around your portrait fills up as soon as it "
+                        + "grows; a Sengoku Boost still runs its course and empties it."),
+                settings.cheatInfiniteBoost(), on -> settings.setCheatInfiniteBoost(on));
         toggleRow(Tr.t("Unlock All"), Tr.t("Opens every general, extra costume, Japan game destination and the "
                         + "whole gallery. What the game saves stays open after you turn this off."),
                 settings.cheatUnlockAll(), on -> settings.setCheatUnlockAll(on));

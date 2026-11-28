@@ -71,6 +71,7 @@ struct RuntimeUserConfig {
     std::optional<uint32_t> cheatMoneyOnceSeq;
     std::optional<bool> cheatInfiniteHp;
     std::optional<bool> cheatInfiniteBasara;
+    std::optional<bool> cheatInfiniteBoost;  // [cheats] infinite_boost: the Sengoku Boost gauge (cheats.cpp)
     std::optional<bool> cheatUnlockAll;
     std::optional<std::string> gamepadMap;  // [input] gamepad_map: VirtualRemote::SetGamepadMap
     std::optional<float> cheatCameraDistance;  // [cheats] camera_distance: 1 = the game's camera, up to 2 farther
@@ -646,6 +647,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.cheatMoneyOnceSeq = FindConfigUint(document, "cheats", "money_once_seq");
     config.cheatInfiniteHp = FindConfigValue<bool>(document, "cheats", "infinite_hp");
     config.cheatInfiniteBasara = FindConfigValue<bool>(document, "cheats", "infinite_basara");
+    config.cheatInfiniteBoost = FindConfigValue<bool>(document, "cheats", "infinite_boost");
     config.cheatUnlockAll = FindConfigValue<bool>(document, "cheats", "unlock_all");
     config.gamepadMap = FindConfigValue<std::string>(document, "input", "gamepad_map");
     if (auto value = FindConfigFloat(document, "cheats", "camera_distance"); value && *value >= 1.0f && *value <= 2.0f) {
@@ -1290,6 +1292,7 @@ inline uint32_t CheatMoneyAmount() { return Get().cheatMoneyAmount.value_or(9'99
 inline uint32_t CheatMoneyOnceSeq() { return Get().cheatMoneyOnceSeq.value_or(0u); }
 inline bool CheatInfiniteHp() { return Get().cheatInfiniteHp.value_or(false); }
 inline bool CheatInfiniteBasara() { return Get().cheatInfiniteBasara.value_or(false); }
+inline bool CheatInfiniteBoost() { return Get().cheatInfiniteBoost.value_or(false); }
 inline bool CheatUnlockAll() { return Get().cheatUnlockAll.value_or(false); }
 inline std::string GamepadMap() { return Get().gamepadMap.value_or(std::string()); }
 inline float CheatCameraDistance() { return Get().cheatCameraDistance.value_or(1.0f); }

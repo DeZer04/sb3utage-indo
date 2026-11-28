@@ -125,11 +125,11 @@ JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSetVSy
 // GameActivity.nativeApplyCheats: Settings > Cheats (cheats.h). A Once request applies at the next frame.
 JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeApplyCheats(
     JNIEnv*, jclass, jint money, jint amount, jint onceSeq, jboolean infiniteHp, jboolean infiniteBasara,
-    jboolean unlockAll)
+    jboolean unlockAll, jboolean infiniteBoost)
 {
     Cheats::SetFromLauncher(static_cast<int32_t>(money), static_cast<uint32_t>(amount < 0 ? 0 : amount),
                             static_cast<uint32_t>(onceSeq), infiniteHp == JNI_TRUE, infiniteBasara == JNI_TRUE,
-                            unlockAll == JNI_TRUE);
+                            unlockAll == JNI_TRUE, infiniteBoost == JNI_TRUE);
 }
 
 bool UtageLockOnToggle();  // hle/basara_frameskip.cpp

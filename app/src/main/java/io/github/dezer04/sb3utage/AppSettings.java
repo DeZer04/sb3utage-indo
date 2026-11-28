@@ -50,6 +50,8 @@ final class AppSettings {
     void setCheatInfiniteHp(boolean on) { prefs.edit().putBoolean("cheat_infinite_hp", on).commit(); }
     boolean cheatInfiniteBasara() { return BuildConfig.CHEATS && prefs.getBoolean("cheat_infinite_basara", false); }
     void setCheatInfiniteBasara(boolean on) { prefs.edit().putBoolean("cheat_infinite_basara", on).commit(); }
+    boolean cheatInfiniteBoost() { return BuildConfig.CHEATS && prefs.getBoolean("cheat_infinite_boost", false); }
+    void setCheatInfiniteBoost(boolean on) { prefs.edit().putBoolean("cheat_infinite_boost", on).commit(); }
     boolean cheatUnlockAll() { return BuildConfig.CHEATS && prefs.getBoolean("cheat_unlock_all", false); }
     void setCheatUnlockAll(boolean on) { prefs.edit().putBoolean("cheat_unlock_all", on).commit(); }
 

@@ -21,7 +21,7 @@ bool Available();
 // money: kMoney*; amount: the money Infinite holds and Once sets (clamped to kMaxMoney); onceSeq: a Once
 // request is applied at the next frame when it differs from the last one seen; unlockAll: see Apply().
 void SetFromLauncher(int32_t money, uint32_t amount, uint32_t onceSeq, bool infiniteHp, bool infiniteBasara,
-                     bool unlockAll);
+                     bool unlockAll, bool infiniteBoost);
 
 // Camera distance (1 = the game's own camera, up to 2 = twice as far from what it looks at).
 // Config.toml [cheats] camera_distance, env BASARA_CAMERA_DISTANCE, or the launcher.

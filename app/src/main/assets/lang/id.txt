@@ -167,6 +167,8 @@ Set Now	Atur Sekarang
 Money is set when you go back to the game.	Uang diatur saat kamu kembali ke game.
 Infinite HP	HP Tak Terbatas
 Infinite Basara	Basara Tak Terbatas
+Infinite Sengoku Boost	Sengoku Boost Tak Terbatas
+The ring around your portrait fills up as soon as it grows; a Sengoku Boost still runs its course and empties it.	Cincin di sekitar potretmu langsung penuh begitu bertambah; Sengoku Boost tetap berjalan sampai habis dan mengosongkannya.
 Unlock All	Buka Semua
 0 to 9,999,999.	0 sampai 9.999.999.
 Save	Simpan
@@ -717,7 +719,7 @@ Steadier sound on slow phones	Suara lebih stabil di HP lambat
 On slow phones (an OPPO A54, Helio P35) the sound of movies and cutscenes wavered and cut out for an instant: the game's sound arrives there in lumps up to a quarter second apart, and each gap was taken for the game slowing down. It now plays at its own pace, a little further behind the picture on those phones only.	Di HP lambat (misalnya OPPO A54, Helio P35), suara video dan cutscene bergoyang dan sesekali putus sesaat: di sana suara game datang bergumpal dengan jeda sampai seperempat detik, dan tiap jeda dikira game sedang melambat. Kini suara diputar dengan temponya sendiri, sedikit lebih tertinggal dari gambar, hanya di HP seperti itu.
 With the 30 FPS Lock, the sound of the story movies stuttered on every phone: the movie's sound came in up to twice as fast as it plays and was squeezed to keep up. It now comes in at its own speed.	Dengan Kunci 30 FPS, suara video cerita tersendat di semua HP: suara video masuk sampai dua kali lebih cepat dari seharusnya lalu dipadatkan agar terkejar. Kini suara masuk dengan kecepatan aslinya.
 On PowerVR GPUs (an OPPO A54), the white glows of ultimates can flash yellow on some frames. Still being looked into.	Di GPU PowerVR (misalnya OPPO A54), kilau putih saat ultimate kadang berkedip kuning di beberapa frame. Masih ditelusuri.
-On PowerVR GPUs (an OPPO A54), the glow around a character in an ultimate or Basara mode flashed yellow on some frames. That glow is no longer drawn on PowerVR: the ultimate itself, the HUD and the full Basara gauge show as before.	Di GPU PowerVR (OPPO A54), cahaya di sekitar karakter saat ulti atau Mode Basara berkedip kuning di beberapa frame. Cahaya itu tidak lagi digambar di PowerVR: ulti, HUD, dan gauge Basara yang penuh tetap tampil seperti biasa.
+On PowerVR GPUs (an OPPO A54), an ultimate or Basara mode flashed yellow on some frames. The two screen-wide flashes behind it are no longer drawn on PowerVR: the ultimate itself and the HUD, the full Sengoku Boost ring included, show as before.	Di GPU PowerVR (OPPO A54), ulti atau Mode Basara berkedip kuning di beberapa frame. Dua kilatan selebar layar di baliknya kini tidak digambar di PowerVR: ulti dan HUD, termasuk cincin Sengoku Boost yang penuh, tetap tampil seperti biasa.
 Right after an update a slow phone builds its shaders again for a few minutes: the game can stutter and a line of dialogue can repeat until Shaders reaches 100%.	Setelah update, HP yang lambat menyusun ulang shader selama beberapa menit: game bisa tersendat dan dialog bisa terulang sampai Shaders mencapai 100%.
 Texture Size	Ukuran Tekstur
 Full	Penuh
@@ -832,3 +834,4 @@ With the OpenGL ES renderer the screen could stay black after coming back from a
 A message when the app's data folder was deleted (by a cleaner app, for example) instead of a game that fails to start.	Ada pesan jelas saat folder data aplikasi terhapus (misalnya oleh aplikasi pembersih), bukan game yang gagal dibuka.
 With Widescreen 3D, enemies at the far left and right of a battle can appear a moment late: the game itself only looks at its own 16:9 view.	Dengan Widescreen 3D, musuh di ujung kiri dan kanan battle bisa muncul sedikit telat: game sendiri hanya memperhatikan pandangan 16:9 miliknya.
 Frameskip in Settings › Performance works as in Dolphin: Off or 1 to 4, the game keeps moving every frame and draws one in 2 to 5. It replaces Frameskip Auto; the 30 FPS Lock stays.	Frameskip di Pengaturan › Performa kini seperti di Dolphin: Mati atau 1 sampai 4, game tetap bergerak setiap frame dan menggambar satu dari 2 sampai 5 frame. Menggantikan Frameskip Otomatis; Kunci 30 FPS tetap ada.
+Cheats: Infinite Sengoku Boost, the ring around the portrait, full as soon as it grows.	Cheat: Sengoku Boost Tak Terbatas, cincin di sekitar potret langsung penuh begitu bertambah.

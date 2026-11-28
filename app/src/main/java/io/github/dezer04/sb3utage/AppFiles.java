@@ -703,6 +703,7 @@ final class AppFiles {
                 + "money_once_seq = " + settings.cheatMoneySeq() + "\n"
                 + "infinite_hp = " + settings.cheatInfiniteHp() + "\n"
                 + "infinite_basara = " + settings.cheatInfiniteBasara() + "\n"
+                + "infinite_boost = " + settings.cheatInfiniteBoost() + "\n"
                 + "unlock_all = " + settings.cheatUnlockAll() + "\n"
                 + "camera_distance = " + String.format(java.util.Locale.ROOT, "%.2f", settings.cameraDistanceFactor()) + "\n"
                 + "\n[input]\n"

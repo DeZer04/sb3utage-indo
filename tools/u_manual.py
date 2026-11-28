@@ -4013,6 +4013,105 @@ void OsHleInternal::PreemptStatsTick(std::chrono::steady_clock::time_point now)
             PreemptOn() ? "" : "; preemption off (BASARA_PREEMPT=0)");
 }
 '''),
+    # Cheat: infinite Sengoku Boost (1.0.7-dev18.4).
+    ('include/runtime_config.h',
+     '''    std::optional<bool> cheatInfiniteBasara;
+''',
+     '''    std::optional<bool> cheatInfiniteBasara;
+    std::optional<bool> cheatInfiniteBoost;  // [cheats] infinite_boost: the Sengoku Boost gauge (cheats.cpp)
+'''),
+    ('include/runtime_config.h',
+     '''    config.cheatInfiniteBasara = FindConfigValue<bool>(document, "cheats", "infinite_basara");
+''',
+     '''    config.cheatInfiniteBasara = FindConfigValue<bool>(document, "cheats", "infinite_basara");
+    config.cheatInfiniteBoost = FindConfigValue<bool>(document, "cheats", "infinite_boost");
+'''),
+    ('include/runtime_config.h',
+     '''inline bool CheatInfiniteBasara() { return Get().cheatInfiniteBasara.value_or(false); }
+''',
+     '''inline bool CheatInfiniteBasara() { return Get().cheatInfiniteBasara.value_or(false); }
+inline bool CheatInfiniteBoost() { return Get().cheatInfiniteBoost.value_or(false); }
+'''),
+    ('include/cheats.h',
+     '''void SetFromLauncher(int32_t money, uint32_t amount, uint32_t onceSeq, bool infiniteHp, bool infiniteBasara,
+                     bool unlockAll);
+''',
+     '''void SetFromLauncher(int32_t money, uint32_t amount, uint32_t onceSeq, bool infiniteHp, bool infiniteBasara,
+                     bool unlockAll, bool infiniteBoost);
+'''),
+    ('src/cheats.cpp',
+     '''std::atomic<bool> g_infiniteBasara{RuntimeConfigFile::CheatInfiniteBasara()};
+''',
+     '''std::atomic<bool> g_infiniteBasara{RuntimeConfigFile::CheatInfiniteBasara()};
+std::atomic<bool> g_infiniteBoost{RuntimeConfigFile::CheatInfiniteBoost()};
+'''),
+    ('src/cheats.cpp',
+     '''void SetFromLauncher(int32_t money, uint32_t amount, uint32_t onceSeq, bool infiniteHp, bool infiniteBasara,
+                     bool unlockAll) {
+''',
+     '''void SetFromLauncher(int32_t money, uint32_t amount, uint32_t onceSeq, bool infiniteHp, bool infiniteBasara,
+                     bool unlockAll, bool infiniteBoost) {
+'''),
+    ('src/cheats.cpp',
+     '''    g_infiniteBasara = infiniteBasara;
+''',
+     '''    g_infiniteBasara = infiniteBasara;
+    g_infiniteBoost = infiniteBoost;
+'''),
+    ('src/cheats.cpp',
+     '''// - The save's game data: money at 0x811AA454;''',
+     '''// - The Sengoku Boost gauge (the ring around the portrait): +0x14A0 of 10000 in P1's player object, the one
+//   the game's own add (func_804AE15C) takes: *(*(*(0x808F3498) + 0x230) + 0x1C0), 0x808F3498 being r13 - 0x7088.
+// - The save's game data: money at 0x811AA454;'''),
+    ('src/cheats.cpp',
+     '''bool InGuestHeap(uint32_t p) { return p >= 0x80000000u && p < 0x81800000u - 0x400u; }
+''',
+     '''bool InGuestHeap(uint32_t p) { return p >= 0x80000000u && p < 0x81800000u - 0x400u; }
+// MEM1 or MEM2: the player objects can sit in either.
+bool InGuestRam(uint32_t p) { return InGuestHeap(p) || (p >= 0x90000000u && p < 0x94000000u - 0x2000u); }
+'''),
+    ('src/cheats.cpp',
+     '''    const bool hp = g_infiniteHp.load(std::memory_order_relaxed);
+    const bool basara = g_infiniteBasara.load(std::memory_order_relaxed);
+    if (!hp && !basara) {
+''',
+     '''    if (g_infiniteBoost.load(std::memory_order_relaxed)) {
+        // Full as soon as it grows, as the Gecko code "Sengoku Boost gauge MAX when it grows" (044AE1E4 60000000)
+        // makes the game's own add do: a boost still runs its course and empties it.
+        constexpr uint32_t kBoostMax = 10000u;
+        static uint32_t s_player = 0, s_last = 0;
+        static bool s_logged = false;
+        uint32_t game = 0, slot = 0, player = 0, gauge = 0;
+        if (Memory::TryRead32(0x808F3498u, game) && InGuestRam(game) && Memory::TryRead32(game + 0x230u, slot) &&
+            InGuestRam(slot) && Memory::TryRead32(slot + 0x1C0u, player) && InGuestRam(player) &&
+            Memory::TryRead32(player + 0x14A0u, gauge) && gauge <= kBoostMax) {
+            if (player == s_player && gauge > s_last && gauge < kBoostMax &&
+                Memory::TryWrite32(player + 0x14A0u, kBoostMax)) {
+                LogOnce(s_logged, "infinite Sengoku Boost filled the gauge", kBoostMax);
+                gauge = kBoostMax;
+            }
+            s_player = player;
+            s_last = gauge;
+        } else {
+            s_player = 0;
+        }
+    }
+    const bool hp = g_infiniteHp.load(std::memory_order_relaxed);
+    const bool basara = g_infiniteBasara.load(std::memory_order_relaxed);
+    if (!hp && !basara) {
+'''),
+    ('src/android/android_bridge.cpp',
+     '''    JNIEnv*, jclass, jint money, jint amount, jint onceSeq, jboolean infiniteHp, jboolean infiniteBasara,
+    jboolean unlockAll)
+''',
+     '''    JNIEnv*, jclass, jint money, jint amount, jint onceSeq, jboolean infiniteHp, jboolean infiniteBasara,
+    jboolean unlockAll, jboolean infiniteBoost)
+'''),
+    ('src/android/android_bridge.cpp',
+     '''                            unlockAll == JNI_TRUE);
+''',
+     '''                            unlockAll == JNI_TRUE, infiniteBoost == JNI_TRUE);
+'''),
 ]
 
 

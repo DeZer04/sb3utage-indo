@@ -44,6 +44,7 @@ final class ReleaseNotes {
                     "Frameskip in Settings › Performance works as in Dolphin: Off or 1 to 4, the game keeps moving every frame and draws one in 2 to 5. It replaces Frameskip Auto; the 30 FPS Lock stays.",
                     "Swap ○ and × for the touch controls, and a touch camera sensitivity.",
                     "The launcher turns with the phone: landscape as well as portrait.",
+                    "Cheats: Infinite Sengoku Boost, the ring around the portrait, full as soon as it grows.",
                 },
                 new String[] {
                     "The sound was late behind the picture on every phone: the app asked Android for 32 kHz, which no phone gives its low-latency path. It now plays at the phone's own rate on that path, and one long frame (a load) no longer keeps the sound behind for many seconds after.",
@@ -63,7 +64,7 @@ final class ReleaseNotes {
                     "Share Log now picks the newest run as well as the last crash: a game that froze and was closed by hand was left out when an older run had crashed, and a run without a crash report no longer says \"Closed normally\".",
                     "A patch update now downloads only the files that changed when there is a small update from the version you have (Full Patch Indo 1.3 to 1.3.1: 5.5 MB instead of 256 MB); otherwise the whole patch, as before.",
                     "On an ADVAN S50 the game could close at the title screen when Android caught a file handle being closed twice (fdsan). Android now only notes it in its log and the game goes on.",
-                    "On PowerVR GPUs (an OPPO A54), the glow around a character in an ultimate or Basara mode flashed yellow on some frames. That glow is no longer drawn on PowerVR: the ultimate itself, the HUD and the full Basara gauge show as before.",
+                    "On PowerVR GPUs (an OPPO A54), an ultimate or Basara mode flashed yellow on some frames. The two screen-wide flashes behind it are no longer drawn on PowerVR: the ultimate itself and the HUD, the full Sengoku Boost ring included, show as before.",
                 },
                 new String[] {
                     "With Widescreen 3D, enemies at the far left and right of a battle can appear a moment late: the game itself only looks at its own 16:9 view.",

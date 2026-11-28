@@ -3098,10 +3098,11 @@ static u32 blended_2d_class() noexcept {
 
 // PowerVR (webgpu::g_skipAdditive2D): the 2D glows that add light, around a character in an ultimate or
 // Basara mode, flash yellow there; they are not drawn. The OPPO A54 ran without them (the debug aid
-// AURORA_DBG_SKIP_2D=add below) with no flash and the HUD whole. A short one is drawn: the full Basara gauge
-// adds light too, and vanished with them (an OPPO A54 on 1.0.7-dev18.2). Short is under an eighth of the
-// screen's height (BASARA_GLOW_SKIP_HEIGHT, in clip units of 2 for the screen). Each new kind kept or skipped
-// is logged, 32 at most.
+// AURORA_DBG_SKIP_2D=add below) with no flash and the HUD whole. Only the screen-high ones go: the HUD's glows
+// add light too, and the full Sengoku Boost ring around the portrait vanished with them (an OPPO A54 on
+// 1.0.7-dev18.2). With every glow drawn the A54 logged two screen-high flashes in an ultimate (x -4..4 and -1..1,
+// 2 high) and the HUD's at most 1.38 high; skipping from 1.9 up (BASARA_GLOW_SKIP_HEIGHT, in clip units of 2 for
+// the screen) kept the ring. Each new kind kept or skipped is logged, 32 at most.
 static bool skip_additive_2d(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept {
   if (!webgpu::g_skipAdditive2D) LIKELY {
     return false;
@@ -3113,7 +3114,7 @@ static bool skip_additive_2d(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32
   static const float minHeight = [] {
     const char* v = std::getenv("BASARA_GLOW_SKIP_HEIGHT");
     const float f = v != nullptr ? static_cast<float>(std::atof(v)) : 0.0f;
-    return f > 0.0f && f <= 2.5f ? f : 0.25f;
+    return f > 0.0f && f <= 2.5f ? f : 1.9f;
   }();
   Ortho2DBounds b;
   if (!ortho_2d_bounds(fmt, vertices, vtxCount, vtxSize, b)) {

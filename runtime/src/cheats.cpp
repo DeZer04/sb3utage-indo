@@ -23,6 +23,7 @@ std::atomic<uint32_t> g_onceSeq{RuntimeConfigFile::CheatMoneyOnceSeq()};
 std::atomic<bool> g_oncePending{false};
 std::atomic<bool> g_infiniteHp{RuntimeConfigFile::CheatInfiniteHp()};
 std::atomic<bool> g_infiniteBasara{RuntimeConfigFile::CheatInfiniteBasara()};
+std::atomic<bool> g_infiniteBoost{RuntimeConfigFile::CheatInfiniteBoost()};
 std::atomic<bool> g_unlockAll{RuntimeConfigFile::CheatUnlockAll()};
 
 } // namespace
@@ -45,11 +46,12 @@ float CameraDistance() { return Available() ? g_cameraDistance.load(std::memory_
 void SetCameraDistance(float distance) { g_cameraDistance = ClampDistance(distance); }
 
 void SetFromLauncher(int32_t money, uint32_t amount, uint32_t onceSeq, bool infiniteHp, bool infiniteBasara,
-                     bool unlockAll) {
+                     bool unlockAll, bool infiniteBoost) {
     g_money = std::clamp<int32_t>(money, kMoneyOff, kMoneyOnce);
     g_amount = std::min(amount, kMaxMoney);
     g_infiniteHp = infiniteHp;
     g_infiniteBasara = infiniteBasara;
+    g_infiniteBoost = infiniteBoost;
     g_unlockAll = unlockAll;
     if (g_onceSeq.exchange(onceSeq) != onceSeq && money == kMoneyOnce) {
         g_oncePending = true;
@@ -62,6 +64,8 @@ void SetFromLauncher(int32_t money, uint32_t amount, uint32_t onceSeq, bool infi
 // when what it holds makes sense.
 // - P1's battle status (pointer at 0x810468B0, P2's at +4): HP at +0x204 of max +0x208, the BASARA
 //   gauge at +0x220 of max +0x224 (func_8014A4F4 adds to it and clamps at the max).
+// - The Sengoku Boost gauge (the ring around the portrait): +0x14A0 of 10000 in P1's player object, the one
+//   the game's own add (func_804AE15C) takes: *(*(*(0x808F3498) + 0x230) + 0x1C0), 0x808F3498 being r13 - 0x7088.
 // - The save's game data: money at 0x811AA454; open generals 0x811AA668, extra costumes 0x811AA64C,
 //   Japan game destinations 0x811AA694 (bit masks); gallery movies 0x811AA830/834, music 0x811AA81C/820
 //   and the u16 at 0x811AA826, titles 0x811AA808/80C; the 30 generals' levels at 0x811AB260, 0x60 apart.
@@ -71,6 +75,8 @@ constexpr uint32_t kUtageStatusPtr = 0x810468B0u;
 constexpr uint32_t kUtageMoney = 0x811AA454u;
 
 bool InGuestHeap(uint32_t p) { return p >= 0x80000000u && p < 0x81800000u - 0x400u; }
+// MEM1 or MEM2: the player objects can sit in either.
+bool InGuestRam(uint32_t p) { return InGuestHeap(p) || (p >= 0x90000000u && p < 0x94000000u - 0x2000u); }
 
 uint32_t UtageStatus() {
     for (const uint32_t shift : kUtageShifts) {
@@ -154,6 +160,27 @@ void Apply() {
                 ++s_logged;
                 RT_LOGF(RT_TAG_OS, "cheats: unlock all opened %u masks\n", opened);
             }
+        }
+    }
+    if (g_infiniteBoost.load(std::memory_order_relaxed)) {
+        // Full as soon as it grows, as the Gecko code "Sengoku Boost gauge MAX when it grows" (044AE1E4 60000000)
+        // makes the game's own add do: a boost still runs its course and empties it.
+        constexpr uint32_t kBoostMax = 10000u;
+        static uint32_t s_player = 0, s_last = 0;
+        static bool s_logged = false;
+        uint32_t game = 0, slot = 0, player = 0, gauge = 0;
+        if (Memory::TryRead32(0x808F3498u, game) && InGuestRam(game) && Memory::TryRead32(game + 0x230u, slot) &&
+            InGuestRam(slot) && Memory::TryRead32(slot + 0x1C0u, player) && InGuestRam(player) &&
+            Memory::TryRead32(player + 0x14A0u, gauge) && gauge <= kBoostMax) {
+            if (player == s_player && gauge > s_last && gauge < kBoostMax &&
+                Memory::TryWrite32(player + 0x14A0u, kBoostMax)) {
+                LogOnce(s_logged, "infinite Sengoku Boost filled the gauge", kBoostMax);
+                gauge = kBoostMax;
+            }
+            s_player = player;
+            s_last = gauge;
+        } else {
+            s_player = 0;
         }
     }
     const bool hp = g_infiniteHp.load(std::memory_order_relaxed);
