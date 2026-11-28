@@ -35,7 +35,7 @@ final class HomePage {
     private final AppSettings settings;
     private final Runnable changed;  // the launcher's own refresh (Play hides while a patch installs)
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final LinearLayout view;
+    private final LinearLayout gameCard, patchCard;
     private final LinearLayout gameRows;
     private final LinearLayout patchRows;
     private final LinearLayout patchActions;
@@ -54,28 +54,27 @@ final class HomePage {
         this.activity = activity;
         this.settings = settings;
         this.changed = changed;
-        view = new LinearLayout(activity);
-        view.setOrientation(LinearLayout.VERTICAL);
-
-        final LinearLayout game = card(Tr.t("Game"));
+        gameCard = card();
         gameRows = new LinearLayout(activity);
         gameRows.setOrientation(LinearLayout.VERTICAL);
-        game.addView(gameRows, Ui.matchWidth(dp(6)));
-        view.addView(game, Ui.matchWidth(dp(14)));
+        gameCard.addView(gameRows, Ui.matchWidth(0));
 
-        final LinearLayout patches = card(Tr.t("Translation Patch"));
+        patchCard = card();
         patchRows = new LinearLayout(activity);
         patchRows.setOrientation(LinearLayout.VERTICAL);
-        patches.addView(patchRows, Ui.matchWidth(dp(8)));
+        patchCard.addView(patchRows, Ui.matchWidth(0));
         patchActions = new LinearLayout(activity);
         patchActions.setOrientation(LinearLayout.VERTICAL);
-        patches.addView(patchActions, Ui.matchWidth(dp(12)));
+        patchCard.addView(patchActions, Ui.matchWidth(dp(12)));
         patchNote = Ui.text(activity, "", 11.5f, Ui.MUTED);
-        patches.addView(patchNote, Ui.matchWidth(dp(10)));
-        view.addView(patches, Ui.matchWidth(dp(14)));
+        patchCard.addView(patchNote, Ui.matchWidth(dp(10)));
     }
 
-    View view() { return view; }
+    /** The Game tab: the game file and how it is read. */
+    View gameView() { return gameCard; }
+
+    /** The Patch tab: the translation patches. */
+    View patchView() { return patchCard; }
 
     /** A patch is being downloaded or installed: the game must not start. */
     boolean busy() { return busy; }
@@ -492,12 +491,11 @@ final class HomePage {
 
     // --- views ---------------------------------------------------------------------------------
 
-    private LinearLayout card(String title) {
+    private LinearLayout card() {
         final LinearLayout card = new LinearLayout(activity);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(Ui.box(activity, Ui.CARD, Ui.BORDER, Ui.RADIUS_WINDOW));
         card.setPadding(dp(18), dp(16), dp(18), dp(16));
-        card.addView(Ui.caption(activity, title));
         return card;
     }
 

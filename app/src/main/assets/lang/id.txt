@@ -878,3 +878,6 @@ Port & translation: DeZer04	Port & terjemahan: DeZer04
 Android port & Indonesian translation by DeZer04	Port Android & terjemahan Indonesia oleh DeZer04
 Send Log to Telegram: an error message (a patch that didn't install, a game file that couldn't load, a game that closed) has a button that opens Telegram with the newest log, the app's error log and the phone's details; choose deoexp and send. Also in Settings › System, with Support on Telegram.	Kirim Log ke Telegram: pesan error (patch gagal dipasang, file game tidak bisa dimuat, game tertutup) punya tombol yang membuka Telegram dengan log terbaru, log error aplikasi, dan detail HP; pilih deoexp lalu kirim. Ada juga di Setelan › System, bersama Bantuan di Telegram.
 Credits: the start screen and a short splash when the game starts show who made the port and the translation, and the Credits list each part with its author.	Kredit: layar awal dan splash singkat saat game mulai menunjukkan pembuat port dan terjemahannya, dan Credits merinci tiap bagian beserta pembuatnya.
+About	Tentang
+Full Credits	Kredit Lengkap
+Project Page	Halaman Proyek

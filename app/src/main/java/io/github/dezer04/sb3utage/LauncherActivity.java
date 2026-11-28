@@ -107,7 +107,13 @@ public final class LauncherActivity extends Activity {
     private boolean importing;   // a game file is being unpacked
     private boolean playChosen;  // Play was tapped on the first page
     private HomePage home;
-    private LinearLayout card;             // the title, state, Play and support (arrange places it)
+    private LinearLayout card;             // the hero: title, credit, Play, state, language (arrange places it)
+    private LinearLayout tabs;             // the tab bar and the open tab under it (arrange places it)
+    private LinearLayout tabBar, tabBody;
+    private static final int TAB_PATCH = 0, TAB_GAME = 1, TAB_ABOUT = 2;
+    private int tab = -1;                  // -1: not chosen yet (Game until there is a game, then Patch)
+    private boolean hadGame;               // at the last refresh: a game that just loaded opens the Patch tab
+    private View about;
     private android.widget.FrameLayout root;
     private boolean landscapeLayout;
     /** What follows the update check: the next step at start, or back to the game. */
@@ -294,57 +300,63 @@ public final class LauncherActivity extends Activity {
         overridePendingTransition(0, 0);
     }
 
-    // --- the page: the title, one line of state and Play; the game and its patches beside or under them
+    // --- the page: the hero card (title, credit, Play, state, language) and the tabs under or beside it
 
     private View page() {
-        // Everything on one card; the game and its patches (HomePage) beside it in landscape, under it
-        // in portrait (arrange).
+        // The hero: who made it and Play; the patches, the game and the rest in tabs (arrange places both).
         card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
         card.setBackground(Ui.box(this, Ui.CARD, Ui.BORDER, Ui.RADIUS_WINDOW));
-        card.setPadding(dp(28), dp(26), dp(28), dp(24));
+        card.setPadding(dp(24), dp(22), dp(24), dp(18));
         card.setElevation(dp(8));
         final View mark = new View(this);
         mark.setBackground(Ui.box(this, Ui.ACCENT, 0, Ui.RADIUS_PILL));
         card.addView(mark, new LinearLayout.LayoutParams(dp(36), dp(4)));
-        final TextView title = text("SB3Utage", 24);
+        final TextView title = text("SB3Utage", 28);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        card.addView(title, matchWidth(dp(14)));
-        final TextView version = text("Sengoku BASARA 3 Utage  ·  v" + versionText(), 12);
-        version.setTextColor(FAINT);
-        card.addView(version, matchWidth(dp(4)));
+        card.addView(title, matchWidth(dp(12)));
         // Whose the port is, on the first screen; a tap opens the Credits.
         final TextView author = text(Tr.t("Android port & Indonesian translation by DeZer04"), 13);
         author.setTextColor(Ui.ACCENT);
         author.setTypeface(Typeface.DEFAULT_BOLD);
         author.setOnClickListener(v -> Credits.show(this));
-        card.addView(author, matchWidth(dp(6)));
-        // The launcher's language (the game's menu has it too: Display > Language).
-        final LinearLayout languages = new LinearLayout(this);
-        languages.setGravity(Gravity.CENTER);
-        final int shown = Tr.resolve(settings.language());
-        languages.addView(Ui.chip(this, "Bahasa Indonesia", shown == Tr.INDONESIAN, true,
-                v -> changeLanguage(Tr.INDONESIAN)));
-        final LinearLayout.LayoutParams englishParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        englishParams.leftMargin = dp(8);
-        languages.addView(Ui.chip(this, "English", shown == Tr.ENGLISH, true, v -> changeLanguage(Tr.ENGLISH)),
-                englishParams);
-        card.addView(languages, matchWidth(dp(14)));
-        status = text("", 14);
-        status.setTextColor(MUTED);
-        card.addView(status, matchWidth(dp(20)));
+        card.addView(author, matchWidth(dp(2)));
+        final TextView version = text("Sengoku BASARA 3 Utage  ·  v" + versionText(), 12);
+        version.setTextColor(FAINT);
+        card.addView(version, matchWidth(dp(4)));
         primary = Ui.button(this, R.drawable.ic_folder, Tr.t("Choose Game File"), Ui.PRIMARY, v -> onPrimary());
         final LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         buttonParams.topMargin = dp(18);
         card.addView(primary, buttonParams);
-        final LinearLayout.LayoutParams supportParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        supportParams.topMargin = dp(10);
-        card.addView(saweriaButton(this), supportParams);
+        // One line of state, and the launcher's language beside it (the game's menu has it too: Display >
+        // Language).
+        final LinearLayout bottom = new LinearLayout(this);
+        bottom.setGravity(Gravity.CENTER_VERTICAL);
+        status = text("", 13);
+        status.setTextColor(MUTED);
+        status.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        bottom.addView(status, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        final int shown = Tr.resolve(settings.language());
+        final LinearLayout languages = segments(new String[] {"ID", "EN"},
+                shown == Tr.INDONESIAN ? 0 : 1, which -> changeLanguage(which == 0 ? Tr.INDONESIAN : Tr.ENGLISH));
+        final LinearLayout.LayoutParams languageParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        languageParams.leftMargin = dp(12);
+        bottom.addView(languages, languageParams);
+        card.addView(bottom, matchWidth(dp(14)));
         home = new HomePage(this, settings, this::refresh);
+        about = aboutPage();
+        tabs = new LinearLayout(this);
+        tabs.setOrientation(LinearLayout.VERTICAL);
+        tabBar = new LinearLayout(this);
+        tabs.addView(tabBar, matchWidth(0));
+        tabBody = new LinearLayout(this);
+        tabBody.setOrientation(LinearLayout.VERTICAL);
+        tabs.addView(tabBody, matchWidth(dp(10)));
+        hadGame = AppFiles.hasGameData(this);
+        showTab(tab >= 0 ? tab : hadGame ? TAB_PATCH : TAB_GAME);
         primaryLabel = findLabel(primary);
         primaryIcon = (android.widget.ImageView) primary.getChildAt(0);
         primary.setVisibility(View.GONE);
@@ -371,7 +383,7 @@ public final class LauncherActivity extends Activity {
      */
     private void arrange(boolean landscape) {
         landscapeLayout = landscape;
-        final View page = home.view();
+        final View page = tabs;
         for (View v : new View[] {card, page}) {
             if (v.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) v.getParent()).removeView(v);
         }
@@ -386,7 +398,10 @@ public final class LauncherActivity extends Activity {
                     android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT));
             final int cardWidth = Math.min(dp(420), width - dp(48));
             column.addView(card, new LinearLayout.LayoutParams(cardWidth, LinearLayout.LayoutParams.WRAP_CONTENT));
-            column.addView(page, new LinearLayout.LayoutParams(cardWidth, LinearLayout.LayoutParams.WRAP_CONTENT));
+            final LinearLayout.LayoutParams pageParams = new LinearLayout.LayoutParams(cardWidth,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            pageParams.topMargin = dp(14);
+            column.addView(page, pageParams);
             root.addView(scroll);
             return;
         }
@@ -414,6 +429,78 @@ public final class LauncherActivity extends Activity {
         row.addView(right, rightParams);
         root.addView(row, new android.widget.FrameLayout.LayoutParams(
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    // --- the tabs -----------------------------------------------------------------------------------------
+
+    /** A row of `labels` on one rounded bar, `active` in the accent; a tap on another runs `pick`. */
+    private LinearLayout segments(String[] labels, int active, java.util.function.IntConsumer pick) {
+        final LinearLayout bar = new LinearLayout(this);
+        bar.setBackground(Ui.box(this, Ui.RAISED, Ui.BORDER, Ui.RADIUS_PILL));
+        bar.setPadding(dp(3), dp(3), dp(3), dp(3));
+        for (int i = 0; i < labels.length; ++i) {
+            final int index = i;
+            final TextView item = Ui.text(this, labels[i], 13, i == active ? Color.WHITE : Ui.SECONDARY);
+            item.setGravity(Gravity.CENTER);
+            item.setSingleLine(true);
+            item.setTypeface(i == active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            item.setPadding(dp(12), dp(6), dp(12), dp(6));
+            item.setMinHeight(dp(32));
+            if (i == active) item.setBackground(Ui.box(this, Ui.ACCENT, 0, Ui.RADIUS_PILL));
+            else item.setBackground(Ui.touchBox(this, 0, 0, Ui.RADIUS_PILL));
+            item.setOnClickListener(v -> {
+                if (index != active) pick.accept(index);
+            });
+            bar.addView(item, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        return bar;
+    }
+
+    /** Opens tab `which` (TAB_PATCH, TAB_GAME, TAB_ABOUT): the bar marks it and its page shows under it. */
+    private void showTab(int which) {
+        tab = which;
+        tabBar.removeAllViews();
+        tabBar.addView(segments(new String[] {Tr.t("Patch"), Tr.t("Game"), Tr.t("About")}, which, this::showTab),
+                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        final View page = which == TAB_PATCH ? home.patchView() : which == TAB_GAME ? home.gameView() : about;
+        tabBody.removeAllViews();
+        if (page.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) page.getParent()).removeView(page);
+        tabBody.addView(page, matchWidth(0));
+    }
+
+    /** The About tab: who made it, support, what each version brought and the source. */
+    private View aboutPage() {
+        final LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackground(Ui.box(this, Ui.CARD, Ui.BORDER, Ui.RADIUS_WINDOW));
+        page.setPadding(dp(18), dp(16), dp(18), dp(16));
+        page.addView(credit(Tr.t("Android port & Indonesian translation"), Credits.AUTHOR), matchWidth(0));
+        page.addView(credit(Tr.t("Full Indo + Sin-Nohara Textures"), "Sin-Nohara · " + Credits.AUTHOR), matchWidth(dp(10)));
+        page.addView(credit(Tr.t("Menu and touch button design"), "hikki@datfooldive"), matchWidth(dp(10)));
+        page.addView(Ui.button(this, 0, Tr.t("Full Credits"), Ui.PLAIN, v -> Credits.show(this)), matchWidth(dp(14)));
+        page.addView(saweriaButton(this), matchWidth(dp(14)));
+        page.addView(Ui.button(this, 0, "✈  " + Tr.t("Support on Telegram") + "  ·  t.me/deoexp", Ui.PLAIN,
+                v -> LogShare.openTelegram(this)), matchWidth(dp(8)));
+        page.addView(Ui.button(this, 0, Tr.t("What's New"), Ui.PLAIN, v -> ReleaseNotes.showAll(this)), matchWidth(dp(8)));
+        page.addView(Ui.button(this, 0, Tr.t("Project Page") + "  ·  GPLv3", Ui.PLAIN, v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(PROJECT_URL)));
+            } catch (ActivityNotFoundException ignored) {
+                // no browser
+            }
+        }), matchWidth(dp(8)));
+        return page;
+    }
+
+    /** One part of the credits: what (small) and who (bold). */
+    private View credit(String what, String who) {
+        final LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.addView(Ui.text(this, what, 12, FAINT));
+        final TextView name = Ui.text(this, who, 16, Ui.TEXT);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        row.addView(name);
+        return row;
     }
 
     private android.widget.ScrollView scrolling() {
@@ -485,6 +572,9 @@ public final class LauncherActivity extends Activity {
         final boolean act = !importing && !updating && !launched && (home == null || !home.busy());
         primary.setVisibility(act ? View.VISIBLE : View.GONE);
         if (primaryLabel != null) primaryLabel.setText(ready ? Tr.t("Play") : Tr.t("Choose Game File"));
+        // The game file just loaded: on to the patches.
+        if (present && !hadGame && tab == TAB_GAME && tabBar != null) showTab(TAB_PATCH);
+        hadGame = present;
         primaryIcon.setImageResource(ready ? R.drawable.ic_play : R.drawable.ic_folder);
     }
 
