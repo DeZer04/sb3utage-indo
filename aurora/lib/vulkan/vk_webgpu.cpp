@@ -3565,6 +3565,7 @@ extern "C" {
 // textureCompressionBC, so BC replacement textures are refused on GPUs without it (most Mali, Qualcomm's
 // driver) instead of failing at image creation.
 bool aurora_vk_has_bc() { return g_device != nullptr && g_device->hasBC; }
+bool aurora_vk_tier0() { return g_device != nullptr && g_device->legacy; }
 
 void aurora_vk_save_pipeline_cache() {
   if (g_device != nullptr) {

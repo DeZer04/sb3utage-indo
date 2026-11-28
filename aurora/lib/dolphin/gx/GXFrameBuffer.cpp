@@ -566,7 +566,8 @@ void GXCopyDisp(void* dest, GXBool clear) {
                             GX_TF_RGBA8, nullptr, false, &copyFilter, false,
                             static_cast<float>(rect.height) / std::max<float>(g_gxState.dispCopySrc.height, 1.0f),
                             (g_gxState.copyClamp & GX_CLAMP_TOP) != 0,
-                            (g_gxState.copyClamp & GX_CLAMP_BOTTOM) != 0);
+                            (g_gxState.copyClamp & GX_CLAMP_BOTTOM) != 0, /*persistentCopy=*/false,
+                            /*displayCopy=*/true);
   aurora::gx::set_display_copy_present_source();
 }
 

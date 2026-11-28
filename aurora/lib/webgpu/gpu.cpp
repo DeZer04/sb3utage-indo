@@ -66,7 +66,9 @@ extern "C" void aurora_vk_wait_submit_idle();
 extern "C" void aurora_vk_clear_attachments(WGPURenderPassEncoder pass, bool clearColor, WGPUColor color,
                                             bool clearDepth, float depth, uint32_t x, uint32_t y, uint32_t width,
                                             uint32_t height);
+extern "C" bool aurora_vk_tier0();
 bool vulkan_backend_active() noexcept { return aurora_wgpu_vk; }
+bool vulkan_tier0() noexcept { return aurora_wgpu_vk && aurora_vk_tier0(); }
 static void set_vulkan_backend(bool on) { aurora_wgpu_vk = on; }
 void vulkan_flush_buffer_range(const wgpu::Buffer& buffer, uint64_t offset, uint64_t size) noexcept {
   if (aurora_wgpu_vk) {
@@ -95,6 +97,7 @@ void vulkan_clear_attachments(const wgpu::RenderPassEncoder& pass, bool clearCol
 }
 #else
 bool vulkan_backend_active() noexcept { return false; }
+bool vulkan_tier0() noexcept { return false; }
 static void set_vulkan_backend(bool) {}
 static bool vulkan_backend_has_bc() { return true; }
 void vulkan_flush_buffer_range(const wgpu::Buffer&, uint64_t, uint64_t) noexcept {}

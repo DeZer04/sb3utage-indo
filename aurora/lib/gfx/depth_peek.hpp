@@ -23,6 +23,8 @@ FrameMapping capture_frame_mapping() noexcept;
 
 void encode_frame_snapshot(const wgpu::CommandEncoder& cmd, const wgpu::TextureView& depthView,
                            wgpu::Extent3D sourceSize, uint32_t msaaSamples, const FrameMapping& mapping) noexcept;
+// A snapshot has been requested and not encoded yet (the next encode_frame_snapshot may take it).
+bool snapshot_wanted() noexcept;
 void after_submit() noexcept;
 
 namespace testing {
