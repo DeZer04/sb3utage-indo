@@ -2558,17 +2558,28 @@ struct Fill2DMap {
 // side goes on unsqueezed (a sliding layer). Only a wide draw's ends go through it. The edge was 0.98: the save
 // screen's bars end near 0.96 and stopped short of the edges (an OPPO A54 and a Poco, 1.0.7-dev18.1). Continuous, so two draws that meet still meet. `s` is the squeeze (Fill 2D)
 // or the camera's widening (Hor+ screen planes).
-static float fill2d_screen_x(float x, float s) noexcept {
+static float fill2d_inner() noexcept {
   static const float inner = [] {
     const char* v = std::getenv("BASARA_FILL2D_INNER");
     const float f = v != nullptr ? static_cast<float>(std::atof(v)) : 0.0f;
     return f >= 0.3f && f <= 0.97f ? f : 0.92f;
   }();
+  return inner;
+}
+
+static float fill2d_edge() noexcept {
   static const float edge = [] {
+    const float inner = fill2d_inner();
     const char* v = std::getenv("BASARA_FILL2D_EDGE");
     const float f = v != nullptr ? static_cast<float>(std::atof(v)) : 0.0f;
     return f > inner + 0.01f && f <= 1.0f ? f : std::max(0.95f, inner + 0.02f);
   }();
+  return edge;
+}
+
+static float fill2d_screen_x(float x, float s) noexcept {
+  const float inner = fill2d_inner();
+  const float edge = fill2d_edge();
   const float ax = std::fabs(x);
   float out;
   if (ax <= inner) {
@@ -2875,12 +2886,13 @@ static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCo
       map.on = std::fabs(map.scale - s) > 1e-5f || std::fabs(map.offset) > 1e-5f;
     }
   }
-  // A squeezed draw reaching past the game's side (a piece the game parks or slides there): squeezed, the game's
-  // offscreen strip |x| 1..1.17 is the wide screen's visible side, so that part showed where the Wii never drew
-  // it (brush remnants after a cutscene change; a loading screen that leaked at the left on an OPPO A54,
-  // 1.0.7-dev18.1). It is cut at the game's own edges instead (Fill2DStretch). dev18 mapped such draws part-way
-  // to the screen's edges, which still showed the part.
-  map.clip = !map.on && !g_orthoHorPlus && !movie && (minX < -1.0f || maxX > 1.0f);
+  // A squeezed draw reaching into the game's edge band (|x| past fill2d_edge, 0.95) is cut at the band. Squeezed,
+  // the game's offscreen strip |x| 1..1.17 is the wide screen's visible side, so a piece the game parks or slides
+  // there showed where the Wii never drew it (brush remnants after a cutscene change); and the band itself, which
+  // the wide layers fold onto the screen's edge, left a squeezed piece standing in the black beside them (the
+  // loading screen's picture edge, a strip 114 px in on an OPPO A54 and a Poco). The player chose to cut it
+  // (1.0.7-dev18.8). The HUD sits inside 0.92; a movie is never cut.
+  map.clip = !map.on && !g_orthoHorPlus && !movie && (minX < -fill2d_edge() || maxX > fill2d_edge());
   map.layer = !g_orthoHorPlus;
   // Logged: a draw across most of the width, and one near the game's side (dev18.3: the pieces of a band).
   if (s_logged.size() < kMaxLogged && (width >= 1.8f || std::max(-minX, maxX) >= 0.9f) && height >= 0.04f) UNLIKELY {
@@ -2935,9 +2947,9 @@ struct Fill2DStretch {
       float left = px(static_cast<float>(game.x));
       float right = px(static_cast<float>(game.x + game.width));
       if (map.clip) {
-        const float s = g_fill2DSqueeze;
-        left = std::max(left, vp.left + vp.width * (1.0f - s) * 0.5f);
-        right = std::min(right, vp.left + vp.width * (1.0f + s) * 0.5f);
+        const float e = g_fill2DSqueeze * fill2d_edge();
+        left = std::max(left, vp.left + vp.width * (1.0f - e) * 0.5f);
+        right = std::min(right, vp.left + vp.width * (1.0f + e) * 0.5f);
       }
       gfx::ClipRect cut = scissor;
       cut.x = static_cast<int32_t>(std::floor(left));
