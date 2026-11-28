@@ -2545,6 +2545,7 @@ struct Fill2DMap {
   float scale = 1.0f;   // times the game's own horizontal clip x
   float offset = 0.0f;  // added after
   bool perspective = false;  // a Hor+ screen plane (horplus_screen_plane): offset goes into the z column
+  bool clip = false;         // a squeezed draw cut at the game's own edges (Fill2DStretch)
 };
 
 // The game's |x| up to BASARA_FILL2D_INNER (0.92) stays squeezed; the band out to 0.98 stretches to the
@@ -2791,14 +2792,9 @@ static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCo
   const auto ramp = [](float v, float lo, float hi) { return std::clamp((v - lo) / (hi - lo), 0.0f, 1.0f); };
   Fill2DMap map;
   if (!g_orthoHorPlus && !movie && width <= 4.5f) {
-    // Also mapped, whatever their width: a screen-high draw (a brush wipe's 64x256 strips: squeezed while
-    // the black quads beside them were mapped, they tore at the sides), and a draw past the game's side.
-    // Squeezed, the game's offscreen strip |x| 1..1.25 is the wide screen's visible side, so a strip the
-    // game parks or slides there stayed in view (brush remnants at the sides after a cutscene change);
-    // mapped, it stays off the screen.
-    const float innerEnd = minX > 0.0f ? minX : maxX < 0.0f ? -maxX : 0.0f;  // its end nearest the middle
-    const float wide = std::max({ramp(width, 1.0f, 1.7f) * ramp(height, 0.04f, 0.08f), ramp(height, 1.5f, 1.9f),
-                                 ramp(std::max(-minX, maxX), 1.0f, 1.1f), ramp(innerEnd, 0.98f, 1.0f)});
+    // Also mapped, whatever its width: a screen-high draw (a brush wipe's 64x256 strips: squeezed while the
+    // black quads beside them were mapped, they tore at the sides).
+    const float wide = std::max(ramp(width, 1.0f, 1.7f) * ramp(height, 0.04f, 0.08f), ramp(height, 1.5f, 1.9f));
     if (wide > 0.0f) {
       const float s = g_fill2DSqueeze;
       const float left = fill2d_screen_x(minX, s);
@@ -2810,6 +2806,12 @@ static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCo
       map.on = std::fabs(map.scale - s) > 1e-5f || std::fabs(map.offset) > 1e-5f;
     }
   }
+  // A squeezed draw reaching past the game's side (a piece the game parks or slides there): squeezed, the game's
+  // offscreen strip |x| 1..1.17 is the wide screen's visible side, so that part showed where the Wii never drew
+  // it (brush remnants after a cutscene change; a loading screen that leaked at the left on an OPPO A54,
+  // 1.0.7-dev18.1). It is cut at the game's own edges instead (Fill2DStretch). dev18 mapped such draws part-way
+  // to the screen's edges, which still showed the part.
+  map.clip = !map.on && !g_orthoHorPlus && !movie && (minX < -1.0f || maxX > 1.0f);
   if (s_logged.size() < kMaxLogged && width >= 1.8f && height >= 0.04f) UNLIKELY {
     const auto bucket = [](float v) { return static_cast<u64>(static_cast<s64>(std::lround(v * 20.0f)) & 0xFF); };
     const u64 key = static_cast<u64>(g_orthoHorPlus ? 2 : map.on ? 1 : 0) | u64{vtxCount} << 2 |
@@ -2837,9 +2839,25 @@ static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCo
 struct Fill2DStretch {
   bool on;
   bool perspective = false;
+  bool clipped = false;
   float scale = 0.0f;
   float offset = 0.0f;
+  gfx::ClipRect scissor{};
   explicit Fill2DStretch(const Fill2DMap& map) noexcept : on(map.on), perspective(map.perspective) {
+    if (map.clip) UNLIKELY {
+      // The squeezed picture's span in the viewport, intersected with the game's own scissor.
+      const auto& vp = g_gxState.renderViewport;
+      const float s = g_fill2DSqueeze;
+      scissor = g_gxState.renderScissor;
+      const int32_t left = std::max(scissor.x, static_cast<int32_t>(std::floor(vp.left + vp.width * (1.0f - s) * 0.5f)));
+      const int32_t right = std::min(scissor.x + scissor.width,
+                                     static_cast<int32_t>(std::ceil(vp.left + vp.width * (1.0f + s) * 0.5f)));
+      gfx::ClipRect cut = scissor;
+      cut.x = left;
+      cut.width = std::max(0, right - left);
+      set_render_scissor(cut);
+      clipped = true;
+    }
     if (on) UNLIKELY {
       const int col = perspective ? 2 : 3;
       scale = g_gxState.proj.m0[0];
@@ -2851,6 +2869,9 @@ struct Fill2DStretch {
     }
   }
   ~Fill2DStretch() {
+    if (clipped) UNLIKELY {
+      set_render_scissor(scissor);
+    }
     if (on) UNLIKELY {
       g_gxState.proj.m0[0] = scale;
       g_gxState.proj.m0[perspective ? 2 : 3] = offset;
