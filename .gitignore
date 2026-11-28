@@ -36,6 +36,8 @@
 *.pdb
 *.ilk
 *.map
+# ...except the Android export list the native build links with (a linker version script, not a map)
+!/runtime/cmake/android_exports.map
 *.exe
 *.msi
 *.log
@@ -63,6 +65,8 @@ __pycache__/
 /CLAUDE.md
 /.agents/
 /.claude/
+# sentry-native's crash database (installation_id, last_crash), left by a Windows run in the repo's folder
+/.sentry-native/
 /.vscode/
 /.vs/
 /.idea/
