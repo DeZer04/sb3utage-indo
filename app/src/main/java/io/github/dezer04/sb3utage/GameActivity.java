@@ -320,7 +320,8 @@ public final class GameActivity extends SDLActivity
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        TouchSkins.onResult(this, requestCode, resultCode, data, this::touchSkinChanged);
+        if (TouchSkins.onResult(this, requestCode, resultCode, data, this::touchSkinChanged)) return;
+        TextureImport.onResult(this, requestCode, resultCode, data);
     }
 
     /** A skin imported or chosen, or a picture changed: the controls draw it and an open menu shows it. */
@@ -389,12 +390,6 @@ public final class GameActivity extends SDLActivity
     }
 
     /** Settings > Textures > Import Mod picks its .zip with the system's picker (TextureImport). */
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        TextureImport.onResult(this, requestCode, resultCode, data);
-    }
-
     // The game's menus take taps and the remote hides while they are up; it comes back a moment
     // after they go, so it doesn't blink while one menu screen hands over to the next.
     private final android.os.Handler menuPoll = new android.os.Handler(android.os.Looper.getMainLooper());

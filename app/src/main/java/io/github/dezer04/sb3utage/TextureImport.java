@@ -36,7 +36,7 @@ import java.util.zip.ZipInputStream;
  */
 final class TextureImport {
     private static final String TAG = "Basara";
-    static final int REQUEST_IMPORT = 31;
+    static final int REQUEST_IMPORT = 41;  // TouchSkins has 31 and 32
     private static final int MAX_ENTRIES = 100_000;
     /** Unpacked, all files together: packs run to a few hundred MB, a full HD pack to a few GB. */
     private static final long MAX_BYTES = 6L << 30;
