@@ -351,6 +351,9 @@ final class AppSettings {
     void setTouchCameraSensitivity(int level) { prefs.edit().putInt("touch_camera_sensitivity", level).commit(); }
     /** The touch ○ and × trade what they do (TouchControlsView.setSwapCircleCross). */
     boolean touchSwapCircleCross() { return prefs.getBoolean("touch_swap_circle_cross", false); }
+    /** Button Symbols (TouchControlsView.setSymbols): 0 Default, 1 PlayStation 3, 2 Xbox. */
+    int touchSymbols() { return Math.max(0, Math.min(2, prefs.getInt("touch_symbols", 0))); }
+    void setTouchSymbols(int symbols) { prefs.edit().putInt("touch_symbols", symbols).commit(); }
     void setTouchSwapCircleCross(boolean on) { prefs.edit().putBoolean("touch_swap_circle_cross", on).commit(); }
     /** Settings > Controls > Gamepad Buttons (GamepadButtons): "a=b,b=a,...", "" = the default layout. */
     String gamepadMap() { return prefs.getString("gamepad_map", ""); }

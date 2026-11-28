@@ -65,11 +65,27 @@ final class TouchIcons {
 
     void setColor(int color) { theme = color >= 0 && color < THEMES.length ? THEMES[color] : BLUE; }
 
+    /** The face buttons' colours (TouchControlsView.setSymbols): 0 as drawn so far, 1 PlayStation 3 (dark buttons
+     *  under coloured symbols), 2 Xbox (by place: A bottom green, B right red, X left blue, Y top yellow). */
+    private int faceScheme;
+    void setFaceScheme(int scheme) { faceScheme = scheme; }
+
     /** The colours of the sticks, D-pad and every button but A, B, X and Y. */
     private Palette chrome() { return theme; }
 
     /** A face button's colours (A green, B red, X blue, Y amber); everything else is the theme's. */
     private Palette paletteOf(int bit) {
+        final boolean face = bit == TouchControlsView.A || bit == TouchControlsView.B || bit == TouchControlsView.X
+                || bit == TouchControlsView.Y;
+        if (faceScheme == 1 && face) return WHITE;
+        if (faceScheme == 2 && face) {
+            switch (bit) {
+                case TouchControlsView.A: return RED;      // right: Xbox B
+                case TouchControlsView.B: return GREEN;    // bottom: Xbox A
+                case TouchControlsView.X: return AMBER;    // top: Xbox Y
+                default: return BLUE;                      // left: Xbox X
+            }
+        }
         switch (bit) {
             case TouchControlsView.A: return GREEN;
             case TouchControlsView.B: return RED;

@@ -44,6 +44,7 @@ final class ReleaseNotes {
                     "Frameskip in Settings › Performance works as in Dolphin: Off or 1 to 4, the game keeps moving every frame and draws one in 2 to 5. It replaces Frameskip Auto; the 30 FPS Lock stays.",
                     "Swap ○ and × for the touch controls, and a touch camera sensitivity.",
                     "A Switch Character button for the touch controls (L1 + ×), down and left of the face buttons; move or resize it in the layout editor.",
+                    "Button Symbols for the touch controls in Settings › Controls: Default, PlayStation 3 (○ × △ □) or Xbox (A B X Y), each in its own colours.",
                     "The launcher turns with the phone: landscape as well as portrait.",
                     "Cheats: Infinite Sengoku Boost, the ring around the portrait, full as soon as it grows.",
                 },

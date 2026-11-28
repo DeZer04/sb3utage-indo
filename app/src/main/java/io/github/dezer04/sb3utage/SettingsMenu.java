@@ -1050,6 +1050,10 @@ final class SettingsMenu {
         toggleRow(Tr.t("Swap ○ and ×"), Tr.t("The touch × becomes OK in the menus and BASARA in battle, and ○ "
                         + "becomes Back and Jump, as PlayStation players confirm with ×. Gamepads: Gamepad Buttons."),
                 settings.touchSwapCircleCross(), settings.touchControls(), on -> settings.setTouchSwapCircleCross(on));
+        choiceRow(Tr.t("Button Symbols"), Tr.t("How the touch buttons look. Default shows what each button does; "
+                        + "PlayStation 3 shows ○ × △ □ and L1-R2, Xbox shows A B X Y and LB-RT, each in its own colours."),
+                new String[] {Tr.t("Default"), "PlayStation 3", "Xbox"}, settings.touchSymbols(), settings.touchControls(),
+                which -> settings.setTouchSymbols(which));
         toggleRow(Tr.t("Fixed Left Stick"), Tr.t("On: the stick moves only when touched where it is drawn. "
                         + "Off: a thumb anywhere on the empty left side grabs it."),
                 settings.fixedStick(), on -> settings.setFixedStick(on));

@@ -304,6 +304,34 @@ final class TouchControlsView extends View {
 
     void setColor(int color) { icons.setColor(color); invalidate(); }
 
+    /** Button Symbols: Default (what each button does, the pictures), PlayStation 3 (o x triangle square, L1..R2)
+     *  or Xbox (A B X Y by place, LB..RT); the last two draw the Classic look with their own letters and colours. */
+    static final int SYMBOLS_DEFAULT = 0, SYMBOLS_PS3 = 1, SYMBOLS_XBOX = 2;
+    private int symbols = SYMBOLS_DEFAULT;
+    void setSymbols(int symbols) {
+        this.symbols = symbols;
+        icons.setFaceScheme(symbols);
+        setStyle(symbols == SYMBOLS_DEFAULT ? STYLE_MODERN : STYLE_CLASSIC);
+        invalidate();
+    }
+
+    /** A button's letter in the chosen symbols (its place's: a swap leaves letters where they are). */
+    private String letterOf(Button b) {
+        if (symbols != SYMBOLS_XBOX) return b.letter;
+        switch (b.bit) {
+            case A: return "B";
+            case B: return "A";
+            case X: return "Y";
+            case Y: return "X";
+            case L: return "LB";
+            case ZL: return "LT";
+            case R: return "RB";
+            case ZR: return "RT";
+            case MINUS: return "BACK";
+            default: return b.letter;
+        }
+    }
+
     /** The in-app recorder's time (GameActivity, twice a second), -1 while it is not recording: the REC badge. */
     void setRecordTime(long ms) {
         if (ms < 0 && recFinger >= 0) endRec();  // stopped from the menu with a finger on the badge
@@ -1456,15 +1484,16 @@ final class TouchControlsView extends View {
         if (style != STYLE_CLASSIC) {
             icons.button(canvas, look.bit, look.glyph, look.caption, b.letter, b.x, b.y, b.r, down, look.hot, b.small);
         } else if (b.halfWidth > b.r * 1.01f) {
-            icons.classicPill(canvas, b.bit, b.letter, b.caption, b.x, b.y, b.halfWidth, b.r, down, b.hot);
+            icons.classicPill(canvas, b.bit, letterOf(b), b.caption, b.x, b.y, b.halfWidth, b.r, down, b.hot);
         } else if (b.small) {
-            icons.classicSystem(canvas, b.bit, b.letter, b.bit == MENU || b.bit == ZOOM || b.bit == LOCK ? b.glyph : null,
+            icons.classicSystem(canvas, b.bit, letterOf(b), b.bit == MENU || b.bit == ZOOM || b.bit == LOCK ? b.glyph : null,
                     b.x, b.y, b.r, down);
         } else {
             final int seal = b.bit == A ? 1 : b.bit == B ? 2 : b.bit == X ? 3 : b.bit == Y ? 4 : 0;
             // A button without a letter of its own (L+X) shows its caption in the letter's place.
-            final String letter = b.letter != null ? b.letter : b.caption;
-            icons.classic(canvas, b.bit, letter, b.letter != null ? b.caption : null, b.x, b.y, b.r, down, b.hot, seal);
+            final String own = letterOf(b);
+            final String letter = own != null ? own : b.caption;
+            icons.classic(canvas, b.bit, letter, own != null ? b.caption : null, b.x, b.y, b.r, down, b.hot, seal);
         }
     }
 

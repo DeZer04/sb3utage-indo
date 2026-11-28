@@ -875,7 +875,7 @@ public final class GameActivity extends SDLActivity
         touch.setControlsVisible(settings.touchControls());
         touch.setHaptics(settings.haptics());
         touch.setTouchCamera(settings.touchCamera());
-        touch.setStyle(TouchControlsView.STYLE_MODERN);  // one look only, from PR #3
+        touch.setSymbols(settings.touchSymbols());  // Default draws the Modern look (PR #3)
         touch.setInvertCamera(settings.invertCamera());
         touch.setCameraSensitivity(settings.touchCameraSensitivity());
         touch.setSwapCircleCross(settings.touchSwapCircleCross());
