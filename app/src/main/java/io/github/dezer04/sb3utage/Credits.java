@@ -13,9 +13,9 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * Who made what, where players see it: the Credits sheet (the game's menu > System, the start screen), a
- * splash over the first seconds of each game start and a small "SB3Utage · DeZer04" while the game is on its
- * title and menus. With Full Indo + Sin-Nohara Textures, Sin-Nohara's name is on most menu textures, which
+ * Who made what, where players see it: the Credits sheet (the game's menu > System, the start screen) and a
+ * splash over the first seconds of each game start (a small mark on the menus was tried in 1.0.7-dev27 and
+ * left out at the user's request). With Full Indo + Sin-Nohara Textures, Sin-Nohara's name is on most menu textures, which
  * read as if the port were theirs (the user, 2026-11-28); these say whose the port and the translation are,
  * whatever the patch.
  */
@@ -136,22 +136,5 @@ final class Credits {
         final TextView view = Ui.text(activity, text, sp, color);
         view.setGravity(Gravity.CENTER_HORIZONTAL);
         return view;
-    }
-
-    /**
-     * "SB3Utage · DeZer04", small at the top middle of the screen, shown while the game is on its title and
-     * menus (setVisible from GameActivity's menu poll). Below the performance overlay when that is on.
-     */
-    static TextView addMark(Activity activity, boolean belowOverlay) {
-        final TextView mark = Ui.text(activity, "SB3Utage · " + AUTHOR, 11, 0xB3FFFFFF);
-        mark.setShadowLayer(Ui.dp(activity, 2), 0, Ui.dp(activity, 1), 0xCC000000);
-        mark.setClickable(false);
-        mark.setFocusable(false);
-        mark.setVisibility(View.GONE);
-        final FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        params.topMargin = Ui.dp(activity, belowOverlay ? 30 : 6);
-        activity.addContentView(mark, params);
-        return mark;
     }
 }

@@ -299,14 +299,6 @@ JNIEXPORT jboolean JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeGa
     return HostSuspend::Paused() ? JNI_TRUE : JNI_FALSE;
 }
 
-bool BasaraOnMenuScreen();  // hle/basara_frameskip.cpp
-
-// The game is on its title, menus or between battles (no battle, cutscene or movie): the menu credit shows.
-JNIEXPORT jboolean JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeOnMenuScreen(JNIEnv*, jclass)
-{
-    return BasaraOnMenuScreen() ? JNI_TRUE : JNI_FALSE;
-}
-
 // TextureTools.nativeSnapshot: Settings > Textures > Save On-Screen Textures. The folder the next frames'
 // textures go to (aurora gfx.h), or null when there is none or the last snapshot is still busy.
 JNIEXPORT jstring JNICALL Java_io_github_dezer04_sb3utage_TextureTools_nativeSnapshot(JNIEnv* env, jclass)
