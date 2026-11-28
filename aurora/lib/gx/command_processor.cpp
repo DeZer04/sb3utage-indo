@@ -2663,10 +2663,29 @@ static Fill2DMap horplus_screen_plane(GXVtxFmt fmt, const u8* vertices, u16 vtxC
     maxW = std::max(maxW, w);
   }
   const float width = maxX - minX;
-  if (maxW > minW * 1.05f || width > 4.5f) {
+  // Facing the screen: its nearest and farthest points within 5% of each other, or 30% for a blended effect that
+  // writes no depth (a colour wash or glow). An ultimate's wash shook with the camera past 5% on some frames and
+  // left the screen's sides for those frames (a Poco on 1.0.7-dev18.4: the sides flickered); geometry that
+  // writes depth (a wall, a floor) keeps the 5%, so the scene itself is never stretched.
+  const bool effect = g_gxState.blendMode == GX_BM_BLEND && !g_gxState.depthUpdate;
+  const float spread = effect ? 1.3f : 1.05f;
+  if (maxW > minW * spread || width > 4.5f) {
     return {};  // not facing the screen (a floor, a wall), or a strip that decodes far outside it
   }
   const float wide = std::clamp((width - 1.6f) / 0.35f, 0.0f, 1.0f);
+  if (wide < 1.0f && effect && width >= 1.2f) UNLIKELY {
+    // An effect across most of the view that does not reach its edges: logged (each size once, 32 at most),
+    // for the next look at a flicker at the sides.
+    static absl::flat_hash_set<u64> s_near;
+    if (s_near.size() < 32) {
+      const u64 key = static_cast<u64>(std::lround(width * 20.0f)) | u64{vtxCount} << 16 |
+                      static_cast<u64>(std::lround(maxW / minW * 100.0f)) << 24;
+      if (s_near.insert(key).second) {
+        Log.info("Hor+ screen plane: an effect short of the edges: {} vertices, x {:.3f}..{:.3f}, depth {:.1f}..{:.1f}",
+                 vtxCount, minX, maxX, minW, maxW);
+      }
+    }
+  }
   if (wide <= 0.0f) LIKELY {
     return {};
   }
