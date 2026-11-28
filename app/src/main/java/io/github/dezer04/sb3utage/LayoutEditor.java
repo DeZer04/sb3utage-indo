@@ -8,6 +8,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -116,46 +117,43 @@ final class LayoutEditor implements TouchControlsView.EditListener {
             }
         });
 
-        // 3: the selected control's picture in the touch skin (TouchSkins): one picked with the system's
-        // picker goes into the Custom skin, Reset image takes it out again. Saved at once (Cancel keeps it).
-        final LinearLayout images = new LinearLayout(activity);
-        images.setGravity(Gravity.CENTER_VERTICAL);
-        imageChip = chip(Tr.t("Change image"), v -> choosePart(false));
-        images.addView(imageChip);
-        resetImageChip = chip(Tr.t("Reset image"), v -> choosePart(true));
-        images.addView(resetImageChip, margins(dp(6), 0));
-        skinLabel = Ui.text(activity, "", 11, Ui.MUTED);
-        skinLabel.setGravity(Gravity.END);
-        skinLabel.setSingleLine(true);
-        skinLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        final LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        labelParams.leftMargin = dp(10);
-        images.addView(skinLabel, labelParams);
-        panel.addView(images, Ui.matchWidth(dp(8)));
-
-        // 4: stick mode and resets on the left, Cancel and Save on the right.
-        final LinearLayout actions = new LinearLayout(activity);
-        actions.setGravity(Gravity.CENTER_VERTICAL);
+        // 3: stick mode, the resets and the selected control's picture in the touch skin (TouchSkins: one picked with
+        // the system's picker goes into the Custom skin, Reset image takes it out again; saved at once, Cancel keeps
+        // it), in one row that scrolls sideways on a narrow screen, with Cancel and Save always in view on its
+        // right. As two rows of chips they pushed Save off a 1600x720 OPPO A54 (1.0.7-dev18).
+        final LinearLayout chips = new LinearLayout(activity);
+        chips.setGravity(Gravity.CENTER_VERTICAL);
         stickChip = chip("", v -> {
             touch.setFixedStick(!touch.fixedStick());
             refresh();
         });
-        actions.addView(stickChip);
+        chips.addView(stickChip);
         resetChip = chip(Tr.t("Reset Control"), v -> {
             final String key = touch.selected();
             if (key == null) return;
             touch.resetElement(key);
             refresh();
         });
-        actions.addView(resetChip, margins(dp(6), 0));
-        actions.addView(chip(Tr.t("Reset All"), v -> {
+        chips.addView(resetChip, margins(dp(6), 0));
+        chips.addView(chip(Tr.t("Reset All"), v -> {
             touch.resetElement(null);
             touch.beginScaleAll();
             refresh();
         }), margins(dp(6), 0));
-        actions.addView(new View(activity), new LinearLayout.LayoutParams(0, 1, 1f));
-        actions.addView(Ui.button(activity, 0, Tr.t("Cancel"), Ui.PLAIN, v -> cancel()));
+        imageChip = chip(Tr.t("Change image"), v -> choosePart(false));
+        chips.addView(imageChip, margins(dp(12), 0));
+        resetImageChip = chip(Tr.t("Reset image"), v -> choosePart(true));
+        chips.addView(resetImageChip, margins(dp(6), 0));
+        skinLabel = Ui.text(activity, "", 11, Ui.MUTED);
+        skinLabel.setSingleLine(true);
+        chips.addView(skinLabel, margins(dp(10), 0));
+        final HorizontalScrollView scroller = new HorizontalScrollView(activity);
+        scroller.setHorizontalScrollBarEnabled(false);
+        scroller.addView(chips);
+        final LinearLayout actions = new LinearLayout(activity);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        actions.addView(scroller, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        actions.addView(Ui.button(activity, 0, Tr.t("Cancel"), Ui.PLAIN, v -> cancel()), margins(dp(10), 0));
         actions.addView(Ui.button(activity, R.drawable.ic_save, Tr.t("Save"), Ui.PRIMARY, v -> save()), margins(dp(8), 0));
         panel.addView(actions, Ui.matchWidth(dp(8)));
 
