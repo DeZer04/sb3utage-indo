@@ -1,4 +1,4 @@
-// SB3 UTAGE:INDO patcher core: reads a launcher .patch (SB3UPAT1, tools/u_make_patch.py) and rebuilds
+// SB3Utage patcher core: reads a launcher .patch (SB3UPAT1, tools/u_make_patch.py) and rebuilds
 // each translated file from the player's own game, as the Android app does (GamePatch.java, Vcdiff.java).
 // Shared by the web patcher (docs/patcher/index.html) and its Node test (tools/u_web_patcher_test.mjs).
 
@@ -159,7 +159,7 @@ class BlobReader {
 /** The patch's header: {format, id, name, version, description, files, bytes, xml_name, xml, game, textures}. */
 export async function readHeader(blob) {
   const r = new BlobReader(blob);
-  if (await r.text(8) !== 'SB3UPAT1') throw new PatchError('Ini bukan file patch SB3 UTAGE:INDO (.patch).');
+  if (await r.text(8) !== 'SB3UPAT1') throw new PatchError('Ini bukan file patch SB3Utage (.patch).');
   const header = JSON.parse(await r.text(await r.u32()));
   return { header, reader: r };
 }
