@@ -1,4 +1,4 @@
-# SB3 UTAGE:INDO
+# SB3Utage
 
 An unofficial port of *Sengoku Basara 3 Utage* (Wii, NTSC-J, `S3HJ08`) to Android (arm64), with an Indonesian translation, by DeZer04.
 
@@ -9,7 +9,7 @@ An unofficial port of *Sengoku Basara 3 Utage* (Wii, NTSC-J, `S3HJ08`) to Androi
 **☕ Suka project ini? Dukung pengembangannya di [Saweria](https://saweria.co/deozz).** Tekstur Indonesia buatan Sin-Nohara: [saweria.co/SinNohara](https://saweria.co/SinNohara).
 
 > [!IMPORTANT]
-> This is DeZer04's project. Another Utage 3 project exists and is not related to this one. Official builds come only from this repository and its website; the app is named **SB3 UTAGE:INDO** with the package id `io.github.dezer04.sb3utage`.
+> This is DeZer04's project. Another Utage 3 project exists and is not related to this one. Official builds come only from this repository and its website; the app is named **SB3Utage** (SB3 UTAGE:INDO up to 1.0.6.1) with the package id `io.github.dezer04.sb3utage`.
 
 The game's PowerPC code is recompiled to C++ ahead of time on a PC and built into a native app, together with a runtime that stands in for the Wii's system software and a GX renderer on Vulkan. Nothing is emulated on the phone.
 
@@ -20,15 +20,15 @@ The game's PowerPC code is recompiled to C++ ahead of time on a PC and built int
 
 ### Ringkasan (Bahasa Indonesia)
 
-**SB3 UTAGE:INDO** adalah port tidak resmi *Sengoku Basara 3 Utage* (Wii, Jepang, `S3HJ08`) untuk Android (arm64). Kode game dikompilasi ulang menjadi aplikasi native, jadi tidak ada emulator yang berjalan di HP.
+**SB3Utage** (sampai 1.0.6.1 bernama SB3 UTAGE:INDO) adalah port tidak resmi *Sengoku Basara 3 Utage* (Wii, Jepang, `S3HJ08`) untuk Android (arm64). Kode game dikompilasi ulang menjadi aplikasi native, jadi tidak ada emulator yang berjalan di HP.
 
 - **Project resmi DeZer04.** Ada project Utage 3 lain yang tidak terkait. Unduh hanya dari repository ini atau situsnya: <https://dezer04.github.io/sb3utage-indo/>.
 - **Kebutuhan:** Android 10 ke atas (arm64) dan dump disc milikmu sendiri (`.iso` atau `.rvz`, `S3HJ08`). Vulkan disarankan.
 - **Main di emulator Dolphin (PC):** pakai [patcher di browser](https://dezer04.github.io/sb3utage-indo/patcher/) untuk membuat folder Riivolution dari game dan file patch.
 - **Unduh** APK hanya dari halaman [Releases](../../releases) repository ini.
-- **Terjemahan Indonesia** teks game: di halaman awal aplikasi, pilih **Full Patch Indo**, **Full Indo + Tekstur Sin-Nohara** (Full Patch dengan mod tekstur buatan Sin-Nohara, sejak 1.0.4), atau **Deskripsi Only** lalu **Pasang**. Semuanya bisa diunduh langsung di aplikasi (daftar [`patches.json`](patches.json)); file `.patch` lain dipasang dari folder Download atau `SB3UtageINDO/Patch`. Ganti ke Jepang asli kapan saja tanpa pasang ulang (Pengaturan > Sistem > Patch Terjemahan).
+- **Terjemahan Indonesia** teks game: di halaman awal aplikasi, pilih **Full Patch Indo**, **Full Indo + Tekstur Sin-Nohara** (Full Patch dengan mod tekstur buatan Sin-Nohara, sejak 1.0.4), atau **Deskripsi Only** lalu **Pasang**. Semuanya bisa diunduh langsung di aplikasi (daftar [`patches.json`](patches.json)); file `.patch` lain dipasang dari folder Download atau `SB3Utage/Patch`. Ganti ke Jepang asli kapan saja tanpa pasang ulang (Pengaturan > Sistem > Patch Terjemahan).
 - **Pengaturan** ada di menu dalam game (tombol Back atau ikon roda gigi), dalam bahasa Inggris dan Indonesia.
-- **Pengguna GPU PowerVR** (misalnya OPPO A54, Helio P35 / PowerVR GE8320): kilau putih saat ultimate kadang berkedip kuning di beberapa frame. Ini hanya visual dan masih ditelusuri. Pakai preset Low atau render 0.5x–0.75x dengan Kunci 30 FPS, dan setelah update tunggu Shaders 100% sebelum main.
+- **Pengguna GPU PowerVR** (misalnya OPPO A54, Helio P35 / PowerVR GE8320): sejak 1.0.7 ultimate dan Mode Basara tidak lagi berkilau kuning. Beberapa efek masih bisa berkedip oranye atau biru sesaat di battle: nyalakan Kurangi Efek di Pengaturan › Performa untuk menghilangkannya. Pakai preset Low atau render 0.5x–0.75x dengan Kunci 30 FPS, dan setelah update tunggu Shaders 100% sebelum main.
 - **Dukung pengembangan:** [saweria.co/deozz](https://saweria.co/deozz) (DeZer04). Untuk pembuat tekstur: [saweria.co/SinNohara](https://saweria.co/SinNohara).
 - **Ada masalah?** Pengaturan > Sistem > **Share Log**, lalu lampirkan di [GitHub issue](../../issues) baru (lihat [Reporting a problem](#reporting-a-problem)).
 
@@ -36,13 +36,13 @@ The game's PowerPC code is recompiled to C++ ahead of time on a PC and built int
 
 ## Status
 
-**Current release: [1.0.6.1](../../releases)** (November 2026). The game plays on Android from boot through the menus, Story, Free Battle and Unification (Penyatuan Negeri), with sound, saving and loading. What changed in each version is on the [Releases](../../releases) page and in the app under **What's New**.
+**Current release: [1.0.7](../../releases)** (November 2026). The game plays on Android from boot through the menus, Story, Free Battle and Unification (Penyatuan Negeri), with sound, saving and loading. What changed in each version is on the [Releases](../../releases) page and in the app under **What's New**.
 
 Known limits:
 
 - The first start after installing or updating builds the game's shaders in the background (a few minutes, a counter in the corner shows how far); some effects can appear a moment late until it finishes.
 - Busy battles can drop below 30 FPS on slower phones: the game's own code is the limit there. The presets, 30 FPS Lock and GX Thread help.
-- **PowerVR GPUs** (for example the OPPO A54, Helio P35 with PowerVR GE8320): the white glows of ultimates can flash yellow on some frames. It is cosmetic and still being looked into. These phones are CPU-bound: use the Low preset or a 0.5x-0.75x render resolution with the 30 FPS Lock, and after an update let Shaders reach 100% before playing (until then the game can stutter and a line of dialogue can repeat).
+- **PowerVR GPUs** (for example the OPPO A54, Helio P35 with PowerVR GE8320): since 1.0.7 ultimates and Basara mode no longer flash yellow. Some effects can still flicker orange or blue for a moment in battle; Reduce Effects (Settings > Performance) removes them. These phones are CPU-bound: use the Low preset or a 0.5x-0.75x render resolution with the 30 FPS Lock, and after an update let Shaders reach 100% before playing (until then the game can stutter and a line of dialogue can repeat).
 - The Wii HOME Menu is not available (its button is hidden).
 
 ### Tested phones
@@ -65,12 +65,12 @@ Your phone is not here, or runs differently? Send a Share Log (see [Reporting a 
 | Area | What it has |
 |---|---|
 | **In-game menu** | Every setting is in the game's menu (Back, or the gear): Display, Graphics, Performance, Controls, Save Data, Textures and System. English and Indonesian. |
-| **Performance** | Presets (Extreme Low, Low, Default, Medium, High), **Game Speed** (110–200%), Frameskip, 30 FPS Lock, V-Sync, Dynamic Resolution, GX Thread, Thermal Control, Sustained Performance, Disable Fog, Reduce Effects (Experimental), Upload Memory. A device profile picks the settings on first start. |
+| **Performance** | Presets (Extreme Low, Low, Default, Medium, High), **Game Speed** (110–200%), Frameskip (Off, 1-4), 30 FPS Lock, Cutscene 60 FPS, V-Sync, Dynamic Resolution, GX Thread, Thermal Control, Sustained Performance, Disable Fog, Reduce Effects (Experimental), Upload Memory. A device profile picks the settings on first start. |
 | **Shaders** | No waiting screen: shaders build in the background on the phone's small cores while you play, are kept on the phone (translated shaders and the driver's own cache) and load only when a scene needs them. |
 | **Graphics** | Renderer (Auto, Vulkan, WebGPU 1.2, OpenGL ES (Experimental)), Render and Display Resolution, upscalers, Texture Detail, Graphics Compatibility for GPUs whose drivers break the models, custom GPU drivers. |
-| **Display** | Aspect Ratio (4:3, 16:9, Fill Screen), Camera Distance for a wider battle view, Lock Target (Experimental), Performance Overlay (Bar or Minimal, chosen items, frame-time graph). |
-| **Controls** | On-screen Classic Controller with one icon per move, a layout editor and opacity, touch camera, LOCK and zoom buttons; gamepads in the Classic Controller layout with remappable buttons. |
-| **Textures** | Texture mods (.png or .dds, Dolphin names) in their own folders, ticked and ordered in the Textures tab; Texture Size (Full, 2x, 1x) to shrink large mod textures on phones with little RAM; texture dumping, texture key reports, HD Textures. |
+| **Display** | Aspect Ratio (4:3, 16:9, Fill Screen with Widescreen 3D and Proportional HUD (Experimental)), Camera Distance for a wider battle view, Lock Target (Experimental), Performance Overlay (Bar or Minimal, chosen items, frame-time graph). |
+| **Controls** | On-screen Classic Controller with one icon per move, a layout editor and opacity, touch camera and its sensitivity, LOCK, zoom and Switch Character buttons, Button Symbols (Default, PlayStation 3, Xbox), Swap ○ and ×, Touch Skin (your own pictures); gamepads in the Classic Controller layout with remappable buttons. |
+| **Textures** | Texture mods (.png or .dds, Dolphin names) in their own folders, ticked and ordered in the Textures tab; Texture Size (Full, 2x, 1x) to shrink large mod textures on phones with little RAM; texture dumping (also per session), Save On-Screen Textures, Reload Textures, Import Mod (.zip), texture key reports, HD Textures. |
 | **Tools** | Save backup and import, Share Log, Device Info, Reset and Clear, What's New. |
 
 ## Getting started
@@ -78,11 +78,11 @@ Your phone is not here, or runs differently? Send a Share Log (see [Reporting a 
 **Requirements:** Android 10 or newer, arm64. Vulkan is recommended; OpenGL ES is available as an experimental renderer.
 
 1. Install the APK from this repository's [latest release](../../releases). Do not use APKs from anywhere else.
-2. Open the app and allow file access when asked (the logs, saves and texture mods live in `SB3UtageINDO/` on the phone).
+2. Open the app and allow file access when asked (the logs, saves and texture mods live in `SB3Utage/` (an older `SB3UtageINDO/` moves there by itself) on the phone).
 3. Pick your own dump of the game (`.iso` or `.rvz`, Wii NTSC-J `S3HJ08`). Unpack it once (about 4 GB) or play it straight from the file; after that the app opens on its first page: the game's details, the translation patches and Play.
 4. The first start chooses settings for your phone and builds the shaders in the background. Change any setting from the game's menu (Back, or the gear).
 
-**Indonesian translation:** the game's own text (dialogue, menus) comes as a `.patch` file (only the differences from the original disc, about 112 MB for the full patch). On the app's first page choose **Full Patch Indo** or **Deskripsi Only** and **Install**: the patch is built from your own dump, whether the app reads the ISO/RVZ or unpacked it, into `SB3UtageINDO/Riivolution/<patch>`; your game file is not changed. Each patch keeps its own folder, so switching between Indonesian and the original Japanese is instant, on the first page or in Settings > System > **Translation Patch** (after Restart). A Riivolution package copied by hand into `SB3UtageINDO/Riivolution` (its `riivolution` and `S3HJ08` folders) shows up there too.
+**Indonesian translation:** the game's own text (dialogue, menus) comes as a `.patch` file (only the differences from the original disc, about 112 MB for the full patch). On the app's first page choose **Full Patch Indo** or **Deskripsi Only** and **Install**: the patch is built from your own dump, whether the app reads the ISO/RVZ or unpacked it, into `SB3Utage/Riivolution/<patch>`; your game file is not changed. Each patch keeps its own folder, so switching between Indonesian and the original Japanese is instant, on the first page or in Settings > System > **Translation Patch** (after Restart). A Riivolution package copied by hand into `SB3Utage/Riivolution` (its `riivolution` and `S3HJ08` folders) shows up there too.
 
 **Updates:** new versions are posted on [Releases](../../releases). Installing a new version over the old one keeps your save and settings.
 
@@ -90,18 +90,18 @@ Your phone is not here, or runs differently? Send a Share Log (see [Reporting a 
 
 The save lives in the app's own storage. In **Settings > Save Data**:
 
-- **Back Up** writes `sb3utage-save-DATE.zip` to `SB3UtageINDO/Saves`. Copy it to a PC or cloud drive to keep it safe.
+- **Back Up** writes `sb3utage-save-DATE.zip` to `SB3Utage/Saves`. Copy it to a PC or cloud drive to keep it safe.
 - **Import** replaces the save on the phone. It accepts:
   - a `.zip` made by Back Up,
   - a bare `save_h.bin`,
   - a `data.bin` copied to SD from a Wii (Data Management) or exported by Dolphin (Export Wii Save).
-- **Undo Last Import** brings back the save from before the last import. An automatic backup is kept in `SB3UtageINDO/Saves/Auto` before every import.
+- **Undo Last Import** brings back the save from before the last import. An automatic backup is kept in `SB3Utage/Saves/Auto` before every import.
 
 ## Reporting a problem
 
 In the app, Settings > System > **Share Log** puts the logs of the runs you pick (the crashed one first) and your device info in one zip. Attach it, with what you were doing, to a new [GitHub issue](../../issues).
 
-The logs are also on the phone, one folder per game start: `SB3UtageINDO/Logs/<date and time>/`.
+The logs are also on the phone, one folder per game start: `SB3Utage/Logs/<date and time>/`.
 
 ## Patch catalog (`patches.json`)
 
