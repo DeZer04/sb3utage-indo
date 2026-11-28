@@ -209,7 +209,9 @@ public final class GameActivity extends SDLActivity
             notePrepareError(prepareErrors, "DevTools", e);
         }
         if (prepareErrors.length() > 0) {
-            Toast.makeText(this, "Could not prepare the game's files: " + prepareErrors.toString().split("\n", 2)[0],
+            // Also in launcher.log: prepare_errors.txt needs the Logs folder, which "All files access" gives.
+            ErrorLog.write(this, "Could not prepare the game's files", prepareErrors.toString(), null);
+            Toast.makeText(this, Tr.t("Could not prepare the game's files: ") + prepareErrors.toString().split("\n", 2)[0],
                     Toast.LENGTH_LONG).show();
             if (logs != null) {
                 try (java.io.FileOutputStream out = new java.io.FileOutputStream(new java.io.File(logs, "prepare_errors.txt"))) {
@@ -233,7 +235,8 @@ public final class GameActivity extends SDLActivity
                 try {
                     gameFile = getContentResolver().openFileDescriptor(source, "r");
                 } catch (Exception e) {
-                    Log.e(TAG, "could not open the game file " + source, e);
+                    // The runtime then says the file can't be opened; the reason (a grant taken back...) is here.
+                    ErrorLog.write(this, "Could not open the game file", source.toString(), e);
                 }
                 // Not opened: fd -1, so the game says the file can't be opened rather than that no folder is set.
                 Os.setenv("BASARA_DVD_IMAGE", "/proc/self/fd/" + (gameFile != null ? gameFile.getFd() : -1), true);
@@ -295,8 +298,8 @@ public final class GameActivity extends SDLActivity
                 }
             }
         } catch (Exception e) {
-            Log.e(TAG, "could not prepare the game's files", e);
-            Toast.makeText(this, "Could not prepare the game's files: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            ErrorLog.write(this, "Could not prepare the game's files", "the game's environment", e);
+            Toast.makeText(this, Tr.t("Could not prepare the game's files: ") + e.getMessage(), Toast.LENGTH_LONG).show();
         }
         super.onCreate(savedInstanceState);
         applyDisplayResolution();
