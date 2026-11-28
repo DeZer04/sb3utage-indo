@@ -140,7 +140,7 @@ final class SettingsMenu {
                                 + "as Dolphin's widescreen does. From the next start of the game.")
                         : Tr.t("Choose Fill Screen to use it."),
                 settings.realWidescreen(), fill, on -> settings.setRealWidescreen(on));
-        toggleRow(Tr.t("Proportional HUD"), fill
+        toggleRow(Tr.t("Proportional HUD (Experimental)"), fill
                         ? Tr.t("Fill Screen keeps the HUD, text, menus and movies in their own shape instead of stretching "
                                 + "them; bars, fades and screen effects still reach the edges. Off: everything 2D stretches "
                                 + "to the screen, as in Dolphin. From the next start of the game.")

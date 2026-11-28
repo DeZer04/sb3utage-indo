@@ -215,9 +215,10 @@ final class AppSettings {
     /**
      * Fill Screen keeps the HUD, text, menus and movies in their 16:9 shape instead of stretching them to
      * the screen; 2D across the game's width still reaches the edges. A new key (not dev14/15's fill_2d):
-     * that version flickered and was turned off, this one maps 2D smoothly, so everyone starts with it on.
+     * that version flickered and was turned off. Experimental and off by default (1.0.7): some screens are
+     * built from pieces it cannot all place as the game does (strips at the sides, layers short of the edges).
      */
-    boolean proportionalHud() { return prefs.getBoolean("proportional_hud", true); }
+    boolean proportionalHud() { return prefs.getBoolean("proportional_hud", false); }
     void setProportionalHud(boolean on) { prefs.edit().putBoolean("proportional_hud", on).commit(); }
     boolean lockTarget() { return prefs.getBoolean("lock_target", false); }
     void setLockTarget(boolean on) { prefs.edit().putBoolean("lock_target", on).commit(); }

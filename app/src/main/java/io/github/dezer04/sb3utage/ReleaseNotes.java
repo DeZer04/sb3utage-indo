@@ -36,7 +36,7 @@ final class ReleaseNotes {
         new Entry("1.0.7", "Faster, sound in time, a picture that keeps its shape", "2026-11-28",
                 new String[] {
                     "Busy battles take less CPU: the game's own code calls, its single-precision math and the graphics path were made lighter, and a new optimization profile covers the graphics code too.",
-                    "Proportional HUD is back under Fill Screen, on by default: the HUD, text, menus and movies keep their shape while bars, fades and screen effects reach the edges. Off stretches all 2D to the screen as in Dolphin.",
+                    "Proportional HUD (Experimental) under Fill Screen, off by default: when on, the HUD, text, menus and movies keep their shape while bars, fades and screen effects reach the edges; some screens can still show strips at the sides. Off stretches all 2D to the screen as in Dolphin.",
                     "Cutscene 60 FPS in Settings › Performance, on by default: the game's 3D cutscenes are drawn at up to 60 FPS instead of the game's own 30, at the same speed and with the voices in time. Movies stay at 30.",
                     "Touch Skin in Settings › Controls: your own pictures for the touch buttons and sticks, from a folder or a .zip, or one at a time with Change image in the layout editor. TouchSkins/README.txt lists the names.",
                     "The REC badge of the recorder can be moved: long-press and drag it while recording, or place it in the layout editor like a button.",
