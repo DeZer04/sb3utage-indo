@@ -129,9 +129,13 @@ void WriteF32(uint32_t addr, float value) {
 // steps. At a 60 fps target (frameskip off or auto) the wait is dropped and the cutscene draws up to 59.94 frames
 // a second in half steps, sMain's own variable time step that battles use: the same speed, twice the pictures.
 // A movie keeps its 30 (g_utageMovieWait).
+// A movie is open in the game's movie system (0x808F34A8; the render frameskip's check, below): the frame wait
+// the movie player sets itself (g_utageMovieWait) may never be seen for a real .mo movie, so both count.
+bool MovieOpen();
+
 bool CutsceneSmooth(int mode) {
     static const bool s_on = RuntimeConfigFile::Cutscene60();
-    return s_on && g_utageFps == 30.0f && mode <= 1 && !g_utageMovieWait;
+    return s_on && g_utageFps == 30.0f && mode <= 1 && !g_utageMovieWait && !MovieOpen();
 }
 
 // sMain's deferred requests, as its own setters write them (frame wait 0x807168F0, fps 0x8071691C,
@@ -275,6 +279,12 @@ extern "C" void UtageFpsApply_HLE(CpuContext* ctx) {
     if (speed != g_utageSpeedApplied) {
         g_utageSpeedApplied = speed;
         RT_LOGF(RT_TAG_VI, "utage speed: game speed %d%%\n", static_cast<int>(speed * 100.0f + 0.5f));
+        apply = apply || g_utageFpsSeen;
+    }
+    // Cutscene 60 follows a movie opening or closing mid-scene (CutsceneSmooth reads MovieOpen).
+    static bool s_movieOpen = false;
+    if (const bool movie = MovieOpen(); movie != s_movieOpen) {
+        s_movieOpen = movie;
         apply = apply || g_utageFpsSeen;
     }
     if (apply) {

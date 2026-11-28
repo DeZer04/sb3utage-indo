@@ -3604,6 +3604,13 @@ PPC_NATIVE_OVERRIDE_VOID(8071AFC4, UtageRenderEnd_HLE, (CpuContext* ctx), (ctx))
     ('src/hle/vi.cpp',
      '            if (frame > 20.0 && frame < 2000.0 && s_logged++ < 30) {\n',
      '            if (frame > 20.0 * (1 + BasaraRenderSkip_Effective()) && frame < 2000.0 && s_logged++ < 30) {\n'),
+    # Cutscene 60 leaves a movie at 30 by the movie system's own count (MovieOpen, from the render frameskip).
+    ('src/hle/basara_frameskip.cpp',
+     'bool CutsceneSmooth(int mode) {\n    static const bool s_on = RuntimeConfigFile::Cutscene60();\n    return s_on && g_utageFps == 30.0f && mode <= 1 && !g_utageMovieWait;\n}\n',
+     "// A movie is open in the game's movie system (0x808F34A8; the render frameskip's check, below): the frame wait\n// the movie player sets itself (g_utageMovieWait) may never be seen for a real .mo movie, so both count.\nbool MovieOpen();\n\nbool CutsceneSmooth(int mode) {\n    static const bool s_on = RuntimeConfigFile::Cutscene60();\n    return s_on && g_utageFps == 30.0f && mode <= 1 && !g_utageMovieWait && !MovieOpen();\n}\n"),
+    ('src/hle/basara_frameskip.cpp',
+     '        apply = apply || g_utageFpsSeen;\n    }\n    if (apply) {\n',
+     '        apply = apply || g_utageFpsSeen;\n    }\n    // Cutscene 60 follows a movie opening or closing mid-scene (CutsceneSmooth reads MovieOpen).\n    static bool s_movieOpen = false;\n    if (const bool movie = MovieOpen(); movie != s_movieOpen) {\n        s_movieOpen = movie;\n        apply = apply || g_utageFpsSeen;\n    }\n    if (apply) {\n'),
 ]
 
 
