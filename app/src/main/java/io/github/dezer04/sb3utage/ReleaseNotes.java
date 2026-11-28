@@ -33,10 +33,27 @@ final class ReleaseNotes {
     }
 
     private static final Entry[] ALL = {
-        new Entry("1.0.6.2", "Steadier start on older PowerVR drivers", "2026-11-26",
+        new Entry("1.0.7", "Faster, sound in time, a picture that keeps its shape", "2026-11-28",
                 new String[] {
+                    "Busy battles take less CPU: the game's own code calls, its single-precision math and the graphics path were made lighter, and a new optimization profile covers the graphics code too.",
+                    "Proportional HUD is back under Fill Screen, on by default: the HUD, text, menus and movies keep their shape while bars, fades and screen effects reach the edges. Off stretches all 2D to the screen as in Dolphin.",
+                    "Cutscene 60 FPS in Settings › Performance, on by default: the game's 3D cutscenes are drawn at up to 60 FPS instead of the game's own 30, at the same speed and with the voices in time. Movies stay at 30.",
+                    "Touch Skin in Settings › Controls: your own pictures for the touch buttons and sticks, from a folder or a .zip, or one at a time with Change image in the layout editor. TouchSkins/README.txt lists the names.",
+                    "The REC badge of the recorder can be moved: long-press and drag it while recording, or place it in the layout editor like a button.",
+                    "Texture tools for mod makers in the game's Textures menu: Save On-Screen Textures saves every texture of the scene with a list sorted by use, Reload Textures shows edited mod files without a restart (Texture Creator Mode does it by itself), dumps can go into a folder per session, and Import Mod (.zip) adds a mod. Textures/README.txt explains how to make a hero skin.",
+                    "Swap ○ and × for the touch controls, and a touch camera sensitivity.",
+                    "The launcher turns with the phone: landscape as well as portrait.",
                 },
                 new String[] {
+                    "The sound was late behind the picture on every phone: the app asked Android for 32 kHz, which no phone gives its low-latency path. It now plays at the phone's own rate on that path, and one long frame (a load) no longer keeps the sound behind for many seconds after.",
+                    "Fill Screen flickered at the left and right in ultimates, Basara mode and cutscenes, and brush strokes of a cutscene change stayed at the sides: screen effects and backdrops now reach the edges.",
+                    "Widescreen 3D left the preparation screen, cutscenes and battles stretched wide (characters looked wider than in Dolphin): those cameras are now widened, so characters keep their shape. Round icons are round again.",
+                    "Objects and effects could be missing for a moment when a cutscene or a battle starts, longest on slower phones: the game now waits a little longer for their shaders right then.",
+                    "A voice line could keep repeating over the next ones on some phones (a Helio G96, until another sound took its place): such a line now stops at its end.",
+                    "Every connected gamepad gets a port of its own: a Bluetooth and a wired gamepad no longer act as one player.",
+                    "Dynamic Resolution steps down only when frames really come late, also at 60 FPS, and reacts within about two seconds at a battle start.",
+                    "With the OpenGL ES renderer the screen could stay black after coming back from another app.",
+                    "A message when the app's data folder was deleted (by a cleaner app, for example) instead of a game that fails to start.",
                     "On PowerVR B-Series GPUs with a Vulkan 1.1 or 1.2 driver (an ADVAN S50), the game could close at every start while it rebuilt its shaders behind the game. The shaders there now build only when a scene first needs them, so a new scene can stutter briefly the first time.",
                     "On those PowerVR GPUs, a shader that made the driver crash before is not built again: the game skips the few draws that need it, so a scene can miss an effect instead of the game closing.",
                     "Installing a patch no longer stops at once when the phone's storage briefly can't find one of the patch's folders (\"open failed: ENOENT\"): each file is tried a few times.",
@@ -47,6 +64,7 @@ final class ReleaseNotes {
                     "On PowerVR GPUs (an OPPO A54), the glow around a character in an ultimate or Basara mode flashed yellow on some frames. That glow is no longer drawn on PowerVR: the ultimate itself and the HUD show as before.",
                 },
                 new String[] {
+                    "With Widescreen 3D, enemies at the far left and right of a battle can appear a moment late: the game itself only looks at its own 16:9 view.",
                     "Busy battles may still drop below 30 FPS on slower phones.",
                 }),
         new Entry("1.0.6.1", "Story cutscenes play to the end", "2026-11-26",
