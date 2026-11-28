@@ -73,6 +73,9 @@ namespace AxDspHle {
 void SetMixWorkerEnabled(bool enabled);
 }
 
+int BasaraRenderSkip_Effective();  // hle/basara_frameskip.cpp
+uint32_t BasaraGameFramesTotal();  // hle/basara_frameskip.cpp
+
 namespace settings_overlay {
 namespace {
 
@@ -1589,8 +1592,11 @@ ImVec4 LoadColor(float percent) {
 // frame. Capped by the game's own frames in the same window: after a frameskip the presenter repeats
 // the last picture as a fresh present, which the present count alone would take for new motion.
 // MAX is the longest gap between two new pictures in that same second.
+// With a render frameskip the pictures are fewer than the game's frames: FPS is then the game's frames (its
+// speed) and the pictures come after it (30/15), as a player reads FPS to see whether the game slows down.
 struct ShownFps {
     float fps = -1.0f;
+    float drawnFps = -1.0f;  // the pictures, when a render frameskip draws fewer than the game's frames
     float worstMs = 0.0f;
 };
 
@@ -1600,13 +1606,16 @@ const ShownFps& SampleShownFps(const AuroraPresentTiming& timing) {
     static Clock::time_point s_start{};
     static uint64_t s_startMotion = 0;
     static uint32_t s_startGame = 0;
+    static uint32_t s_startLogic = 0;
     const Clock::time_point now = Clock::now();
     const uint32_t game = VI_HLE_PresentedFramesTotal();
+    const uint32_t logic = BasaraGameFramesTotal();
     if (s_start == Clock::time_point{} || now - s_start > std::chrono::seconds(3)) {
         // First call, or the overlay was hidden or the app paused: start a fresh window.
         s_start = now;
         s_startMotion = timing.totalNewMotionCount;
         s_startGame = game;
+        s_startLogic = logic;
         return s_shown;
     }
     if (now - s_start < std::chrono::seconds(1)) {
@@ -1617,10 +1626,17 @@ const ShownFps& SampleShownFps(const AuroraPresentTiming& timing) {
     const double motionFps = static_cast<double>(timing.totalNewMotionCount - s_startMotion) / secs;
     // No presents counted (a backend without present timing): the game's frames alone.
     s_shown.fps = static_cast<float>(timing.totalNewMotionCount == 0 ? gameFps : std::min(gameFps, motionFps));
+    const double logicFps = (logic - s_startLogic) / secs;
+    s_shown.drawnFps = -1.0f;
+    if (BasaraRenderSkip_Effective() > 0 && logicFps > s_shown.fps + 1.0) {
+        s_shown.drawnFps = s_shown.fps;
+        s_shown.fps = static_cast<float>(logicFps);
+    }
     s_shown.worstMs = static_cast<float>(timing.worstFrameTimeMs);
     s_start = now;
     s_startMotion = timing.totalNewMotionCount;
     s_startGame = game;
+    s_startLogic = logic;
     return s_shown;
 }
 
@@ -1641,7 +1657,8 @@ void DrawPerformanceStats(bool& first, const AuroraPresentTiming& presentTiming)
         const ShownFps& shown = SampleShownFps(presentTiming);
         const float fps = shown.fps;
         const float worstFrameMs = shown.worstMs;
-        if (fps >= 0.0f) std::snprintf(v, sizeof(v), "%.0f", fps);
+        if (fps >= 0.0f && shown.drawnFps >= 0.0f) std::snprintf(v, sizeof(v), "%.0f/%.0f", fps, shown.drawnFps);
+        else if (fps >= 0.0f) std::snprintf(v, sizeof(v), "%.0f", fps);
         else std::snprintf(v, sizeof(v), "--");
         StatGroup(first, "FPS", kFpsLabel, fps >= 0.0f ? FpsColor(fps) : kSoft, v);
         if (worstFrameMs > 0.0f) {

@@ -105,6 +105,7 @@ uint32_t g_renderShown = 0;
 uint32_t g_renderLeftOut = 0;
 bool g_renderSceneChange = false;
 std::atomic<int> g_renderSkipNow{0};
+std::atomic<uint32_t> g_utageFramesTotal{0};  // game frames since boot, drawn or not (BasaraGameFramesTotal)
 double g_utageGameSeconds = 0.0;
 uint32_t g_utageFrames = 0;
 Clock::time_point g_utageStatsStart{};
@@ -186,6 +187,7 @@ void UtageSpeedStats(uint32_t main) {
     const float sceneFps = g_utageFps == 30.0f ? fps : fps / g_utageSpeedApplied;
     if (sceneFps > 0.0f) g_utageGameSeconds += ReadF32(main + 0x68u) / sceneFps;
     ++g_utageFrames;
+    g_utageFramesTotal.fetch_add(1, std::memory_order_relaxed);
     // Time paused in the background is left out: it is neither game time nor real playing time.
     const double seconds = std::chrono::duration<double>(now - g_utageStatsStart).count()
             - (HostSuspend::PausedNanoseconds() - g_utageStatsPaused) / 1e9;
@@ -430,6 +432,11 @@ void BasaraRenderSkip_Set(int skip) {
 // The skip in force: a picture every 1 + this frames (dynamic resolution's budget).
 int BasaraRenderSkip_Effective() {
     return g_renderSkipNow.load(std::memory_order_relaxed);
+}
+
+// Game frames since boot, drawn or not: the overlay shows them as FPS while a render frameskip draws fewer.
+uint32_t BasaraGameFramesTotal() {
+    return g_utageFramesTotal.load(std::memory_order_relaxed);
 }
 
 // Once a frame, from the fps apply in sMain's update, before sRender's begin.

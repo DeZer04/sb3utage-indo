@@ -157,7 +157,14 @@ final class SettingsMenu {
                         + "the camera turns toward an enemy general or named officer, never a plain soldier or your own side."),
                 settings.lockTarget(), on -> settings.setLockTarget(on));
         heldToggle("show_fps", Tr.t("Performance Overlay"), Tr.t("A see-through bar at the top of the game with FPS and phone stats."),
-                settings.showFps(), on -> settings.setShowFps(on));
+                settings.showFps(), on -> {
+                    settings.setShowFps(on);
+                    // Players read CPU 90%+ as a problem: the numbers are explained the first time.
+                    if (on && !settings.overlayHelpShown()) {
+                        settings.setOverlayHelpShown();
+                        showOverlayHelp();
+                    }
+                });
         choiceRow(Tr.t("Overlay Style"), settings.showFps()
                         ? Tr.t("Bar: one see-through bar at the top centre. Minimal: no bar, the FPS large in the "
                                 + "top left with the other items under it.")
@@ -171,14 +178,25 @@ final class SettingsMenu {
         for (int i = 0; i < 6; ++i) lit[i] = (mask & (1 << i)) != 0;
         lit[6] = settings.frameGraph();
         multiRow(Tr.t("Overlay Items"), settings.showFps()
-                        ? Tr.t("Tap to show or hide each one. FPS counts the frames the game really draws a second. "
-                                + "CPU is how busy the game's thread is: near 100% means the phone's CPU is the limit.")
+                        ? Tr.t("Tap to show or hide each one. FPS is the game's speed (game/drawn with Frameskip). "
+                                + "CPU 80-100% is normal: What the Numbers Mean, below.")
                         : Tr.t("Turn Performance Overlay on to choose."),
                 items, lit, settings.showFps(), which -> {
                     if (which == 6) settings.setFrameGraph(!settings.frameGraph());
                     else settings.setOverlayItems(settings.overlayItems() ^ (1 << which));
                 });
+        actionRow(Tr.t("What the Numbers Mean"), Tr.t("CPU near 100% is normal; FPS and MAX tell whether the game runs "
+                        + "well."), Tr.t("Read"), this::showOverlayHelp);
     }
+
+    /** The overlay's numbers, in words: CPU 80-100% is the game waiting for its next frame, not a problem. */
+    private void showOverlayHelp() {
+        new Sheet(activity, Tr.t("What the Numbers Mean"), Tr.t(OVERLAY_HELP))
+                .action(Tr.t("OK"), null, true, false, null)
+                .show();
+    }
+
+    static final String OVERLAY_HELP = "FPS: frames a second at the game's own speed; 30 or 60, as set, is full speed. With Frameskip on it reads game/drawn, such as 30/15: the game runs at 30 and draws 15 pictures.\n\nMAX: the longest gap between two pictures in that second; under about 40 ms it plays smoothly.\n\nCPU: how busy the game's own thread is, on one core of the phone, not the whole processor. The Wii game waits for its next frame by checking the clock over and over, so 80-100% is normal even when everything runs well. Only when FPS stays under its target does a high CPU mean the phone is the limit.\n\nGPU: how busy the graphics chip is; with ~ it is an estimate from the renderer, as some phones do not let apps read the chip.\n\n°C: temperature. A hot phone slows itself down; a cooler room or a lower resolution helps.";
 
     /** Render Resolution, shared with the launcher's quick settings. */
     void resolutionRow() {

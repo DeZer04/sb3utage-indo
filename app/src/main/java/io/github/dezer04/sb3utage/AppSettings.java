@@ -202,6 +202,9 @@ final class AppSettings {
     boolean disableFog() { return prefs.getBoolean("disable_fog", false); }
     void setDisableFog(boolean on) { prefs.edit().putBoolean("disable_fog", on).commit(); }
     boolean reduceEffects() { return prefs.getBoolean("reduce_effects", false); }
+    /** The overlay's numbers were explained once, when the overlay was first turned on. */
+    boolean overlayHelpShown() { return prefs.getBoolean("overlay_help_shown", false); }
+    void setOverlayHelpShown() { prefs.edit().putBoolean("overlay_help_shown", true).commit(); }
     /** A PowerVR GPU (GL_RENDERER from the device profile): some 3D glows flicker there, Reduce Effects removes them. */
     boolean powerVr() { return gpuName().toLowerCase(java.util.Locale.ROOT).contains("powervr"); }
     boolean powerVrFxNoticeShown() { return prefs.getBoolean("powervr_fx_notice", false); }

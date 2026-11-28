@@ -4112,6 +4112,113 @@ bool InGuestRam(uint32_t p) { return InGuestHeap(p) || (p >= 0x90000000u && p < 
 ''',
      '''                            unlockAll == JNI_TRUE, infiniteBoost == JNI_TRUE);
 '''),
+    # Overlay FPS with a render frameskip: game frames / pictures (1.0.7-dev25).
+    ('src/hle/basara_frameskip.cpp',
+     '''std::atomic<int> g_renderSkipNow{0};
+''',
+     '''std::atomic<int> g_renderSkipNow{0};
+std::atomic<uint32_t> g_utageFramesTotal{0};  // game frames since boot, drawn or not (BasaraGameFramesTotal)
+'''),
+    ('src/hle/basara_frameskip.cpp',
+     '''    ++g_utageFrames;
+''',
+     '''    ++g_utageFrames;
+    g_utageFramesTotal.fetch_add(1, std::memory_order_relaxed);
+'''),
+    ('src/hle/basara_frameskip.cpp',
+     '''int BasaraRenderSkip_Effective() {
+    return g_renderSkipNow.load(std::memory_order_relaxed);
+}
+''',
+     '''int BasaraRenderSkip_Effective() {
+    return g_renderSkipNow.load(std::memory_order_relaxed);
+}
+
+// Game frames since boot, drawn or not: the overlay shows them as FPS while a render frameskip draws fewer.
+uint32_t BasaraGameFramesTotal() {
+    return g_utageFramesTotal.load(std::memory_order_relaxed);
+}
+'''),
+    ('include/hle_stubs.h',
+     '''int BasaraRenderSkip_Effective();
+''',
+     '''int BasaraRenderSkip_Effective();
+// Game frames since boot, drawn or not (basara_frameskip.cpp).
+uint32_t BasaraGameFramesTotal();
+'''),
+    ('src/settings_overlay.cpp',
+     '''namespace settings_overlay {
+namespace {
+''',
+     '''int BasaraRenderSkip_Effective();  // hle/basara_frameskip.cpp
+uint32_t BasaraGameFramesTotal();  // hle/basara_frameskip.cpp
+
+namespace settings_overlay {
+namespace {
+'''),
+    ('src/settings_overlay.cpp',
+     '''struct ShownFps {
+    float fps = -1.0f;
+    float worstMs = 0.0f;
+};
+''',
+     '''// With a render frameskip the pictures are fewer than the game's frames: FPS is then the game's frames (its
+// speed) and the pictures come after it (30/15), as a player reads FPS to see whether the game slows down.
+struct ShownFps {
+    float fps = -1.0f;
+    float drawnFps = -1.0f;  // the pictures, when a render frameskip draws fewer than the game's frames
+    float worstMs = 0.0f;
+};
+'''),
+    ('src/settings_overlay.cpp',
+     '''    static uint32_t s_startGame = 0;
+    const Clock::time_point now = Clock::now();
+    const uint32_t game = VI_HLE_PresentedFramesTotal();
+''',
+     '''    static uint32_t s_startGame = 0;
+    static uint32_t s_startLogic = 0;
+    const Clock::time_point now = Clock::now();
+    const uint32_t game = VI_HLE_PresentedFramesTotal();
+    const uint32_t logic = BasaraGameFramesTotal();
+'''),
+    ('src/settings_overlay.cpp',
+     '''        s_startMotion = timing.totalNewMotionCount;
+        s_startGame = game;
+        return s_shown;
+    }
+''',
+     '''        s_startMotion = timing.totalNewMotionCount;
+        s_startGame = game;
+        s_startLogic = logic;
+        return s_shown;
+    }
+'''),
+    ('src/settings_overlay.cpp',
+     '''    s_shown.worstMs = static_cast<float>(timing.worstFrameTimeMs);
+    s_start = now;
+    s_startMotion = timing.totalNewMotionCount;
+    s_startGame = game;
+    return s_shown;
+''',
+     '''    const double logicFps = (logic - s_startLogic) / secs;
+    s_shown.drawnFps = -1.0f;
+    if (BasaraRenderSkip_Effective() > 0 && logicFps > s_shown.fps + 1.0) {
+        s_shown.drawnFps = s_shown.fps;
+        s_shown.fps = static_cast<float>(logicFps);
+    }
+    s_shown.worstMs = static_cast<float>(timing.worstFrameTimeMs);
+    s_start = now;
+    s_startMotion = timing.totalNewMotionCount;
+    s_startGame = game;
+    s_startLogic = logic;
+    return s_shown;
+'''),
+    ('src/settings_overlay.cpp',
+     '''        if (fps >= 0.0f) std::snprintf(v, sizeof(v), "%.0f", fps);
+''',
+     '''        if (fps >= 0.0f && shown.drawnFps >= 0.0f) std::snprintf(v, sizeof(v), "%.0f/%.0f", fps, shown.drawnFps);
+        else if (fps >= 0.0f) std::snprintf(v, sizeof(v), "%.0f", fps);
+'''),
 ]
 
 
