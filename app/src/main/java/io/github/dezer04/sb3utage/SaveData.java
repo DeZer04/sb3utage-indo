@@ -74,13 +74,13 @@ final class SaveData {
         return new File(saveDir(context), SAVE).lastModified();
     }
 
-    /** Automatic backups made before an import: SB3UtageINDO/Saves/Auto, else (no file access) app storage. */
+    /** Automatic backups made before an import: SB3Utage/Saves/Auto, else (no file access) app storage. */
     static File backupDir(Context context) {
         final File saves = AppFiles.homeSub("Saves");
         return saves != null ? new File(saves, "Auto") : new File(AppFiles.dataDir(context), "SaveBackups");
     }
 
-    /** Where Back Up opens and Import looks first: SB3UtageINDO/Saves (null without file access). */
+    /** Where Back Up opens and Import looks first: SB3Utage/Saves (null without file access). */
     static File savesDir() {
         return AppFiles.homeSub("Saves");
     }
@@ -211,7 +211,7 @@ final class SaveData {
 
     private static final String AUTO_COPY = "latest.zip";
 
-    /** SB3UtageINDO/Saves/Auto/latest.zip, outside the app's storage; null without "All files access". */
+    /** SB3Utage/Saves/Auto/latest.zip, outside the app's storage; null without "All files access". */
     static File autoCopy() {
         final File saves = AppFiles.homeSub("Saves");
         return saves == null ? null : new File(new File(saves, "Auto"), AUTO_COPY);

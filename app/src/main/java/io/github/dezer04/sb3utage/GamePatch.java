@@ -38,7 +38,7 @@ import java.util.zip.Inflater;
  * file the translation changes, a VCDIFF against the original disc's file (or the whole file when it is
  * new), so only differences ship. Installing reads the originals from the player's own game (the ISO/RVZ
  * in Read mode, or the unpacked folder), checks them, and writes the results with the package's
- * Riivolution XML into SB3UtageINDO/Riivolution/<id>; the runtime lays the chosen one over the game
+ * Riivolution XML into SB3Utage/Riivolution/<id>; the runtime lays the chosen one over the game
  * (Config.toml overlay_roots, AppFiles.writeConfig). Each patch keeps its own folder, so switching is
  * instant. An install that stops (cancelled, app closed) carries on where it was: finished files whose
  * SHA-1 matches are kept. A format 2 patch also carries a texture pack (tools/u_patch_add_textures.py):
@@ -60,7 +60,7 @@ final class GamePatch {
     static final String FULL = "full", DESC = "desc";
     /** Full Patch Indo with Sin-Nohara's texture mod fitted to it (tools/u_rehash_textures.py). */
     static final String FULL_SN = "full-sn";
-    /** A Riivolution package copied by hand into SB3UtageINDO/Riivolution (riivolution/, S3HJ08/). */
+    /** A Riivolution package copied by hand into SB3Utage/Riivolution (riivolution/, S3HJ08/). */
     static final String MANUAL = "manual";
     private static final byte[] MAGIC = "SB3UPAT1".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] END = "SB3UEND1".getBytes(StandardCharsets.US_ASCII);
@@ -149,7 +149,7 @@ final class GamePatch {
         }
     }
 
-    /** SB3UtageINDO/Riivolution/<id>, where patch `id` is installed; null without file access. */
+    /** SB3Utage/Riivolution/<id>, where patch `id` is installed; null without file access. */
     static File root(String id) {
         final File dir = AppFiles.patchDir();
         if (dir == null) return null;
@@ -218,7 +218,7 @@ final class GamePatch {
         return info == null ? id + " (not installed)" : info.name + (info.version.isEmpty() ? "" : " " + info.version);
     }
 
-    /** Every installed patch: the folders under SB3UtageINDO/Riivolution, then a package copied by hand. */
+    /** Every installed patch: the folders under SB3Utage/Riivolution, then a package copied by hand. */
     static List<Info> installedAll() {
         final List<Info> all = new ArrayList<>();
         final File dir = AppFiles.patchDir();

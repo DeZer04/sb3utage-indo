@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Where the launcher's patches come from: the online list (patches.json beside the releases) and .patch
- * files on the phone (SB3UtageINDO/Patch, Download). One Choice per patch id, in the list's order: Full
+ * files on the phone (SB3Utage/Patch, Download). One Choice per patch id, in the list's order: Full
  * Patch Indo, Full Indo + Sin-Nohara Textures and Deskripsi Only always, any other found after them.
  */
 final class PatchCatalog {
@@ -92,7 +92,7 @@ final class PatchCatalog {
         }
         for (GamePatch.Info info : GamePatch.installedAll()) {
             final String about = info.id.equals(GamePatch.MANUAL)
-                    ? Tr.t("Copied by hand into SB3UtageINDO/Riivolution.") : info.description;
+                    ? Tr.t("Copied by hand into SB3Utage/Riivolution.") : info.description;
             choice(choices, info.id, info.name, about).installed = info;
         }
         return new ArrayList<>(choices.values());
@@ -107,7 +107,7 @@ final class PatchCatalog {
         return choice;
     }
 
-    /** The .patch files in SB3UtageINDO/Patch and Download (not their subfolders). */
+    /** The .patch files in SB3Utage/Patch and Download (not their subfolders). */
     static List<File> patchFiles() {
         final List<File> files = new ArrayList<>();
         for (File dir : new File[] {AppFiles.homeSub("Patch"), FileBrowser.downloads()}) {
@@ -186,7 +186,7 @@ final class PatchCatalog {
     }
 
     /**
-     * Downloads `choice`'s online patch to SB3UtageINDO/Patch (going on from a stopped download), checks
+     * Downloads `choice`'s online patch to SB3Utage/Patch (going on from a stopped download), checks
      * it and returns it read. Off the UI thread; returns null when `cancel` was set.
      */
     static GamePatch.Info download(Choice choice, Updater.Progress progress, AtomicBoolean cancel) throws IOException {
@@ -290,7 +290,7 @@ final class PatchCatalog {
         return hex.toString();
     }
 
-    /** A downloaded .patch (in SB3UtageINDO/Patch) once it is installed: the installed copy is what counts. */
+    /** A downloaded .patch (in SB3Utage/Patch) once it is installed: the installed copy is what counts. */
     static boolean isDownload(File file) {
         final File dir = AppFiles.homeSub("Patch");
         return dir != null && dir.equals(file.getParentFile()) && file.getName().startsWith("sb3utage-");

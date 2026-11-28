@@ -374,7 +374,7 @@ final class AppSettings {
 
     String touchLayout() { return prefs.getString("touch_layout", ""); }
 
-    /** Settings > Controls > Touch Skin: a folder in SB3UtageINDO/TouchSkins (TouchSkins), "" for the built-in look. */
+    /** Settings > Controls > Touch Skin: a folder in SB3Utage/TouchSkins (TouchSkins), "" for the built-in look. */
     String touchSkin() { return prefs.getString("touch_skin", ""); }
     void setTouchSkin(String name) { prefs.edit().putString("touch_skin", name == null ? "" : name).commit(); }
 
@@ -441,7 +441,7 @@ final class AppSettings {
         return true;
     }
 
-    /** Replacement textures (Dolphin-style tex1_*.png) from /sdcard/SB3UtageINDO/Textures. */
+    /** Replacement textures (Dolphin-style tex1_*.png) from /sdcard/SB3Utage/Textures. */
     boolean customTextures() { return prefs.getBoolean("custom_textures", false); }
     void setCustomTextures(boolean on) { prefs.edit().putBoolean("custom_textures", on).commit(); }
     /** The texture mods in order with their ticks (TexturePacks: "1|name" or "0|name" per line). */

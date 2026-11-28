@@ -31,7 +31,7 @@ import java.util.zip.ZipInputStream;
 
 /**
  * Touch skins: the player's own pictures for the touch controls. Each skin is a folder in
- * SB3UtageINDO/TouchSkins (AppFiles.touchSkinDir) with one PNG, WebP or JPG per control named by its id
+ * SB3Utage/TouchSkins (AppFiles.touchSkinDir) with one PNG, WebP or JPG per control named by its id
  * (IDS), and <id>_pressed for its look while held. A control without a picture keeps its vector icon
  * (TouchIcons), so a skin can change just the stick. Settings > Controls > Touch Skin picks one
  * (AppSettings.touchSkin) or imports a .zip; the layout editor's Change image puts single pictures in

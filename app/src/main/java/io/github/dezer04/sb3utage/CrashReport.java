@@ -29,7 +29,7 @@ import java.util.Locale;
  * (ApplicationExitInfo) and writes last_crash.txt, plus the tombstone for a native crash
  * (last_crash_tombstone.pb, Android 12+).</li>
  * </ul>
- * Both go to the run's crash folder (/sdcard/SB3UtageINDO/Logs/<start time>/crash).
+ * Both go to the run's crash folder (/sdcard/SB3Utage/Logs/<start time>/crash).
  */
 final class CrashReport {
     private static final String TAG = "Basara";

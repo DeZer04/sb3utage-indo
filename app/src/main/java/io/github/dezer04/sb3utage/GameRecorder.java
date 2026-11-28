@@ -23,7 +23,7 @@ import java.util.Locale;
 
 /**
  * The in-app recorder: the game's own picture (no touch buttons, no overlay) and its sound into an MP4
- * in Movies/SB3UtageINDO. aurora/lib/recorder.cpp turns each frame into NV12 on the GPU and calls
+ * in Movies/SB3Utage. aurora/lib/recorder.cpp turns each frame into NV12 on the GPU and calls
  * onVideoFrame and onAudio from its own thread; here they go through the phone's hardware H.264 and AAC
  * encoders into a MediaMuxer. Lighter than a screen recording: no second copy of the whole screen, the
  * game's size instead of the panel's, and no microphone or system sounds.
@@ -149,9 +149,9 @@ final class GameRecorder {
         return format;
     }
 
-    /** Movies/SB3UtageINDO (in the Gallery) with All files access, else the app's own Movies folder. */
+    /** Movies/SB3Utage (in the Gallery) with All files access, else the app's own Movies folder. */
     private static File outputFile(Context context) {
-        File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "SB3UtageINDO");
+        File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "SB3Utage");
         if (!AppFiles.hasFileAccess(context) || !(dir.isDirectory() || dir.mkdirs())) {
             dir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES);
         }

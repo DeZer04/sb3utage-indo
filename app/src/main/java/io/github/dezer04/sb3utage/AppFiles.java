@@ -68,12 +68,13 @@ final class AppFiles {
     }
 
     /** The app's folder on the phone's storage, spelled exactly so (homeDir fixes another case). */
-    static final String HOME = "SB3UtageINDO";
-    /** The folder's name up to 0.4.9 (app com.dezer04.basara3utage), moved to HOME at the first start. */
-    private static final String OLD_HOME = "Basara3Utage";
+    static final String HOME = "SB3Utage";
+    /** The folder's older names, moved to HOME at the first start: SB3UtageINDO up to 1.0.6 (shortened in
+     *  1.0.7), Basara3Utage up to 0.4.9 (app com.dezer04.basara3utage). */
+    private static final String[] OLD_HOMES = {"SB3UtageINDO", "Basara3Utage"};
 
     /**
-     * /sdcard/SB3UtageINDO: everything of the game a player handles, which
+     * /sdcard/SB3Utage: everything of the game a player handles, which
      * every file manager can open, unlike Android/data on many phones. Logs/<start time>/log and
      * /crash per game start, Saves/ for save backups, Textures/ and HD-Cache/, README.txt. Needs "All files
      * access"; without it, null (the log stays in dataDir/Logs).
@@ -83,10 +84,11 @@ final class AppFiles {
         if (android.os.Build.VERSION.SDK_INT >= 30 && !android.os.Environment.isExternalStorageManager()) return null;
         final File storage = android.os.Environment.getExternalStorageDirectory();
         final File dir = new File(storage, HOME);
-        final File old = new File(storage, OLD_HOME);
-        if (!dir.exists() && old.isDirectory()) {
+        for (String name : OLD_HOMES) {
+            final File old = new File(storage, name);
+            if (dir.exists() || !old.isDirectory()) continue;
             //noinspection ResultOfMethodCallIgnored
-            old.renameTo(dir);  // logs, save backups and texture mods come along
+            old.renameTo(dir);  // logs, save backups, patches, texture mods and skins come along
         }
         fixCase(storage, dir);
         //noinspection ResultOfMethodCallIgnored
@@ -636,7 +638,7 @@ final class AppFiles {
      * changes made while playing go through JNI as well and are saved here the next time.
      */
     /**
-     * The translation patch: SB3UtageINDO/Riivolution, laid out as Dolphin's Load/Riivolution
+     * The translation patch: SB3Utage/Riivolution, laid out as Dolphin's Load/Riivolution
      * (riivolution/S3HJ08.xml beside the folders its XML names, S3HJ08/nativeWii). The runtime lays it
      * over the player's own dump as a Riivolution overlay (Config.toml [paths] overlay_roots; runtime
      * riivolution.cpp and dvd.cpp), read straight from the ISO/RVZ or unpacked. Null without file access.

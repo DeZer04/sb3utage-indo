@@ -79,7 +79,7 @@ final class TextureImport {
         final File root = AppFiles.textureDir();
         if (root == null) {
             new Sheet(activity, Tr.t("Import failed"), Tr.t("Needs \"All files access\" for this app, to read ")
-                    + "SB3UtageINDO/Textures.").action(Tr.t("OK"), null, true, false, null).show();
+                    + "SB3Utage/Textures.").action(Tr.t("OK"), null, true, false, null).show();
             return;
         }
         String name = null;

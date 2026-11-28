@@ -46,6 +46,7 @@ final class ReleaseNotes {
                     "A Switch Character button for the touch controls (L1 + ×), down and left of the face buttons; move or resize it in the layout editor.",
                     "Button Symbols for the touch controls in Settings › Controls: Default, PlayStation 3 (○ × △ □) or Xbox (A B X Y), each in its own colours.",
                     "Performance overlay: with Frameskip on, FPS shows the game's speed and the pictures drawn (30/15), and What the Numbers Mean explains CPU (80-100% is normal), GPU and the rest.",
+                    "The phone folder is now SB3Utage (Logs, Saves, Patch, Riivolution, Textures, TouchSkins): the SB3UtageINDO folder moves there by itself at the first start. New recordings go to Movies/SB3Utage.",
                     "The launcher turns with the phone: landscape as well as portrait.",
                     "Cheats: Infinite Sengoku Boost, the ring around the portrait, full as soon as it grows.",
                 },

@@ -618,7 +618,7 @@ public final class LauncherActivity extends Activity {
                         + "and Android did not make it again. A cleaner app (Phone Master, for example) or a file "
                         + "manager may have deleted it. Restart the phone and try again. If it is still missing, "
                         + "clear this app's storage in Android's settings (Apps > SB3 UTAGE:INDO > Storage) or "
-                        + "reinstall it; a save backed up in SB3UtageINDO/Saves can be imported afterwards. Keep "
+                        + "reinstall it; a save backed up in SB3Utage/Saves can be imported afterwards. Keep "
                         + "this app out of cleaner apps."))
                 .action(Tr.t("Try Again"), null, true, false, this::next)
                 .action(Tr.t("Close"), null, false, false, this::finish)
@@ -649,7 +649,7 @@ public final class LauncherActivity extends Activity {
 
     /**
      * Asks for "All files access" and cannot be dismissed: the log, saves and textures live in
-     * /sdcard/SB3UtageINDO. The start carries on once it is given.
+     * /sdcard/SB3Utage. The start carries on once it is given.
      */
     private void requireAccess() {
         if (accessSheet != null) accessSheet.dismiss();

@@ -190,10 +190,10 @@ public final class GameActivity extends SDLActivity
         } catch (Exception e) {
             notePrepareError(prepareErrors, "writeConfig", e);
         }
-        // Saves: back after a new install or Clear data (from SB3UtageINDO/Saves/Auto), and the last
+        // Saves: back after a new install or Clear data (from SB3Utage/Saves/Auto), and the last
         // session's save copied out, before the game opens its NAND.
         if (SaveData.autoRestore(this)) {
-            Toast.makeText(this, Tr.t("Your save was restored from SB3UtageINDO/Saves/Auto."), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, Tr.t("Your save was restored from SB3Utage/Saves/Auto."), Toast.LENGTH_LONG).show();
         }
         SaveData.autoBackup(this);
         // PowerVR: some 3D glows flicker orange or blue for a moment in battle there (an OPPO A54); Reduce Effects
@@ -715,7 +715,7 @@ public final class GameActivity extends SDLActivity
             qualities[i] = GameRecorder.QUALITIES[i][0] + "p · " + GameRecorder.QUALITIES[i][1] + " FPS";
         }
         rows.choiceRow(Tr.t("Recording Quality"), Tr.t("Record (at the bottom of this menu) saves the game's own "
-                        + "picture and sound to Movies/SB3UtageINDO, without the touch buttons. 60 FPS and 1080p "
+                        + "picture and sound to Movies/SB3Utage, without the touch buttons. 60 FPS and 1080p "
                         + "make bigger files."),
                 qualities, settings.recordQuality(), true, which -> settings.setRecordQuality(which));
         rows.valueRow(Tr.t("Check for Updates"), Updater.displayVersion(this), Tr.t("Check"),

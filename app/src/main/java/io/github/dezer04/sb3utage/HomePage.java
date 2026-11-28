@@ -298,7 +298,7 @@ final class HomePage {
                 patchActions.addView(install);
                 if (!ready) patchNote.setText(Tr.t("Choose your game file first: the patch is made from it."));
                 else if (c.installed == null) {
-                    patchNote.setText(Tr.t("Made from your own game file and kept in SB3UtageINDO/Riivolution; "
+                    patchNote.setText(Tr.t("Made from your own game file and kept in SB3Utage/Riivolution; "
                             + "your game file isn't changed."));
                 }
             }
@@ -308,7 +308,7 @@ final class HomePage {
             }
             if (c.installed == null && !c.installable()) {
                 patchNote.setText(Tr.t("Not released yet. When you have its .patch file, put it in Download or "
-                        + "SB3UtageINDO/Patch, or choose it below."));
+                        + "SB3Utage/Patch, or choose it below."));
             }
             if (c.installed != null) {
                 patchActions.addView(button(0, Tr.t("Remove"), Ui.DANGER, () -> remove(c)));
@@ -338,7 +338,7 @@ final class HomePage {
 
     private void remove(PatchCatalog.Choice c) {
         new Sheet(activity, Tr.t("Remove ") + c.name + "?",
-                Tr.t("Its files are deleted from SB3UtageINDO/Riivolution. You can install it again later."))
+                Tr.t("Its files are deleted from SB3Utage/Riivolution. You can install it again later."))
                 .action(Tr.t("Remove"), null, true, true, () -> {
                     activity.endGame();
                     busy = true;
