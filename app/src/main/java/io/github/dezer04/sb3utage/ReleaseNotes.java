@@ -53,7 +53,7 @@ final class ReleaseNotes {
                     "Widescreen 3D left the preparation screen, cutscenes and battles stretched wide (characters looked wider than in Dolphin): those cameras are now widened, so characters keep their shape. Round icons are round again.",
                     "Objects and effects could be missing for a moment when a cutscene or a battle starts, longest on slower phones: the game now waits a little longer for their shaders right then.",
                     "A voice line could keep repeating over the next ones on slower phones (a Helio G96, an OPPO A54) until another sound took its place: the game's sound thread now gets its turn on time, as on the Wii, and a line that still runs past its end stops there.",
-                    "Every connected gamepad gets a port of its own: a Bluetooth and a wired gamepad no longer act as one player.",
+                    "Two controllers connected at once were detected as one controller: each connected gamepad now gets a port of its own, so a Bluetooth and a wired gamepad no longer act as one player.",
                     "Dynamic Resolution steps down only when frames really come late, also at 60 FPS, and reacts within about two seconds at a battle start.",
                     "With the OpenGL ES renderer the screen could stay black after coming back from another app.",
                     "A message when the app's data folder was deleted (by a cleaner app, for example) instead of a game that fails to start.",
