@@ -46,7 +46,8 @@ final class HomePage {
     private String selected;
     /** The online list's text once read (null: none yet or unreachable). */
     private String online;
-    private boolean onlineAsked, onlineDone, onlineFailed;
+    /** Written by the list's thread: a failed fetch clears onlineAsked so the next reload asks again. */
+    private volatile boolean onlineAsked, onlineDone, onlineFailed;
     private boolean busy;
     private String fileName, fileSize;
 
@@ -79,7 +80,7 @@ final class HomePage {
     /** A patch is being downloaded or installed: the game must not start. */
     boolean busy() { return busy; }
 
-    /** Reads the game and the patches again (the phone first, the online list once), then shows them. */
+    /** Reads the game and the patches again (the phone first, the online list once it answers), then shows them. */
     void reload() {
         final boolean askOnline = !onlineAsked;
         onlineAsked = true;
@@ -90,8 +91,13 @@ final class HomePage {
             if (!askOnline) return;
             try {
                 online = PatchCatalog.fetchOnline();
+                onlineFailed = false;
             } catch (IOException e) {
+                // Asked again at the next reload (each return to the launcher): offline at the first start
+                // (before file access and the unpack) used to leave "can't be reached" until the app was killed.
+                android.util.Log.w("Basara", "patch list unreachable", e);
                 onlineFailed = true;
+                onlineAsked = false;
             }
             onlineDone = true;
             final List<PatchCatalog.Choice> withOnline = PatchCatalog.local();
