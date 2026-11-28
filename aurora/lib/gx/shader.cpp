@@ -407,10 +407,135 @@ static std::string tev_op(GXTevOp op, GXTevBias bias, GXTevScale scale, std::str
   }
 }
 
+// Fast TEV (webgpu::g_fastTev, PowerVR by default): an ADD/SUB stage in float math,
+// (D + bias +/- mix(A, B, C)) * scale, instead of tev_regular_*'s 8-bit integer emulation. The integer
+// form costs ~130 scalar instructions a colour stage (A/B/C wrapped, all four rounded and converted to
+// i32, an integer lerp with GX's rounding, converted back) where this is ~10, and the menus and screen
+// effects stack many translucent full-screen layers, each shaded in full (no hidden surface removal to
+// spare them). On an OPPO A54 (GE8320, Vulkan 1.1.131) the 3D main menu took 60-70 ms of GPU a frame
+// at 1066x480; the same scene costs a Poco X6's Adreno 710 8-10 ms in its heaviest pass at 1600x720.
+// The result differs from the integer form by GX's own rounding, under 1/255 a stage. A/B/C keep the
+// 8-bit wrap (tev_overflow_*) unless they are known to lie in [0, 1], where it changes nothing
+// (TevFastInputs); compare ops and D stay as they were. AURORA_GX_FAST_TEV=0 turns it off.
+struct TevFastInputs {
+  bool on = false;               // webgpu::g_fastTev
+  bool aUnit = false, bUnit = false, cUnit = false;  // the input lies in [0, 1]: its wrap is the identity
+};
+
+static bool tev_fast_regular(GXTevOp op, const TevFastInputs& fast) noexcept {
+  return fast.on && (op == GX_TEV_ADD || op == GX_TEV_SUB);
+}
+
+// `vec`: a colour stage (vec3f operands), else an alpha one (f32).
+static std::string tev_fast_regular_op(GXTevOp op, GXTevBias bias, GXTevScale scale, std::string_view a,
+                                       std::string_view b, std::string_view c, std::string_view d, bool vec) {
+  std::string_view biasValue;
+  switch (bias) {
+    DEFAULT_FATAL("invalid tev bias {}", underlying(bias));
+  case GX_TB_ZERO:
+    break;
+  case GX_TB_ADDHALF:
+    biasValue = "(128.0 / 255.0)"sv;
+    break;
+  case GX_TB_SUBHALF:
+    biasValue = "(-128.0 / 255.0)"sv;
+    break;
+  }
+  std::string_view scaleValue;
+  switch (scale) {
+    DEFAULT_FATAL("invalid tev scale {}", underlying(scale));
+  case GX_CS_SCALE_1:
+    break;
+  case GX_CS_SCALE_2:
+    scaleValue = "2.0"sv;
+    break;
+  case GX_CS_SCALE_4:
+    scaleValue = "4.0"sv;
+    break;
+  case GX_CS_DIVIDE_2:
+    scaleValue = "0.5"sv;
+    break;
+  }
+  const auto typed = [vec](std::string_view value) {
+    return vec ? fmt::format("vec3f{}", value.front() == '(' ? std::string(value) : fmt::format("({})", value))
+               : std::string(value);
+  };
+  std::string expr = fmt::format("({}){}{} {} mix({}, {}, {})", d, biasValue.empty() ? "" : " + ",
+                                 biasValue.empty() ? std::string() : typed(biasValue),
+                                 op == GX_TEV_SUB ? "-" : "+", a, b, c);
+  if (!scaleValue.empty()) {
+    expr = fmt::format("({}) * {}", expr, typed(scaleValue));
+  }
+  return expr;
+}
+
+// Whether a TEV input lies in [0, 1], given which registers (prev, reg0-2) do (fast TEV): textures,
+// rasterized colours (8-bit, clamped by the lighting), konst colours and the constants always do.
+static bool tev_color_arg_unit(GXTevColorArg arg, const std::array<bool, 4>& rgbUnit,
+                               const std::array<bool, 4>& alphaUnit) noexcept {
+  switch (arg) {
+  case GX_CC_CPREV:
+    return rgbUnit[0];
+  case GX_CC_APREV:
+    return alphaUnit[0];
+  case GX_CC_C0:
+    return rgbUnit[1];
+  case GX_CC_A0:
+    return alphaUnit[1];
+  case GX_CC_C1:
+    return rgbUnit[2];
+  case GX_CC_A1:
+    return alphaUnit[2];
+  case GX_CC_C2:
+    return rgbUnit[3];
+  case GX_CC_A2:
+    return alphaUnit[3];
+  case GX_CC_TEXC:
+  case GX_CC_TEXA:
+  case GX_CC_RASC:
+  case GX_CC_RASA:
+  case GX_CC_ONE:
+  case GX_CC_HALF:
+  case GX_CC_KONST:
+  case GX_CC_ZERO:
+    return true;
+  default:
+    return false;
+  }
+}
+
+static bool tev_alpha_arg_unit(GXTevAlphaArg arg, const std::array<bool, 4>& alphaUnit) noexcept {
+  switch (arg) {
+  case GX_CA_APREV:
+    return alphaUnit[0];
+  case GX_CA_A0:
+    return alphaUnit[1];
+  case GX_CA_A1:
+    return alphaUnit[2];
+  case GX_CA_A2:
+    return alphaUnit[3];
+  case GX_CA_TEXA:
+  case GX_CA_RASA:
+  case GX_CA_KONST:
+  case GX_CA_ZERO:
+    return true;
+  default:
+    return false;
+  }
+}
+
 static std::string tev_color_op(GXTevOp op, GXTevBias bias, GXTevScale scale, bool clamp,
-                                std::string_view a, std::string_view b, std::string_view c, std::string_view d) {
+                                std::string_view a, std::string_view b, std::string_view c, std::string_view d,
+                                const TevFastInputs& fast) {
   const auto overflow = [](std::string_view reg) { return fmt::format("tev_overflow_vec3f({})", reg); };
-  std::string expr = tev_op(op, bias, scale, overflow(a), overflow(b), overflow(c), d, "vec3(0)"sv, "vec3f"sv);
+  std::string expr;
+  if (tev_fast_regular(op, fast)) {
+    expr = tev_fast_regular_op(op, bias, scale, fast.aUnit ? std::string(a) : overflow(a),
+                               fast.bUnit ? std::string(b) : overflow(b), fast.cUnit ? std::string(c) : overflow(c),
+                               d, true);
+  } else {
+    expr = tev_op(op, bias, scale, overflow(a), overflow(b), overflow(c), d, "vec3(0)"sv, "vec3f"sv);
+  }
   return clamp ? fmt::format("clamp({}, vec3f(0.0), vec3f(1.0))", expr)
                : fmt::format("clamp({}, vec3f(-1024.0 / 255.0), vec3f(1023.0 / 255.0))", expr);
 }
@@ -431,10 +556,14 @@ static bool alpha_compare_uses_color_inputs(GXTevOp op) noexcept {
 
 static std::string tev_alpha_op(GXTevOp op, GXTevBias bias, GXTevScale scale, bool clamp,
                                 std::string_view a, std::string_view b, std::string_view c, std::string_view d,
-                                std::string_view colorA, std::string_view colorB) {
+                                std::string_view colorA, std::string_view colorB, const TevFastInputs& fast) {
   const auto scalarOverflow = [](std::string_view reg) { return fmt::format("tev_overflow_f32({})", reg); };
   std::string expr;
-  if (alpha_compare_uses_color_inputs(op)) {
+  if (tev_fast_regular(op, fast)) {
+    expr = tev_fast_regular_op(op, bias, scale, fast.aUnit ? std::string(a) : scalarOverflow(a),
+                               fast.bUnit ? std::string(b) : scalarOverflow(b),
+                               fast.cUnit ? std::string(c) : scalarOverflow(c), d, false);
+  } else if (alpha_compare_uses_color_inputs(op)) {
     const auto colorOverflow = [](std::string_view reg) { return fmt::format("tev_overflow_vec3f({})", reg); };
     // GX alpha compares R8/GR16/BGR24 using the color combiner's A/B inputs, while C and D remain the scalar alpha-combiner inputs.
     expr = tev_op(op, bias, scale, colorOverflow(colorA), colorOverflow(colorB), scalarOverflow(c), d, "0.0"sv,
@@ -1184,8 +1313,30 @@ wgpu::ShaderModule build_shader(const ShaderConfig& config) noexcept {
   };
 
   static std::array regName{"prev"sv, "tevreg0"sv, "tevreg1"sv, "tevreg2"sv};
+  // Fast TEV: which registers hold a value in [0, 1]. One the draw loads from its uniforms may not
+  // (GXSetTevColorS10 takes -1024..1023); one only this shader writes starts at zero and then holds
+  // whatever its last writer left, in range when that stage clamped.
+  std::array<bool, 4> regRgbUnit{}, regAlphaUnit{};
+  {
+    const auto loaded = info.loadsTevRegRgb | info.loadsTevRegAlpha;
+    for (size_t r = 0; r < regRgbUnit.size(); ++r) {
+      regRgbUnit[r] = regAlphaUnit[r] = !loaded.test(r);
+    }
+  }
   for (u32 idx = 0; idx < config.tevStageCount; ++idx) {
     const auto& stage = config.tevStages[idx];
+    const TevFastInputs colorFast{
+        .on = webgpu::g_fastTev,
+        .aUnit = tev_color_arg_unit(stage.colorPass.a, regRgbUnit, regAlphaUnit),
+        .bUnit = tev_color_arg_unit(stage.colorPass.b, regRgbUnit, regAlphaUnit),
+        .cUnit = tev_color_arg_unit(stage.colorPass.c, regRgbUnit, regAlphaUnit),
+    };
+    const TevFastInputs alphaFast{
+        .on = webgpu::g_fastTev,
+        .aUnit = tev_alpha_arg_unit(stage.alphaPass.a, regAlphaUnit),
+        .bUnit = tev_alpha_arg_unit(stage.alphaPass.b, regAlphaUnit),
+        .cUnit = tev_alpha_arg_unit(stage.alphaPass.c, regAlphaUnit),
+    };
     std::string colorA = color_arg_reg(stage.colorPass.a, idx, config, stage);
     std::string colorB = color_arg_reg(stage.colorPass.b, idx, config, stage);
     fragmentFn += fmt::format("\n    // TEV stage {}", idx);
@@ -1201,7 +1352,8 @@ wgpu::ShaderModule build_shader(const ShaderConfig& config) noexcept {
       std::string_view outReg = regName[stage.colorOp.outReg];
       std::string op = tev_color_op(
           stage.colorOp.op, stage.colorOp.bias, stage.colorOp.scale, stage.colorOp.clamp, colorA, colorB,
-          color_arg_reg(stage.colorPass.c, idx, config, stage), color_arg_reg(stage.colorPass.d, idx, config, stage));
+          color_arg_reg(stage.colorPass.c, idx, config, stage), color_arg_reg(stage.colorPass.d, idx, config, stage),
+          colorFast);
       fragmentFn += fmt::format("\n    {0} = vec4f({1}, {0}.a);", outReg, op);
     }
     {
@@ -1210,9 +1362,11 @@ wgpu::ShaderModule build_shader(const ShaderConfig& config) noexcept {
           stage.alphaOp.op, stage.alphaOp.bias, stage.alphaOp.scale, stage.alphaOp.clamp,
           alpha_arg_reg(stage.alphaPass.a, idx, config, stage), alpha_arg_reg(stage.alphaPass.b, idx, config, stage),
           alpha_arg_reg(stage.alphaPass.c, idx, config, stage), alpha_arg_reg(stage.alphaPass.d, idx, config, stage),
-          colorA, colorB);
+          colorA, colorB, alphaFast);
       fragmentFn += fmt::format("\n    {0}.a = {1};", outReg, op);
     }
+    regRgbUnit[stage.colorOp.outReg] = stage.colorOp.clamp;
+    regAlphaUnit[stage.alphaOp.outReg] = stage.alphaOp.clamp;
   }
 
   {
@@ -1611,7 +1765,15 @@ wgpu::ShaderModule build_shader(const ShaderConfig& config) noexcept {
     if (!willSampleTexture) {
       continue;
     }
-    if (uvIn.empty()) {
+    if (uvIn.empty() && webgpu::g_fastTexcoords) {
+      // No indirect texturing, fast texcoords (webgpu::g_fastTexcoords, PowerVR by default): the same
+      // normalized coordinate in float, without the trip through GX's s24 fixed point (1/128 texel
+      // steps, then f32 -> i32 -> shifts -> f32 per sample), which differs only below 1/128 texel.
+      // AURORA_GX_FAST_UV=0 turns it off.
+      const u32 texCoordId = static_cast<u32>(textureDependency.texCoordId);
+      uvIn = fmt::format("(tex{0}_uv * ubuf.texcoord{0}_scale.xy) / ubuf.tex{1}_size_bias.xy", texCoordId,
+                         textureDependency.texMapId);
+    } else if (uvIn.empty()) {
       // No indirect texturing
       const auto fixedUv = fixed_texcoord_name(static_cast<u32>(textureDependency.texCoordId));
       uvIn = fmt::format("vec2f(tev_s24_fixed_vec2i({0})) / (ubuf.tex{1}_size_bias.xy * 128.0)", fixedUv,

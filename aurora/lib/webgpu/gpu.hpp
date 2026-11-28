@@ -80,6 +80,10 @@ enum ShaderDebug : uint32_t {
   ShaderDebugDumpSource = 1u << 2,
 };
 extern uint32_t g_shaderDebug;
+// GX TEV stages in float math instead of the 8-bit integer emulation, and texcoords in float instead of
+// GX's s24 fixed point (gx/shader.cpp; PowerVR by default, see choose_gpu_compat).
+extern bool g_fastTev;
+extern bool g_fastTexcoords;
 // The adapter's device name, for AuroraInfo.gpuName.
 const char* adapter_name() noexcept;
 

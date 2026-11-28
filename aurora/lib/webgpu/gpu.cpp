@@ -142,6 +142,9 @@ bool g_skipAdditive2D = false;
 // PowerVR: swapchain width rounded down to a multiple of 32 (see choose_gpu_compat).
 static bool g_alignSwapchainWidth32 = false;
 uint32_t g_shaderDebug = 0;
+// PowerVR: GX TEV and texcoords in float math (gx/shader.cpp; see choose_gpu_compat).
+bool g_fastTev = false;
+bool g_fastTexcoords = false;
 static std::string g_adapterName;
 // Written by Dawn's device-loss callback and consumed at ordered frame boundaries. Keep the
 // callback free of logging, allocation, teardown and renderer state mutation.
@@ -346,6 +349,24 @@ static void choose_gpu_compat() {
   g_skipAdditive2D = !gfx_flag("noglowskip") && (powervr || gfx_flag("glowskip"));
   if (g_skipAdditive2D) {
     Log.info("2D additive glows are not drawn (PowerVR yellow flash)");
+  }
+  // Fast TEV and texcoords (gx/shader.cpp): every PowerVR. The integer-exact TEV emulation is ~130
+  // scalar instructions a colour stage against ~10 in float, and an OPPO A54 (GE8320, Vulkan 1.1.131)
+  // spent 60-70 ms of GPU a frame at 1066x480 on the 3D main menu's stacked translucent layers (1.0.7,
+  // 2026-11-28). AURORA_GX_FAST_TEV / AURORA_GX_FAST_UV =0 turn either off, =1 turn it on anywhere
+  // (gfx flags fasttev / nofasttev, fastuv / nofastuv do the same).
+  {
+    const auto choose = [powervr](const char* env, std::string_view on, std::string_view off) {
+      bool want = (powervr || gfx_flag(on)) && !gfx_flag(off);
+      if (const char* v = std::getenv(env); v != nullptr && v[0] != '\0') {
+        want = v[0] == '1';
+      }
+      return want;
+    };
+    g_fastTev = choose("AURORA_GX_FAST_TEV", "fasttev", "nofasttev");
+    g_fastTexcoords = choose("AURORA_GX_FAST_UV", "fastuv", "nofastuv");
+    Log.info("GX TEV: {} math, texcoords {} (AURORA_GX_FAST_TEV, AURORA_GX_FAST_UV)",
+             g_fastTev ? "float" : "8-bit integer", g_fastTexcoords ? "float" : "s24 fixed point");
   }
   if (oldAndroid && adreno5) {
     Log.warn("Unsupported GPU: Adreno 5xx on Android 10 ({}); its Vulkan driver loses the device on the "
