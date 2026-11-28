@@ -22,7 +22,11 @@ public final class UpdateReceiver extends BroadcastReceiver {
             // On success Android replaces the app, which ends this process.
             LauncherActivity.installEnded();
             final String message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
-            Toast.makeText(context, "The update wasn't installed" + (status == PackageInstaller.STATUS_FAILURE_ABORTED
+            Tr.init(context);  // this process may have been started for the broadcast alone
+            if (status != PackageInstaller.STATUS_FAILURE_ABORTED) {  // the player's own Cancel is no error
+                ErrorLog.write(context, "The update wasn't installed", "status " + status + ": " + message, null);
+            }
+            Toast.makeText(context, Tr.t("The update wasn't installed") + (status == PackageInstaller.STATUS_FAILURE_ABORTED
                     ? "." : ": " + (message != null ? message : "status " + status)), Toast.LENGTH_LONG).show();
         }
     }

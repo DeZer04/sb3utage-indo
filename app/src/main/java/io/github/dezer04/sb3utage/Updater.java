@@ -120,7 +120,8 @@ final class Updater {
             try {
                 code = connection.getResponseCode();
             } catch (IOException e) {
-                throw new IOException("couldn't reach GitHub. Check the internet connection and try again.");
+                // Shown in "Couldn't check for updates"; the cause (DNS, TLS, a timeout) goes into launcher.log.
+                throw new IOException(Tr.t("couldn't reach GitHub. Check the internet connection and try again."), e);
             }
             if (code == HttpURLConnection.HTTP_NOT_FOUND) {
                 return null;  // nothing released yet
@@ -294,7 +295,7 @@ final class Updater {
                 connection.disconnect();
             }
             if (release.sha256 != null && !release.sha256.equals(hex(sha256.digest()))) {
-                throw new IOException("the download doesn't match the release's checksum");
+                throw new IOException(Tr.t("the download doesn't match the release's checksum"));
             }
             final Intent result = new Intent(context, UpdateReceiver.class);
             final PendingIntent sender = PendingIntent.getBroadcast(context, sessionId, result,

@@ -861,6 +861,7 @@ public final class LauncherActivity extends Activity {
         new Thread(() -> {
             Updater.Release found = null;
             String failure = null;
+            Throwable cause = null;
             try {
                 found = Updater.latest();
                 if (found != null) {
@@ -868,10 +869,13 @@ public final class LauncherActivity extends Activity {
                     found.gpu = settings.gpuName().isEmpty() ? DeviceProfile.gpuName() : settings.gpuName();
                 }
             } catch (Exception e) {
-                failure = e.getMessage();
+                // Never null: a null message read as "no Android download" below.
+                failure = e.getMessage() != null ? e.getMessage() : e.toString();
+                cause = e;
             }
             final Updater.Release release = found;
             final String error = failure;
+            final Throwable why = cause;
             main.post(() -> {
                 if (isFinishing()) return;
                 if (automatic && afterCheck == null && release != null && !release.required(Updater.installedVersion(this))) {
@@ -899,7 +903,7 @@ public final class LauncherActivity extends Activity {
                     }
                 } else if (!automatic) {
                     if (error != null) {
-                        LogShare.errorSheet(this, Tr.t("Couldn't check for updates"), error, null, null)
+                        LogShare.errorSheet(this, Tr.t("Couldn't check for updates"), error, null, why)
                                 .onDismiss(this::finishCheck).show();
                     } else if (release == null || release.apkUrl == null) {
                         message(Tr.t("No Android download"), Tr.t("The latest release has no Android download."),
