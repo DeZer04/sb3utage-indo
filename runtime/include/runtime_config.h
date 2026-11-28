@@ -43,6 +43,7 @@ struct RuntimeUserConfig {
     std::optional<bool> realWidescreen;  // Basara: [video] real_widescreen, Hor+ instead of stretching 4:3
     std::optional<bool> fill2D;          // Basara: [video] fill_2d, Fill keeps the HUD's 16:9 shape in the middle
     std::optional<bool> cutscene60;      // Basara: [video] cutscene_60, 3D cutscenes drawn at up to 60 fps
+    std::optional<int32_t> renderFrameskip;  // [video] render_frameskip: draw 1 frame in N+1 (0 off .. 4)
     std::optional<bool> thermalControl;  // lower the render lines while the phone runs hot (thermal.h)
     std::optional<bool> skipBoot;  // run the logos at full speed, undrawn, up to the save check
     std::optional<int32_t> textureFilter;  // 0 as the game asks, 1 sharp, 2 sharpest (aurora_set_texture_filter)
@@ -572,6 +573,9 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     if (auto value = FindConfigInt(document, "video", "frameskip"); value && *value >= 0 && *value <= 2) {
         config.frameskip = *value;
     }
+    if (auto value = FindConfigInt(document, "video", "render_frameskip"); value && *value >= 0 && *value <= 4) {
+        config.renderFrameskip = *value;
+    }
     if (auto value = FindConfigInt(document, "video", "fsr"); value && *value >= 0 && *value <= 3) {
         config.fsr = *value;
     }
@@ -1096,6 +1100,14 @@ inline bool Fill2D() {
 inline bool Cutscene60() {
     if (const char* env = std::getenv("BASARA_CUTSCENE_60"); env && *env) return *env != '0';
     return Get().cutscene60.value_or(true);
+}
+
+// Render frameskip (basara_frameskip.cpp): the game moves every frame at full speed and one frame in N+1 is drawn
+// and shown, as Dolphin's frame skip. 0 off .. 4; BASARA_RENDER_SKIP=0..4 forces it (and the in-game menu then
+// leaves it alone).
+inline int32_t RenderFrameskip() {
+    if (const char* env = std::getenv("BASARA_RENDER_SKIP"); env && *env >= '0' && *env <= '4') return *env - '0';
+    return Get().renderFrameskip.value_or(0);
 }
 
 inline bool SkipBoot() {

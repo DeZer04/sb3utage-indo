@@ -99,6 +99,12 @@ bool g_utageWaitSeen = false;
 uint8_t g_utageWait = 0;   // and frame wait request
 // The movie player set the frame wait itself since the last fps request: a movie, which Cutscene 60 leaves at 30.
 bool g_utageMovieWait = false;
+// Render frameskip (below): pictures shown and frames left undrawn since the last speed summary, a new scene
+// seen by the fps apply (the skip starts over), and the skip in force.
+uint32_t g_renderShown = 0;
+uint32_t g_renderLeftOut = 0;
+bool g_renderSceneChange = false;
+std::atomic<int> g_renderSkipNow{0};
 double g_utageGameSeconds = 0.0;
 uint32_t g_utageFrames = 0;
 Clock::time_point g_utageStatsStart{};
@@ -180,10 +186,14 @@ void UtageSpeedStats(uint32_t main) {
     const double seconds = std::chrono::duration<double>(now - g_utageStatsStart).count()
             - (HostSuspend::PausedNanoseconds() - g_utageStatsPaused) / 1e9;
     if (seconds < 10.0) return;
-    RT_LOGF(RT_TAG_VI, "utage speed: %.2fx, %.1f fps, scene %.0f fps%s, frameskip %s%s, game speed %d%%\n",
+    RT_LOGF(RT_TAG_VI, "utage speed: %.2fx, %.1f fps, scene %.0f fps%s, frameskip %s%s, game speed %d%%, "
+            "render frameskip %d: %u drawn, %u skipped\n",
             g_utageGameSeconds / seconds, g_utageFrames / seconds, fps,
             Memory::Read8(main + 0x40u) != 0 ? " frame wait" : "", ModeName(Mode()),
-            g_utageThermalLock ? " (30 fps: warm)" : "", static_cast<int>(g_utageSpeedApplied * 100.0f + 0.5f));
+            g_utageThermalLock ? " (30 fps: warm)" : "", static_cast<int>(g_utageSpeedApplied * 100.0f + 0.5f),
+            g_renderSkipNow.load(std::memory_order_relaxed), g_renderShown, g_renderLeftOut);
+    g_renderShown = 0;
+    g_renderLeftOut = 0;
     g_utageGameSeconds = 0.0;
     g_utageFrames = 0;
     g_utageStatsStart = now;
@@ -194,6 +204,7 @@ void UtageSpeedStats(uint32_t main) {
 // The fps manager's apply (0x800EA558), every frame before sMain's timing pass.
 void UtageRefreshViews();  // the camera distance, below
 void UtageLockOnUpdate();  // lock target, below
+void UtageRenderSkipFrame(int mode);  // render frameskip, below
 
 // GameActivity.nativeSetGameSpeed: Settings > Performance > Game Speed, in percent (100-200).
 extern "C" void UtageSetGameSpeed(int percent) {
@@ -242,6 +253,7 @@ extern "C" void UtageFpsApply_HLE(CpuContext* ctx) {
         g_utageFps = ReadF32(manager + 0x3Cu);
         g_utageFpsSeen = true;
         g_utageMovieWait = false;  // a new scene: a movie sets its own wait again
+        g_renderSceneChange = true;
         Memory::Write8(manager + 0x38u, 0);
         apply = true;
     }
@@ -284,6 +296,9 @@ extern "C" void UtageFpsApply_HLE(CpuContext* ctx) {
             RT_LOGF(RT_TAG_VI, "utage speed: frame wait cleared (scene %.0f fps)\n", ReadF32(main + 0x38u));
         }
     }
+    // Render frameskip: sMain's update (0x800CC6B8) calls this once a frame, before its draw phase. A scene's
+    // setup calls it too (0x80335A68), in the middle of a frame.
+    if (ctx->lr == 0x800CC6D4u) UtageRenderSkipFrame(mode);
     UtageSpeedStats(main);
     // UTAGE_SIM_FRAME_MS: a slow phone on a PC, this much longer every frame (testing the above).
     static const int simMs = [] {
@@ -305,6 +320,177 @@ extern "C" void UtageMainRequestFrameWait_HLE(CpuContext* ctx) {
 }
 PPC_NATIVE_OVERRIDE_VOID(800EA558, UtageFpsApply_HLE, (CpuContext* ctx), (ctx));
 PPC_NATIVE_OVERRIDE_VOID(807168F0, UtageMainRequestFrameWait_HLE, (CpuContext* ctx), (ctx));
+
+// Render frameskip, as Dolphin's frame skip (Config.toml [video] render_frameskip = 0 off .. 4; BASARA_RENDER_SKIP=0..4
+// overrides it; the in-game menu through BasaraRenderSkip_Set): the game moves every frame at full speed and only one
+// frame in N+1 is drawn and shown. The screen keeps the last picture in between. Separate from the 30 FPS Lock.
+// MT's renderer (sRender, pointer at 0x808F3FF0, vtable 0x808E2B90) runs a frame behind the game. sMain's update
+// (0x800CC6B8) first moves everything (sUnit::move 0x80744B4C, each unit's vt+0x20, its animation and joints too).
+// Then its draw phase, sRender vt+0x20 (0x8071F5A0, called at 0x800CCB78), has each unit draw itself (sUnit::draw
+// 0x80744970, unit vt+0x2C) and the scene and 2D managers queue their work in a command list. The list is sorted and
+// kept for the frame's buffer (list +0x216D0, count +0x216D8, 4 bytes a buffer; the buffer, 0 or 1, at +0x16AC).
+// None of this issues GX. The next frame's begin (0x8071AEEC: frame counter, buffer flip) runs the list through GX
+// (0x8071BAC4), and that frame's end (0x8071AFC4, below) copies the EFB to the XFB (0x8071B3A4: GXCopyDisp and
+// GXDrawDone; the post-retrace callback 0x8071B79C flips to it).
+// So a frame shows the list of the frame before it, and a list always runs one frame after it was made. A frame is
+// shown when its phase is 0 and draws when the next one is shown (phase N). The frames between do neither: sRender's
+// vt+0x24 (0x8071B038, a blr) stands in for the draw phase, the list slot it would have filled is emptied (the next
+// begin runs no GX, and never a stale list), and the end leaves out the copy: aurora sees no GXCopyDisp and vi.cpp
+// presents nothing (it presents only a fresh XFB). With frameskip 1 the frames alternate between drawing and showing.
+// The end puts the draw phase back every frame, so a frame drawn some other way (0x807F4C44, the system message
+// loop) draws as before.
+// Movies (the game's movie system 0x808F34A8 with one open) and the HOME button menu never skip. A cutscene at the
+// game's own 30 steps a second never skips (that is 30 pictures already); a Cutscene 60 one skips at most every other
+// frame, the 30 pictures the game made it for. Menus and battles skip as set. A new scene, a movie opening or closing
+// and a new setting start over: the next picture comes as soon as there is a list for it.
+namespace {
+constexpr uint32_t kRenderPtr = 0x808F3FF0u;
+constexpr uint32_t kRenderDrawSlot = 0x808E2BB0u;  // sRender vt+0x20
+constexpr uint32_t kRenderDraw = 0x8071F5A0u;
+constexpr uint32_t kRenderNoDraw = 0x8071B038u;    // sRender vt+0x24, a blr
+constexpr uint32_t kMovieSystemPtr = 0x808F34A8u;  // the movies open: up to 4 at +0x24, their count at +0x34
+constexpr uint32_t kHomeButtonPtr = 0x808F40A4u;   // sHomebutton: open while its state (+0x24) is not 0, 3 or 4
+constexpr int kRenderSkipMax = 4;
+
+// One frame of the skip: whether it is shown (its end copies the picture) and whether it draws (makes the next
+// frame's list). No guest memory here, so a PC test can run it.
+struct RenderSkipPhase {
+    int phase = 0;
+    int skip = -1;
+    bool builtLast = true;  // the frame before drew: its list is there to show
+    void Step(int want, bool restart, bool& show, bool& build) {
+        if (want != skip || restart) {
+            skip = want;
+            phase = builtLast ? 0 : want;  // show now if there is a list, else draw now and show the next frame
+        }
+        show = phase == 0 && builtLast;
+        build = phase == skip;
+        phase = phase == skip ? 0 : phase + 1;
+        builtLast = build;
+    }
+};
+
+std::atomic<int> g_renderSkipLive{-1};       // the in-game menu's choice (BasaraRenderSkip_Set), -1 none yet
+std::atomic<bool> g_renderSkipFixed{false};  // BASARA_RENDER_SKIP is set: the menu is ignored
+RenderSkipPhase g_renderPhase;
+bool g_renderLeaveOut = false;  // this frame's end leaves out the copy
+bool g_renderDrawCut = false;   // the draw phase is out of sRender's vtable
+
+int RenderSkipSetting() {
+    static const int s_start = [] {
+        const char* env = std::getenv("BASARA_RENDER_SKIP");
+        g_renderSkipFixed.store(env != nullptr && *env >= '0' && *env <= '4', std::memory_order_relaxed);
+        const int value = std::clamp(static_cast<int>(RuntimeConfigFile::RenderFrameskip()), 0, kRenderSkipMax);
+        RT_LOGF(RT_TAG_VI, "render frameskip: %d at start (draw 1 frame in %d)%s\n", value, value + 1,
+                g_renderSkipFixed.load(std::memory_order_relaxed) ? ", from BASARA_RENDER_SKIP" : "");
+        return value;
+    }();
+    const int live = g_renderSkipLive.load(std::memory_order_relaxed);
+    return live >= 0 && !g_renderSkipFixed.load(std::memory_order_relaxed) ? live : s_start;
+}
+
+bool MovieOpen() {
+    uint32_t movies = 0, count = 0;
+    return Memory::TryRead32(kMovieSystemPtr, movies) && movies != 0 && Memory::TryRead32(movies + 0x34u, count) &&
+           count != 0;
+}
+
+bool HomeMenuOpen() {
+    uint32_t home = 0, state = 0;
+    return Memory::TryRead32(kHomeButtonPtr, home) && home != 0 && Memory::TryRead32(home + 0x24u, state) &&
+           state != 0 && state != 3 && state != 4;
+}
+
+void PutDrawBack() {
+    if (!g_renderDrawCut) return;
+    Memory::Write32(kRenderDrawSlot, kRenderDraw);
+    g_renderDrawCut = false;
+}
+}  // namespace
+
+// GameActivity.nativeSetRenderFrameskip (android_bridge.cpp): the in-game menu, from the next frame.
+void BasaraRenderSkip_Set(int skip) {
+    skip = std::clamp(skip, 0, kRenderSkipMax);
+    if (g_renderSkipLive.exchange(skip, std::memory_order_relaxed) != skip) {
+        RT_LOGF(RT_TAG_VI, "render frameskip: %d (set by the app%s)\n", skip,
+                g_renderSkipFixed.load(std::memory_order_relaxed) ? "; BASARA_RENDER_SKIP keeps its own" : "");
+    }
+}
+
+// The skip in force: a picture every 1 + this frames (dynamic resolution's budget).
+int BasaraRenderSkip_Effective() {
+    return g_renderSkipNow.load(std::memory_order_relaxed);
+}
+
+// Once a frame, from the fps apply in sMain's update, before sRender's begin.
+void UtageRenderSkipFrame(int mode) {
+    PutDrawBack();  // the end puts it back; this is for a frame that never got there
+    g_renderLeaveOut = false;
+    const uint32_t render = Memory::Read32(kRenderPtr);
+    if (render == 0) return;
+    int want = RenderSkipSetting();
+    const char* why = "";
+    if (want != 0 && (MovieOpen() || HomeMenuOpen())) {
+        want = 0;
+        why = ": a movie or the HOME menu";
+    } else if (want != 0 && g_utageFps == 30.0f) {
+        want = CutsceneSmooth(mode) ? 1 : 0;
+        why = ": a cutscene";
+    }
+    const int before = g_renderPhase.skip;
+    bool show = true, build = true;
+    g_renderPhase.Step(want, g_renderSceneChange, show, build);
+    g_renderSceneChange = false;
+    if (want != before && (before >= 0 || want != 0)) {
+        RT_LOGF(RT_TAG_VI, "render frameskip: drawing 1 frame in %d%s\n", want + 1, why);
+    }
+    g_renderSkipNow.store(want, std::memory_order_relaxed);
+    if (show) {
+        ++g_renderShown;
+    } else {
+        ++g_renderLeftOut;
+    }
+    g_renderLeaveOut = !show;
+    if (!build) {
+        // The slot this frame's draw phase would fill (the begin flips +0x16AC first), emptied: the next begin runs
+        // nothing instead of the list from two frames ago.
+        const uint32_t slot = (Memory::Read32(render + 0x16ACu) ^ 1u) & 1u;
+        Memory::Write32(render + 0x216D8u + 4u * slot, 0);
+        Memory::Write32(kRenderDrawSlot, kRenderNoDraw);
+        g_renderDrawCut = true;
+    }
+}
+
+// sRender's end of frame (0x8071AFC4) as the game has it, without the copy for a frame that is not shown, and with
+// the draw phase put back in sRender's vtable.
+extern "C" void UtageRenderEnd_HLE(CpuContext* ctx) {
+    const uint32_t render = static_cast<uint32_t>(ctx->gpr[3]);
+    const bool leaveOut = g_renderLeaveOut;
+    g_renderLeaveOut = false;
+    PutDrawBack();
+    const uint32_t sp = static_cast<uint32_t>(ctx->gpr[1]);
+    const uint32_t lr = ctx->lr;
+    ctx->gpr[1] = sp - 0x10u;  // a guest frame: the callees save their link register in it
+    Memory::Write32(sp - 0x10u, sp);
+    const uint32_t hi = render + 0x20000u;
+    if (Memory::Read8(hi + 0x227Bu) != 0) {  // the frame was begun
+        // +0x22279: MT's own "no copy this frame", taken from +0x22278 at the begin (never set in this game).
+        if (Memory::Read8(hi + 0x2279u) == 0 && !leaveOut) {
+            ctx->gpr[3] = Memory::Read32(kRenderPtr);
+            InvokeIndirectCpu(0x8071B3A4u, ctx);
+        }
+        Memory::Write8(hi + 0x227Bu, 0);
+    }
+    if (const uint32_t shader = Memory::Read32(0x808F4008u)) {  // sShader vt+0x2C
+        ctx->gpr[3] = shader;
+        InvokeIndirectCpu(Memory::Read32(Memory::Read32(shader) + 0x2Cu), ctx);
+    }
+    ctx->gpr[3] = render;
+    InvokeIndirectCpu(0x80722D1Cu, ctx);  // frees what the GPU is done with (by sRender's frame counter)
+    ctx->gpr[1] = sp;
+    ctx->lr = lr;
+}
+PPC_NATIVE_OVERRIDE_VOID(8071AFC4, UtageRenderEnd_HLE, (CpuContext* ctx), (ctx));
 
 // Camera distance (Settings > Display > Camera Distance, Cheats::CameraDistance). MT's view update
 // (calls at 0x80601F68 and 0x80602218; the view is r3 - 0x30: fovY +0xAC, aspect +0xB0, near +0xB4,

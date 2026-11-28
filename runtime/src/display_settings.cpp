@@ -234,8 +234,9 @@ bool DynamicResolutionTick() {
     const char* reason = "";
     // The thresholds are for a 60 fps picture. Under the 30 FPS Lock a picture has two retraces, so the
     // worker and the GPU get twice the time: a GPU at 16-22 ms there costs no frame, and the 60 fps
-    // thresholds took a Mali-G52 MC2 at a steady 30 fps from 720 down to 360 lines for nothing.
-    const double budget = BasaraFrameskip_Mode() == 2 ? 2.0 : 1.0;
+    // thresholds took a Mali-G52 MC2 at a steady 30 fps from 720 down to 360 lines for nothing. Render
+    // frameskip N draws one frame in N+1: a picture has N+1 times that.
+    const double budget = (BasaraFrameskip_Mode() == 2 ? 2.0 : 1.0) * (1 + BasaraRenderSkip_Effective());
     const double targetFps = 60.0 / budget;
     const bool missed = (fps > 0.0 && fps < targetFps * kDynMissShare) || dropped > 0 || waitMs > kDynDownWaitMs;
     static const bool s_cycleTest = [] {

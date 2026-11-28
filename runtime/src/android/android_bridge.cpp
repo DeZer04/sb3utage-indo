@@ -102,6 +102,13 @@ JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeApplyL
     BasaraFrameskip_SetMode(static_cast<int>(frameskip));
 }
 
+// GameActivity.nativeSetRenderFrameskip: the render frameskip while playing (draw 1 frame in N+1, the game keeps
+// full speed), 0 off .. 4, from the next frame. At start it comes from Config.toml [video] render_frameskip.
+JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSetRenderFrameskip(JNIEnv*, jclass, jint skip)
+{
+    BasaraRenderSkip_Set(static_cast<int>(skip));
+}
+
 // GameActivity.nativeSetSustained: Settings > Performance > Sustained Performance while playing. On
 // the CPU boost lets go (cpu_boost.cpp); the window's own mode is set by the activity.
 JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSetSustained(JNIEnv*, jclass, jboolean on)

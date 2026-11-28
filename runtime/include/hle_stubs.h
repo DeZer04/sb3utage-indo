@@ -53,6 +53,11 @@ void Audio_HLE_PollDeferred();
 void BasaraFrameskip_SetMode(int mode);
 // The mode in use (0 off, 1 auto, 2 30 FPS lock).
 int BasaraFrameskip_Mode();
+// Render frameskip (basara_frameskip.cpp): the in-game menu's choice, 0 off .. 4, from the next frame (ignored
+// when BASARA_RENDER_SKIP is set).
+void BasaraRenderSkip_Set(int skip);
+// The render frameskip in force (0 in a movie, at most 1 in a cutscene): a picture every 1 + this frames.
+int BasaraRenderSkip_Effective();
 // Skip Boot: the game runs undrawn and unpaced from start until it first touches its save data
 // (nand_fs.cpp calls this for every path under the game's own NAND title directory).
 // Deterministic mode: the virtual tick at which the AI DMA block in flight completes, or

@@ -1260,7 +1260,8 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
             const int64_t span =
                 std::chrono::duration_cast<std::chrono::nanoseconds>(paceStart - s_boostLastEnd).count();
             const int64_t work = span - static_cast<int64_t>(idle - s_boostLastIdle);
-            CpuBoost::ReportFrameWork(work > 0 ? static_cast<uint64_t>(work) : 0);
+            // Per game frame: with render frameskip a picture spans 1 + N of them.
+            CpuBoost::ReportFrameWork(work > 0 ? static_cast<uint64_t>(work) / (1u + BasaraRenderSkip_Effective()) : 0);
         }
         s_boostLastEnd = Clock::now();
         s_boostLastIdle = idle;
@@ -1337,7 +1338,7 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
                     s_sumPausedBase = pausedTotal;
                 }
                 ++s_sumFrames;
-                s_sumSlow += frame > 20.0 ? 1u : 0u;
+                s_sumSlow += frame > 20.0 * (1 + BasaraRenderSkip_Effective()) ? 1u : 0u;  // per picture
                 s_sumMs += std::min(frame, 2000.0);
                 s_sumCpu += frameUser + frameKernel;
                 const double pausedSpan = (pausedTotal - s_sumPausedBase) / 1e9;
@@ -1356,7 +1357,7 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
                     s_sumMs = s_sumCpu = 0;
                 }
             }
-            if (frame > 20.0 && frame < 2000.0 && s_logged++ < 30) {
+            if (frame > 20.0 * (1 + BasaraRenderSkip_Effective()) && frame < 2000.0 && s_logged++ < 30) {
                 RT_LOGF(RT_TAG_VI,
                         "slow frame %.1f ms: game %.2f (gx %.2f, disc %.2f in %u reads), present %.2f, "
                         "end_frame %.2f, pace %.2f; thread cpu %.1f user + %.1f kernel, %u page faults\n",
