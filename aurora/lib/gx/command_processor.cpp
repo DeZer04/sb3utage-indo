@@ -480,6 +480,9 @@ static float g_fill2DSqueeze = 1.0f;
 // The current projection is an orthographic one that Hor+ widened as a camera (logged by
 // fill2d_screen_layer, never stretched).
 static bool g_orthoHorPlus = false;
+// The current projection is a perspective one that Hor+ widened, by this factor (horplus_screen_plane).
+static bool g_perspHorPlus = false;
+static float g_perspWiden = 1.0f;
 static const bool g_logOrtho = std::getenv("BASARA_LOG_ORTHO") != nullptr;
 
 static void apply_xf_projection() {
@@ -547,6 +550,8 @@ static void apply_xf_projection() {
   constexpr float kFill2DAspect = 16.0f / 9.0f * 480.0f / 448.0f;
   g_fill2DSqueezed = false;
   g_orthoHorPlus = g_gxState.projType == GX_ORTHOGRAPHIC && widen != 1.0f;
+  g_perspHorPlus = g_gxState.projType != GX_ORTHOGRAPHIC && widen != 1.0f;
+  g_perspWiden = widen;
   if (wide > 0.0f && widen == 1.0f && g_fill2D.load(std::memory_order_relaxed) &&
       g_gxState.projType == GX_ORTHOGRAPHIC && raw[0] != 0.0f && raw[2] != 0.0f && 2.0f / std::fabs(raw[2]) > 150.0f &&
       wide > kFill2DAspect + 0.01f) {
@@ -2539,19 +2544,20 @@ struct Fill2DMap {
   bool on = false;
   float scale = 1.0f;   // times the game's own horizontal clip x
   float offset = 0.0f;  // added after
+  bool perspective = false;  // a Hor+ screen plane (horplus_screen_plane): offset goes into the z column
 };
 
 // The game's |x| up to BASARA_FILL2D_INNER (0.92) stays squeezed; the band out to 0.98 stretches to the
 // screen's edge; a point between there and the game's side sits on the edge, and one past the side goes
-// on unsqueezed (a sliding layer). Continuous, so two draws that meet still meet.
-static float fill2d_screen_x(float x) noexcept {
+// on unsqueezed (a sliding layer). Continuous, so two draws that meet still meet. `s` is the squeeze (Fill 2D)
+// or the camera's widening (Hor+ screen planes).
+static float fill2d_screen_x(float x, float s) noexcept {
   static const float inner = [] {
     const char* v = std::getenv("BASARA_FILL2D_INNER");
     const float f = v != nullptr ? static_cast<float>(std::atof(v)) : 0.0f;
     return f >= 0.3f && f <= 0.97f ? f : 0.92f;
   }();
   constexpr float edge = 0.98f;
-  const float s = g_fill2DSqueeze;
   const float ax = std::fabs(x);
   float out;
   if (ax <= inner) {
@@ -2566,7 +2572,115 @@ static float fill2d_screen_x(float x) noexcept {
   return std::copysign(out, x);
 }
 
+// Hor+ screen planes. Some full-screen effects are perspective quads the game sizes to fill its own view: the
+// colour wash and glow of an ultimate or Basara mode, fades, a cutscene's backdrop. With the camera widened they
+// covered only the old view, and their edges showed at both sides and flickered as the effect pulsed (a Poco on
+// 1.0.7-dev18test2: seams at x = +-0.857, the widening). A draw of at most 8 vertices, all in front of the camera
+// at one depth (screen-facing), across most of the game's own view is mapped like a wide 2D layer
+// (fill2d_screen_x with the camera's widening), so it reaches the screen's edges; narrower ones blend in.
+// BASARA_HORPLUS_PLANES=0 turns it off.
+static Fill2DMap horplus_screen_plane(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept {
+  if (!g_perspHorPlus || vtxCount < 3 || vtxCount > 8) LIKELY {
+    return {};
+  }
+  static const bool off = [] {
+    const char* v = std::getenv("BASARA_HORPLUS_PLANES");
+    return v != nullptr && *v == '0';
+  }();
+  if (off) {
+    return {};
+  }
+  const auto& attr = g_gxState.vtxFmts[fmt].attrs[GX_VA_POS];
+  u32 compSize;
+  switch (attr.type) {
+  case GX_U8:
+  case GX_S8:
+    compSize = 1;
+    break;
+  case GX_U16:
+  case GX_S16:
+    compSize = 2;
+    break;
+  case GX_F32:
+    compSize = 4;
+    break;
+  default:
+    return {};
+  }
+  const u32 comps = attr.cnt == GX_POS_XYZ ? 3 : 2;
+  const float scale = attr.type == GX_F32 ? 1.0f : 1.0f / static_cast<float>(1u << attr.frac);
+  const u32 posDesc = g_gxState.vtxDesc[GX_VA_POS];
+  const u32 posOffset = matrix_index_prefix_size(fmt);
+  const bool pnIndexed = g_gxState.vtxDesc[GX_VA_PNMTXIDX] != GX_NONE;
+  const auto& array = g_gxState.arrays[GX_VA_POS];
+  const auto& raw = g_gxState.xfProjection;
+  float minX = 1e9f;
+  float maxX = -1e9f;
+  float minW = 1e9f;
+  float maxW = 0.0f;
+  for (u32 v = 0; v < vtxCount; ++v) {
+    const u8* vtx = vertices + v * vtxSize;
+    const u8* p = vtx + posOffset;
+    bool le = false;  // the vertex stream is big-endian
+    if (posDesc == GX_INDEX8 || posDesc == GX_INDEX16) {
+      const u32 idx = posDesc == GX_INDEX8 ? p[0] : (u32{p[0]} << 8 | p[1]);
+      const u32 at = idx * array.stride;
+      if (array.data == nullptr || at + comps * compSize > array.size) {
+        return {};
+      }
+      p = static_cast<const u8*>(array.data) + at;
+      le = array.le;
+    } else if (posDesc != GX_DIRECT) {
+      return {};
+    }
+    float c[3] = {0.0f, 0.0f, 0.0f};
+    for (u32 k = 0; k < comps; ++k) {
+      c[k] = fill2d_read_comp(p + k * compSize, attr.type, le) * scale;
+    }
+    const u32 slot = std::min<u32>(pnIndexed ? vtx[0] / 3u : g_gxState.currentPnMtx, MaxPnMtx - 1);
+    const auto& mtx = g_gxState.pnMtx[slot].pos;
+    const float vx = mtx.m0.m[0] * c[0] + mtx.m0.m[1] * c[1] + mtx.m0.m[2] * c[2] + mtx.m0.m[3];
+    const float vz = mtx.m2.m[0] * c[0] + mtx.m2.m[1] * c[1] + mtx.m2.m[2] * c[2] + mtx.m2.m[3];
+    const float w = -vz;  // GX perspective: clip w = -z
+    if (!(w > 1e-4f)) {
+      return {};
+    }
+    const float x = (raw[0] * vx + raw[1] * vz) / w;  // the game's own x, before the widening
+    minX = std::min(minX, x);
+    maxX = std::max(maxX, x);
+    minW = std::min(minW, w);
+    maxW = std::max(maxW, w);
+  }
+  const float width = maxX - minX;
+  if (maxW > minW * 1.05f || width > 4.5f) {
+    return {};  // not facing the screen (a floor, a wall), or a strip that decodes far outside it
+  }
+  const float wide = std::clamp((width - 1.6f) / 0.35f, 0.0f, 1.0f);
+  if (wide <= 0.0f) LIKELY {
+    return {};
+  }
+  const float s = g_perspWiden;
+  const float left = fill2d_screen_x(minX, s);
+  const float right = fill2d_screen_x(maxX, s);
+  const float endsScale = width > 1e-4f ? (right - left) / width : s;
+  Fill2DMap map;
+  map.scale = s + (endsScale - s) * wide;
+  map.offset = (left - endsScale * minX) * wide;
+  map.perspective = true;
+  map.on = std::fabs(map.scale - s) > 1e-5f || std::fabs(map.offset) > 1e-5f;
+  static std::atomic<int> s_logged{0};
+  if (map.on && s_logged.load(std::memory_order_relaxed) < 24) UNLIKELY {
+    s_logged.fetch_add(1, std::memory_order_relaxed);
+    Log.info("Hor+ screen plane: {} vertices, x {:.3f}..{:.3f} at depth {:.2f}, map x{:.3f}{:+.3f} (widening {:.3f})",
+             vtxCount, minX, maxX, minW, map.scale, map.offset, s);
+  }
+  return map;
+}
+
 static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept {
+  if (g_gxState.projType != GX_ORTHOGRAPHIC) {
+    return horplus_screen_plane(fmt, vertices, vtxCount, vtxSize);
+  }
   if ((!g_fill2DSqueezed && !g_orthoHorPlus) || g_gxState.projType != GX_ORTHOGRAPHIC || vtxCount < 3 ||
       vtxCount > 1024) LIKELY {
     return {};
@@ -2687,8 +2801,8 @@ static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCo
                                  ramp(std::max(-minX, maxX), 1.0f, 1.1f), ramp(innerEnd, 0.98f, 1.0f)});
     if (wide > 0.0f) {
       const float s = g_fill2DSqueeze;
-      const float left = fill2d_screen_x(minX);
-      const float right = fill2d_screen_x(maxX);
+      const float left = fill2d_screen_x(minX, s);
+      const float right = fill2d_screen_x(maxX, s);
       const float endsScale = width > 1e-4f ? (right - left) / width : s;
       const float endsOffset = left - endsScale * minX;
       map.scale = s + (endsScale - s) * wide;
@@ -2716,25 +2830,30 @@ static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCo
   return map;
 }
 
-// Draws one draw with its own horizontal map (fill2d_screen_layer), then puts the 16:9 squeeze back.
-// Both changes make the next draw build its uniforms again, which also keeps it out of a merge.
+// Draws one draw with its own horizontal map (fill2d_screen_layer), then puts the 16:9 squeeze (or the Hor+
+// widening) back. Both changes make the next draw build its uniforms again, which also keeps it out of a merge.
+// A perspective map's offset is a clip-space x of offset * w, and w = -z, so it goes into the z column:
+// x' = scale * (raw0 x + raw1 z) + offset * (-z).
 struct Fill2DStretch {
   bool on;
+  bool perspective = false;
   float scale = 0.0f;
   float offset = 0.0f;
-  explicit Fill2DStretch(const Fill2DMap& map) noexcept : on(map.on) {
+  explicit Fill2DStretch(const Fill2DMap& map) noexcept : on(map.on), perspective(map.perspective) {
     if (on) UNLIKELY {
+      const int col = perspective ? 2 : 3;
       scale = g_gxState.proj.m0[0];
-      offset = g_gxState.proj.m0[3];
+      offset = g_gxState.proj.m0[col];
       g_gxState.proj.m0[0] = g_gxState.xfProjection[0] * map.scale;
-      g_gxState.proj.m0[3] = g_gxState.xfProjection[1] * map.scale + map.offset;
+      g_gxState.proj.m0[col] = perspective ? g_gxState.xfProjection[1] * map.scale - map.offset
+                                           : g_gxState.xfProjection[1] * map.scale + map.offset;
       g_gxState.stateDirty = true;
     }
   }
   ~Fill2DStretch() {
     if (on) UNLIKELY {
       g_gxState.proj.m0[0] = scale;
-      g_gxState.proj.m0[3] = offset;
+      g_gxState.proj.m0[perspective ? 2 : 3] = offset;
       g_gxState.stateDirty = true;
     }
   }
