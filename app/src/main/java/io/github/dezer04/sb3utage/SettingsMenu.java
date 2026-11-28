@@ -775,11 +775,12 @@ final class SettingsMenu {
     private void showPerformance() {
         // Every phone; a low or mid-low one has it on from its first start.
         lowEndRow();
-        choiceRow(Tr.t("Frameskip"), held("frameskip", Tr.t("Off: a phone that cannot hold the scene's frame rate plays in slow "
-                        + "motion. Auto moves the game by the real time each frame took, so it keeps full "
-                        + "speed down to 15 FPS.")),
-                new String[] {Tr.t("Off"), Tr.t("Auto")}, settings.frameskip() ? 1 : 0,
-                !settings.fpsLock30() && free("frameskip"), which -> settings.setFrameskip(which == 1));
+        choiceRow(Tr.t("Frameskip"), Tr.t("As in Dolphin: the game keeps moving every frame and only draws one frame in "
+                        + "2, 3, 4 or 5, so a phone whose GPU cannot keep up stays at full game speed with fewer "
+                        + "pictures. Movies are never skipped and cutscenes keep at least 30 pictures a second. "
+                        + "Off: every frame is drawn."),
+                new String[] {Tr.t("Off"), "1", "2", "3", "4"}, settings.renderFrameskip(), true,
+                which -> settings.setRenderFrameskip(which));
         toggleRow(Tr.t("30 FPS Lock"), Tr.t("At most 30 frames a second, evenly paced, while the game "
                         + "and sound keep full speed. For phones that cannot hold 60. Includes Frameskip "
                         + "Auto while on."),

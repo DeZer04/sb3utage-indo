@@ -41,6 +41,7 @@ final class ReleaseNotes {
                     "Touch Skin in Settings › Controls: your own pictures for the touch buttons and sticks, from a folder or a .zip, or one at a time with Change image in the layout editor. TouchSkins/README.txt lists the names.",
                     "The REC badge of the recorder can be moved: long-press and drag it while recording, or place it in the layout editor like a button.",
                     "Texture tools for mod makers in the game's Textures menu: Save On-Screen Textures saves every texture of the scene with a list sorted by use, Reload Textures shows edited mod files without a restart (Texture Creator Mode does it by itself), dumps can go into a folder per session, and Import Mod (.zip) adds a mod. Textures/README.txt explains how to make a hero skin.",
+                    "Frameskip in Settings › Performance works as in Dolphin: Off or 1 to 4, the game keeps moving every frame and draws one in 2 to 5. It replaces Frameskip Auto; the 30 FPS Lock stays.",
                     "Swap ○ and × for the touch controls, and a touch camera sensitivity.",
                     "The launcher turns with the phone: landscape as well as portrait.",
                 },

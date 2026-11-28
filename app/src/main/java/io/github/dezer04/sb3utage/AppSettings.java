@@ -236,6 +236,12 @@ final class AppSettings {
     boolean fpsLock30() { return prefs.getBoolean("fps_lock_30", false); }
     /** Cutscene 60 FPS: the game's 3D cutscenes drawn at up to 60 fps instead of its own 30 (on by default). */
     boolean cutscene60() { return prefs.getBoolean("cutscene_60", true); }
+    /**
+     * Frameskip as Dolphin's: the game moves every frame and draws one in N + 1 (0 off, 1-4). Replaced
+     * Frameskip Off/Auto (the pref "frameskip", which only presets still write and nothing reads).
+     */
+    int renderFrameskip() { return Math.max(0, Math.min(4, prefs.getInt("render_frameskip", 0))); }
+    void setRenderFrameskip(int skip) { prefs.edit().putInt("render_frameskip", skip).commit(); }
     void setCutscene60(boolean on) { prefs.edit().putBoolean("cutscene_60", on).commit(); }
     /** Game Speed (Settings > Performance): battles and menus at this many percent of normal. */
     static final int[] GAME_SPEEDS = {100, 110, 125, 150, 175, 200};

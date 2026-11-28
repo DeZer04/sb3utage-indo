@@ -56,6 +56,8 @@ public final class GameActivity extends SDLActivity
 
     /** The in-game settings: upscaler (0 off, 1 FSR Light, 2 FSR Full, 3 SGSR), frameskip (0 off, 1 auto, 2 30 FPS lock). */
     static native void nativeApplyLiveSettings(int upscaler, int frameskip);
+    /** Frameskip as Dolphin's (Config.toml render_frameskip): one frame in skip + 1 drawn, from the next frame. */
+    static native void nativeSetRenderFrameskip(int skip);
     /** Sustained Performance while playing: the CPU boost lets go (true) or comes back (cpu_boost.cpp). */
     static native void nativeSetSustained(boolean on);
     /** VSync while playing, from the next present. */
@@ -918,7 +920,8 @@ public final class GameActivity extends SDLActivity
             Log.e(TAG, "gamepad map bridge missing from libmain.so", e);
         }
         try {
-            nativeApplyLiveSettings(settings.fsr(), settings.fpsLock30() ? 2 : settings.frameskip() ? 1 : 0);
+            nativeApplyLiveSettings(settings.fsr(), settings.fpsLock30() ? 2 : 0);
+            nativeSetRenderFrameskip(settings.renderFrameskip());
             // Only a change: the start's own choice (or env.txt's BASARA_CPU_BOOST) stays otherwise.
             if (sustainedMode() != appliedSustained) {
                 appliedSustained = sustainedMode();
