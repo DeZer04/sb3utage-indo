@@ -1,0 +1,160 @@
+# Changelog
+
+The app shows these under **What's New** (in Indonesian or English, as the app is set). Earlier versions: the [Releases](../../releases) page and What's New in the app.
+
+## 1.0.7 — Lebih cepat, suara pas, gambar tidak gepeng (2026-11-28)
+
+### Bahasa Indonesia
+
+#### Baru
+- Battle yang ramai memakai CPU lebih sedikit: pemanggilan kode game, perhitungan angka float, dan jalur grafis dibuat lebih ringan, dan profil optimasi baru kini mencakup kode grafis juga.
+- Reverb suara game kini berjalan sebagai kode native, hasilnya persis sama: CPU lebih ringan di semua HP (sekitar 9% thread game di OPPO A54).
+- Widescreen 3D di Setelan › Display, di bawah Fill Screen: tampilan 3D game diperlebar ke layar HP alih-alih ditarik, seperti di Dolphin; aktif secara bawaan kecuali dengan preset Low-End. Berlaku saat game dijalankan lagi.
+- HUD Proporsional (Eksperimental) di Penuhi Layar, mati sejak awal: saat menyala, HUD, teks, menu, dan video tetap dalam bentuk aslinya, sementara bar, efek gelap-terang, dan efek layar tetap sampai ke tepi; di beberapa layar masih bisa ada potongan di sisi. Mati: semua 2D ditarik ke seluruh layar seperti di Dolphin.
+- Cutscene 60 FPS di Pengaturan › Performa, menyala sejak awal: cutscene 3D digambar sampai 60 FPS, bukan 30 bawaan game, dengan kecepatan sama dan suara tetap pas. Video tetap 30.
+- Skin Kontrol Sentuh di Pengaturan › Kontrol: gambar sendiri untuk tombol dan stik sentuh, dari folder atau .zip, atau satu per satu lewat Ganti gambar di editor tata letak. Daftar namanya ada di TouchSkins/README.txt.
+- Lencana REC perekam bisa dipindah: tekan lama lalu geser saat merekam, atau atur di editor tata letak seperti tombol.
+- Alat tekstur untuk pembuat mod di menu Tekstur dalam game: Simpan Tekstur di Layar menyimpan semua tekstur adegan beserta daftar urut pemakaian, Muat Ulang Tekstur menampilkan file mod yang diedit tanpa restart (Mode Pembuat Tekstur melakukannya sendiri), dump bisa masuk folder per sesi, dan Impor Mod (.zip) menambah mod. Cara membuat skin hero ada di Textures/README.txt.
+- Frameskip di Pengaturan › Performa kini seperti di Dolphin: Mati atau 1 sampai 4, game tetap bergerak setiap frame dan menggambar satu dari 2 sampai 5 frame. Menggantikan Frameskip Otomatis; Kunci 30 FPS tetap ada.
+- Tukar ○ dan × untuk kontrol sentuh, dan pengaturan sensitivitas kamera sentuh.
+- Tombol Ganti Karakter untuk kontrol sentuh (L1 + ×), di kiri bawah tombol wajah; bisa dipindah atau diubah ukurannya di editor tata letak.
+- Simbol Tombol untuk kontrol sentuh di Pengaturan › Kontrol: Bawaan, PlayStation 3 (○ × △ □), atau Xbox (A B X Y), masing-masing dengan warnanya sendiri.
+- Overlay performa: dengan Frameskip menyala, FPS menampilkan kecepatan game dan gambar yang digambar (30/15), dan Arti Angka-angka menjelaskan CPU (80-100% itu normal), GPU, dan lainnya.
+- Aplikasi kini bernama SB3Utage, begitu juga foldernya di HP (Logs, Saves, Patch, Riivolution, Textures, TouchSkins): folder SB3UtageINDO pindah ke sana dengan sendirinya saat pertama dibuka. Rekaman baru masuk ke Movies/SB3Utage.
+- Kirim Log ke Telegram: pesan error (patch gagal dipasang, file game tidak bisa dimuat, game tertutup) punya tombol yang membuka Telegram dengan log terbaru, log error aplikasi, dan detail HP; pilih deoexp lalu kirim. Ada juga di Setelan › System, bersama Bantuan di Telegram.
+- Kredit: layar awal dan splash singkat saat game mulai menunjukkan pembuat port dan terjemahannya, dan Credits merinci tiap bagian beserta pembuatnya.
+- Launcher ikut berputar dengan HP: landscape maupun portrait.
+- Layar awal baru: disc game (diunduh sekali dari GameTDB, seperti Dolphin), tombol Main, dukungan Saweria, dan bahasa di atas, dengan patch, file game, dan Tentang (kredit, Telegram, Yang Baru, halaman proyek) dalam tab. Ikon aplikasi baru, tanpa tulisan INDO.
+- Lembar update kini menampilkan apa saja yang berubah di tiap versi baru sebelum kamu memperbarui.
+- Cheat: Sengoku Boost Tak Terbatas, cincin di sekitar potret langsung penuh begitu bertambah.
+
+#### Diperbaiki
+- Suara telat dari gambar di semua HP: aplikasi meminta 32 kHz ke Android, yang tidak pernah mendapat jalur latensi rendah. Kini suara diputar di rate asli HP lewat jalur itu, dan satu frame panjang (loading) tidak lagi membuat suara tertinggal berdetik-detik sesudahnya.
+- Penuhi Layar berkedip di kiri dan kanan saat ulti, Mode Basara, dan cutscene, dan goresan kuas pergantian cutscene tertinggal di sisi: latar kini sampai ke tepi, dan warna ulti atau Mode Basara tetap di area 16:9 milik game, tidak lagi berkedip di sisi.
+- Penuhi Layar: pita dan bar yang melintang kini sampai ke tepi layar (layar simpan, bar bantuan di bawah menu, pemilihan karakter).
+- Widescreen 3D membuat layar persiapan, cutscene, dan battle tertarik melebar (karakter tampak lebih lebar dari di Dolphin): kamera itu kini dilebarkan dengan benar, jadi karakter tetap proporsional. Ikon bundar kembali bundar.
+- Objek dan efek bisa hilang sesaat ketika cutscene atau battle dimulai, paling lama di HP yang lebih lambat: kini game menunggu shader-nya sedikit lebih lama di saat itu.
+- Suara dialog bisa terus berulang menimpa kalimat berikutnya di HP yang lebih lambat (Helio G96, OPPO A54) sampai ada suara lain yang menggantikannya: kini thread suara game mendapat gilirannya tepat waktu seperti di Wii, dan kalimat yang masih melewati akhirnya berhenti di sana.
+- Dua controller yang tersambung bersamaan terdeteksi sebagai satu controller: kini setiap gamepad mendapat port sendiri, jadi gamepad Bluetooth dan kabel tidak lagi terbaca sebagai satu pemain.
+- Resolusi Dinamis hanya turun saat frame benar-benar telat, juga di 60 FPS, dan bereaksi dalam sekitar dua detik di awal battle.
+- Adegan yang tiba-tiba berat kini menurunkan Dynamic Resolution sekali langkah ke ukuran yang pas, bukan selangkah tiap beberapa detik (menu utama OPPO A54 sempat tertahan di 14-20 FPS sekitar 18 detik).
+- Menu utama lambat di beberapa HP (14 sampai 20 FPS di OPPO A54 tepat setelah dibuka): pencampuran warnanya kini memakai perhitungan yang lebih ringan di semua GPU, dan satu tahap gambar yang hasilnya tidak dipakai dilewati.
+- Dengan renderer OpenGL ES layar bisa tetap hitam setelah kembali dari aplikasi lain.
+- Dengan OpenGL ES di GPU Mali, game bisa tertutup saat sebuah gambar butuh shader yang tidak bisa dibuat GPU dengan cara itu; gambar tersebut kini lewat jalur lain.
+- Di beberapa HP Vulkan (moto g57, Adreno 710) game bisa tertutup saat boot karena pekerjaan GPU diperiksa sebelum benar-benar diserahkan.
+- Ada pesan jelas saat folder data aplikasi terhapus (misalnya oleh aplikasi pembersih), bukan game yang gagal dibuka.
+- File game yang rusak atau belum selesai diunduh kini mengakhiri pesannya dengan kode singkat (misalnya [D555 @0xC9EEFE2C]) yang menunjukkan letak kerusakan di file; Kirim Log ke Telegram ikut mengirimnya bersama log.
+- Tekstur dari patch yang terpasang (Full Indo + Tekstur Sin-Nohara: 677 gambar) dan hasil dump tekstur tidak lagi muncul di Galeri HP.
+- Mematikan Rumble kini juga menghentikan getaran gamepad, dan Vibration mati membuat HP tidak bergetar meski Rumble diatur ke Controller dan HP.
+- Editor tata letak: chip-nya kini satu baris yang bisa digeser ke samping, dan tombol Batal serta Simpan selalu terlihat.
+- Di GPU PowerVR B-Series dengan driver Vulkan 1.1 atau 1.2 (ADVAN S50), game bisa tertutup di setiap start saat membuat ulang shader di latar. Kini shader di sana dibuat hanya saat sebuah adegan pertama kali membutuhkannya, jadi adegan baru bisa tersendat sebentar pada kali pertama.
+- Di GPU PowerVR tersebut, shader yang sebelumnya membuat driver crash tidak dibuat lagi: game melewati beberapa gambar yang membutuhkannya, jadi sebuah adegan bisa kehilangan satu efek alih-alih game tertutup.
+- Pemasangan patch tidak langsung berhenti saat penyimpanan HP sesaat tidak menemukan salah satu folder patch ("open failed: ENOENT"): setiap file dicoba beberapa kali.
+- Pemasangan patch bisa selalu berhenti dengan "File patch rusak" bila di folder Download ada salinan .patch yang diunduh lewat browser atau download manager: aplikasi memasang salinan itu alih-alih mengunduh. Salinan dengan versi yang sama dengan versi online kini dicek dulu, dan diunduh ulang bila bukan file yang sama.
+- Bagikan Log kini memilih sesi terbaru sekaligus crash terakhir: game yang freeze lalu ditutup paksa sebelumnya terlewat bila ada sesi lama yang crash, dan sesi tanpa laporan crash tidak lagi tertulis "Ditutup normal".
+- Update patch kini hanya mengunduh file yang berubah bila tersedia update kecil dari versi yang terpasang (Full Patch Indo 1.3 ke 1.3.1: 5,5 MB, bukan 256 MB); selain itu tetap patch lengkap seperti biasa.
+- Di ADVAN S50 game bisa tertutup di layar judul saat Android mendapati sebuah file handle ditutup dua kali (fdsan). Kini Android hanya mencatatnya di log dan game tetap berjalan.
+- Di GPU PowerVR (OPPO A54), ulti dan Mode Basara berkedip kuning di beberapa frame. Cahaya 2D itu kini tidak digambar di PowerVR: ulti dan HUD, termasuk cincin Sengoku Boost yang penuh, tetap tampil seperti biasa.
+
+#### Masalah yang diketahui
+- Dengan Widescreen 3D, musuh di ujung kiri dan kanan battle bisa muncul sedikit telat: game sendiri hanya memperhatikan pandangan 16:9 miliknya.
+- Battle yang ramai masih bisa turun di bawah 30 FPS di HP yang lebih lambat.
+- Di GPU PowerVR, beberapa efek bisa berkedip oranye atau biru sesaat di battle (di langit, dekat pemain): nyalakan Kurangi Efek di Pengaturan › Performa untuk menghilangkannya.
+
+### Teknis (untuk tester dan developer)
+
+**CPU dan dispatch**
+- Panggilan tidak langsung dari kode hasil terjemahan tanpa TLS, lewat tabel yang dicari tepat dengan rank bitmap; panggilan langsung ke penulis FPR juga tanpa TLS.
+- Fungsi native "daun" dipanggil langsung dari kode terjemahan; helper int64 → double milik S3HJ08 berjalan native.
+- Jalur cepat single-precision (`MKW_FP_SINGLE_FAST`): `fmuls`, keluarga `fmadds`, `stfs` dengan nilai float persis; dites bit demi bit terhadap jalur double di PC dan HP.
+- Reverb AXFX (ReverbHi) native untuk Utage, bit-exact (28.041 blok, 0 bit beda); `BASARA_REVERB_NATIVE=0` mematikan.
+- PGO + ThinLTO kini mencakup kode GX, Vulkan, core, dan matriks milik aurora (profil `libmain_20261128b`).
+
+**GX**
+- Cek thread GX lewat thread pointer; `GXSetSourceVtxDesc` tidak lagi dikirim; perubahan state lewat stream FIFO, bukan closure.
+- Jalur cepat `GXLoadTexObj` untuk objek tekstur yang tidak berubah; filter halaman DC-flush.
+- Raw draw yang ditulis bertahap diukur sekali; display list: cache scan terpisah, array yang dipakai saja yang diterapkan; packed arrays dalam satu arena.
+
+**Renderer**
+- TEV dan texcoord dalam float di semua GPU (`AURORA_GX_FAST_TEV=0` / `AURORA_GX_FAST_UV=0` mematikan); pass EFB terakhir yang hanya clear dilewati (`AURORA_EFB_SKIP_FINAL_CLEAR=0` mematikan).
+- Fill Screen: peta horizontal kontinu per draw untuk 2D, bidang layar Hor+ sampai tepi, kamera Utage yang dikoreksi garis diperlebar (Widescreen 3D).
+- PowerVR: glow 2D aditif dilewati kecuali gambar gauge (format 70) seukuran HUD; B-Series tanpa prewarm saat boot; shader yang pernah membuat driver crash tidak dibuat lagi.
+- Vulkan tier 0: fence tidak disentuh sebelum submit-nya sampai ke driver. OpenGL ES: surface baru setelah kembali ke aplikasi; tanpa vertex storage buffer di Mali.
+- Dynamic Resolution: turun hanya saat frame benar-benar telat; lonjakan GPU melompat ke langkah yang diprediksi pas (`BASARA_DYNRES_JUMP=0` mematikan).
+
+**Audio dan waktu**
+- AAudio di sample rate HP sendiri untuk jalur low-latency; bantalan hanya ~1 detik setelah hitch.
+- Preemption di titik aman (`OSGetTime`, `OSRestoreInterrupts`, `OSUnlockMutex`) supaya StreamThread dapat giliran (issue #5); `BASARA_PREEMPT=0` mematikan. Guard stream suara Utage (`BASARA_STREAM_GUARD`).
+- Frameskip seperti Dolphin (game jalan tiap frame, gambar 1 dari N+1); Cutscene 60 dalam setengah langkah; film tetap 30.
+
+**Aplikasi**
+- Nama, folder (`SB3Utage`, pindah otomatis dari `SB3UtageINDO`/`Basara3Utage`), ikon, dan layar awal baru (hero + tab, disc dari GameTDB di `files/art`).
+- `Logs/launcher.log`: setiap error yang ditampilkan launcher beserta stack trace; Kirim Log ke Telegram (zip: run terbaru + crash terakhir, launcher.log, device.txt, error.txt, Config.toml, daftar shader).
+- Error disc diakhiri kode `[D<baris> @<offset>]` (baris di `disc_extract.cpp`, offset file image yang terakhir dibaca).
+- Patch update format 3 (hanya file yang berubah), cek salinan .patch di Download, percobaan ulang saat ENOENT, fdsan hanya peringatan.
+- Kontrol: port per gamepad, Swap ○/×, sensitivitas kamera sentuh, Touch Skin, Button Symbols, tombol Ganti Karakter (L1 lalu × setelah 50 ms), badge REC yang bisa dipindah, getaran.
+
+### English — Faster, sound in time, a picture that keeps its shape
+
+#### New
+- Busy battles take less CPU: the game's own code calls, its single-precision math and the graphics path were made lighter, and a new optimization profile covers the graphics code too.
+- The game's sound reverb runs as native code, bit for bit the same: less CPU on every phone (about 9% of the game thread on an OPPO A54).
+- Widescreen 3D in Settings › Display, under Fill Screen: the game's own 3D view is widened to the phone's screen instead of stretched, as in Dolphin; on by default except with the Low-End presets. Takes effect at the next start of the game.
+- Proportional HUD (Experimental) under Fill Screen, off by default: when on, the HUD, text, menus and movies keep their shape while bars, fades and screen effects reach the edges; some screens can still show strips at the sides. Off stretches all 2D to the screen as in Dolphin.
+- Cutscene 60 FPS in Settings › Performance, on by default: the game's 3D cutscenes are drawn at up to 60 FPS instead of the game's own 30, at the same speed and with the voices in time. Movies stay at 30.
+- Touch Skin in Settings › Controls: your own pictures for the touch buttons and sticks, from a folder or a .zip, or one at a time with Change image in the layout editor. TouchSkins/README.txt lists the names.
+- The REC badge of the recorder can be moved: long-press and drag it while recording, or place it in the layout editor like a button.
+- Texture tools for mod makers in the game's Textures menu: Save On-Screen Textures saves every texture of the scene with a list sorted by use, Reload Textures shows edited mod files without a restart (Texture Creator Mode does it by itself), dumps can go into a folder per session, and Import Mod (.zip) adds a mod. Textures/README.txt explains how to make a hero skin.
+- Frameskip in Settings › Performance works as in Dolphin: Off or 1 to 4, the game keeps moving every frame and draws one in 2 to 5. It replaces Frameskip Auto; the 30 FPS Lock stays.
+- Swap ○ and × for the touch controls, and a touch camera sensitivity.
+- A Switch Character button for the touch controls (L1 + ×), down and left of the face buttons; move or resize it in the layout editor.
+- Button Symbols for the touch controls in Settings › Controls: Default, PlayStation 3 (○ × △ □) or Xbox (A B X Y), each in its own colours.
+- Performance overlay: with Frameskip on, FPS shows the game's speed and the pictures drawn (30/15), and What the Numbers Mean explains CPU (80-100% is normal), GPU and the rest.
+- The app is now called SB3Utage, and so is its phone folder (Logs, Saves, Patch, Riivolution, Textures, TouchSkins): the SB3UtageINDO folder moves there by itself at the first start. New recordings go to Movies/SB3Utage.
+- Send Log to Telegram: an error message (a patch that didn't install, a game file that couldn't load, a game that closed) has a button that opens Telegram with the newest log, the app's error log and the phone's details; choose deoexp and send. Also in Settings › System, with Support on Telegram.
+- Credits: the start screen and a short splash when the game starts show who made the port and the translation, and the Credits list each part with its author.
+- The launcher turns with the phone: landscape as well as portrait.
+- A new start screen: the game's disc (downloaded once from GameTDB, as Dolphin does), Play, support on Saweria and the language on top, with the patches, the game file and About (credits, Telegram, What's New, the project page) in tabs. A new app icon, without the INDO badge.
+- An update's sheet lists what changed in each newer version before you update.
+- Cheats: Infinite Sengoku Boost, the ring around the portrait, full as soon as it grows.
+
+#### Fixed
+- The sound was late behind the picture on every phone: the app asked Android for 32 kHz, which no phone gives its low-latency path. It now plays at the phone's own rate on that path, and one long frame (a load) no longer keeps the sound behind for many seconds after.
+- Fill Screen flickered at the left and right in ultimates, Basara mode and cutscenes, and brush strokes of a cutscene change stayed at the sides: backdrops reach the edges, and the colour wash of an ultimate or Basara mode now stays on the game's own 16:9 view instead of flickering at the sides.
+- Fill Screen: bands and bars across the screen reach its edges (the save screen, the help bar under the menus, the character select).
+- Widescreen 3D left the preparation screen, cutscenes and battles stretched wide (characters looked wider than in Dolphin): those cameras are now widened, so characters keep their shape. Round icons are round again.
+- Objects and effects could be missing for a moment when a cutscene or a battle starts, longest on slower phones: the game now waits a little longer for their shaders right then.
+- A voice line could keep repeating over the next ones on slower phones (a Helio G96, an OPPO A54) until another sound took its place: the game's sound thread now gets its turn on time, as on the Wii, and a line that still runs past its end stops there.
+- Two controllers connected at once were detected as one controller: each connected gamepad now gets a port of its own, so a Bluetooth and a wired gamepad no longer act as one player.
+- Dynamic Resolution steps down only when frames really come late, also at 60 FPS, and reacts within about two seconds at a battle start.
+- A sudden heavy scene drops Dynamic Resolution in one step to the size that fits, instead of one step every few seconds (an OPPO A54's main menu stayed at 14-20 FPS for about 18 seconds).
+- The main menu was slow on some phones (14 to 20 FPS on an OPPO A54 right after it opens): its colours are now blended with lighter math on every GPU, and a drawing pass whose result nothing used is skipped.
+- With the OpenGL ES renderer the screen could stay black after coming back from another app.
+- With OpenGL ES on Mali GPUs, the game could close when a draw needed a shader the GPU can't build that way; those draws now take another path.
+- On some Vulkan phones (a moto g57, Adreno 710) the game could close at boot when the GPU's work was checked before it had been handed over.
+- A message when the app's data folder was deleted (by a cleaner app, for example) instead of a game that fails to start.
+- A damaged or not fully downloaded game file now ends its message with a short code (like [D555 @0xC9EEFE2C]) that tells where in the file the damage is; Send Log to Telegram sends it with the log.
+- The textures of installed patches (Full Indo + Sin-Nohara Textures: 677 pictures) and texture dumps no longer show in the phone's Gallery.
+- Turning Rumble off now stops a gamepad's motor too, and Vibration off keeps the phone itself still even with Rumble on Controller and Phone.
+- Layout editor: its chips sit in one row that scrolls sideways, and Cancel and Save stay in view.
+- On PowerVR B-Series GPUs with a Vulkan 1.1 or 1.2 driver (an ADVAN S50), the game could close at every start while it rebuilt its shaders behind the game. The shaders there now build only when a scene first needs them, so a new scene can stutter briefly the first time.
+- On those PowerVR GPUs, a shader that made the driver crash before is not built again: the game skips the few draws that need it, so a scene can miss an effect instead of the game closing.
+- Installing a patch no longer stops at once when the phone's storage briefly can't find one of the patch's folders ("open failed: ENOENT"): each file is tried a few times.
+- Installing a patch could stop with "The patch is damaged" every time when a copy of that .patch, downloaded with a browser or a download manager, was in Download: the app installed that copy instead of downloading. A copy of the same version as the online one is now checked first, and downloaded again when it isn't that file.
+- Share Log now picks the newest run as well as the last crash: a game that froze and was closed by hand was left out when an older run had crashed, and a run without a crash report no longer says "Closed normally".
+- A patch update now downloads only the files that changed when there is a small update from the version you have (Full Patch Indo 1.3 to 1.3.1: 5.5 MB instead of 256 MB); otherwise the whole patch, as before.
+- On an ADVAN S50 the game could close at the title screen when Android caught a file handle being closed twice (fdsan). Android now only notes it in its log and the game goes on.
+- On PowerVR GPUs (an OPPO A54), ultimates and Basara mode flashed yellow on some frames. Those 2D glows are no longer drawn on PowerVR: the ultimate itself and the HUD, the full Sengoku Boost ring included, show as before.
+
+#### Known issues
+- With Widescreen 3D, enemies at the far left and right of a battle can appear a moment late: the game itself only looks at its own 16:9 view.
+- Busy battles may still drop below 30 FPS on slower phones.
+- On PowerVR GPUs, some effects can flicker orange or blue for a moment in battle (in the sky, near the player): turn on Reduce Effects in Settings › Performance to remove them.
+
+### Technical (for testers and developers)
+
+- **CPU:** indirect calls without TLS through an exact rank-bitmap table lookup; direct calls to FPR writers without TLS; leaf natives called straight from translated code; S3HJ08's int64 → double helper native; single-precision fast paths (`fmuls`, `fmadds` family, `stfs`) tested bit for bit; native AXFX reverb (bit-exact, `BASARA_REVERB_NATIVE=0` off); PGO + ThinLTO over aurora's GX, Vulkan, core and matrix code (profile `libmain_20261128b`).
+- **GX:** thread check by thread pointer; `GXSetSourceVtxDesc` no longer sent; state changes in the FIFO stream; `GXLoadTexObj` fast path; raw draws sized once; display-list scan cache split and only used arrays applied; packed arrays in one arena.
+- **Renderer:** float TEV and texcoords on every GPU (`AURORA_GX_FAST_TEV=0`, `AURORA_GX_FAST_UV=0`); the final clear-only EFB pass skipped (`AURORA_EFB_SKIP_FINAL_CLEAR=0`); Fill 2D continuous per-draw map, Hor+ screen planes, widened line-corrected cameras; PowerVR additive 2D glow skip (format-70 HUD pictures kept), no B-Series boot prewarm, crashed pipelines not rebuilt; Vulkan tier 0 fence/submit ordering; GLES new surface on resume and no vertex storage buffers on Mali; DRS late-frame rules and spike jump (`BASARA_DYNRES_JUMP=0`).
+- **Audio and timing:** AAudio at the device rate; ~1 s cushion after a hitch; preemption at safe points for the StreamThread (issue #5, `BASARA_PREEMPT=0`); Utage voice stream guard (`BASARA_STREAM_GUARD`); Dolphin-style frameskip; Cutscene 60 in half steps, movies at 30.
+- **App:** SB3Utage name, folder (moved from `SB3UtageINDO`/`Basara3Utage`), icon and start screen (hero + tabs, GameTDB disc in `files/art`); `Logs/launcher.log` with stack traces; Send Log to Telegram (newest run + last crash, launcher.log, device.txt, error.txt, Config.toml, shader list); disc errors end with `[D<line> @<offset>]`; format-3 patch updates, Download copy check, ENOENT retries, fdsan warn-only; per-pad ports, touch skins, Button Symbols, Switch Character (L1 then × 50 ms later), movable REC badge, rumble.
