@@ -3167,13 +3167,15 @@ static u32 blended_2d_class() noexcept {
                                                                              : 8u;
 }
 
-// PowerVR (webgpu::g_skipAdditive2D): the 2D glows that add light, around a character in an ultimate or
-// Basara mode, flash yellow there; they are not drawn. The OPPO A54 ran without them (the debug aid
-// AURORA_DBG_SKIP_2D=add below) with no flash and the HUD whole. Only the screen-high ones go: the HUD's glows
-// add light too, and the full Sengoku Boost ring around the portrait vanished with them (an OPPO A54 on
-// 1.0.7-dev18.2). With every glow drawn the A54 logged two screen-high flashes in an ultimate (x -4..4 and -1..1,
-// 2 high) and the HUD's at most 1.38 high; skipping from 1.9 up (BASARA_GLOW_SKIP_HEIGHT, in clip units of 2 for
-// the screen) kept the ring. Each new kind kept or skipped is logged, 32 at most.
+// PowerVR (webgpu::g_skipAdditive2D): the 2D glows that add light flash yellow there in an ultimate or Basara mode,
+// so they are not drawn, but the HUD's. Those sample the game's own pictures of its gauge (format GX_TF_RGBA8 |
+// _GX_TF_PC, 70), and an OPPO A54 drew them without a flash with every other glow skipped (1.0.7-dev20, a keep list
+// of "_70"): the full Sengoku Boost ring stays and the flicker is gone. A big one from those pictures is a burst, not
+// the gauge, and flashed orange or blue there (up to 3 x 4.5 the screen): only one at most 1.2 wide and high (the
+// gauge's own, at most about 1.05 x 0.85) is drawn. Skipping by height (1.0.7-dev18.x) kept
+// overlays 75-90% of the screen high that flickered, and lost the ring at 0.25 high; BASARA_GLOW_SKIP_HEIGHT=h still
+// skips by height instead. BASARA_GLOW_KEEP keeps more by Dolphin texture name (tex1_..., comma-separated). Each
+// kind drawn or skipped is logged once, 64 at most.
 static bool skip_additive_2d(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept {
   if (!webgpu::g_skipAdditive2D) LIKELY {
     return false;
@@ -3182,21 +3184,10 @@ static bool skip_additive_2d(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32
         g_gxState.blendFacDst == GX_BL_ONE && blended_2d_class() == 2u)) {
     return false;
   }
-  static const float minHeight = [] {
+  static const float byHeight = [] {
     const char* v = std::getenv("BASARA_GLOW_SKIP_HEIGHT");
     const float f = v != nullptr ? static_cast<float>(std::atof(v)) : 0.0f;
-    return f > 0.0f && f <= 2.5f ? f : 1.9f;
-  }();
-  Ortho2DBounds b;
-  if (!ortho_2d_bounds(fmt, vertices, vtxCount, vtxSize, b)) {
-    return true;
-  }
-  // BASARA_GLOW_SKIP_ALL=1 skips every one but those whose texture's Dolphin name (tex1_...) contains an entry of
-  // BASARA_GLOW_KEEP (comma-separated), to find which glows flash and which belong to the HUD (the full Sengoku
-  // Boost ring) without a new build. The name is only made when it is logged or the list is in use.
-  static const bool skipAll = [] {
-    const char* v = std::getenv("BASARA_GLOW_SKIP_ALL");
-    return v != nullptr && *v == '1';
+    return f > 0.0f && f <= 2.5f ? f : 0.0f;
   }();
   static const std::vector<std::string> keep = [] {
     std::vector<std::string> out;
@@ -3211,32 +3202,47 @@ static bool skip_additive_2d(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32
     }
     return out;
   }();
-  static absl::flat_hash_set<std::string> s_logged;
-  const bool logging = s_logged.size() < 64;
-  std::string name;
-  if (logging || !keep.empty()) {
-    for (u32 i = 0; i < g_gxState.numTevStages && i < MaxTevStages; ++i) {
-      const auto& stage = g_gxState.tevStages[i];
-      if (stage.texMapId >= GX_MAX_TEXMAP || !tev_stage_combiner_uses_texture(stage)) continue;
-      if (const auto& tex = get_texture(stage.texMapId)) {
-        name = gfx::texture_replacement::build_texture_replacement_name(tex.texObj);
+  // The first texture a stage samples.
+  const GXTexObj_* obj = nullptr;
+  for (u32 i = 0; i < g_gxState.numTevStages && i < MaxTevStages; ++i) {
+    const auto& stage = g_gxState.tevStages[i];
+    if (stage.texMapId >= GX_MAX_TEXMAP || !tev_stage_combiner_uses_texture(stage)) continue;
+    if (const auto& tex = get_texture(stage.texMapId)) {
+      obj = &tex.texObj;
+      break;
+    }
+  }
+  const u32 format = obj != nullptr ? obj->format() : ~0u;
+  bool skip;
+  if (byHeight > 0.0f) {
+    Ortho2DBounds b;
+    skip = !ortho_2d_bounds(fmt, vertices, vtxCount, vtxSize, b) || b.maxY - b.minY >= byHeight;
+  } else if (format == ~0u || (format & _GX_TF_PC) == 0) {
+    skip = true;
+  } else {
+    Ortho2DBounds b;
+    skip = !ortho_2d_bounds(fmt, vertices, vtxCount, vtxSize, b) || b.maxX - b.minX > 1.2f || b.maxY - b.minY > 1.2f;
+  }
+  if (skip && obj != nullptr && !keep.empty()) {
+    const std::string name = gfx::texture_replacement::build_texture_replacement_name(*obj);
+    for (const auto& k : keep) {
+      if (name.find(k) != std::string::npos) {
+        skip = false;
         break;
       }
     }
   }
-  bool kept = false;
-  for (const auto& k : keep) {
-    if (!name.empty() && name.find(k) != std::string::npos) {
-      kept = true;
-      break;
-    }
-  }
-  const bool skip = !kept && (skipAll || b.maxY - b.minY >= minHeight);
-  if (logging) UNLIKELY {
-    // Each texture once per decision, with where it was first seen.
-    if (s_logged.insert(name + (skip ? "|s" : "|d")).second) {
-      Log.info("PowerVR additive 2D {}: {}, {} vertices, x {:.3f}..{:.3f}, y {:.3f}..{:.3f}", skip ? "skipped" : "drawn",
-               name.empty() ? std::string("no texture") : name, vtxCount, b.minX, b.maxX, b.minY, b.maxY);
+  static absl::flat_hash_set<u64> s_logged;
+  if (s_logged.size() < 64) UNLIKELY {
+    const u64 key = u64{skip} | u64{format & 0xFFu} << 1 | u64{obj != nullptr ? obj->width() & 0x7FFu : 0u} << 9 |
+                    u64{obj != nullptr ? obj->height() & 0x7FFu : 0u} << 20 | u64{vtxCount} << 31;
+    if (s_logged.insert(key).second) {
+      Ortho2DBounds b;
+      ortho_2d_bounds(fmt, vertices, vtxCount, vtxSize, b);
+      Log.info("PowerVR additive 2D {}: format {}, {}x{}, {} vertices, x {:.3f}..{:.3f}, y {:.3f}..{:.3f}",
+               skip ? "skipped" : "drawn", format == ~0u ? -1 : static_cast<int>(format),
+               obj != nullptr ? obj->width() : 0u, obj != nullptr ? obj->height() : 0u, vtxCount, b.minX, b.maxX, b.minY,
+               b.maxY);
     }
   }
   return skip;
