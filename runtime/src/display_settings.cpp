@@ -61,6 +61,22 @@ constexpr float kDynMinLines = 240.0f;
 constexpr float kDynEmergencyLines = 336.0f;
 constexpr double kDynEmergencyGpuMs = 22.0;   // per 60 fps frame; doubled under the 30 FPS Lock
 constexpr uint64_t kDynEmergencyDrops = 6;    // presenter drops in one window (a tenth of the frames)
+// A spike also jumps to the step predicted to fit, down to the 240-line floor (the emergency lines, 336,
+// date from the 480-line floor and now stop above it). The frame time is split into a part that stays at
+// any render size (the surface-size passes, the encode) and a part that follows the pixels, the square
+// of the line factor; the aim is a share of the frame period. An OPPO A54 (GE8320, 30 FPS Lock) on the
+// 3D main menu at 1x went 100% -> 70% at "prepare 66.8 ms", then 70 -> 60 -> 50 a step per five
+// windows: 14-20 fps for ~18 s (1.0.7-dev22). Its worker time there fit ~13 ms + 51 ms x the pixel
+// share, which this model puts at 50% in one jump. BASARA_DYNRES_JUMP=0: the emergency lines only.
+constexpr double kDynJumpShare = 0.8;         // of the frame period (26.7 ms under the 30 FPS Lock)
+constexpr double kDynJumpFixedShare = 0.25;   // of the measured frame time, kept at any render size
+bool DynJump() {
+    static const bool on = [] {
+        const char* v = std::getenv("BASARA_DYNRES_JUMP");
+        return v == nullptr || v[0] != '0';
+    }();
+    return on;
+}
 // Under 480 lines already (Ultra Low: 360) the emergency floor is 70% of the player's lines, never
 // below 240: 336 sat above 360 x 0.9, so dynamic resolution could not move there at all.
 constexpr float kDynEmergencyMinLines = 240.0f;
@@ -253,15 +269,38 @@ bool DynamicResolutionTick() {
         while (target + 1 < kDynStepCount && curLines * kDynSteps[target + 1] >= emergencyLines - 0.5f) {
             ++target;
         }
-        if (target > g_dynStep && (!g_dynEmergency || curLines * kDynSteps[g_dynStep] > emergencyLines)) {
+        // ...or deeper, to the step predicted to fit (kDynJumpShare), never under the 240-line floor. The
+        // frame time is the worker's cycle when the GPU holds it in prepare (no timestamps on tier 0).
+        int predicted = -1;
+        double frameMs = 0.0;
+        if (DynJump()) {
+            frameMs = std::max(std::max(gpuMs, busyMs), prepareMs);
+            const double wantMs = kDynJumpShare * (1000.0 / 60.0) * budget;
+            const double share = (wantMs / std::max(frameMs, 1.0) - kDynJumpFixedShare) / (1.0 - kDynJumpFixedShare);
+            const float want = kDynSteps[g_dynStep] * static_cast<float>(std::sqrt(std::clamp(share, 0.0, 1.0)));
+            const float floorLines = std::min(emergencyLines, kDynMinLines);
+            predicted = g_dynStep;
+            while (predicted + 1 < kDynStepCount && kDynSteps[predicted] > want + 0.001f &&
+                   curLines * kDynSteps[predicted + 1] >= floorLines - 0.5f) {
+                ++predicted;
+            }
+            target = std::max(target, predicted);
+        }
+        if (target > g_dynStep &&
+            (predicted >= 0 || !g_dynEmergency || curLines * kDynSteps[g_dynStep] > emergencyLines)) {
             g_dynEmergency = true;
             g_dynCalm = 0;
             g_dynSinceChange = 0;
+            char predictedNote[64] = "";
+            if (predicted >= 0) {
+                std::snprintf(predictedNote, sizeof(predictedNote), ", %.1f ms a frame predicts %.0f%%", frameMs,
+                              kDynSteps[predicted] * 100.0f);
+            }
             RT_LOGF(RT_TAG_VI,
                     "dynamic resolution: %.0f%% -> %.0f%% (gpu spike: gpu %.2f ms, prepare %.2f ms a frame, %llu "
-                    "dropped, emergency %.0f lines)\n",
+                    "dropped, emergency %.0f lines%s)\n",
                     kDynSteps[g_dynStep] * 100.0f, kDynSteps[target] * 100.0f, gpuMs, prepareMs,
-                    static_cast<unsigned long long>(dropped), curLines * kDynSteps[target]);
+                    static_cast<unsigned long long>(dropped), curLines * kDynSteps[target], predictedNote);
             g_dynStep = target;
             g_dynSkipWindow = true;
             return true;
