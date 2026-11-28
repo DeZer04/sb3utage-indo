@@ -425,6 +425,251 @@ extern "C" uint32_t DSPAssertTask_8015d57c(uint32_t taskPtr)
 }
 PPC_NATIVE_OVERRIDE(8058F290, DSPAssertTask_8015d57c, uint32_t, (uint32_t taskPtr), (taskPtr));
 
+// Utage voice streams (issue #5). sSound (pointer at 0x808F4014) keeps 4 stream slots of 0x720 bytes
+// from +0x14120 (their count at +0x28E4C). A stream file longer than 32 KB a channel plays from a 32 KB
+// ring as a LOOPING AX voice (0x8072F5BC, stream mode); only sSound::StreamThread (priority 2, a 1 ms
+// poll loop at 0x80740854) refills the ring's halves and stops the voice when it passes the data's end
+// (0x80731F98, slot +0x6FC end, +0x700 its last look at the voice, +0x710 end read), and only for a slot
+// in state 1. A slot it leaves alone loops its ring forever: the line repeats over the next ones. This
+// guard watches each such voice from the AI tick, counts the ring bytes it has played and stops it (as
+// AXSetVoiceState(voice, 0) does) once that passes the file's data by 4 KB, which the game's own stop
+// always beats. It logs a voice the StreamThread left alone for over 300 ms, and every stop.
+// BASARA_STREAM_GUARD=0 turns it off, =2 only logs.
+namespace {
+constexpr uint32_t kUtageSoundPtr = 0x808F4014u;          // sSound::mpInstance (SDA r13-0x650C)
+constexpr uint32_t kStreamSlotsOffset = 0x14120u;
+constexpr uint32_t kStreamSlotSize = 0x720u;
+constexpr uint32_t kStreamSlotCountOffset = 0x28E4Cu;
+constexpr uint32_t kStreamThreadOffset = 0x2AA60u;        // the StreamThread's OSThread (MtThread +0x70)
+constexpr uint32_t kStreamRingBytes = 0x8000u;
+constexpr uint32_t kStreamHeaderBytes = 0x60u;            // the DSP ADPCM header at the ring's start
+constexpr uint32_t kStreamGuardMargin = 0x1000u;
+constexpr int64_t kStreamUnservicedMs = 300;
+constexpr uint32_t kStreamLogBudget = 40;
+
+int StreamGuardMode()
+{
+    static const int mode = [] {
+        const char* v = std::getenv("BASARA_STREAM_GUARD");
+        if (v != nullptr && v[0] == '0') {
+            return 0;
+        }
+        if (v != nullptr && v[0] == '2') {
+            return 2;
+        }
+        return 1;
+    }();
+    return mode;
+}
+
+bool StreamRead16(uint32_t addr, uint16_t& out)
+{
+    try {
+        out = Memory::Read16(addr);
+        return true;
+    } catch (const Memory::AccessViolation&) {
+        return false;
+    }
+}
+
+// AXVPB fields are halfword-aligned words (the SDK writes them with stw at +0x9A..): read the halves.
+bool StreamRead32(uint32_t addr, uint32_t& out)
+{
+    uint16_t hi = 0;
+    uint16_t lo = 0;
+    if (!StreamRead16(addr, hi) || !StreamRead16(addr + 2u, lo)) {
+        return false;
+    }
+    out = static_cast<uint32_t>(hi) << 16 | lo;
+    return true;
+}
+
+// AXSetVoiceState(vpb, AX_PB_STATE_STOP) (0x8055D330): pb.state 0, sync |= AX_SYNC_USER_STATE, depop.
+void StreamStopVoice(uint32_t vpb)
+{
+    uint16_t state = 0;
+    uint32_t sync = 0;
+    if (vpb == 0 || !StreamRead16(vpb + 0x38u, state) || state == 0 || !Memory::TryRead32(vpb + 0x1Cu, sync)) {
+        return;
+    }
+    try {
+        Memory::Write16(vpb + 0x38u, 0);
+    } catch (const Memory::AccessViolation&) {
+        return;
+    }
+    Memory::TryWrite32(vpb + 0x1Cu, sync | 4u);
+    Memory::TryWrite32(vpb + 0x20u, 1u);
+}
+
+struct StreamWatch {
+    uint32_t voice = 0;
+    uint32_t stride = 0;
+    uint32_t readPos = 0;
+    uint32_t lastCur = 0;
+    uint32_t played = 0;
+    uint32_t lastLook = 0;
+    std::chrono::steady_clock::time_point lastService{};
+    bool reported = false;
+    bool stopped = false;
+};
+
+void UtageStreamGuard()
+{
+    using Clock = std::chrono::steady_clock;
+    const int mode = StreamGuardMode();
+    if (mode == 0) {
+        return;
+    }
+    uint32_t sound = 0;
+    uint32_t count = 0;
+    if (!Memory::TryRead32(kUtageSoundPtr, sound) || sound == 0 ||
+        !Memory::TryRead32(sound + kStreamSlotCountOffset, count)) {
+        return;
+    }
+    count = std::min<uint32_t>(count, 4u);
+
+    static StreamWatch s_watch[4];
+    static Clock::time_point s_lastRun{};
+    static Clock::time_point s_summaryStart{};
+    static uint32_t s_voices = 0;
+    static uint32_t s_stops = 0;
+    static uint32_t s_logs = 0;
+    static int64_t s_longestGapMs = 0;
+    const Clock::time_point now = Clock::now();
+    // The tick itself stood still (background, debugger): nobody was late, start every clock again.
+    const bool resumed = s_lastRun == Clock::time_point{} || now - s_lastRun > std::chrono::milliseconds(250);
+    s_lastRun = now;
+    if (s_summaryStart == Clock::time_point{}) {
+        s_summaryStart = now;
+    }
+
+    for (uint32_t i = 0; i < count; ++i) {
+        StreamWatch& w = s_watch[i];
+        const uint32_t slot = sound + kStreamSlotsOffset + i * kStreamSlotSize;
+        uint32_t streaming = 0, stride = 0, channels = 0, voice = 0, buf = 0, readPos = 0;
+        uint32_t file = 0, fileLoops = 0, look = 0, state = 0, cmd = 0, flags = 0, endAt = 0;
+        uint16_t running = 0, looping = 0;
+        uint32_t loopAddr = 0, endAddr = 0, curAddr = 0;
+        bool ok = Memory::TryRead32(slot + 0x6ACu, streaming) && streaming != 0 &&
+                  Memory::TryRead32(slot + 0x708u, stride) && stride > kStreamRingBytes &&
+                  Memory::TryRead32(slot + 0x90u, channels) && channels != 0 && channels <= 6 &&
+                  Memory::TryRead32(slot + 0x6C0u, voice) && voice != 0 &&
+                  Memory::TryRead32(slot + 0x6D8u, buf) && buf != 0 &&
+                  Memory::TryRead32(slot + 0x6F8u, readPos) && Memory::TryRead32(slot + 0x6BCu, file) &&
+                  Memory::TryRead32(slot + 0x700u, look) && Memory::TryRead32(slot + 0x4u, state) &&
+                  Memory::TryRead32(slot + 0x8u, cmd) && Memory::TryRead32(slot + 0x6F0u, flags) &&
+                  Memory::TryRead32(slot + 0x6FCu, endAt) &&
+                  StreamRead16(voice + 0x38u, running) && StreamRead16(voice + 0x96u, looping) &&
+                  StreamRead32(voice + 0x9Au, loopAddr) && StreamRead32(voice + 0x9Eu, endAddr) &&
+                  StreamRead32(voice + 0xA2u, curAddr);
+        // The game's own ring arithmetic (0x80731D18): physical = virtual - 0x80000000.
+        const uint32_t ring = buf - 0x80000000u;
+        ok = ok && looping == 1 && loopAddr == ring * 2u + 2u && endAddr == (ring + kStreamRingBytes) * 2u - 1u;
+        const uint32_t cur = curAddr >> 1;
+        ok = ok && cur >= ring && cur < ring + kStreamRingBytes;
+        if (!ok) {
+            w.voice = 0;
+            continue;
+        }
+        // A looping file (BGM) never ends here: only the unserviced log applies to it.
+        const bool fileEnds = file != 0 && Memory::TryRead32(file + 0x214u, fileLoops) && fileLoops == 0;
+        uint8_t endRead = 0;
+        try {
+            endRead = Memory::Read8(slot + 0x710u);
+        } catch (const Memory::AccessViolation&) {
+        }
+
+        // A new stream in this slot: another voice, or the same AXVPB handed out again (the read
+        // position starts over).
+        if (w.voice != voice || w.stride != stride || readPos < w.readPos) {
+            w = StreamWatch{};
+            w.voice = voice;
+            w.stride = stride;
+            w.lastCur = cur;
+            w.played = cur > ring + kStreamHeaderBytes ? cur - (ring + kStreamHeaderBytes) : 0u;
+            w.lastLook = look;
+            w.lastService = now;
+            ++s_voices;
+        }
+        w.readPos = readPos;
+        const uint32_t moved = (cur - w.lastCur) & (kStreamRingBytes - 1u);
+        w.lastCur = cur;
+        if (running == 1) {
+            w.played += moved;
+        }
+        // The StreamThread writes its last look at the voice (+0x700) on every pass over a playing slot.
+        if (look != w.lastLook || moved == 0 || resumed) {
+            w.lastLook = look;
+            w.lastService = now;
+            w.reported = false;
+        }
+        const int64_t gapMs = std::chrono::duration_cast<std::chrono::milliseconds>(now - w.lastService).count();
+        if (running == 1) {
+            s_longestGapMs = std::max(s_longestGapMs, gapMs);
+        }
+        if (running == 1 && gapMs > kStreamUnservicedMs && !w.reported && s_logs < kStreamLogBudget) {
+            w.reported = true;
+            ++s_logs;
+            const uint32_t thread = sound + kStreamThreadOffset;
+            uint16_t tState = 0;
+            uint32_t tSuspend = 0, tPriority = 0, tQueue = 0, tMutex = 0, schedDisable = 0, runBits = 0;
+            StreamRead16(thread + 0x2C8u, tState);
+            Memory::TryRead32(thread + 0x2CCu, tSuspend);
+            Memory::TryRead32(thread + 0x2D0u, tPriority);
+            Memory::TryRead32(thread + 0x2DCu, tQueue);
+            Memory::TryRead32(thread + 0x2F0u, tMutex);
+            Memory::TryRead32(0x808F3A58u, schedDisable);
+            Memory::TryRead32(0x808F3A60u, runBits);
+            RT_LOGF(RT_TAG_AUDIO,
+                    "stream slot %u: its voice played %lld ms without sSound::StreamThread servicing it "
+                    "(slot state %u cmd %u flags %#x end read %u; voice at %#x, ring %#x, last look %#x, end %#x; "
+                    "%u of %u bytes played); StreamThread state %u suspend %d priority %d queue %#x mutex %#x; "
+                    "scheduler disable %u run bits %#x\n",
+                    i, static_cast<long long>(gapMs), state, cmd, flags, static_cast<unsigned>(endRead), cur, ring,
+                    look, endAt, w.played, stride - kStreamHeaderBytes, static_cast<unsigned>(tState),
+                    static_cast<int32_t>(tSuspend),
+                    static_cast<int32_t>(tPriority), tQueue, tMutex, schedDisable, runBits);
+        }
+        if (running == 1 && fileEnds && w.played > stride - kStreamHeaderBytes + kStreamGuardMargin) {
+            if (!w.stopped && s_logs < kStreamLogBudget) {
+                ++s_logs;
+                RT_LOGF(RT_TAG_AUDIO,
+                        "stream guard: slot %u's voice played %u bytes, past its %u bytes of data; %s "
+                        "(StreamThread last serviced it %lld ms ago; slot state %u cmd %u flags %#x end read %u)\n",
+                        i, w.played, stride - kStreamHeaderBytes,
+                        mode == 1 ? "stopped it" : "left it playing (BASARA_STREAM_GUARD=2)",
+                        static_cast<long long>(gapMs), state, cmd, flags, static_cast<unsigned>(endRead));
+            }
+            if (!w.stopped && mode == 1) {
+                ++s_stops;
+            }
+            w.stopped = true;
+            if (mode == 1) {
+                for (uint32_t ch = 0; ch < channels; ++ch) {
+                    uint32_t v = 0;
+                    if (Memory::TryRead32(slot + 0x6C0u + ch * 4u, v)) {
+                        StreamStopVoice(v);
+                    }
+                }
+            }
+        }
+    }
+
+    if (now - s_summaryStart >= std::chrono::seconds(60)) {
+        if (s_voices != 0) {
+            RT_LOGF(RT_TAG_AUDIO,
+                    "streams (60 s): %u long voices, StreamThread's longest gap while one played %lld ms, "
+                    "%u guard stops\n",
+                    s_voices, static_cast<long long>(s_longestGapMs), s_stops);
+        }
+        s_summaryStart = now;
+        s_voices = 0;
+        s_stops = 0;
+        s_longestGapMs = 0;
+    }
+}
+} // namespace
+
 // Each delivered block runs the AI DMA callback and deferred AX task callbacks before the
 // next block, preserving the SoundThread/DSP interleave order real hardware provides.
 // BASARA_LOG_FPS: time in the speaker push and in the AI DMA callback (guest AX code), and blocks.
@@ -623,6 +868,11 @@ void Audio_HLE_Tick(CpuContext* ctx, uint32_t deltaMicros)
         if (++blocksCompleted >= kMaxBlocksPerTick) {
             break;
         }
+    }
+
+    // After the blocks, so __AXSyncPBs has copied the DSP's voice positions into the AXVPBs.
+    if (blocksCompleted > 0) {
+        UtageStreamGuard();
     }
 
     {
