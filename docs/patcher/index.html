@@ -3,36 +3,53 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Patcher Dolphin SB3Utage</title>
-<meta name="description" content="Pasang terjemahan Indonesia Sengoku BASARA 3 Utage di emulator Dolphin: patcher di browser membuat folder Riivolution dari game milikmu.">
+<title>Patcher ISO SB3Utage</title>
+<meta name="description" content="Buat ISO Sengoku BASARA 3 Utage berbahasa Indonesia dari game milikmu (ISO atau RVZ), langsung di browser: untuk Dolphin (PC/Android) dan Wii.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@700;800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="../assets/site.css">
 <style>
-.intro .wrap { display: grid; gap: 14px; padding-block: 40px 28px; }
+.intro .wrap { display: grid; gap: 14px; padding-block: 40px 22px; }
 .intro h1 { font-size: clamp(30px, 4.6vw, 44px); font-weight: 800; }
 .intro h1 em { font-style: normal; color: var(--crimson); }
-.unsupported { border: 1.5px solid var(--warn); border-radius: 10px; padding: 14px 16px; color: var(--ink); background: var(--paper); }
+.modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
+.mode-card { border: 1.5px solid var(--line); border-radius: 12px; padding: 12px 14px; background: var(--paper); display: grid; gap: 4px; text-decoration: none; color: var(--ink); }
+.mode-card.on { border-color: var(--crimson); }
+.mode-card b { font-size: 15.5px; }
+.mode-card span { font-size: 14px; color: var(--muted); }
+.unsupported { border: 1.5px solid var(--warn); border-radius: 10px; padding: 14px 16px; background: var(--paper); }
 .unsupported strong { color: var(--warn); }
 .cards { display: grid; gap: 14px; }
 .card { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 18px 18px 16px; display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 4px 14px; }
+.card > :not(.n) { grid-column: 2; }
 .card .n { grid-row: 1 / span 3; font: 800 22px var(--display); color: var(--crimson); border: 1.5px solid var(--crimson); border-radius: 50%; width: 38px; height: 38px; display: grid; place-items: center; }
 .card.done .n { background: var(--crimson); color: var(--crimson-ink); }
 .card h2 { font-size: 20px; }
 .card .how { color: var(--muted); font-size: 15px; display: grid; gap: 6px; }
-.card .how ol { margin: 4px 0 0; padding-left: 20px; }
 .card .act { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; margin-top: 10px; }
 .state { font-size: 14.5px; min-width: 0; overflow-wrap: anywhere; }
 .state.ok { color: var(--ok); font-weight: 600; }
 .state.bad { color: var(--crimson); font-weight: 600; }
+.state.warn { color: var(--warn); font-weight: 600; }
+.dl { display: grid; gap: 8px; margin-top: 4px; }
+.dl a { display: flex; justify-content: space-between; gap: 10px; border: 1px solid var(--line); border-radius: 9px; padding: 9px 12px; text-decoration: none; color: var(--ink); background: var(--bg); }
+.dl a.rec { border-color: var(--crimson); }
+.dl a span { color: var(--muted); font-size: 14px; white-space: nowrap; }
+.dl a b { font-weight: 600; }
+.tag { font-size: 11.5px; font-weight: 700; color: var(--crimson-ink); background: var(--crimson); border-radius: 5px; padding: 1px 6px; margin-left: 6px; }
 input[type=file] { font: 14px var(--body); max-width: 100%; }
 .run { display: grid; gap: 12px; }
 progress { width: 100%; height: 14px; accent-color: var(--crimson); }
-.status { font-size: 14.5px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.done-panel { border: 1.5px solid var(--ok); border-radius: 12px; padding: 18px; background: var(--paper); display: grid; gap: 10px; }
-.done-panel h2 { font-size: 22px; color: var(--ok); }
+.status { font-size: 14.5px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.status span:last-child { color: var(--muted); }
+.msg { border-radius: 10px; padding: 12px 14px; font-size: 14.5px; overflow-wrap: anywhere; }
+.msg.ok { border: 1.5px solid var(--ok); }
+.msg.bad { border: 1.5px solid var(--crimson); }
+.msg code { font-family: var(--mono); font-size: 13px; }
 .note { font-size: 14.5px; color: var(--muted); }
-kbd { font: 13px var(--mono); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; background: var(--bg); }
+details { border-top: 1px solid var(--line); padding-top: 12px; }
+summary { cursor: pointer; font-weight: 600; }
+details li { margin: 6px 0; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -42,289 +59,430 @@ kbd { font: 13px var(--mono); border: 1px solid var(--line); border-bottom-width
     <nav aria-label="Navigasi"><a href="../">Beranda</a><a href="../#unduh">Aplikasi Android</a><a href="https://github.com/DeZer04/sb3utage-indo/issues">Lapor masalah</a></nav>
   </div>
 </header>
-
 <main>
   <section class="intro">
     <div class="wrap">
-      <div class="eyebrow">Untuk emulator Dolphin di PC</div>
-      <h1>Patcher <em>Dolphin</em></h1>
-      <p class="lead">Patcher ini membuat folder Riivolution berisi terjemahan dari game milikmu sendiri dan file patch SB3Utage. Dolphin memakainya lewat menu <i>Start with Riivolution Patches</i>, jadi game aslinya tidak diubah. Semua diproses di komputermu; tidak ada file yang diunggah.</p>
+      <div class="eyebrow">Untuk Dolphin (PC &amp; Android) dan Wii</div>
+      <h1>Patcher <em>ISO</em></h1>
+      <p class="lead">Pilih game Sengoku BASARA 3 Utage milikmu (ISO atau RVZ) dan file patch, lalu patcher membuat ISO baru yang sudah berbahasa Indonesia. Di akhir, ISO hasil diperiksa ulang dengan SHA-1 rilis resmi. Semua diproses di perangkatmu; tidak ada file yang diunggah.</p>
+      <div class="modes">
+        <a class="mode-card on" href="./"><b>ISO / RVZ → ISO Indonesia</b><span>Disarankan. Satu file ISO, dibuka langsung di Dolphin PC/Android atau USB loader Wii. Jalan juga di HP.</span></a>
+        <a class="mode-card" href="riivolution.html"><b>Folder Riivolution (Dolphin PC)</b><span>Game Jepang tetap utuh, terjemahan dipasang lewat Riivolution. Termasuk pilihan Tekstur Sin-Nohara.</span></a>
+      </div>
       <div class="unsupported" id="unsupported" hidden>
-        <strong>Browser ini tidak bisa menulis ke folder.</strong> Buka halaman ini di Chrome atau Edge versi baru di PC (Windows, Linux, atau macOS).
+        <strong>Browser ini tidak didukung.</strong> Pakai Chrome, Edge, atau Firefox versi baru (halaman harus dibuka lewat https).
       </div>
     </div>
   </section>
-
   <section class="block" style="border-top:0;padding-top:0">
     <div class="wrap cards">
       <div class="card" id="c1">
         <div class="n">1</div>
-        <h2>File patch</h2>
+        <h2>Game milikmu (ISO atau RVZ)</h2>
         <div class="how">
-          <p>Unduh salah satu patch dari GitHub, lalu pilih file <span class="mono">.patch</span>-nya di sini.</p>
-          <p><a id="dl-full" href="https://github.com/DeZer04/sb3utage-indo/releases">Full Patch Indo</a> (seluruh game, termasuk grafis) · <a id="dl-full-sn" href="https://github.com/DeZer04/sb3utage-indo/releases">Full Indo + Tekstur Sin-Nohara</a> (Full Patch dengan tekstur buatan Sin-Nohara) · <a id="dl-desc" href="https://github.com/DeZer04/sb3utage-indo/releases/download/v1.0.0/SB3U-INDO-Desc-v1.0.patch">Deskripsi Only</a> (hanya deskripsi)</p>
+          <p>Sengoku BASARA 3 Utage versi Jepang (<span class="mono">S3HJ08</span>), dump dari disk milikmu sendiri: <b>RVZ</b> dari Dolphin atau <b>ISO</b>. Punya WBFS? Ubah dulu ke ISO/RVZ di Dolphin (lihat Bantuan).</p>
         </div>
         <div class="act">
-          <input type="file" id="patch-file" accept=".patch">
+          <input type="file" id="game-file">
           <span class="state" id="s1"></span>
         </div>
       </div>
-
       <div class="card" id="c2">
         <div class="n">2</div>
-        <h2>Folder game hasil ekstrak</h2>
+        <h2>File patch ISO</h2>
         <div class="how">
-          <p>Ekstrak game Sengoku BASARA 3 Utage (Jepang, <span class="mono">S3HJ08</span>) milikmu di Dolphin:</p>
-          <ol>
-            <li>Klik kanan game › <b>Properties</b> › tab <b>Filesystem</b>.</li>
-            <li>Klik kanan baris paling atas (Disc) › <b>Extract Entire Disc…</b> › pilih folder kosong.</li>
-            <li>Di sini, pilih folder itu (atau folder <span class="mono">DATA</span> di dalamnya).</li>
-          </ol>
+          <p>Unduh patch yang cocok, lalu pilih file <span class="mono">.patch</span>-nya di sini.</p>
+          <div class="dl" id="dl"><p class="note">Memuat daftar patch dari GitHub…</p></div>
         </div>
         <div class="act">
-          <button class="btn ghost" type="button" id="pick-game">Pilih folder game</button>
+          <input type="file" id="patch-file" accept=".patch">
           <span class="state" id="s2"></span>
         </div>
       </div>
-
       <div class="card" id="c3">
         <div class="n">3</div>
-        <h2>Folder Riivolution Dolphin</h2>
-        <div class="how">
-          <p>Di Dolphin: <b>File › Open User Folder</b>, buka folder <span class="mono">Load</span>, lalu buat folder <span class="mono">Riivolution</span> kalau belum ada. Pilih folder <span class="mono">Riivolution</span> itu di sini. Butuh ruang kosong sekitar 1,1 GB untuk Full Patch.</p>
-        </div>
-        <div class="act">
-          <button class="btn ghost" type="button" id="pick-out">Pilih folder Riivolution</button>
-          <span class="state" id="s3"></span>
-        </div>
-      </div>
-
-      <div class="card" id="c5" hidden>
-        <div class="n">4</div>
-        <h2>Folder Textures Dolphin</h2>
-        <div class="how">
-          <p>Patch ini juga membawa tekstur. Di Dolphin: <b>File › Open User Folder</b>, buka folder <span class="mono">Load</span>, lalu buat folder <span class="mono">Textures</span> kalau belum ada. Pilih folder <span class="mono">Textures</span> itu di sini. Teksturnya ditaruh di <span class="mono" id="tex-where">Textures/S3HJ08/…</span>.</p>
-        </div>
-        <div class="act">
-          <button class="btn ghost" type="button" id="pick-tex">Pilih folder Textures</button>
-          <span class="state" id="s5"></span>
-        </div>
-      </div>
-
-      <div class="card" id="c4">
-        <div class="n" id="n-go">4</div>
-        <h2>Pasang</h2>
+        <h2>Buat ISO</h2>
         <div class="run">
           <div class="act" style="margin-top:0">
-            <button class="btn primary" type="button" id="go" disabled>Pasang patch</button>
+            <button class="btn primary" type="button" id="go" disabled>Patch sekarang</button>
             <button class="btn ghost" type="button" id="stop" hidden>Batal</button>
           </div>
           <progress id="bar" max="1" value="0" hidden></progress>
-          <div class="status" id="status" aria-live="polite"></div>
+          <div class="status" aria-live="polite"><span id="stage">Pilih file game dan file patch.</span><span id="pct"></span></div>
+          <div class="msg" id="msg" hidden></div>
+          <p class="note" id="mode"></p>
         </div>
       </div>
-
-      <div class="done-panel" id="done" hidden>
-        <h2>Patch terpasang</h2>
-        <ol class="steps">
-          <li><div>Di Dolphin, klik kanan game › <b>Start with Riivolution Patches…</b></div></li>
-          <li id="done-tex" hidden><div>Nyalakan <b>Graphics › Advanced › Load Custom Textures</b>, supaya tekstur dari patch ini dipakai.</div></li>
-          <li><div>Pastikan patch terjemahan SB3Utage aktif, lalu tekan <b>Start</b>.</div></li>
-          <li><div>Untuk main versi Jepang asli, jalankan game seperti biasa (tanpa Riivolution).</div></li>
-        </ol>
-        <p class="note">Mengganti patch (misalnya dari Deskripsi Only ke Full): jalankan patcher lagi dengan file patch lain ke folder yang sama. Tekstur dari patch ada di foldernya sendiri di <span class="mono">Load/Textures/S3HJ08</span>; hapus folder itu kalau tidak dipakai lagi.</p>
+      <div class="card" id="c4">
+        <div class="n">4</div>
+        <h2>Periksa ISO hasil</h2>
+        <div class="how">
+          <p>Di desktop ini otomatis. Di HP: tunggu sampai unduhan di browser selesai, lalu pilih file ISO hasil unduhan itu di sini. Patcher membacanya ulang dan mencocokkan ukuran serta SHA-1-nya dengan rilis (dari file patch di langkah 2).</p>
+        </div>
+        <div class="act">
+          <input type="file" id="verify-file" accept=".iso">
+          <span class="state" id="s4"></span>
+        </div>
       </div>
-
-      <p class="note">Patcher memeriksa setiap file game dengan checksum SHA-1. Kalau ada yang berbeda, berarti dump-nya bukan S3HJ08 asli atau sudah dimodifikasi, dan patcher berhenti tanpa merusak game.</p>
+      <details>
+        <summary>Bantuan</summary>
+        <ul>
+          <li><b>Patch penuh</b> (Full Patch Indo) dipasang ke dump asli Jepang, atau ke ISO Deskripsi Only hasil patcher ini. <b>Update</b> hanya untuk ISO Full Patch Indo versi sebelumnya hasil patcher ini (unduhannya kecil). <b>Deskripsi Only</b> dipasang ke dump asli.</li>
+          <li>Isi game diperiksa dulu (ID disk dan isi partisi). Dump yang sudah diubah, versi lain, atau game lain ditolak sebelum apa pun ditulis.</li>
+          <li>WBFS: ubah dulu ke ISO atau RVZ di Dolphin. PC: klik kanan game › <i>Convert File…</i>. Android: tekan lama game › <i>Convert File</i>. Format <b>RVZ</b>, Compression <b>Zstandard</b>. File aslimu tidak diubah.</li>
+          <li>Butuh ruang kosong ±4,2 GB (Full) atau ±4,5 GB (Deskripsi Only). ISO Full di bawah 4 GB, jadi muat di kartu SD FAT32; ISO Deskripsi Only sedikit di atas 4 GB (butuh exFAT/NTFS atau memori internal, atau ubah ke RVZ di Dolphin).</li>
+          <li>Di Chrome/Edge desktop kamu memilih lokasi simpan dulu, ISO ditulis langsung ke sana, lalu langsung diperiksa ulang. Di HP, ISO diunduh secara streaming ke folder Download; setelah selesai, pilih file itu di langkah 4 untuk diperiksa.</li>
+          <li>HP: biarkan layar menyala dan jangan pindah aplikasi sampai selesai. Lebih nyaman lewat aplikasi Android patcher (jalan di latar). Proses memakai semua inti CPU, jadi HP bisa terasa hangat.</li>
+          <li>Wii asli: pakai USB loader (USB Loader GX / WiiFlow) dengan cIOS; ISO hasil memakai fakesign, partisi update dibuang.</li>
+          <li>Tekstur Sin-Nohara tidak bisa masuk ke ISO: Dolphin membacanya dari folder <span class="mono">Load/Textures</span>. Untuk memakainya di Dolphin PC, pakai <a href="riivolution.html">patcher folder Riivolution</a> dengan patch <i>Full Indo + Tekstur Sin-Nohara</i>.</li>
+          <li>Semua proses terjadi di perangkatmu. Tidak ada file yang diunggah ke mana pun.</li>
+        </ul>
+      </details>
     </div>
   </section>
 </main>
-
 <footer>
   <div class="wrap">
-    <p>SB3Utage oleh DeZer04 · GNU GPL v3 · <a href="https://github.com/DeZer04/sb3utage-indo">Kode sumber</a></p>
-    <p>Fan project tidak resmi, tidak berafiliasi dengan Capcom.</p>
+    <p>SB3Utage oleh DeZer04 · GNU GPL v3 · <a href="https://github.com/DeZer04/sb3utage-indo">Kode sumber</a> · Mesin patch yang sama dengan patcher Wii Basara 2 Heroes ID.</p>
+    <p>Dekompresi: <a href="https://github.com/101arrowz/fzstd">fzstd</a> dan <a href="https://github.com/101arrowz/fflate">fflate</a> oleh Arjun Barrett (MIT).</p>
+    <p>Fan project tidak resmi, tidak berafiliasi dengan Capcom. Gratis, bukan untuk dijual.</p>
   </div>
 </footer>
+<script>
+const $ = id => document.getElementById(id);
+const REPO = 'DeZer04/sb3utage-indo';
+const FSA = typeof window.showSaveFilePicker === 'function' && window.self === window.top;
+const CAN = typeof Worker === 'function' && !!(window.crypto && crypto.subtle);   // WebCrypto needs https
+const COMMON_KEY = 'ebe42a225e8593e448d9c5457381aaf7';    // Wii common key, built in (as in Dolphin): ISO works like RVZ
+// what a game file is, by the TMD content hash of its game partition (tools/u_disc_iso.py tmd)
+const KNOWN = {
+  'f426aa79058a402be679306b6cfe7baa880dcc71': { label: 'Dump asli S3HJ08 (Jepang)', family: 'jp' },
+  '9c4c8eada940bfee464a05e106a20fca60287a68': { label: 'ISO Deskripsi Only v1.0', family: 'desc', version: '1.0' },
+  '6032f39bec3d7d361b82cd257435e1be1068b42f': { label: 'ISO Full Patch Indo v1.3', family: 'full', version: '1.3' },
+  '092e919e4f70cea17712398c2ebb80e90a2be9be': { label: 'ISO Full Patch Indo v1.3.1', family: 'full', version: '1.3.1' },
+};
+let game = null, ident = null, patch = null, hdr = null, busy = false, worker = null, lastOut = null;
+let rel = { full: null, updaters: [], desc: null };
 
-<script type="module">
-import { readHeader, applyPatch, PatchError } from './patcher-core.js';
-
-const $ = (id) => document.getElementById(id);
-const canWrite = 'showDirectoryPicker' in window;
-if (!canWrite) {
-  $('unsupported').hidden = false;
-  $('pick-game').disabled = true;
-  $('pick-out').disabled = true;
-  $('pick-tex').disabled = true;
-}
-
-let patchFile = null, header = null, gameRoot = null, outRoot = null, texRoot = null, abort = null;
-// Where a patch's textures go under the picked folder: Dolphin reads Load/Textures/S3HJ08 and its subfolders.
-let texBase = [];
-
+const gb = n => (n / 1e9).toLocaleString('id-ID', { maximumFractionDigits: 2 }) + ' GB';
+const mb = n => (n / 1e6).toLocaleString('id-ID', { maximumFractionDigits: n < 1e7 ? 1 : 0 }) + ' MB';
+const nb = n => n.toLocaleString('id-ID');
+const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+const cmp = (a, b) => { const x = a.split('.'), y = b.split('.'); for (let i = 0; i < Math.max(x.length, y.length); i++) { const p = parseInt(x[i] || 0, 10), q = parseInt(y[i] || 0, 10); if (p !== q) return p - q; } return 0; };
 function setState(n, text, kind) {
-  const el = $('s' + n);
-  el.textContent = text;
-  el.className = 'state' + (kind ? ' ' + kind : '');
+  $('s' + n).textContent = text;
+  $('s' + n).className = 'state' + (kind ? ' ' + kind : '');
   $('c' + n).classList.toggle('done', kind === 'ok');
 }
-const hasTextures = () => !!(header && header.textures > 0);
-const texFolder = () => 'SB3U-INDO ' + header.id;
-function ready() { $('go').disabled = !(patchFile && header && gameRoot && outRoot && (texRoot || !hasTextures())); }
-// The textures step shows only for a patch that has textures.
-function showTextureStep() {
-  const on = hasTextures();
-  $('c5').hidden = !on;
-  $('n-go').textContent = on ? '5' : '4';
-  if (on) $('tex-where').textContent = 'Textures/S3HJ08/' + texFolder();
+function message(html, kind) { $('msg').innerHTML = html; $('msg').className = 'msg ' + (kind || ''); $('msg').hidden = !html; }
+const isDesc = () => hdr && /deskripsi/i.test(hdr.name || '');
+const outName = () => `Sengoku Basara 3 Utage (Wii) [${isDesc() ? 'Deskripsi ' : ''}Indonesia v${hdr.version}].iso`;
+const pairOk = () => !(hdr && ident && hdr.src_tmd.length && !hdr.src_tmd.includes(ident.tmd));
+function refresh() {
+  $('go').disabled = busy || !CAN || !(game && ident && ident.id === 'S3HJ08' && hdr && pairOk());
+  renderDownloads();
 }
-const mb = (n) => (n / 1e6).toFixed(1).replace('.', ',') + ' MB';  // decimal, as the release notes
+function threads() {
+  let n = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 1));
+  if (navigator.deviceMemory && navigator.deviceMemory <= 3) n = Math.min(n, 2);
+  return n;
+}
+if (!CAN) $('unsupported').hidden = false;
+$('mode').textContent = !CAN ? '' : FSA ? 'Mode: tulis langsung ke file, lalu diperiksa ulang otomatis (desktop).'
+  : 'Mode: unduhan streaming (hemat memori, cocok untuk HP). Setelah selesai, periksa file hasil di langkah 4.';
 
-// The newest Full Patch from the catalog the app reads.
-fetch('https://raw.githubusercontent.com/DeZer04/sb3utage-indo/main/patches.json')
-  .then((r) => (r.ok ? r.json() : Promise.reject()))
-  .then((cat) => {
-    const names = { full: 'Full Patch Indo', 'full-sn': 'Full Indo + Tekstur Sin-Nohara', desc: 'Deskripsi Only' };
-    for (const p of [...(cat.patches || []), ...(cat.patches2 || [])]) {
-      const a = names[p.id] && $('dl-' + p.id);
-      if (a) { a.href = p.url; a.textContent = names[p.id] + ' v' + p.version + ' (' + mb(p.size) + ')'; }
+// ---- the patches on GitHub: disc-v<version> (Full + updaters), disc-desc-v<version> (Deskripsi Only)
+function latest(all, prefix) {
+  let best = null;
+  for (const r of all) {
+    if (r.draft || !r.tag_name.startsWith(prefix) || !/^\d/.test(r.tag_name.slice(prefix.length))) continue;
+    const v = r.tag_name.slice(prefix.length);
+    if (!best || cmp(v, best.v) > 0) best = { v, r };
+  }
+  return best;
+}
+fetch(`https://api.github.com/repos/${REPO}/releases?per_page=50`).then(r => (r.ok ? r.json() : Promise.reject()))
+  .then(all => {
+    const f = latest(all, 'disc-v'), d = latest(all, 'disc-desc-v');
+    if (f) for (const a of f.r.assets) {
+      if (a.name === `SB3U-INDO-ISO-Full-v${f.v}.patch`) rel.full = { v: f.v, url: a.browser_download_url, size: a.size };
+      const m = a.name.match(/^SB3U-INDO-ISO-Full-v(.+)_to_v(.+)\.patch$/);
+      if (m && m[2] === f.v) rel.updaters.push({ from: m[1], v: f.v, url: a.browser_download_url, size: a.size });
     }
+    if (d) for (const a of d.r.assets) if (a.name === `SB3U-INDO-ISO-Desc-v${d.v}.patch`) rel.desc = { v: d.v, url: a.browser_download_url, size: a.size };
+    rel.loaded = true;
+    renderDownloads();
   })
-  .catch(() => {});
+  .catch(() => { rel.failed = true; renderDownloads(); });
 
-$('patch-file').addEventListener('change', async (e) => {
-  patchFile = e.target.files[0] || null;
-  header = null;
-  if (!patchFile) { setState(1, ''); showTextureStep(); ready(); return; }
+function renderDownloads() {
+  const box = $('dl');
+  if (!rel.loaded) {
+    box.innerHTML = rel.failed ? `<p class="note">Daftar patch tidak bisa dimuat. Buka <a href="https://github.com/${REPO}/releases">halaman rilis</a> dan unduh file <span class="mono">SB3U-INDO-ISO-…patch</span>.</p>` : box.innerHTML;
+    return;
+  }
+  const fam = ident && KNOWN[ident.tmd] ? KNOWN[ident.tmd] : null;
+  const rows = [];
+  const upd = fam && fam.family === 'full' ? rel.updaters.find(u => u.from === fam.version) : null;
+  if (upd) rows.push([upd, `Update Full Patch Indo v${upd.from} → v${upd.v}`, 'untuk ISO-mu', true]);
+  if (rel.full) rows.push([rel.full, `Full Patch Indo v${rel.full.v}`, 'seluruh game', !upd && (!fam || fam.family !== 'full')]);
+  if (rel.desc) rows.push([rel.desc, `Deskripsi Only v${rel.desc.v}`, 'hanya deskripsi item', false]);
+  for (const u of rel.updaters) if (u !== upd) rows.push([u, `Update v${u.from} → v${u.v}`, `hanya untuk ISO Full v${u.from}`, false]);
+  box.innerHTML = rows.length ? rows.map(([a, t, s, rec]) => `<a href="${a.url}" class="${rec ? 'rec' : ''}"><b>${esc(t)}${rec ? '<span class="tag">cocok</span>' : ''}</b><span>${esc(s)} · ${mb(a.size)}</span></a>`).join('')
+    : `<p class="note">Patch ISO belum dirilis. Pantau <a href="https://github.com/${REPO}/releases">halaman rilis</a>.</p>`;
+  if (fam && fam.family === 'full' && rel.full && fam.version === rel.full.v)
+    box.insertAdjacentHTML('afterbegin', '<p class="note">ISO-mu sudah versi terbaru. Patch penuh hanya perlu kalau mau membuat ulang dari dump asli.</p>');
+}
+
+// ---- step 1: the game file, identified in a worker (disc ID + TMD content hash, a few reads)
+function identify(file) {
+  return new Promise((resolve, reject) => {
+    const w = new Worker('disc/worker.js');
+    w.onmessage = e => { w.terminate(); e.data.type === 'ident' ? resolve(e.data) : reject(new Error(e.data.message)); };
+    w.onerror = e => { w.terminate(); reject(new Error('Gagal membaca file' + (e.message ? ': ' + e.message : ''))); };
+    w.postMessage({ type: 'ident', game: file, key: COMMON_KEY });
+  });
+}
+$('game-file').addEventListener('change', async e => {
+  game = e.target.files[0] || null; ident = null;
+  setState(1, game ? 'Memeriksa…' : '');
+  checkPair(); refresh();
+  if (!game) return;
+  const mine = game;
   try {
-    header = (await readHeader(patchFile)).header;
-    if (header.game !== 'S3HJ08') throw new PatchError('Patch ini bukan untuk S3HJ08.');
-    if (!(header.format >= 1 && header.format <= 2)) throw new PatchError('Patch ini butuh versi patcher yang lebih baru. Muat ulang halaman ini.');
-    setState(1, header.name + ' v' + header.version + ' · ' + header.files.toLocaleString('id-ID') + ' file · ' + mb(header.bytes), 'ok');
+    const head = new Uint8Array(await game.slice(0, 4).arrayBuffer());
+    if (String.fromCharCode(...head) === 'WBFS') throw new Error('Ini file WBFS. Ubah dulu ke ISO atau RVZ di Dolphin (lihat Bantuan).');
+    const info = await identify(game);
+    if (mine !== game) return;
+    ident = info;
+    if (info.id !== 'S3HJ08') setState(1, `✗ Ini disk ${info.id}, bukan Sengoku BASARA 3 Utage Jepang (S3HJ08).`, 'bad');
+    else {
+      const k = KNOWN[info.tmd];
+      setState(1, k ? `✓ ${k.label} · ${info.rvz ? 'RVZ' : 'ISO'} · ${gb(game.size)}`
+        : `S3HJ08 dengan isi yang tidak dikenali (sudah diubah?) · ${gb(game.size)}. Patch hanya bisa dipasang ke dump asli atau ISO hasil patcher ini.`, k ? 'ok' : 'warn');
+    }
   } catch (err) {
-    header = null;
-    setState(1, err instanceof PatchError ? err.message : 'File ini tidak bisa dibaca sebagai patch.', 'bad');
+    if (mine !== game) return;
+    ident = null;
+    setState(1, '✗ ' + (err && err.message || err), 'bad');
   }
-  showTextureStep();
-  ready();
+  checkPair(); refresh();
 });
 
-async function sub(dir, name) { try { return await dir.getDirectoryHandle(name); } catch { return null; } }
+// ---- step 2: the patch file (its header: format, version, what it goes on)
+async function readPatch(p) {
+  const h = new Uint8Array(await p.slice(0, 12).arrayBuffer());
+  const magic = String.fromCharCode(...h.subarray(0, 8));
+  if (magic === 'SB3UPAT1') throw new Error('Ini patch untuk aplikasi Android / patcher folder Riivolution, bukan patch ISO. Unduh patch ISO (SB3U-INDO-ISO-…) di atas.');
+  if (magic === 'BSR2WII2') throw new Error('Ini patch Basara 2 Heroes, bukan Basara 3 Utage.');
+  if (magic !== 'BSR2WII3') throw new Error('File ini bukan patch ISO SB3Utage.');
+  const ml = h[8] | (h[9] << 8) | (h[10] << 16) | (h[11] << 24);
+  const man = JSON.parse(new TextDecoder().decode(await p.slice(12, 12 + ml).arrayBuffer()));
+  if (man.game !== 'S3HJ08') throw new Error('Patch ini untuk game ' + man.game + ', bukan S3HJ08.');
+  if (!(man.format <= 3)) throw new Error('Patch ini butuh versi patcher yang lebih baru. Muat ulang halaman ini.');
+  return { name: man.name || 'Patch', version: man.version, from: man.from || '', size: man.iso[0], sha1: man.iso[1],
+           src_tmd: (man.src_tmd || []).map(x => String(x).toLowerCase()), src_label: man.src_label || '' };
+}
+function checkPair() {
+  if (!hdr) return;
+  const what = `${hdr.name} v${hdr.version}${hdr.from ? ' (update dari v' + hdr.from + ')' : ''} · hasil ISO ${gb(hdr.size)}`;
+  if (!pairOk()) {
+    const k = KNOWN[ident.tmd];
+    setState(2, `✗ ${what}. Patch ini hanya untuk ${hdr.src_label || 'game lain'}; file game-mu: ${k ? k.label : 'isinya berbeda'}.`, 'bad');
+  } else setState(2, '✓ ' + what, 'ok');
+}
+$('patch-file').addEventListener('change', async e => {
+  patch = e.target.files[0] || null; hdr = null;
+  setState(2, '');
+  if (patch) {
+    try { hdr = await readPatch(patch); checkPair(); }
+    catch (err) { setState(2, '✗ ' + err.message, 'bad'); }
+  }
+  refresh();
+});
 
-$('pick-game').addEventListener('click', async () => {
-  let dir;
-  try { dir = await window.showDirectoryPicker({ id: 'sb3u-game', mode: 'read' }); } catch { return; }
-  // The DATA partition folder itself, or the folder Dolphin extracted into (with DATA inside).
-  let root = (await sub(dir, 'files')) && (await sub(dir, 'sys')) ? dir : null;
-  if (!root) { const data = await sub(dir, 'DATA'); if (data && (await sub(data, 'files'))) root = data; }
-  if (!root) { gameRoot = null; setState(2, 'Folder ini tidak berisi folder files dan sys. Pilih folder hasil Extract Entire Disc.', 'bad'); ready(); return; }
+// ---- step 3: patch and write
+let lastUi = 0, t0 = 0, f0 = -1;
+function stage(text) { $('stage').textContent = text; t0 = performance.now(); f0 = -1; }
+function prog(f) {
+  const now = performance.now();
+  if (f0 < 0) { f0 = f; t0 = now; }
+  if (now - lastUi < 150 && f < 1) return;
+  lastUi = now;
+  $('bar').value = f;
+  const el = (now - t0) / 1000, rate = el > 2 ? (f - f0) / el : 0, left = rate > 0 ? (1 - f) / rate : 0;
+  $('pct').textContent = Math.floor(f * 100) + '%' + (left > 3 ? ` · ±${left > 90 ? Math.round(left / 60) + ' mnt' : Math.round(left) + ' dtk'}` : '');
+}
+
+// Streaming download via the service worker (sw.js): bytes flow to the file as they are produced, with constant
+// memory. Throws { unsupported: true } when the browser can't, so the caller falls back to a Blob.
+async function swChannel(name, size) {
+  if (!('serviceWorker' in navigator) || !window.isSecureContext || typeof TransformStream !== 'function') throw { unsupported: true };
+  let reg;
+  try { reg = await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; } catch (_) { throw { unsupported: true }; }
+  const sw = reg.active || navigator.serviceWorker.controller;
+  if (!sw) throw { unsupported: true };
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2);
+  const big = () => { try { return new ByteLengthQueuingStrategy({ highWaterMark: 16 << 20 }); } catch (_) { return undefined; } };
+  const ts = new TransformStream(undefined, big(), big());
   try {
-    const boot = await (await (await root.getDirectoryHandle('sys')).getFileHandle('boot.bin')).getFile();
-    const id = new TextDecoder().decode(new Uint8Array(await boot.slice(0, 6).arrayBuffer()));
-    if (id !== 'S3HJ08') { gameRoot = null; setState(2, 'Ini game ' + id + ', bukan Sengoku BASARA 3 Utage Jepang (S3HJ08).', 'bad'); ready(); return; }
-  } catch {
-    gameRoot = null; setState(2, 'sys/boot.bin tidak ditemukan. Pilih folder hasil Extract Entire Disc.', 'bad'); ready(); return;
-  }
-  gameRoot = root;
-  setState(2, 'S3HJ08 · ' + (root === dir ? dir.name : dir.name + '/DATA'), 'ok');
-  ready();
-});
+    await new Promise((resolve, reject) => {
+      const onmsg = e => { if (e.data && e.data.type === 'ready' && e.data.id === id) { navigator.serviceWorker.removeEventListener('message', onmsg); resolve(); } };
+      navigator.serviceWorker.addEventListener('message', onmsg);
+      setTimeout(() => { navigator.serviceWorker.removeEventListener('message', onmsg); reject({ unsupported: true }); }, 5000);
+      sw.postMessage({ type: 'stream', id, name, size, readable: ts.readable }, [ts.readable]);
+    });
+  } catch (e) { throw (e && e.unsupported) ? e : { unsupported: true }; }
+  const ifr = document.createElement('iframe'); ifr.hidden = true;
+  ifr.src = new URL('dl/' + id, location.href).href;
+  document.body.appendChild(ifr);
+  return { writable: ts.writable, done: () => setTimeout(() => ifr.remove(), 3000) };
+}
 
-$('pick-out').addEventListener('click', async () => {
-  let dir;
-  try { dir = await window.showDirectoryPicker({ id: 'sb3u-riivolution', mode: 'readwrite' }); } catch { return; }
-  if (dir.name.toLowerCase() !== 'riivolution') {
-    setState(3, 'Folder terpilih: ' + dir.name + '. Dolphin membaca folder Load/Riivolution; pastikan ini folder itu.', 'bad');
-  } else {
-    setState(3, 'Riivolution', 'ok');
+// output: direct to a file (desktop), streaming download (phones), or a Blob (last resort)
+let blobOut = null;
+async function openSink(handle) {
+  if (handle) {
+    const w = await handle.createWritable();
+    return { kind: 'file', name: handle.name, write: u8 => w.write(u8), close: () => w.close(), abort: () => w.abort().catch(() => {}) };
   }
-  outRoot = dir;
-  ready();
-});
+  let ch = null;
+  try { ch = await swChannel(outName(), hdr.size); } catch (e) { if (!(e && e.unsupported)) throw e; }
+  if (ch) {
+    const writer = ch.writable.getWriter();
+    return { kind: 'stream', write: u8 => writer.write(u8), close: async () => { await writer.close(); ch.done(); },
+             abort: async e => { try { await writer.abort(e); } catch (_) {} ch.done(); } };
+  }
+  const parts = [];
+  return { kind: 'blob', write: u8 => { parts.push(u8); }, close: () => { blobOut = new Blob(parts, { type: 'application/octet-stream' }); }, abort: () => { parts.length = 0; } };
+}
 
-$('pick-tex').addEventListener('click', async () => {
-  let dir;
-  try { dir = await window.showDirectoryPicker({ id: 'sb3u-textures', mode: 'readwrite' }); } catch { return; }
-  const name = dir.name.toLowerCase();
-  // Load/Textures as asked; Load itself or Textures/S3HJ08 picked instead land in the same place.
-  texBase = name === 'load' ? ['Textures', 'S3HJ08'] : name === 's3hj08' ? [] : ['S3HJ08'];
-  if (name === 'textures' || name === 'load' || name === 's3hj08') {
-    setState(5, [dir.name, ...texBase].join('/'), 'ok');
-  } else {
-    setState(5, 'Folder terpilih: ' + dir.name + '. Dolphin membaca folder Load/Textures; pastikan ini folder itu.', 'bad');
-  }
-  texRoot = dir;
-  ready();
-});
+// the patch runs in disc/worker.js (+ helper workers); its chunks are written in order, each acknowledged once written
+function runPatch(sink) {
+  return new Promise((resolve, reject) => {
+    let w;
+    try { w = worker = new Worker('disc/worker.js'); } catch (_) { reject(new Error('Browser ini tidak bisa menjalankan Web Worker.')); return; }
+    // failed: stop, abort the output. finished: the worker has sent everything, but chunks may still be queued
+    // here (it runs up to 48 MB ahead of the writes): they are all written before the output is closed.
+    let chain = Promise.resolve(), failed = false, finished = false;
+    const fail = err => {
+      if (failed) return; failed = true; w.terminate(); worker = null;
+      chain.finally(() => { try { sink.abort(err); } catch (_) {} });
+      reject(err);
+    };
+    w.cancel = () => fail(new Error('Dibatalkan.'));
+    w.onerror = e => fail(new Error('Gagal menjalankan patcher' + (e.message ? ' (' + e.message + ')' : '') + '. Muat ulang halaman lalu coba lagi.'));
+    w.onmessage = e => {
+      const d = e.data;
+      if (!d || failed || finished) return;
+      if (d.type === 'chunk') {
+        const b = d.bytes;
+        chain = chain.then(async () => { if (failed) return; await sink.write(b); w.postMessage({ type: 'ack', n: b.length }); })
+          .catch(err => fail(new Error('Gagal menulis ISO (' + (err && err.message || err) + '). Unduhan dibatalkan atau ruang penyimpanan penuh?')));
+      } else if (d.type === 'progress') prog(d.f);
+      else if (d.type === 'stage') stage(d.text);
+      else if (d.type === 'threads') $('mode').textContent = $('mode').textContent.replace(/ · \d+ worker$/, '') + ` · ${d.n} worker`;
+      else if (d.type === 'error') fail(new Error(d.message));
+      else if (d.type === 'done') {
+        finished = true;
+        chain.then(async () => { if (failed) return; w.terminate(); worker = null; await sink.close(); })
+          .then(() => { if (!failed) resolve(); }, err => fail(new Error('Gagal menutup ISO (' + (err && err.message || err) + ').')));
+      }
+    };
+    w.postMessage({ type: 'start', game, key: COMMON_KEY, patch, threads: threads() });
+  });
+}
 
-const dirCache = new Map();
-async function walkDir(root, parts, create) {
-  let dir = root, key = '';
-  for (const part of parts) {
-    key += '/' + part;
-    const cacheKey = (create ? 'w' : 'r') + key;
-    if (dirCache.has(cacheKey)) { dir = dirCache.get(cacheKey); continue; }
-    dir = await dir.getDirectoryHandle(part, { create });
-    dirCache.set(cacheKey, dir);
-  }
-  return dir;
+// ---- step 4 (and automatic on desktop): the saved ISO read back, size + SHA-1 against the release
+function verifyFile(file, expect) {
+  return new Promise((resolve, reject) => {
+    if (file.size !== expect.size) { resolve({ ok: false, size: file.size }); return; }
+    const w = new Worker('disc/worker.js');
+    w.onmessage = e => {
+      const d = e.data;
+      if (d.type === 'progress') prog(Math.min(1, d.f));
+      else if (d.type === 'verified') { w.terminate(); resolve({ ok: d.sha1 === expect.sha1, size: d.size, sha1: d.sha1 }); }
+      else if (d.type === 'error') { w.terminate(); reject(new Error(d.message)); }
+    };
+    w.onerror = e => { w.terminate(); reject(new Error('Gagal membaca ISO' + (e.message ? ': ' + e.message : ''))); };
+    w.postMessage({ type: 'verify', file });
+  });
+}
+function verdict(res, expect, name) {
+  if (res.ok) return [`<b>Valid.</b> <code>${esc(name)}</code>: ${nb(res.size)} byte, SHA-1 <code>${res.sha1.slice(0, 8).toUpperCase()}…</code> cocok dengan rilis ${esc(expect.label)}. Siap dimainkan di Dolphin atau Wii.`, 'ok'];
+  return [`<b>Tidak valid:</b> <code>${esc(name)}</code> ${res.size !== expect.size ? `berukuran ${nb(res.size)} byte, seharusnya ${nb(expect.size)} byte (unduhan terputus atau penyimpanan penuh?)` : 'isinya berbeda dari rilis'}. Hapus file itu dan ulangi patch.`, 'bad'];
 }
 
 $('go').addEventListener('click', async () => {
-  $('go').disabled = true;
-  $('stop').hidden = false;
-  $('done').hidden = true;
-  $('bar').hidden = false;
-  $('bar').value = 0;
-  dirCache.clear();
-  abort = new AbortController();
-  const started = performance.now();
-  let wakeLock = null;
-  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* fine without */ }
-  try {
-    // A patch's textures replace what an earlier version of it left there.
-    if (hasTextures()) {
-      try { await (await walkDir(texRoot, texBase, true)).removeEntry(texFolder(), { recursive: true }); } catch { /* none yet */ }
-      dirCache.clear();
+  let handle = null;
+  if (FSA) {                                    // the save dialog needs the click itself, so it comes first
+    try {
+      handle = await window.showSaveFilePicker({ suggestedName: outName(), types: [{ description: 'ISO Wii', accept: { 'application/octet-stream': ['.iso'] } }] });
+    } catch (err) {
+      if (err.name === 'AbortError') return;
+      try { handle = await window.showSaveFilePicker({ suggestedName: outName() }); }
+      catch (err2) { if (err2.name === 'AbortError') return; handle = null; }
     }
-    await applyPatch(patchFile, {
-      signal: abort.signal,
-      readOriginal: async (disc) => {
-        const parts = disc.split('/');
-        try {
-          const dir = await walkDir(gameRoot, parts.slice(0, -1), false);
-          const file = await (await dir.getFileHandle(parts[parts.length - 1])).getFile();
-          return new Uint8Array(await file.arrayBuffer());
-        } catch { return null; }
-      },
-      writeOutput: async (out, bytes) => {
-        let parts = out.split('/'), root = outRoot;
-        if (parts[0] === 'Textures') { parts = [...texBase, texFolder(), ...parts.slice(1)]; root = texRoot; }
-        const dir = await walkDir(root, parts.slice(0, -1), true);
-        const handle = await dir.getFileHandle(parts[parts.length - 1], { create: true });
-        const w = await handle.createWritable();
-        await w.write(bytes);
-        await w.close();
-      },
-      onProgress: ({ done, total, bytes }) => {
-        $('bar').value = done / total;
-        $('status').textContent = done.toLocaleString('id-ID') + ' / ' + total.toLocaleString('id-ID') + ' file · ' + mb(bytes);
-      },
-    });
-    const secs = Math.round((performance.now() - started) / 1000);
-    $('status').textContent = 'Selesai: ' + header.files.toLocaleString('id-ID') + ' file ditulis dalam ' + secs + ' detik.';
-    $('done-tex').hidden = !hasTextures();
-    $('done').hidden = false;
+  }
+  busy = true; refresh(); message('');
+  $('bar').hidden = false; $('bar').value = 0; $('pct').textContent = '';
+  $('stop').hidden = false; setState(4, '');
+  let lock = null;
+  try { lock = await navigator.wakeLock?.request('screen'); } catch (_) {}
+  const guard = e => { e.preventDefault(); e.returnValue = ''; };
+  window.addEventListener('beforeunload', guard);
+  const started = performance.now();
+  const expect = { size: hdr.size, sha1: hdr.sha1, label: `${hdr.name} v${hdr.version}` };
+  try {
+    blobOut = null;
+    const sink = await openSink(handle);
+    stage(sink.kind === 'file' ? 'Menyiapkan…' : 'Menyiapkan unduhan…');
+    await runPatch(sink);
+    if (sink.kind === 'blob' && blobOut) {
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blobOut); a.download = outName();
+      document.body.appendChild(a); a.click(); a.remove();
+    }
+    prog(1);
+    const s = Math.round((performance.now() - started) / 1000), took = `${s >= 60 ? Math.floor(s / 60) + ' mnt ' : ''}${s % 60} dtk`;
+    lastOut = { expect, name: sink.kind === 'file' ? sink.name : outName() };
+    if (sink.kind === 'file') {
+      $('stop').hidden = true;
+      stage('Memeriksa ulang ISO yang tersimpan…');
+      const res = await verifyFile(await handle.getFile(), expect);
+      prog(1);
+      $('stage').textContent = `Selesai dalam ${took}.`;
+      message(...verdict(res, expect, sink.name));
+    } else {
+      $('stage').textContent = `Patch selesai dalam ${took}.`;
+      message(`<b>ISO terjemahan ${sink.kind === 'stream' ? 'sedang diunduh' : 'diunduh'}</b> sebagai <code>${esc(outName())}</code>.
+        Tunggu sampai unduhan di browser selesai (ukuran utuh: <b>${nb(hdr.size)} byte</b>), lalu periksa di langkah 4.`, 'ok');
+    }
   } catch (err) {
-    $('status').textContent = err instanceof PatchError ? err.message : 'Gagal menulis: ' + (err && err.message ? err.message : err) + '. Cek ruang kosong dan izin folder, lalu coba lagi.';
+    $('stage').textContent = 'Gagal.';
+    message('<b>Gagal:</b> ' + esc(err && err.message ? err.message : String(err)), 'bad');
   } finally {
-    $('stop').hidden = true;
-    ready();
-    try { await wakeLock?.release(); } catch { /* ignore */ }
+    window.removeEventListener('beforeunload', guard);
+    try { await lock?.release(); } catch (_) {}
+    busy = false; $('stop').hidden = true; refresh();
   }
 });
-$('stop').addEventListener('click', () => abort && abort.abort());
+$('stop').addEventListener('click', () => worker && worker.cancel && worker.cancel());
+
+$('verify-file').addEventListener('change', async e => {
+  const f = e.target.files[0];
+  if (!f || busy) return;
+  const expect = hdr ? { size: hdr.size, sha1: hdr.sha1, label: `${hdr.name} v${hdr.version}` } : lastOut && lastOut.expect;
+  if (!expect) { setState(4, 'Pilih dulu file patch-nya di langkah 2: ISO dicocokkan dengan patch itu.', 'bad'); return; }
+  setState(4, 'Memeriksa…');
+  $('bar').hidden = false; $('bar').value = 0; stage('Memeriksa ISO…');
+  try {
+    const res = await verifyFile(f, expect);
+    const [html, kind] = verdict(res, expect, f.name);
+    $('stage').textContent = 'Pemeriksaan selesai.';
+    setState(4, kind === 'ok' ? '✓ Valid, siap dimainkan.' : '✗ Tidak valid.', kind);
+    message(html, kind);
+  } catch (err) { setState(4, '✗ ' + err.message, 'bad'); }
+});
 </script>
 </body>
 </html>

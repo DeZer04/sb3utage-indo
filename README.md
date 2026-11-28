@@ -2,7 +2,7 @@
 
 An unofficial port of *Sengoku Basara 3 Utage* (Wii, NTSC-J, `S3HJ08`) to Android (arm64), with an Indonesian translation, by DeZer04.
 
-**Website:** <https://dezer04.github.io/sb3utage-indo/> (downloads, the translation patches, and a patcher for the Dolphin emulator).
+**Website:** <https://dezer04.github.io/sb3utage-indo/> (downloads, the translation patches, and patchers for Dolphin and the Wii: an ISO patcher and a Riivolution one).
 
 [![Dukung di Saweria](https://img.shields.io/badge/%E2%98%95%20Saweria-Dukung%20DeZer04-f2a31a?style=for-the-badge)](https://saweria.co/deozz)
 
@@ -24,7 +24,7 @@ The game's PowerPC code is recompiled to C++ ahead of time on a PC and built int
 
 - **Project resmi DeZer04.** Ada project Utage 3 lain yang tidak terkait. Unduh hanya dari repository ini atau situsnya: <https://dezer04.github.io/sb3utage-indo/>.
 - **Kebutuhan:** Android 10 ke atas (arm64) dan dump disc milikmu sendiri (`.iso` atau `.rvz`, `S3HJ08`). Vulkan disarankan.
-- **Main di emulator Dolphin (PC):** pakai [patcher di browser](https://dezer04.github.io/sb3utage-indo/patcher/) untuk membuat folder Riivolution dari game dan file patch.
+- **Main di Dolphin (PC/Android) atau Wii:** pakai [patcher ISO di browser](https://dezer04.github.io/sb3utage-indo/patcher/) untuk membuat ISO berbahasa Indonesia dari game milikmu (ISO/RVZ), atau [patcher folder Riivolution](https://dezer04.github.io/sb3utage-indo/patcher/riivolution.html) (Dolphin PC, game Jepang tetap utuh).
 - **Unduh** APK hanya dari halaman [Releases](../../releases) repository ini.
 - **Terjemahan Indonesia** teks game: di halaman awal aplikasi, pilih **Full Patch Indo**, **Full Indo + Tekstur Sin-Nohara** (Full Patch dengan mod tekstur buatan Sin-Nohara, sejak 1.0.4), atau **Deskripsi Only** lalu **Pasang**. Semuanya bisa diunduh langsung di aplikasi (daftar [`patches.json`](patches.json)); file `.patch` lain dipasang dari folder Download atau `SB3Utage/Patch`. Ganti ke Jepang asli kapan saja tanpa pasang ulang (Pengaturan > Sistem > Patch Terjemahan).
 - **Pengaturan** ada di menu dalam game (tombol Back atau ikon roda gigi), dalam bahasa Inggris dan Indonesia.

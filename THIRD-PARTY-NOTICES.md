@@ -155,6 +155,12 @@ certificate list curl extracts from Mozilla's root store, <https://curl.se/docs/
 under the Mozilla Public License 2.0 (<https://mozilla.org/MPL/2.0/>); the file is unmodified. The
 runtime's Wii SSL emulation (Mbed TLS) checks HTTPS servers against it.
 
+### fzstd and fflate - MIT
+
+fzstd (<https://github.com/101arrowz/fzstd>) and fflate (<https://github.com/101arrowz/fflate>) by Arjun
+Barrett, MIT licensed. `docs/patcher/disc/vendor/` holds the unmodified minified builds with their license
+texts; the website's ISO patcher decompresses RVZ (Zstandard) and the patch payload (zlib) with them.
+
 ---
 
 ## Fetched at build time and redistributed in release builds
