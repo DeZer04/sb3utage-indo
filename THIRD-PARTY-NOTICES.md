@@ -140,6 +140,21 @@ Roboto by Google, <https://fonts.google.com/specimen/Roboto>, licensed under the
 (<https://www.apache.org/licenses/LICENSE-2.0>). `app/src/main/assets/fonts/Roboto-Medium.ttf` is the
 unmodified copy shipped in Dear ImGui's `misc/fonts`; the performance overlay draws its text with it.
 
+### Feather icons - MIT
+
+Copyright (c) 2013-2023 Cole Bemis, <https://github.com/feathericons/feather>, licensed under the MIT
+License. The launcher's line icons `ic_display`, `ic_graphics`, `ic_performance`, `ic_save`,
+`ic_cheats`, `ic_system`, `ic_move` and `ic_folder` in `app/src/main/res/drawable` are Feather's
+monitor, image, activity, save, zap, sliders, move and folder, written as Android vector path data
+by `tools/b-ui-icons.py`; the shapes are unchanged.
+
+### Mozilla CA certificate bundle - MPL-2.0
+
+`runtime/assets/certs/cacert.pem` (shipped in the APK as `assets/runtime/cacert.pem`) is the CA
+certificate list curl extracts from Mozilla's root store, <https://curl.se/docs/caextract.html>,
+under the Mozilla Public License 2.0 (<https://mozilla.org/MPL/2.0/>); the file is unmodified. The
+runtime's Wii SSL emulation (Mbed TLS) checks HTTPS servers against it.
+
 ---
 
 ## Fetched at build time and redistributed in release builds
@@ -156,6 +171,7 @@ trees themselves (fetched by `tools/build/Prepare-Dependencies.ps1`) so end-user
 | Mbed TLS | 3.6.7 | Apache-2.0 / GPL-2.0-or-later | <https://github.com/Mbed-TLS/mbedtls> |
 | Dawn (WebGPU) | `v20260603.191052` prebuilt | BSD-3-Clause | <https://dawn.googlesource.com/dawn> |
 | Tint (part of Dawn) | with Dawn | BSD-3-Clause | <https://dawn.googlesource.com/dawn> |
+| SPIRV-Tools (linked into Dawn's library; in the Android `libmain.so`) | with Dawn | Apache-2.0 | <https://github.com/KhronosGroup/SPIRV-Tools> |
 | DirectXShaderCompiler (`dxcompiler.dll`) | with Dawn | NCSA / University of Illinois Open Source | <https://github.com/microsoft/DirectXShaderCompiler> |
 | SDL | 3.4.4 | zlib | <https://github.com/libsdl-org/SDL> |
 | libusb (linked into SDL on Windows) | 1.0.30 | LGPL-2.1-or-later | <https://github.com/libusb/libusb> |
