@@ -427,6 +427,9 @@ final class AppFiles {
         if (dir == null) return null;
         fixCase(dir, new File(dir, "Dump"));  // 1.1: textures/dump
         noMedia(dir);
+        // Dumps get their own marker too: some gallery apps look into a folder whatever its parents say.
+        final File dump = new File(dir, "Dump");
+        if (dump.isDirectory() || dump.mkdirs()) noMedia(dump);
         writeIfChanged(new File(dir, "README.txt"), TEXTURES_README);
         return dir;
     }
