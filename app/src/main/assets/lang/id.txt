@@ -840,3 +840,5 @@ Two controllers connected at once were detected as one controller: each connecte
 PowerVR GPU: if effects flicker orange or blue for a moment in battle, turn on Reduce Effects in Settings > Performance.	GPU PowerVR: kalau efek berkedip oranye atau biru sesaat di battle, nyalakan Kurangi Efek di Pengaturan > Performa.
 On this PowerVR GPU it also removes effects that flicker orange or blue for a moment.	Di GPU PowerVR ini juga menghilangkan efek yang berkedip oranye atau biru sesaat.
 On PowerVR GPUs, some effects can flicker orange or blue for a moment in battle (in the sky, near the player): turn on Reduce Effects in Settings › Performance to remove them.	Di GPU PowerVR, beberapa efek bisa berkedip oranye atau biru sesaat di battle (di langit, dekat pemain): nyalakan Kurangi Efek di Pengaturan › Performa untuk menghilangkannya.
+Switch character	Ganti karakter
+A Switch Character button for the touch controls (L1 + ×), down and left of the face buttons; move or resize it in the layout editor.	Tombol Ganti Karakter untuk kontrol sentuh (L1 + ×), di kiri bawah tombol wajah; bisa dipindah atau diubah ukurannya di editor tata letak.

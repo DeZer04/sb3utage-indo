@@ -89,6 +89,9 @@ final class TouchGlyphs {
             + " 309.5 120.9 L 279.6 150.9 C 270 146.3 259.5 143.1 248.6 141.7 L 269.9 19.5 L 229.8 19.5 L 231 141 C"
             + " 212 141.8 194.3 147.8 179.3 157.6 L 94.1 19.5 L 54.2 19.5 Z");
     /** Skill 4 (the L + X button: guard + skill): a shield with a four-point spark cut out of it. */
+    // Switch character: two arrows, one each way.
+    static final Path SWITCH = TouchIcons.svg("M 80 160 L 320 160 L 320 96 L 432 176 L 320 256 L 320 192 L 80 192 Z "
+            + "M 432 320 L 192 320 L 192 256 L 80 336 L 192 416 L 192 352 L 432 352 Z");
     static final Path SKILL4 = TouchIcons.svg("M 256.2 22.1 L 60.3 82.4 C 60.7 190.7 71.2 282.9 100.5 352.9 C 113.9 384.7 130.9 411.9 152.7 434.3 C"
             + " 156.7 423.1 161 411.8 165.5 400.3 C 149 382 136 360.2 126.1 335.5 C 102.9 277.6 95.5 203.7 95.5 117"
             + ".8 L 95.4 110.6 L 101.9 108.9 L 246.3 62.5 C 252.2 49.9 258.2 37.3 264.4 24.7 L 256.2 22.1 Z M 308.8"

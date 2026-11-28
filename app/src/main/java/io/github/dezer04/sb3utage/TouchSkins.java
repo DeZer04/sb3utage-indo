@@ -43,7 +43,7 @@ final class TouchSkins {
     private static final String TAG = "Basara";
 
     /** Every picture a skin can hold, as TouchControlsView draws them (AppFiles' TouchSkins/README.txt lists them). */
-    static final String[] IDS = {"a", "b", "x", "y", "lx", "l", "zl", "r", "zr", "minus", "plus", "menu", "zoom",
+    static final String[] IDS = {"a", "b", "x", "y", "lx", "lb", "l", "zl", "r", "zr", "minus", "plus", "menu", "zoom",
         "lock", "dpad", "dpad_up", "dpad_down", "dpad_left", "dpad_right", "stick_base", "stick_knob",
         "lstick_base", "lstick_knob", "rstick_base", "rstick_knob", "record"};
     static final String PRESSED = "_pressed";

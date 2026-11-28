@@ -61,6 +61,9 @@ final class TouchControlsView extends View {
     static final int REC = 0x40000;
     // Utage: one button for the guard + skill technique (L+X in the move list), so a thumb can do it.
     static final int GUARD_SKILL = 0x0400 | 0x0040;
+    // Switch character: L1 then x (Classic L + B). Its own bit, sent as L + B by outBits, so swapping circle and
+    // cross for the touch controls leaves the game's own cross on it.
+    static final int SWITCH_CHAR = 0x80000;
 
     private static final int MODE_BUTTONS = 1;  // the finger presses whatever button it is over
     private static final int MODE_PAD = 2;      // the finger steers the D-pad until lifted
@@ -172,7 +175,7 @@ final class TouchControlsView extends View {
     // The player's layout: element key -> {centre x / width, centre y / height, size multiplier}.
     // "face" (all four face buttons together) is only read from older layouts.
     static final String[] ELEMENTS = {"lstick", "rstick", "pad", "A", "B", "X", "Y", "L", "ZL", "R", "ZR",
-        "LX", "minus", "menu", "plus", "zoom", "lock", "rec"};  // no "home": see onDraw
+        "LX", "LB", "minus", "menu", "plus", "zoom", "lock", "rec"};  // no "home": see onDraw
     private final java.util.HashMap<String, float[]> custom = new java.util.HashMap<>();
     private boolean editing;
     private String selected;
@@ -256,6 +259,7 @@ final class TouchControlsView extends View {
             new Button(R, "R", TouchGlyphs.STRONG, "SKILL 3", "R1", false, false, 1.25f),
             new Button(ZR, "ZR", TouchGlyphs.OUGI, "OUGI", "R2", true, false, 1.25f),
             new Button(GUARD_SKILL, "LX", TouchGlyphs.SKILL4, "SKILL 4", null, false, false, 1.15f),
+            new Button(SWITCH_CHAR, "LB", TouchGlyphs.SWITCH, "SWITCH", null, false, false, 1.15f),
             new Button(MINUS, "minus", TouchGlyphs.MINUS, null, "SELECT", false, true, 1.25f),
             new Button(MENU, "menu", TouchGlyphs.MENU, null, null, false, true, 1.3f),
             new Button(HOME, "home", TouchGlyphs.HOME, null, null, false, true, 1.25f),
@@ -576,6 +580,8 @@ final class TouchControlsView extends View {
         place(Y, fx - face, fy, faceR);
         // Guard + skill, up and left of the diamond between Y and X.
         place(GUARD_SKILL, fx - 1.17f * face, fy - 1.17f * face, 0.052f * u);
+        // Switch character, down and left of the diamond between Y and B.
+        place(SWITCH_CHAR, fx - 1.17f * face, fy + 1.17f * face, 0.052f * u);
         rightStick.r = 0.115f * u;
         rightStick.x = fx - 0.34f * u;
         rightStick.y = 0.80f * u;
@@ -678,6 +684,7 @@ final class TouchControlsView extends View {
             case "R": return R;
             case "ZR": return ZR;
             case "LX": return GUARD_SKILL;
+            case "LB": return SWITCH_CHAR;
             case "minus": return MINUS;
             case "home": return HOME;
             case "plus": return PLUS;
@@ -717,6 +724,7 @@ final class TouchControlsView extends View {
             case "R": return "R1 · Skill 3 (□ + △)";
             case "ZR": return "R2 · Ougi";
             case "LX": return "L1+△ · Skill 4";
+            case "LB": return "L1+× · " + Tr.t("Switch character");
             case "minus": return "SELECT · Taunt / Assist";
             case "plus": return "START";
             case "home": return "HOME";
@@ -1263,8 +1271,18 @@ final class TouchControlsView extends View {
     private static final long SKILL4_X_DELAY_MS = 50;
     private long skill4XAt;
     private final Runnable skill4X = () -> {
-        if (listener != null) listener.onTouchInput(gameBits(held) & NATIVE_MASK);
+        if (listener != null) listener.onTouchInput(outBits(held));
     };
+    // Switch character the same way: L1 held, then x a few frames later.
+    private long switchBAt;
+
+    /** What the game gets for the buttons held: Skill 4's X and Switch character's x wait for L. */
+    private int outBits(int bits) {
+        final long now = android.os.SystemClock.uptimeMillis();
+        int out = gameBits(now < skill4XAt ? bits & ~X : bits);
+        if ((bits & SWITCH_CHAR) != 0) out |= L | (now < switchBAt ? 0 : B);
+        return out & NATIVE_MASK;
+    }
 
     private void update(int bits) {
         if (bits == held) return;
@@ -1278,9 +1296,13 @@ final class TouchControlsView extends View {
             removeCallbacks(skill4X);
             postDelayed(skill4X, SKILL4_X_DELAY_MS);
         }
+        if ((pressed & SWITCH_CHAR) != 0) {
+            switchBAt = android.os.SystemClock.uptimeMillis() + SKILL4_X_DELAY_MS;
+            removeCallbacks(skill4X);
+            postDelayed(skill4X, SKILL4_X_DELAY_MS);
+        }
         if (listener != null) {
-            final boolean holdX = android.os.SystemClock.uptimeMillis() < skill4XAt;
-            listener.onTouchInput(gameBits(holdX ? bits & ~X : bits) & NATIVE_MASK);
+            listener.onTouchInput(outBits(bits));
         }
         invalidate();
     }
