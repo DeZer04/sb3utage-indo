@@ -3225,6 +3225,10 @@ FIXES = [
     ('src/hle/audio/audio.cpp',
      '        if (++blocksCompleted >= kMaxBlocksPerTick) {\n            break;\n        }\n    }\n\n    {\n        std::lock_guard<std::mutex> lock(g_ai.mutex);\n        if (g_ai.length != 0 && blockDuration > 0.0) {\n',
      "        if (++blocksCompleted >= kMaxBlocksPerTick) {\n            break;\n        }\n    }\n\n    // After the blocks, so __AXSyncPBs has copied the DSP's voice positions into the AXVPBs.\n    if (blocksCompleted > 0) {\n        UtageStreamGuard();\n    }\n\n    {\n        std::lock_guard<std::mutex> lock(g_ai.mutex);\n        if (g_ai.length != 0 && blockDuration > 0.0) {\n"),
+    # Issue #5 test switch: BASARA_MIX_WORKER=0 turns the AX mix worker off on Android too.
+    ('src/hle/audio/ax_mix.cpp',
+     '        m_mixWorkerEnabled = RuntimeConfigFile::AudioMixWorkerEnabled(true);\n        MarkDspInitialized();\n',
+     '        m_mixWorkerEnabled = RuntimeConfigFile::AudioMixWorkerEnabled(true);\n        // BASARA_MIX_WORKER=0 (env.txt) mixes on the calling thread: the Android app always writes\n        // mix_worker = true, and issue #5 (voices looping on low-end phones) needs it as a test.\n        if (const char* v = std::getenv("BASARA_MIX_WORKER"); v != nullptr && v[0] == \'0\') {\n            m_mixWorkerEnabled = false;\n        }\n        MarkDspInitialized();\n'),
 ]
 
 

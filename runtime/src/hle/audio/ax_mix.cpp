@@ -82,6 +82,11 @@ public:
         RefreshMixMemoryMap();
         std::lock_guard<std::mutex> lock(m_mutex);
         m_mixWorkerEnabled = RuntimeConfigFile::AudioMixWorkerEnabled(true);
+        // BASARA_MIX_WORKER=0 (env.txt) mixes on the calling thread: the Android app always writes
+        // mix_worker = true, and issue #5 (voices looping on low-end phones) needs it as a test.
+        if (const char* v = std::getenv("BASARA_MIX_WORKER"); v != nullptr && v[0] == '0') {
+            m_mixWorkerEnabled = false;
+        }
         MarkDspInitialized();
         ResetDspTaskGlobals();
         m_mailState = MailState::WaitingForCmdListSize;
