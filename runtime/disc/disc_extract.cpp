@@ -442,6 +442,23 @@ public:
     RvzImage(const ReadAt& read, u64 cacheBytes) : read_(read), zstd_(ZSTD_createDCtx()) {
         u8 head[0x48];
         ReadExact(read_, 0, head, sizeof(head));
+        // The file's own size is in its header (wia_file_size). A copy or download that has not finished, or
+        // stopped early, is named here, when the file is chosen, instead of by a read past its end halfway
+        // through a patch install: a Redmi Note 10S and a Redmi 13C (1.0.7) failed at op016_00.mo, 3.39 GB in,
+        // on every try, and once at 1.3 GB while the download was still running.
+        const u64 fileSize = Be64(head + 0x2C);
+        if (fileSize > sizeof(head)) {
+            u8 last = 0;
+            tl_lastRead = fileSize - 1;
+            if (!read_(fileSize - 1, &last, 1)) {
+                char text[256];
+                std::snprintf(text, sizeof(text),
+                              "That RVZ file is incomplete: it should be %llu bytes (%.2f GB). If it is still "
+                              "downloading or copying, wait for it to finish; otherwise download or copy it again.",
+                              static_cast<unsigned long long>(fileSize), static_cast<double>(fileSize) / 1e9);
+                Fail(text);
+            }
+        }
         const u32 discSize = Be32(head + 0x0C);
         if (discSize < 0xDC || discSize > 0x10000) Fail(kDamaged);
         u8 disc[0xDC];
