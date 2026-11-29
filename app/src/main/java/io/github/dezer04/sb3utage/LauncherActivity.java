@@ -474,6 +474,34 @@ public final class LauncherActivity extends Activity {
     }
 
     /** The About tab: who made it, Telegram, what each version brought and the source (Saweria: the hero). */
+    /**
+     * About > Testing Options: env.txt in the SB3Utage folder (DevTools: paste the developer's code, one card an
+     * option, the plain editor), read when the game starts and off again by itself after DevTools.RUNS starts.
+     */
+    private LinearLayout testingButton() {
+        final int on = AppFiles.hasFileAccess(this) ? DevTools.activeEnvCount() : 0;
+        final String label = Tr.t("Testing Options") + "  ·  env.txt"
+                + (on > 0 ? "  ·  " + String.format(java.util.Locale.ROOT, Tr.t("%d on"), on) : "");
+        final LinearLayout[] button = new LinearLayout[1];
+        button[0] = Ui.button(this, 0, label, Ui.PLAIN, v -> {
+            if (!AppFiles.hasFileAccess(this)) {
+                new Sheet(this, Tr.t("Testing Options"), Tr.t("Needs \"All files access\" for this app: env.txt "
+                        + "is in the SB3Utage folder."))
+                        .action(Tr.t("OK"), null, true, false, null).show();
+                return;
+            }
+            DevTools.showOptions(this, () -> {
+                // The count on the button follows what was saved or removed.
+                final android.view.ViewGroup parent = (android.view.ViewGroup) button[0].getParent();
+                if (parent == null) return;
+                final int at = parent.indexOfChild(button[0]);
+                parent.removeView(button[0]);
+                parent.addView(testingButton(), at, matchWidth(dp(8)));
+            });
+        });
+        return button[0];
+    }
+
     private View aboutPage() {
         final LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -486,6 +514,7 @@ public final class LauncherActivity extends Activity {
         page.addView(Ui.button(this, 0, "✈  " + Tr.t("Support on Telegram") + "  ·  t.me/deoexp", Ui.PLAIN,
                 v -> LogShare.openTelegram(this)), matchWidth(dp(8)));
         page.addView(Ui.button(this, 0, Tr.t("What's New"), Ui.PLAIN, v -> ReleaseNotes.showAll(this)), matchWidth(dp(8)));
+        page.addView(testingButton(), matchWidth(dp(8)));
         page.addView(Ui.button(this, 0, Tr.t("Project Page") + "  ·  GPLv3", Ui.PLAIN, v -> {
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(PROJECT_URL)));

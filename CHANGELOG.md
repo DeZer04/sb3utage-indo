@@ -26,6 +26,7 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 - Launcher ikut berputar dengan HP: landscape maupun portrait.
 - Layar awal baru: disc game (diunduh sekali dari GameTDB, seperti Dolphin), tombol Main, dukungan Saweria, dan bahasa di atas, dengan patch, file game, dan Tentang (kredit, Telegram, Yang Baru, halaman proyek) dalam tab. Ikon aplikasi baru, tanpa tulisan INDO.
 - Lembar update kini menampilkan apa saja yang berubah di tiap versi baru sebelum kamu memperbarui.
+- Opsi Uji di tab Tentang layar awal: tempel kode yang dikirim developer (env.txt), lihat arti tiap opsi, atau edit filenya langsung. Berlaku saat game dibuka lagi dan mati sendiri setelah tiga kali dibuka.
 - Cheat: Sengoku Boost Tak Terbatas, cincin di sekitar potret langsung penuh begitu bertambah.
 
 #### Diperbaiki
@@ -121,6 +122,7 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 - The launcher turns with the phone: landscape as well as portrait.
 - A new start screen: the game's disc (downloaded once from GameTDB, as Dolphin does), Play, support on Saweria and the language on top, with the patches, the game file and About (credits, Telegram, What's New, the project page) in tabs. A new app icon, without the INDO badge.
 - An update's sheet lists what changed in each newer version before you update.
+- Testing Options in the start screen's About tab: paste a code the developer sends you (env.txt), see each option in words, or edit the file by hand. They apply at the next game start and turn off by themselves after three starts.
 - Cheats: Infinite Sengoku Boost, the ring around the portrait, full as soon as it grows.
 
 #### Fixed

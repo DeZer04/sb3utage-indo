@@ -54,6 +54,7 @@ final class ReleaseNotes {
                     "The launcher turns with the phone: landscape as well as portrait.",
                     "A new start screen: the game's disc (downloaded once from GameTDB, as Dolphin does), Play, support on Saweria and the language on top, with the patches, the game file and About (credits, Telegram, What's New, the project page) in tabs. A new app icon, without the INDO badge.",
                     "An update's sheet lists what changed in each newer version before you update.",
+                    "Testing Options in the start screen's About tab: paste a code the developer sends you (env.txt), see each option in words, or edit the file by hand. They apply at the next game start and turn off by themselves after three starts.",
                     "Cheats: Infinite Sengoku Boost, the ring around the portrait, full as soon as it grows.",
                 },
                 new String[] {

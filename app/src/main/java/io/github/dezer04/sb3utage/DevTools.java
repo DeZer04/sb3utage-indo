@@ -219,7 +219,7 @@ final class DevTools {
         return out;
     }
 
-    /** Testing Options: the ones on, as cards, with Paste from Discord and the manual editor. */
+    /** Testing Options (launcher > About): the ones on, as cards, with Paste Code and the manual editor. */
     static void showOptions(Activity activity, Runnable after) {
         final LinearLayout list = new LinearLayout(activity);
         list.setOrientation(LinearLayout.VERTICAL);
@@ -232,8 +232,8 @@ final class DevTools {
                 if (!t.isEmpty() && !t.startsWith("#") && t.indexOf('=') > 0) on.add(t);
             }
             if (on.isEmpty()) {
-                list.addView(Ui.text(activity, Tr.t("None on. Copy the code the developer sends you on Discord, "
-                        + "then tap Paste from Discord."), 14, Ui.SECONDARY));
+                list.addView(Ui.text(activity, Tr.t("None on. Copy the code the developer sends you on Telegram, "
+                        + "then tap Paste Code."), 14, Ui.SECONDARY));
                 return;
             }
             final int left = runsLeft(activity);
@@ -273,7 +273,7 @@ final class DevTools {
         new Sheet(activity, Tr.t("Testing Options"), Tr.t("Settings the developer asks you to try. They apply the "
                 + "next time the game starts."))
                 .view(list)
-                .action(Tr.t("Paste from Discord"), Tr.t("Copy the code first, then tap here."), true, false,
+                .action(Tr.t("Paste Code"), Tr.t("Copy the code first, then tap here."), true, false,
                         () -> paste(activity, after))
                 .action(Tr.t("Edit manually"), null, false, false, () -> editEnv(activity, () -> showOptions(activity, after)))
                 .action(Tr.t("Close"), null, false, false, after)
@@ -293,7 +293,7 @@ final class DevTools {
         final List<String> lines = parse(text);
         if (lines.isEmpty()) {
             new Sheet(activity, Tr.t("Nothing to paste"), Tr.t("The copied text has no NAME=value lines. Copy the "
-                    + "whole code from Discord (for example BASARA_FRAMESKIP=0), then try again."))
+                    + "whole code the developer sent (for example BASARA_LOG_FPS=1), then try again."))
                     .action(Tr.t("OK"), null, true, false, () -> showOptions(activity, after)).show();
             return;
         }

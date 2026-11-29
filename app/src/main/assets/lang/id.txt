@@ -306,16 +306,16 @@ Turnip driver debug	Debug driver Turnip
 A debug switch for the Turnip GPU driver.	Saklar debug untuk driver GPU Turnip.
 Developer option	Opsi developer
 Not in the app's list: from the developer.	Tidak ada di daftar app: dari developer.
-None on. Copy the code the developer sends you on Discord, then tap Paste from Discord.	Belum ada yang aktif. Salin kode yang dikirim developer di Discord, lalu tap Tempel dari Discord.
+None on. Copy the code the developer sends you on Telegram, then tap Paste Code.	Belum ada yang aktif. Salin kode yang dikirim developer di Telegram, lalu tap Tempel Kode.
 Testing options are on	Opsi uji aktif
 They turn off by themselves after %d more game starts.	Akan mati sendiri setelah %d kali game dimulai lagi.
 Testing Options	Opsi Uji
 Settings the developer asks you to try. They apply the next time the game starts.	Pengaturan yang diminta developer untuk dicoba. Berlaku saat game dimulai berikutnya.
-Paste from Discord	Tempel dari Discord
+Paste Code	Tempel Kode
 Copy the code first, then tap here.	Salin kodenya dulu, lalu tap di sini.
 Edit manually	Edit manual
 Nothing to paste	Tidak ada yang bisa ditempel
-The copied text has no NAME=value lines. Copy the whole code from Discord (for example BASARA_FRAMESKIP=0), then try again.	Teks yang disalin tidak berisi baris NAMA=nilai. Salin seluruh kode dari Discord (misalnya BASARA_FRAMESKIP=0), lalu coba lagi.
+The copied text has no NAME=value lines. Copy the whole code the developer sent (for example BASARA_LOG_FPS=1), then try again.	Teks yang disalin tidak berisi baris NAMA=nilai. Salin seluruh kode dari developer (misalnya BASARA_LOG_FPS=1), lalu coba lagi.
 Add %d testing options?	Tambah %d opsi uji?
 They apply the next %d times the game starts, then turn off by themselves.	Berlaku untuk %d kali game dimulai berikutnya, lalu mati sendiri.
 Add	Tambah
@@ -891,3 +891,6 @@ Settings could go back to their defaults when the app and the game saved a setti
 A native crash now leaves Android's own crash report and a short record with the build in Logs, so it can be traced, instead of ending the game without a trace; the large memory dumps at each crash are gone.	Crash native kini meninggalkan laporan crash Android dan catatan singkat berisi build-nya di Logs, sehingga bisa dilacak, bukan menutup game tanpa jejak; dump memori besar di setiap crash dihapus.
 An env.txt is only read from the SB3Utage folder, not from any folder above it, and can no longer change the folders the app sets.	env.txt hanya dibaca dari folder SB3Utage, bukan dari folder di atasnya, dan tidak bisa lagi mengubah folder yang diatur aplikasi.
 The game could close a moment after starting (a Poco X6): the first picture was handed to the screen while the renderer was getting the next frame ready. Both now take turns.	Game bisa tertutup sesaat setelah dimulai (Poco X6): gambar pertama diserahkan ke layar saat renderer sedang menyiapkan frame berikutnya. Kini keduanya bergantian.
+%d on	%d aktif
+Needs "All files access" for this app: env.txt is in the SB3Utage folder.	Perlu "Akses semua file" untuk aplikasi ini: env.txt ada di folder SB3Utage.
+Testing Options in the start screen's About tab: paste a code the developer sends you (env.txt), see each option in words, or edit the file by hand. They apply at the next game start and turn off by themselves after three starts.	Opsi Uji di tab Tentang layar awal: tempel kode yang dikirim developer (env.txt), lihat arti tiap opsi, atau edit filenya langsung. Berlaku saat game dibuka lagi dan mati sendiri setelah tiga kali dibuka.
