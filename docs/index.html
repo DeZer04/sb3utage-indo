@@ -4,41 +4,152 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SB3Utage</title>
-<meta name="description" content="Sengoku BASARA 3 Utage di Android dengan terjemahan Bahasa Indonesia. Project DeZer04: port native (bukan emulator), patch terjemahan, dan patcher ISO untuk Dolphin dan Wii.">
+<meta name="description" content="Sengoku BASARA 3 Utage di Android dengan terjemahan Bahasa Indonesia. Project DeZer04: port native (bukan emulator), patch terjemahan, panduan pasang, dan patcher ISO untuk Dolphin dan Wii.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@700;800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="assets/site.css">
 <style>
-.hero .wrap { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, .75fr); gap: 40px; align-items: center; padding-block: 52px 44px; }
-.hero h1 { font-size: clamp(34px, 5.4vw, 56px); font-weight: 800; }
+/* Layout: one path down the page in the order a player needs it (get the app, three steps, will my phone
+   run it, which patch, other ways to play, answers, help), phone first: big tap targets, short blocks, and
+   a download bar that stays at the bottom once the hero's button has scrolled away. The game's kanji 宴
+   stands beside the hero like a battle banner. Colours and type come from assets/site.css. */
+:root { --tap: 48px; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 30; background: var(--paper); }
+.top { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; }
+.top .wrap { flex-wrap: nowrap; padding-block: 10px; }
+.top nav { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 2px; min-width: 0; }
+.top nav::-webkit-scrollbar { display: none; }
+.top nav a { padding: 8px 10px; border-radius: 8px; white-space: nowrap; font-weight: 500; }
+.top nav a:hover { background: var(--crimson-wash); color: var(--crimson); }
+.top .get { display: none; }
+@media (min-width: 900px) { .top .get { display: inline-flex; padding: 8px 14px; font-size: 14px; } }
+
+.btn { min-height: var(--tap); justify-content: center; }
+.btn.big { font-size: 17px; padding: 14px 22px; }
+.btn.support { background: var(--gold); color: var(--crimson-ink); border-color: var(--gold); }
+
+/* hero */
+.hero .wrap { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, .75fr); gap: 36px; align-items: center; padding-block: 40px 36px; }
+.hero .copy { display: grid; gap: 16px; min-width: 0; }
+.hero h1 { font-size: clamp(30px, 5vw, 52px); font-weight: 800; }
 .hero h1 em { font-style: normal; color: var(--crimson); }
-.hero .copy { display: grid; gap: 18px; min-width: 0; }
-.hero .actions { display: flex; gap: 12px; flex-wrap: wrap; }
-.hero .req { font-size: 14px; color: var(--muted); }
-.phone { justify-self: center; width: min(300px, 100%); border-radius: 30px; padding: 10px; background: #0d0e11; box-shadow: 0 24px 50px -20px rgba(0,0,0,.45); }
+.hero .lead { font-size: 17px; }
+.cta { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: center; }
+.cta .more { font-weight: 600; text-decoration: none; padding: 10px 4px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.chips li { font-size: 13.5px; padding: 6px 12px; border-radius: 999px; background: var(--paper); border: 1px solid var(--line); color: var(--muted); }
+.chips li b { color: var(--ink); font-weight: 600; }
+.stage { display: flex; gap: 18px; align-items: center; justify-content: center; min-width: 0; }
+.banner {
+  writing-mode: vertical-rl; font: 800 clamp(64px, 9vw, 104px)/1 var(--display); color: var(--crimson);
+  border-inline: 3px solid var(--gold); padding: 18px 6px; display: grid; place-items: center; background: var(--crimson-wash);
+}
+.banner small { font: 600 12px var(--body); letter-spacing: .3em; color: var(--gold); margin-top: 14px; }
+.phone { width: min(250px, 100%); border-radius: 30px; padding: 10px; background: #0d0e11; box-shadow: 0 24px 50px -20px rgba(0,0,0,.45); flex: none; }
 .phone img { display: block; border-radius: 22px; width: 100%; }
+
+/* section heads: a short title and one line under it */
+.head { display: grid; gap: 6px; }
+.head p { color: var(--muted); max-width: 64ch; }
+
+/* three steps: a real sequence, so numbered */
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; counter-reset: st; }
+.three li { counter-increment: st; background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 18px; display: grid; gap: 6px; align-content: start; }
+.three li::before { content: counter(st); font: 800 28px/1 var(--display); color: var(--crimson); }
+.three b { font-size: 17px; }
+.three span { color: var(--muted); font-size: 15px; }
+
+/* phone classes: state is shown by a coloured edge and a label, not only by the text */
+.tiers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.tier { background: var(--paper); border: 1px solid var(--line); border-top: 4px solid var(--line); border-radius: 14px; padding: 18px; display: grid; gap: 8px; align-content: start; }
+.tier.ok { border-top-color: var(--ok); }
+.tier.mid { border-top-color: var(--gold); }
+.tier.low { border-top-color: var(--warn); }
+.tier .label { font: 600 12.5px var(--body); letter-spacing: .08em; text-transform: uppercase; }
+.tier.ok .label { color: var(--ok); }
+.tier.mid .label { color: var(--gold); }
+.tier.low .label { color: var(--warn); }
+.tier .fps { font: 700 22px/1.1 var(--display); }
+.tier p, .tier li { color: var(--muted); font-size: 15px; }
+.tier ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.tier .phones { font-size: 14px; }
+
+/* hot phone / battery: the most asked question after 1.0.7 */
+.cool { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 20px; align-items: start; background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+.cool ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.cool p { color: var(--muted); }
+
+/* setup in detail */
+.setup { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: 24px; align-items: start; }
+.need { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 18px; display: grid; gap: 10px; }
+.need ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.need .note { font-size: 14px; color: var(--muted); }
+ol.steps { max-width: none; gap: 14px; }
+ol.steps > li > div { display: grid; gap: 3px; }
+ol.steps b.what { font-weight: 600; }
+ol.steps span.how { color: var(--muted); font-size: 15px; }
+.tag { font: 500 12.5px var(--mono); color: var(--gold); white-space: nowrap; }
+.update { border-left: 3px solid var(--gold); padding: 4px 0 4px 16px; color: var(--muted); max-width: 70ch; }
+.update strong { color: var(--ink); }
+
+/* patches: the recommended one is marked */
 .patches { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
-.patch { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 18px; display: grid; gap: 8px; align-content: start; }
-.patch.main { border-color: var(--crimson); }
+.patch { position: relative; background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 18px; display: grid; gap: 8px; align-content: start; }
+.patch.main { border: 2px solid var(--crimson); }
+.patch .badge { justify-self: start; font: 600 12px var(--body); letter-spacing: .06em; text-transform: uppercase; color: var(--crimson-ink); background: var(--crimson); border-radius: 999px; padding: 3px 10px; }
 .patch .ver { font-family: var(--mono); font-size: 13px; color: var(--gold); }
 .patch p { font-size: 15px; color: var(--muted); }
-.patch .credit { font-size: 14px; }
+
+.news { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 26px; }
+.news div { display: grid; gap: 4px; align-content: start; }
+.news b { font: 600 12.5px var(--body); letter-spacing: .08em; text-transform: uppercase; color: var(--gold); }
+.news p { color: var(--muted); font-size: 15px; }
+
+.ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.way { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 20px; display: grid; gap: 10px; align-content: start; }
+.way .where { font: 600 12.5px var(--body); letter-spacing: .08em; text-transform: uppercase; color: var(--gold); }
+.way p { color: var(--muted); font-size: 15px; }
+.way .btn { justify-self: start; }
+.facts { margin: 0; padding-left: 20px; display: grid; gap: 6px; color: var(--muted); max-width: 75ch; }
+
 .features { columns: 2 280px; column-gap: 32px; margin: 0; padding-left: 20px; }
 .features li { break-inside: avoid; margin-bottom: 8px; }
-.emu { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 20px; align-items: center; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 22px; }
-.emu p { color: var(--muted); max-width: 62ch; }
-.btn.support { background: var(--gold); color: var(--crimson-ink); }
-.support-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 20px; align-items: center; background: var(--paper); border: 2px solid var(--gold); border-radius: 12px; padding: 22px; }
-.support-card p { color: var(--muted); max-width: 62ch; }
-.support-card .actions { display: flex; gap: 10px; flex-wrap: wrap; }
-@media (max-width: 760px) { .support-card { grid-template-columns: 1fr; } }
+
+.faq { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 32px; margin: 0; }
+.faq div { display: grid; gap: 4px; align-content: start; }
+.faq dt { font: 700 17px/1.35 var(--display); }
+.faq dd { margin: 0; color: var(--muted); font-size: 15px; }
+
+.help { display: flex; gap: 10px 12px; flex-wrap: wrap; }
 dl.sums { margin: 0; display: grid; gap: 12px; }
 dl.sums dt { font-weight: 600; font-size: 15px; }
 dl.sums dd { margin: 2px 0 0; font: 13px/1.5 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
-@media (max-width: 760px) {
-  .hero .wrap { grid-template-columns: 1fr; padding-block: 36px 32px; }
-  .emu { grid-template-columns: 1fr; }
+.support-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 20px; align-items: center; background: var(--paper); border: 2px solid var(--gold); border-radius: 14px; padding: 22px; }
+.support-card p { color: var(--muted); max-width: 62ch; }
+.support-card .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+
+/* the download bar on phones, once the hero's button is off screen */
+.dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 25; display: none; gap: 10px; align-items: center;
+  background: var(--paper); border-top: 1px solid var(--line); box-shadow: 0 -8px 24px -12px rgba(0,0,0,.35);
+  padding: 10px max(16px, env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
+.dock .btn { flex: 1; }
+.dock .btn.ghost { flex: 0 0 auto; }
+@media (max-width: 760px) { .dock.on { display: flex; } body.docked { padding-bottom: 76px; } }
+
+@media (max-width: 900px) {
+  .news, .tiers { grid-template-columns: 1fr 1fr; }
+  .setup, .cool { grid-template-columns: 1fr; }
 }
+@media (max-width: 760px) {
+  .hero .wrap { grid-template-columns: 1fr; padding-block: 26px 28px; gap: 24px; }
+  .stage { justify-content: flex-start; }
+  .phone { width: min(190px, 55%); }
+  .banner { font-size: 56px; }
+  .three, .ways, .faq, .support-card { grid-template-columns: 1fr; }
+  .cta .btn.big { flex: 1 1 100%; }
+  section.block { padding-block: 34px; }
+}
+@media (max-width: 560px) { .news, .tiers { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
@@ -46,13 +157,15 @@ dl.sums dd { margin: 2px 0 0; font: 13px/1.5 var(--mono); color: var(--muted); o
   <div class="wrap">
     <a class="mark" href="./">SB3<span>Utage</span></a>
     <nav aria-label="Bagian halaman">
-      <a href="#unduh">Unduh</a>
+      <a href="#mulai">Mulai</a>
+      <a href="#hp">HP-ku kuat?</a>
       <a href="#patch">Patch</a>
-      <a href="patcher/">Emulator</a>
-      <a href="#hp">HP teruji</a>
-      <a href="#lapor">Lapor masalah</a>
-      <a href="#dukung">Dukung</a>
+      <a href="#pasang">Panduan</a>
+      <a href="#dolphin">Dolphin / Wii</a>
+      <a href="#tanya">Tanya jawab</a>
+      <a href="#lapor">Bantuan</a>
     </nav>
+    <a class="btn primary get" href="#unduh">Unduh</a>
   </div>
 </header>
 
@@ -60,43 +173,123 @@ dl.sums dd { margin: 2px 0 0; font: 13px/1.5 var(--mono); color: var(--muted); o
   <section class="hero" id="unduh">
     <div class="wrap">
       <div class="copy">
-        <div class="eyebrow">Project DeZer04 · port Android + terjemahan Indonesia</div>
-        <h1>Sengoku BASARA 3 Utage, di Android, <em>berbahasa Indonesia.</em></h1>
-        <p class="lead">Kode game Wii dikompilasi ulang menjadi aplikasi Android native, bukan emulator. Terjemahan dipasang dari halaman pertama aplikasi, dan versi Jepang asli tetap bisa dimainkan kapan saja.</p>
-        <div class="actions">
-          <a class="btn primary" id="apk-link" href="https://github.com/DeZer04/sb3utage-indo/releases/download/v1.0.7/sb3utage-1.0.7-android-arm64.apk">Unduh APK <span id="apk-ver">1.0.7</span> <small id="apk-size">· 86,9 MB</small></a>
+        <div class="eyebrow">Versi <span class="apk-ver">1.0.7</span> · gratis · port native, bukan emulator</div>
+        <h1>Sengoku BASARA 3 Utage di Android, <em>berbahasa Indonesia.</em></h1>
+        <p class="lead">Kode game Wii dikompilasi ulang jadi aplikasi Android. Pasang APK, pilih file game milikmu, pasang patch Indo, main.</p>
+        <div class="cta">
+          <a class="btn primary big apk-link" id="apk-link" href="https://github.com/DeZer04/sb3utage-indo/releases/download/v1.0.7/sb3utage-1.0.7-android-arm64.apk">Unduh APK <span class="apk-ver" id="apk-ver">1.0.7</span> <small class="apk-size" id="apk-size">· 86,9 MB</small></a>
           <a class="btn ghost" href="https://pixeldrain.com/u/QokwFSqZ">Unduh ZIP</a>
-          <a class="btn ghost" href="patcher/">Main di Dolphin / Wii</a>
-          <a class="btn support" href="https://saweria.co/deozz" target="_blank" rel="noopener">☕ Dukung di Saweria</a>
+          <a class="more" href="#mulai">Cara pasang →</a>
         </div>
-        <p class="req">Android 10 ke atas (arm64). Game tidak disertakan: pakai ISO/RVZ Sengoku Basara 3 Utage (Jepang, <span class="mono">S3HJ08</span>) milikmu sendiri. <a id="rel-link" href="https://github.com/DeZer04/sb3utage-indo/releases/tag/v1.0.7">Catatan rilis</a></p>
+        <ul class="chips">
+          <li><b>Android 10+</b> 64-bit</li>
+          <li>Butuh file game <b>S3HJ08</b> milikmu</li>
+          <li>Save aman saat update</li>
+          <li><a id="rel-link" href="https://github.com/DeZer04/sb3utage-indo/releases/tag/v1.0.7">Catatan rilis</a></li>
+        </ul>
       </div>
-      <div class="phone"><img src="assets/launcher.jpg" width="480" height="759" alt="Halaman pertama aplikasi SB3Utage: tombol Main, info game S3HJ08, dan daftar patch terjemahan."></div>
+      <div class="stage">
+        <div class="banner" aria-hidden="true">宴<small>UTAGE</small></div>
+        <div class="phone"><img src="assets/launcher.jpg" width="480" height="759" alt="Layar awal aplikasi SB3Utage dengan tombol Main dan pilihan patch terjemahan."></div>
+      </div>
     </div>
   </section>
 
   <div class="official" role="note">
     <div class="wrap">
-      <p><strong>Ini project resmi DeZer04.</strong> Ada project Utage 3 lain yang berbeda dan tidak terkait dengan kami.</p>
-      <p>Unduh hanya dari halaman ini atau <a href="https://github.com/DeZer04/sb3utage-indo">github.com/DeZer04/sb3utage-indo</a>. Ciri aplikasinya: nama <b>SB3Utage</b> (sampai 1.0.6.1: SB3 UTAGE:INDO), ID paket <span class="mono">io.github.dezer04.sb3utage</span>.</p>
+      <p><strong>Ini project resmi DeZer04.</strong> Ada project Utage 3 lain yang tidak terkait. Unduh hanya dari halaman ini atau <a href="https://github.com/DeZer04/sb3utage-indo">github.com/DeZer04/sb3utage-indo</a>: aplikasinya bernama <b>SB3Utage</b>, ID paket <span class="mono">io.github.dezer04.sb3utage</span>.</p>
     </div>
   </div>
 
+  <section class="block" id="mulai">
+    <div class="wrap">
+      <div class="head">
+        <h2>Mulai dalam 3 langkah</h2>
+        <p>Sekitar 10 menit, ditambah waktu ekstrak file game. Panduan lengkapnya ada <a href="#pasang">di bawah</a>.</p>
+      </div>
+      <ol class="three">
+        <li><b>Pasang APK</b><span>Unduh APK di atas, buka, lalu izinkan instal dari browser atau file manager-mu.</span></li>
+        <li><b>Pilih file game</b><span>ISO atau RVZ Sengoku Basara 3 Utage Jepang milikmu, lalu pilih <b>Ekstrak</b> supaya loading paling cepat.</span></li>
+        <li><b>Pasang patch, main</b><span>Tab <b>Patch</b> › Full Patch Indo › Pasang. Diunduh di aplikasi, lalu tekan <b>Main</b>.</span></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="block" id="hp">
+    <div class="wrap">
+      <div class="head">
+        <h2>Apakah HP-ku kuat?</h2>
+        <p>Dari HP yang sudah dites. Yang paling menentukan adalah CPU-nya: game ini berat di logika, bukan hanya di grafis.</p>
+      </div>
+      <div class="tiers">
+        <div class="tier ok">
+          <div class="label">Lancar</div>
+          <div class="fps">50–60 FPS</div>
+          <p>Snapdragon 7 Gen / 8 series, Dimensity 8000 ke atas.</p>
+          <p class="phones">Poco X6 5G, Poco X7 Pro, Infinix GT 10 Pro.</p>
+        </div>
+        <div class="tier mid">
+          <div class="label">Bisa dimainkan</div>
+          <div class="fps">25–40 FPS</div>
+          <p>Helio G95/G99, Snapdragon 6xx/7xx lama. Pakai Kunci 30 FPS.</p>
+          <p class="phones">Redmi Note 10 Pro, Redmi Note 10S, Infinix X6882.</p>
+        </div>
+        <div class="tier low">
+          <div class="label">Berat</div>
+          <div class="fps">15–30 FPS</div>
+          <ul>
+            <li>Preset <b>Extreme Low</b>, Resolusi Render <b>0.5x</b>, <b>Kunci 30 FPS</b></li>
+            <li>GPU PowerVR: nyalakan <b>Kurangi Efek</b></li>
+          </ul>
+          <p class="phones">Unisoc T603/T612, Helio G35/P35: itel A665L, OPPO A16/A54.</p>
+        </div>
+      </div>
+      <div class="cool">
+        <div style="display:grid;gap:8px">
+          <h3>HP panas atau baterai cepat habis?</h3>
+          <p>Sejak 1.0.7, Cutscene 60 FPS dan Widescreen 3D menyala dari awal dan membuat HP bekerja lebih keras. Setelah update, shader juga disiapkan ulang di menit-menit pertama.</p>
+        </div>
+        <ol>
+          <li>Pengaturan › Performa › <b>Kunci 30 FPS</b>: nyalakan</li>
+          <li>Pengaturan › Performa › <b>Cutscene 60 FPS</b>: matikan</li>
+          <li>Pengaturan › Tampilan › <b>Widescreen 3D</b>: matikan</li>
+          <li>Pengaturan › Performa › <b>Kontrol Termal</b>: nyalakan</li>
+          <li>Masih panas: Pengaturan › Grafis › <b>Resolusi Render</b> turunkan satu tingkat</li>
+        </ol>
+      </div>
+      <div class="table">
+        <table>
+          <thead><tr><th>HP</th><th>Chip / GPU</th><th>Hasil</th><th>Versi</th></tr></thead>
+          <tbody>
+            <tr><td>Poco X6 5G</td><td>Snapdragon 7s Gen 2 / Adreno 710</td><td>55–60 fps di render 1.5x di menu dan battle; 46–53 saat battle ramai dengan Jarak Kamera 2x dan Widescreen 3D</td><td class="num">1.0.7</td></tr>
+            <tr><td>Poco X7 Pro</td><td>Dimensity 8400 Ultra / Mali-G720 MC7</td><td>Median 47 fps di render 2x (build profiling, lebih lambat dari rilis)</td><td class="num">1.0.0</td></tr>
+            <tr><td>Infinix GT 10 Pro</td><td>Dimensity 8050 / Mali-G77 MC9</td><td>Median 50–58 fps di render 1.5x</td><td class="num">0.5.x</td></tr>
+            <tr><td>Infinix X6882</td><td>Helio G99 / Mali-G57 MC2</td><td>25–36 fps saat battle ramai dengan GX Thread</td><td class="num">0.5.x</td></tr>
+            <tr><td>Infinix X668C</td><td>Unisoc T616 / Mali-G57 MP1</td><td>Sekitar 30 fps di render 360p–480p dengan Kunci 30 FPS, 10–15 fps di 720p; GPU jadi batas</td><td class="num">1.0.4</td></tr>
+            <tr><td>OPPO A54</td><td>Helio P35 / PowerVR GE8320</td><td>Median 25–30 fps dengan Kunci 30 FPS di render 0.75x, 16–20 fps saat paling ramai; CPU jadi batas</td><td class="num">1.0.5</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
   <section class="block" id="patch">
     <div class="wrap">
-      <h2>Patch terjemahan</h2>
-      <p class="lead">Pilih di halaman pertama aplikasi, tekan Pasang. Patch dibuat dari file game milikmu sendiri, dan tiap patch punya folder sendiri, jadi berpindah antara Indonesia dan Jepang asli langsung bisa.</p>
+      <div class="head">
+        <h2>Pilih patch terjemahan</h2>
+        <p>Di tab Patch layar awal aplikasi. Patch dibuat dari file game milikmu, dan tiap patch punya foldernya sendiri: pindah antara Indonesia dan Jepang asli langsung bisa.</p>
+      </div>
       <div class="patches">
         <div class="patch main">
+          <span class="badge">Disarankan</span>
           <h3>Full Patch Indo</h3>
           <div class="ver" id="ver-full">v1.3.2 · 265,2 MB</div>
-          <p>Seluruh game dalam Bahasa Indonesia: menu, cerita, item, deskripsi, dan grafis, plus subtitle Indonesia di 25 video cerita. Sejak v1.3.2 teks dialog battle lebih besar dan lebih jelas, setinggi teks Jepang aslinya.</p>
+          <p>Seluruh game dalam Bahasa Indonesia: menu, cerita, item, deskripsi, dan grafis, plus subtitle Indonesia di 25 video cerita. Teks dialog battle setinggi teks Jepang aslinya.</p>
         </div>
         <div class="patch">
           <h3>Full Indo + Tekstur Sin-Nohara</h3>
           <div class="ver" id="ver-full-sn">v1.3.3 · 322,2 MB</div>
-          <p>Full Patch Indo dengan mod tekstur Bahasa Indonesia buatan <b>Sin-Nohara</b>: menu dan judul buatannya tampil di tempat yang ia buat, sisanya dari Full Patch Indo. Butuh aplikasi 1.0.4. Di HP dengan RAM kecil, set Ukuran Tekstur ke 1x (Pengaturan › Tekstur, aplikasi 1.0.5).</p>
-          <p class="credit">Tekstur oleh Sin-Nohara. Dukung pembuatnya di <a href="https://saweria.co/SinNohara">Saweria</a>.</p>
+          <p>Full Patch Indo dengan mod tekstur Bahasa Indonesia buatan <b>Sin-Nohara</b>. Lebih berat di RAM: di HP RAM 3–4 GB set Ukuran Tekstur ke 1x (Pengaturan › Tekstur). Dukung pembuatnya di <a href="https://saweria.co/SinNohara">Saweria</a>.</p>
         </div>
         <div class="patch">
           <h3>Deskripsi Only</h3>
@@ -112,38 +305,123 @@ dl.sums dd { margin: 2px 0 0; font: 13px/1.5 var(--mono); color: var(--muted); o
     </div>
   </section>
 
-  <section class="block" id="cara">
+  <section class="block" id="pasang">
     <div class="wrap">
-      <h2>Cara pakai di Android</h2>
-      <ol class="steps">
-        <li><div>Pasang APK lalu buka. Izinkan akses file saat diminta.</div></li>
-        <li><div>Pilih file game (ISO/RVZ <span class="mono">S3HJ08</span>): <b>Ekstrak</b> (sekali, sekitar 4 GB, loading paling cepat) atau <b>Baca dari File</b> (langsung dari ISO/RVZ).</div></li>
-        <li><div>Di halaman pertama, pilih patch terjemahan lalu tekan Pasang. Aplikasi mengunduh dan memasangnya sendiri.</div></li>
-        <li><div>Tekan <b>Main</b>. Pengaturan ada di menu dalam game (tombol Back atau ikon roda gigi).</div></li>
-      </ol>
-      <h3>Isi aplikasinya</h3>
-      <ul class="features">
-        <li>Penuhi Layar dengan Widescreen 3D: pandangan melebar ke layar HP tanpa gambar gepeng. Bisa juga 16:9 asli atau 4:3.</li>
-        <li>Cutscene 60 FPS, Frameskip seperti Dolphin, dan Resolusi Dinamis.</li>
-        <li>Tombol sentuh dengan simbol Default, PlayStation 3, atau Xbox, skin tombol sendiri, dan tombol Ganti Karakter. Gamepad Bluetooth, dan dua controller untuk dua pemain.</li>
-        <li>Perekam bawaan: gambar dan suara game, tanpa tombol sentuh, ke Movies/SB3Utage.</li>
-        <li>Preset grafis dari Extreme Low sampai High, Game Speed, dan Thermal Control.</li>
-        <li>Cheat (HP, BASARA, dan Sengoku Boost tak terbatas, uang, buka semua) dan cadangan data save.</li>
-        <li>Alat tekstur untuk modder: simpan tekstur yang tampil di layar, muat ulang tanpa restart, dan impor mod (.zip).</li>
-        <li>Update aplikasi dan patch ditawarkan langsung dari dalam aplikasi; update patch cukup mengunduh file yang berubah.</li>
+      <div class="head">
+        <h2>Panduan lengkap di Android</h2>
+      </div>
+      <div class="setup">
+        <div class="need">
+          <h3>Yang kamu butuhkan</h3>
+          <ul>
+            <li>HP Android 10 ke atas, 64-bit (arm64)</li>
+            <li>Ruang kosong sekitar 5 GB</li>
+            <li>File game Sengoku Basara 3 Utage Jepang (<span class="mono">S3HJ08</span>), ISO atau RVZ, hasil dump milikmu sendiri</li>
+          </ul>
+          <p class="note">Ukuran file yang benar: ISO <span class="mono">4.699.979.776</span> byte, RVZ sekitar 3,89 GB. File yang lebih kecil belum lengkap. File .zip/.7z/.rar harus diekstrak dulu.</p>
+        </div>
+        <ol class="steps">
+          <li><div><b class="what">Unduh dan pasang APK</b><span class="how">Kalau Android bertanya, izinkan instal dari browser atau file manager-mu.</span></div></li>
+          <li><div><b class="what">Buka SB3Utage, lalu Izinkan akses file</b><span class="how">Save, log, dan mod tekstur disimpan di folder <span class="mono">SB3Utage</span>.</span></div></li>
+          <li><div><b class="what">Pilih File Game</b><span class="how">Pilih ISO atau RVZ milikmu.</span></div></li>
+          <li><div><b class="what">Ekstrak atau Baca dari File</b> <span class="tag">±4 GB</span><span class="how"><b>Ekstrak</b> membongkar game sekali, loading paling cepat. <b>Baca dari File</b> langsung memakai ISO/RVZ, hemat ruang. Biarkan aplikasi terbuka sampai selesai.</span></div></li>
+          <li><div><b class="what">Tab Patch › pilih patch › Pasang</b> <span class="tag">265 MB</span><span class="how">Patch diunduh dan dipasang di aplikasi. Tidak perlu mengunduh file .patch sendiri.</span></div></li>
+          <li><div><b class="what">Tekan Main</b><span class="how">Saat pertama dibuka, aplikasi menyiapkan shader: tunggu di layar judul sampai penghitung di pojok selesai. Pengaturan ada di dalam game: tombol Back atau ikon roda gigi.</span></div></li>
+        </ol>
+      </div>
+      <p class="update"><strong>Sudah pakai versi lama?</strong> Tidak perlu pasang ulang. Buka aplikasinya: update aplikasi dan patch ditawarkan sendiri, save dan pengaturan tetap. Update patch cukup mengunduh file yang berubah (sekitar 89 MB).</p>
+    </div>
+  </section>
+
+  <section class="block" id="baru">
+    <div class="wrap">
+      <div class="head"><h2>Baru di 1.0.7</h2></div>
+      <div class="news">
+        <div><b>Lebih ringan</b><p>Battle yang ramai lebih ringan di CPU. Di Poco X6: 55–60 FPS di render 1.5x.</p></div>
+        <div><b>Widescreen 3D</b><p>Penuhi Layar tanpa gambar gepeng: pandangan 3D melebar ke layar HP.</p></div>
+        <div><b>Cutscene 60 FPS</b><p>Cutscene 3D sampai 60 FPS, dan suara kini pas dengan gambar.</p></div>
+        <div><b>Dialog lebih besar</b><p>Patch Indo v1.3.2: teks dialog battle setinggi teks Jepang aslinya.</p></div>
+        <div><b>Kontrol</b><p>Simbol tombol PlayStation 3 atau Xbox, skin tombol sendiri, dan tombol Ganti Karakter.</p></div>
+        <div><b>Lapor lewat Telegram</b><p>Tombol Kirim Log ke Telegram di pesan error dan di Pengaturan › Sistem.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="dolphin">
+    <div class="wrap">
+      <div class="head">
+        <h2>Main di Dolphin atau Wii</h2>
+        <p>Buat ISO berbahasa Indonesia dari game milikmu (ISO atau RVZ). Hasilnya dicek dengan SHA-1 rilis, dan semua diproses di perangkatmu sendiri.</p>
+      </div>
+      <div class="ways">
+        <div class="way">
+          <div class="where">Di browser, PC atau HP</div>
+          <h3>Patcher web</h3>
+          <p>Pilih file game dan file patch, lalu Mulai. Di PC, ISO langsung ditulis ke folder pilihanmu dan diperiksa otomatis.</p>
+          <a class="btn primary" href="patcher/">Buka patcher</a>
+        </div>
+        <div class="way">
+          <div class="where">Di HP Android</div>
+          <h3>Basara Indo Patcher</h3>
+          <p>Aplikasi pemasang patch (2,6 MB) untuk Sengoku Basara 3 Utage dan Basara 2 Heroes. Tetap jalan saat layar mati, lalu mencocokkan hasilnya dengan rilis.</p>
+          <a class="btn ghost" href="https://github.com/DeZer04/sengoku-basara-2-heroes-id/releases/tag/app-v1.1.1">Unduh aplikasinya</a>
+        </div>
+      </div>
+      <ul class="facts">
+        <li>Hasil Full Patch Indo v1.3.2: ISO 4,01 GB, muat di kartu SD atau flashdisk FAT32.</li>
+        <li>Dolphin: tambahkan ISO-nya ke daftar game. Wii: lewat USB Loader GX atau WiiFlow dengan cIOS.</li>
+        <li>Dolphin di PC tanpa mengubah game Jepangmu: <a href="patcher/riivolution.html">patcher folder Riivolution</a>. Hanya cara ini yang bisa memakai Tekstur Sin-Nohara di Dolphin.</li>
       </ul>
     </div>
   </section>
 
-  <section class="block" id="emulator">
+  <section class="block" id="fitur">
     <div class="wrap">
-      <div class="emu">
-        <div style="display:grid;gap:8px">
-          <h2>Main di Dolphin atau Wii</h2>
-          <p>Lebih suka main di emulator Dolphin (PC/Android) atau di Wii? Patcher di browser, atau aplikasi Android <a href="https://github.com/DeZer04/sengoku-basara-2-heroes-id/releases/tag/app-v1.1.1">Basara Indo Patcher</a>, membuat ISO berbahasa Indonesia dari game milikmu (ISO atau RVZ), dan memeriksa hasilnya dengan SHA-1 rilis. Di Dolphin PC juga bisa lewat folder Riivolution, supaya game Jepangnya tetap utuh. Semua diproses di perangkatmu, tidak ada yang diunggah.</p>
-        </div>
-        <a class="btn primary" href="patcher/">Buka patcher</a>
+      <div class="head"><h2>Isi aplikasinya</h2></div>
+      <ul class="features">
+        <li>Penuhi Layar dengan Widescreen 3D, atau 16:9 asli dan 4:3.</li>
+        <li>Cutscene 60 FPS, Frameskip seperti Dolphin, dan Resolusi Dinamis.</li>
+        <li>Tombol sentuh dengan simbol Default, PlayStation 3, atau Xbox, skin dan tata letak sendiri, dan tombol Ganti Karakter.</li>
+        <li>Gamepad Bluetooth atau kabel, dan dua controller untuk dua pemain.</li>
+        <li>Perekam bawaan: gambar dan suara game, tanpa tombol sentuh, ke Movies/SB3Utage.</li>
+        <li>Preset grafis dari Extreme Low sampai High, Game Speed, dan Kontrol Termal.</li>
+        <li>Cheat (HP, BASARA, dan Sengoku Boost tak terbatas, uang, buka semua) dan cadangan data save.</li>
+        <li>Alat tekstur untuk modder: simpan tekstur di layar, muat ulang tanpa restart, impor mod (.zip).</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="block" id="tanya">
+    <div class="wrap">
+      <div class="head"><h2>Tanya jawab</h2></div>
+      <dl class="faq">
+        <div><dt>Ini emulator?</dt><dd>Bukan. Kode game Wii dikompilasi ulang menjadi aplikasi Android native, jadi tidak ada emulator yang berjalan di HP.</dd></div>
+        <div><dt>Game-nya ada di APK?</dt><dd>Tidak. Kamu butuh dump disc Sengoku Basara 3 Utage Jepang (<span class="mono">S3HJ08</span>) milikmu sendiri, ISO atau RVZ.</dd></div>
+        <div><dt>ISO atau RVZ, mana yang lebih baik?</dt><dd>Hasil game-nya sama. RVZ lebih kecil dan kerusakan file langsung ketahuan; ISO wajib untuk Wii asli. Di aplikasi, pilih Ekstrak: setelah itu tidak ada bedanya.</dd></div>
+        <div><dt>"File game rusak" atau patch gagal dipasang?</dt><dd>File game-mu belum lengkap atau rusak: cek ukurannya (lihat Panduan) lalu salin atau buat ulang dari dump-mu. File .patch tidak perlu diunduh sendiri: pakai tab Patch.</dd></div>
+        <div><dt>Gamepad tidak terbaca?</dt><dd>Gamepad Bluetooth atau kabel bisa. Stik PS3 asli pakai kabel USB OTG (Bluetooth-nya tidak didukung Android). Stik KW: ganti ke mode Android/X-input.</dd></div>
+        <div><dt>Layarnya gepeng atau ada bar hitam?</dt><dd>Pengaturan › Tampilan › Penuhi Layar, lalu nyalakan Widescreen 3D.</dd></div>
+        <div><dt>Mau balik ke bahasa Jepang?</dt><dd>Kapan saja tanpa pasang ulang: tab Patch di layar awal, atau Pengaturan › Sistem › Patch Terjemahan.</dd></div>
+        <div><dt>Save hilang saat update?</dt><dd>Tidak. Versi baru dipasang di atas yang lama. Untuk jaga-jaga, simpan cadangan di Pengaturan › Data Save › Backup.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="block" id="lapor">
+    <div class="wrap">
+      <div class="head">
+        <h2>Bantuan dan lapor masalah</h2>
+        <p>Di aplikasi: Pengaturan › Sistem › <b>Kirim Log ke Telegram</b>, atau tombol yang sama di pesan error. Log terbaru dan detail HP terbuka di Telegram, tinggal kirim. Atau <b>Bagikan Log</b> lalu lampirkan zip-nya di GitHub Issues.</p>
       </div>
+      <div class="help">
+        <a class="btn primary" href="https://t.me/deoexp">Telegram: t.me/deoexp</a>
+        <a class="btn ghost" href="https://github.com/DeZer04/sb3utage-indo/issues">GitHub Issues</a>
+      </div>
+      <h3>Cek keaslian file</h3>
+      <dl class="sums">
+        <div><dt id="sum-apk-name">sb3utage-1.0.7-android-arm64.apk</dt><dd id="sum-apk">sha256 430d5308d54da4adb7c6e0c587610abd2a6e3037e92c029f32d03cb7a3848d9a</dd></div>
+        <div><dt>ID paket aplikasi</dt><dd>io.github.dezer04.sb3utage</dd></div>
+      </dl>
     </div>
   </section>
 
@@ -152,7 +430,7 @@ dl.sums dd { margin: 2px 0 0; font: 13px/1.5 var(--mono); color: var(--muted); o
       <div class="support-card">
         <div style="display:grid;gap:8px">
           <h2>Dukung project ini</h2>
-          <p>SB3Utage gratis dan dikerjakan di waktu luang: porting, terjemahan, dan pengujian di banyak HP. Kalau project ini berguna buatmu, dukungan lewat Saweria membantu pengembangannya terus berjalan. Tekstur Indonesia di pilihan Full Indo + Tekstur Sin-Nohara dibuat oleh Sin-Nohara.</p>
+          <p>SB3Utage gratis dan dikerjakan di waktu luang: porting, terjemahan, dan pengujian di banyak HP. Dukungan lewat Saweria membantu pengembangannya terus berjalan.</p>
         </div>
         <div class="actions">
           <a class="btn support" href="https://saweria.co/deozz" target="_blank" rel="noopener">☕ Dukung DeZer04</a>
@@ -161,39 +439,12 @@ dl.sums dd { margin: 2px 0 0; font: 13px/1.5 var(--mono); color: var(--muted); o
       </div>
     </div>
   </section>
-
-  <section class="block" id="hp">
-    <div class="wrap">
-      <h2>HP yang sudah dites</h2>
-      <div class="table">
-        <table>
-          <thead><tr><th>HP</th><th>Chip / GPU</th><th>Hasil</th><th>Versi</th></tr></thead>
-          <tbody>
-            <tr><td>Poco X6 5G</td><td>Snapdragon 7s Gen 2 / Adreno 710</td><td>55–60 fps di render 1.5x di menu dan battle; 46–53 saat battle ramai dengan Jarak Kamera 2x dan Widescreen 3D</td><td class="num">1.0.7</td></tr>
-            <tr><td>Poco X7 Pro</td><td>Dimensity 8400 Ultra / Mali-G720 MC7</td><td>Median 47 fps di render 2x (build profiling, lebih lambat dari rilis)</td><td class="num">1.0.0</td></tr>
-            <tr><td>Infinix GT 10 Pro</td><td>Dimensity 8050 / Mali-G77 MC9</td><td>Median 50–58 fps di render 1.5x</td><td class="num">0.5.x</td></tr>
-            <tr><td>Infinix X6882</td><td>Helio G99 / Mali-G57 MC2</td><td>25–36 fps saat battle ramai dengan GX Thread</td><td class="num">0.5.x</td></tr>
-            <tr><td>Infinix X668C</td><td>Unisoc T616 / Mali-G57 MP1</td><td>Sekitar 30 fps di render 360p–480p dengan Kunci 30 FPS, 10–15 fps di 720p; GPU jadi batas, tekstur Sin-Nohara lebih berat dari Full Patch Indo</td><td class="num">1.0.4</td></tr>
-            <tr><td>OPPO A54</td><td>Helio P35 / PowerVR GE8320</td><td>Median 25–30 fps dengan Kunci 30 FPS di render 0.75x, 16–20 fps saat paling ramai; CPU jadi batas</td><td class="num">1.0.5</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <p class="lead"><b>Pengguna GPU PowerVR</b> (misalnya OPPO A54, Helio P35 / PowerVR GE8320): sejak 1.0.7 ultimate dan Mode Basara tidak lagi berkilau kuning. Beberapa efek masih bisa berkedip oranye atau biru sesaat di battle: nyalakan Kurangi Efek di Pengaturan › Performa untuk menghilangkannya. Pakai preset Low atau render 0.5x–0.75x dengan Kunci 30 FPS, dan setelah update tunggu Shaders 100% sebelum main.</p>
-    </div>
-  </section>
-
-  <section class="block" id="lapor">
-    <div class="wrap">
-      <h2>Lapor masalah</h2>
-      <p class="lead">Di aplikasi: Pengaturan › Sistem › <b>Kirim Log ke Telegram</b>, atau tombol yang sama di pesan error. Log terbaru dan detail HP terbuka di Telegram, tinggal kirim ke <a href="https://t.me/deoexp">deoexp</a>. Bisa juga lewat <b>Share Log</b>: lampirkan zip-nya, dengan apa yang sedang kamu lakukan, di <a href="https://github.com/DeZer04/sb3utage-indo/issues">GitHub Issues</a>.</p>
-      <h3>Cek keaslian file</h3>
-      <dl class="sums">
-        <div><dt id="sum-apk-name">sb3utage-1.0.7-android-arm64.apk</dt><dd id="sum-apk">sha256 430d5308d54da4adb7c6e0c587610abd2a6e3037e92c029f32d03cb7a3848d9a</dd></div>
-        <div><dt>ID paket aplikasi</dt><dd>io.github.dezer04.sb3utage</dd></div>
-      </dl>
-    </div>
-  </section>
 </main>
+
+<div class="dock" id="dock" aria-label="Unduh">
+  <a class="btn primary apk-link" href="https://github.com/DeZer04/sb3utage-indo/releases/download/v1.0.7/sb3utage-1.0.7-android-arm64.apk">Unduh APK <span class="apk-ver">1.0.7</span></a>
+  <a class="btn ghost" href="#mulai">Cara pasang</a>
+</div>
 
 <footer>
   <div class="wrap">
@@ -226,8 +477,8 @@ dl.sums dd { margin: 2px 0 0; font: 13px/1.5 var(--mono); color: var(--muted); o
         if (!best || newer(v, best.v)) best = { v, apk, url: rel.html_url };
       }
       if (!best) return;
-      document.getElementById('apk-link').href = best.apk.browser_download_url;
-      document.getElementById('apk-ver').textContent = best.v;
+      document.querySelectorAll('.apk-link').forEach((a) => { a.href = best.apk.browser_download_url; });
+      document.querySelectorAll('.apk-ver').forEach((el) => { el.textContent = best.v; });
       document.getElementById('apk-size').textContent = '· ' + mb(best.apk.size);
       document.getElementById('rel-link').href = best.url;
       document.getElementById('sum-apk-name').textContent = best.apk.name;
@@ -243,6 +494,16 @@ dl.sums dd { margin: 2px 0 0; font: 13px/1.5 var(--mono); color: var(--muted); o
       }
     })
     .catch(() => {});
+  // The download bar on phones: shown once the hero's own button has scrolled off.
+  const dock = document.getElementById('dock');
+  const hero = document.getElementById('apk-link');
+  if (dock && hero && 'IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => {
+      const off = !entries[0].isIntersecting && entries[0].boundingClientRect.top < 0;
+      dock.classList.toggle('on', off);
+      document.body.classList.toggle('docked', off);
+    }).observe(hero);
+  }
 })();
 </script>
 </body>
