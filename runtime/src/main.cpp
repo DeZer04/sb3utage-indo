@@ -552,7 +552,12 @@ void InitializeProcessTranscript(int argc, char** argv) {
     const auto pid = static_cast<unsigned long>(::getpid());
 #endif
 
-    const std::string setupVersion = ReadInstalledSetupVersion();
+    std::string setupVersion = ReadInstalledSetupVersion();
+#if defined(__ANDROID__)
+    if (const char* app = std::getenv("BASARA_APP_VERSION"); setupVersion.empty() && app != nullptr && app[0] != ' ') {
+        setupVersion = std::string("(SB3Utage ") + app + ")";
+    }
+#endif
 
     {
         std::lock_guard<std::mutex> lock(state.fileMutex);
@@ -1384,6 +1389,11 @@ void PrepareCrashRecord() {
         std::snprintf(g_crashDir, sizeof(g_crashDir), "%s", dir.c_str());
         std::snprintf(g_crashRecordPath, sizeof(g_crashRecordPath), "%s/crash_native.txt", dir.c_str());
     }
+}
+
+// The same, in console.log once it is open (PrepareCrashRecord runs before it): which libmain.so
+// symbolizes this run's crashes.
+void LogCrashRecordSetup() {
     RT_LOG(RT_TAG_RUNTIME) << "crash handler: chained to the system's (tombstones), libmain build id "
                            << g_libmainBuildId << ", app " << g_appVersion << std::endl;
 }
@@ -1809,6 +1819,7 @@ int RuntimeMain(int argc, char** argv) {
 #endif
     InitializeProcessTranscript(argc, argv);
 #if defined(__ANDROID__)
+    LogCrashRecordSetup();
     {
         struct sigaction abortAction {};
         abortAction.sa_handler = AbortSignalHandler;

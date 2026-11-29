@@ -4,6 +4,9 @@ import android.content.res.ColorStateList;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -48,6 +51,9 @@ final class HomePage {
     private String online;
     /** Written by the list's thread: a failed fetch clears onlineAsked so the next reload asks again. */
     private volatile boolean onlineAsked, onlineDone, onlineFailed;
+    /** After a failed fetch: told when the phone is online again (watchNetwork), so the list is asked at once. */
+    private ConnectivityManager.NetworkCallback networkWatch;
+    private long lastOnlineAsk;
     private boolean busy;
     private String fileName, fileSize;
 
@@ -84,6 +90,7 @@ final class HomePage {
     void reload() {
         final boolean askOnline = !onlineAsked;
         onlineAsked = true;
+        if (askOnline) lastOnlineAsk = android.os.SystemClock.elapsedRealtime();
         new Thread(() -> {
             final List<PatchCatalog.Choice> local = PatchCatalog.local();
             describeGameFile();
@@ -92,17 +99,60 @@ final class HomePage {
             try {
                 online = PatchCatalog.fetchOnline();
                 onlineFailed = false;
+                main.post(this::stopWatchingNetwork);
             } catch (IOException e) {
-                // Asked again at the next reload (each return to the launcher): offline at the first start
-                // (before file access and the unpack) used to leave "can't be reached" until the app was killed.
+                // Asked again at the next reload (each return to the launcher) and as soon as the phone is online
+                // (watchNetwork): offline at the first start used to leave "can't be reached" until the app was
+                // killed, and then until the page was rebuilt (switching the language; the user, 2026-11-29).
                 android.util.Log.w("Basara", "patch list unreachable", e);
                 onlineFailed = true;
                 onlineAsked = false;
+                main.post(this::watchNetwork);
             }
             onlineDone = true;
             final List<PatchCatalog.Choice> withOnline = PatchCatalog.local();
             main.post(() -> show(withOnline));
         }, "patch-list").start();
+    }
+
+    /** The phone has a working connection again (validated): the list that failed is asked again. */
+    private void watchNetwork() {
+        if (networkWatch != null || activity.isFinishing()) return;
+        final ConnectivityManager connectivity = activity.getSystemService(ConnectivityManager.class);
+        if (connectivity == null) return;
+        networkWatch = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
+                if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) main.post(HomePage.this::retryOnline);
+            }
+        };
+        try {
+            connectivity.registerDefaultNetworkCallback(networkWatch);
+        } catch (RuntimeException e) {
+            networkWatch = null;
+        }
+    }
+
+    /** Stops watching (the list came, or the page goes). */
+    void stopWatchingNetwork() {
+        if (networkWatch == null) return;
+        final ConnectivityManager connectivity = activity.getSystemService(ConnectivityManager.class);
+        try {
+            if (connectivity != null) connectivity.unregisterNetworkCallback(networkWatch);
+        } catch (RuntimeException ignored) {
+            // not registered any more
+        }
+        networkWatch = null;
+    }
+
+    /** At most one ask every 5 s: registering reports the current network at once, right after the failure. */
+    private void retryOnline() {
+        if (!onlineFailed || onlineAsked || busy || activity.isFinishing()) return;
+        if (android.os.SystemClock.elapsedRealtime() - lastOnlineAsk < 5000) {
+            main.postDelayed(this::retryOnline, 5000);
+            return;
+        }
+        reload();
     }
 
     private void show(List<PatchCatalog.Choice> found) {

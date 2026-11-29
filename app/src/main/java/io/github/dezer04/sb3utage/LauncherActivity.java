@@ -523,10 +523,17 @@ public final class LauncherActivity extends Activity {
     }
 
     /** The page again in `language`; not while a game file loads, an update or a patch runs. */
+    @Override
+    protected void onDestroy() {
+        if (home != null) home.stopWatchingNetwork();
+        super.onDestroy();
+    }
+
     private void changeLanguage(int language) {
         if (importing || updating || launched || home.busy() || Tr.resolve(settings.language()) == language) return;
         settings.setLanguage(language);
         Tr.init(this);
+        home.stopWatchingNetwork();  // the page is made again, with a HomePage of its own
         setContentView(page());
         refresh();
         home.reload();
