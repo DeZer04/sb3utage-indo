@@ -894,3 +894,4 @@ The game could close a moment after starting (a Poco X6): the first picture was 
 %d on	%d aktif
 Needs "All files access" for this app: env.txt is in the SB3Utage folder.	Perlu "Akses semua file" untuk aplikasi ini: env.txt ada di folder SB3Utage.
 Testing Options in the start screen's About tab: paste a code the developer sends you (env.txt), see each option in words, or edit the file by hand. They apply at the next game start and turn off by themselves after three starts.	Opsi Uji di tab Tentang layar awal: tempel kode yang dikirim developer (env.txt), lihat arti tiap opsi, atau edit filenya langsung. Berlaku saat game dibuka lagi dan mati sendiri setelah tiga kali dibuka.
+This is the ISO patch for Dolphin and the Wii, not for this app. Install the translation from the Patch tab instead: the app downloads it by itself.	Ini patch ISO untuk Dolphin dan Wii, bukan untuk aplikasi ini. Pasang terjemahan dari tab Patch: aplikasi mengunduhnya sendiri.

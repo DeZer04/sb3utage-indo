@@ -93,6 +93,12 @@ final class GamePatch {
         try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
             final byte[] magic = new byte[8];
             in.readFully(magic);
+            // The ISO patches for Dolphin and the Wii (BSR2WII3, release disc-v*) sit next to the app's on the
+            // releases page, and a player picked one here (a nubia, 1.0.7): say which file is which.
+            if (new String(magic, StandardCharsets.US_ASCII).startsWith("BSR2WII")) {
+                throw new IOException(Tr.t("This is the ISO patch for Dolphin and the Wii, not for this app. Install "
+                        + "the translation from the Patch tab instead: the app downloads it by itself."));
+            }
             if (!Arrays.equals(magic, MAGIC)) throw new IOException(Tr.t("Not a patch for SB3Utage."));
             final int length = in.readInt();
             if (length <= 0 || length > (16 << 20)) throw new IOException(Tr.t("The patch is damaged."));
