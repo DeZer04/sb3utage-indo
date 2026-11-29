@@ -1087,6 +1087,8 @@ struct WGPUDeviceImpl : Object {
   std::atomic<uint32_t> statPipelines{0}, statSpirvMemory{0}, statSpirvDisk{0}, statSpirvTint{0};
   std::atomic<uint32_t> statFeedback{0}, statCacheHits{0};
   std::atomic<uint64_t> statDiskNs{0}, statTintNs{0}, statDriverNs{0};
+  // Render pipelines the driver failed to build where that is not fatal (PowerVR on Vulkan 1.1/1.2).
+  std::atomic<uint64_t> statPipelineFailures{0};
 
   std::thread completionThread;
   std::atomic<bool> stopping{false};
@@ -1121,6 +1123,11 @@ extern std::atomic<uint64_t> g_gpuFrames;
 // Reduce Effects (lib/gx/command_processor.cpp), switched on by the heavy-pass guard in AddGpuTiming.
 extern "C" void aurora_set_reduce_effects(bool on);
 extern "C" bool aurora_get_reduce_effects();
+// The pipeline crash guard (lib/gfx/pipeline_cache.cpp): marks the pipeline this worker has inside the
+// driver, so a native crash there names it and not the one the other worker was preparing.
+extern "C" void aurora_pipeline_driver_mark(bool inDriver);
+// ...and, where a failed build is not fatal, keeps that pipeline out of later prewarms.
+extern "C" void aurora_pipeline_driver_failed();
 
 namespace {
 
@@ -2727,6 +2734,10 @@ void SavePipelineCacheLocked(WGPUDeviceImpl* dev) {
   if (dev == nullptr || dev->device == VK_NULL_HANDLE || dev->pipelineCache == VK_NULL_HANDLE) {
     return;
   }
+  // PowerVR on Vulkan 1.1/1.2: not while a worker builds into the same cache (pipelineBuildMutex). The
+  // save every 64 builds runs on whichever pipeline worker crossed the count, while the other builds.
+  std::unique_lock serial(dev->pipelineBuildMutex, std::defer_lock);
+  if (dev->serialPipelineBuilds) serial.lock();
   size_t size = 0;
   if (vkGetPipelineCacheData(dev->device, dev->pipelineCache, &size, nullptr) != VK_SUCCESS || size == 0) {
     return;
@@ -2735,6 +2746,7 @@ void SavePipelineCacheLocked(WGPUDeviceImpl* dev) {
   if (vkGetPipelineCacheData(dev->device, dev->pipelineCache, &size, data.data()) != VK_SUCCESS) {
     return;
   }
+  if (serial.owns_lock()) serial.unlock();
   std::error_code ec;
   if (dev->pipelineCachePath.has_parent_path()) {
     std::filesystem::create_directories(dev->pipelineCachePath.parent_path(), ec);
@@ -4502,8 +4514,24 @@ WGPURenderPipeline wgpuDeviceCreateRenderPipeline(WGPUDevice dev, const WGPURend
        !CompileWgsl(dev, descriptor->fragment->module, fsEntry, descriptor->layout, fsCode))) {
     return pipeline; // VK_NULL_HANDLE pipeline: draws with it are skipped
   }
+  // PowerVR on Vulkan 1.1/1.2 (serialPipelineBuilds): the shader modules are made under
+  // pipelineBuildMutex as well. The driver's shader compiler (libufwriter.so) is not safe from two
+  // threads at once, and vkCreateShaderModule can enter it: the GE8320 driver (DDK 1.13@5776728)
+  // parses the SPIR-V's entry points there (BILExtractEntryPoint) under the StripSPVDebugInfo app
+  // hint. Godot serializes the same calls on PowerVR Rogue and BXM-8-256 (godot #123614), as does a
+  // report to Imagination of BILParseStream crashes from two threads (BXM-8-256, 1.15@6133110). Cheap:
+  // the driver only copies the code here.
+  std::unique_lock serial(dev->pipelineBuildMutex, std::defer_lock);
+  if (dev->serialPipelineBuilds) {
+    serial.lock();
+    aurora_pipeline_driver_mark(true);
+  }
   const VkShaderModule vs = MakeModule(dev, vsCode);
   const VkShaderModule fs = descriptor->fragment != nullptr ? MakeModule(dev, fsCode) : VK_NULL_HANDLE;
+  if (serial.owns_lock()) {
+    aurora_pipeline_driver_mark(false);
+    serial.unlock();
+  }
   std::array<VkPipelineShaderStageCreateInfo, 2> stages{{
       {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
        .stage = VK_SHADER_STAGE_VERTEX_BIT,
@@ -4686,19 +4714,36 @@ WGPURenderPipeline wgpuDeviceCreateRenderPipeline(WGPUDevice dev, const WGPURend
       .renderPass = legacyPass,
       .subpass = 0,
   };
-  std::unique_lock serial(dev->pipelineBuildMutex, std::defer_lock);
-  if (dev->serialPipelineBuilds) serial.lock();
-  const VkResult result = vkCreateGraphicsPipelines(dev->device, dev->pipelineCache, 1, &info, nullptr, &pipeline->pipeline);
-  if (serial.owns_lock()) serial.unlock();
-  if (result != VK_SUCCESS) {
-    ReportError(dev, "vkCreateGraphicsPipelines failed: " + std::to_string(result) + " (" +
-                         std::string{ToView(descriptor->label)} + ")");
-    pipeline->pipeline = VK_NULL_HANDLE;
+  if (dev->serialPipelineBuilds) {
+    serial.lock();
+    aurora_pipeline_driver_mark(true);
   }
+  const VkResult result = vkCreateGraphicsPipelines(dev->device, dev->pipelineCache, 1, &info, nullptr, &pipeline->pipeline);
   vkDestroyShaderModule(dev->device, vs, nullptr);
   if (fs != VK_NULL_HANDLE) {
     vkDestroyShaderModule(dev->device, fs, nullptr);
   }
+  if (serial.owns_lock()) serial.unlock();
+  if (result != VK_SUCCESS) {
+    pipeline->pipeline = VK_NULL_HANDLE;
+    const std::string message = "vkCreateGraphicsPipelines failed: " + std::to_string(result) + " (" +
+                                std::string{ToView(descriptor->label)} + ")";
+    if (dev->serialPipelineBuilds) {
+      // PowerVR on Vulkan 1.1/1.2: the compiler's own failure, not the app's. An OPPO A16 (GE8320,
+      // 1.13@5776728) returned VK_ERROR_OUT_OF_HOST_MEMORY during the boot prewarm with ~475 MB in
+      // use (1.0.7), with two pipelines in its workers whose shaders it had built earlier in that run
+      // with other blend and depth write state, and stopped on the fatal error. Its draws are skipped
+      // instead, and the crash guard keeps it out of later prewarms (pipeline_cache.db-skip).
+      aurora_pipeline_driver_failed();
+      if (LogPowerOfTwo(dev->statPipelineFailures)) {
+        Log("%s: its draws are skipped (PowerVR, %llu so far)", message.c_str(),
+            static_cast<unsigned long long>(dev->statPipelineFailures.load(std::memory_order_relaxed)));
+      }
+    } else {
+      ReportError(dev, message);
+    }
+  }
+  if (dev->serialPipelineBuilds) aurora_pipeline_driver_mark(false);
   const auto end = std::chrono::steady_clock::now();
   dev->statDriverNs.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(end - driverStart).count(),
                               std::memory_order_relaxed);
@@ -4727,6 +4772,10 @@ WGPUComputePipeline wgpuDeviceCreateComputePipeline(WGPUDevice dev, const WGPUCo
   if (!CompileWgsl(dev, descriptor->compute.module, entry, descriptor->layout, code)) {
     return pipeline;
   }
+  // PowerVR on Vulkan 1.1/1.2: module, pipeline and the module's end under one hold of
+  // pipelineBuildMutex (see wgpuDeviceCreateRenderPipeline).
+  std::unique_lock serial(dev->pipelineBuildMutex, std::defer_lock);
+  if (dev->serialPipelineBuilds) serial.lock();
   const VkShaderModule module = MakeModule(dev, code);
   const VkComputePipelineCreateInfo info{
       .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
@@ -4736,15 +4785,13 @@ WGPUComputePipeline wgpuDeviceCreateComputePipeline(WGPUDevice dev, const WGPUCo
                 .pName = entry.c_str()},
       .layout = descriptor->layout->layout,
   };
-  std::unique_lock serial(dev->pipelineBuildMutex, std::defer_lock);
-  if (dev->serialPipelineBuilds) serial.lock();
   const VkResult result = vkCreateComputePipelines(dev->device, dev->pipelineCache, 1, &info, nullptr, &pipeline->pipeline);
+  vkDestroyShaderModule(dev->device, module, nullptr);
   if (serial.owns_lock()) serial.unlock();
   if (result != VK_SUCCESS) {
     ReportError(dev, "vkCreateComputePipelines failed");
     pipeline->pipeline = VK_NULL_HANDLE;
   }
-  vkDestroyShaderModule(dev->device, module, nullptr);
   NotePipelineCreated(dev, true);
   return pipeline;
 }
