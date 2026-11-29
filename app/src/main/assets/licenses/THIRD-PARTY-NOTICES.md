@@ -148,6 +148,14 @@ License. The launcher's line icons `ic_display`, `ic_graphics`, `ic_performance`
 monitor, image, activity, save, zap, sliders, move and folder, written as Android vector path data
 by `tools/b-ui-icons.py`; the shapes are unchanged.
 
+### SDL_GameControllerDB - zlib
+
+`app/src/main/assets/runtime/gamecontrollerdb.txt` (shipped as `assets/runtime/gamecontrollerdb.txt`) holds
+the Android mappings (`platform:Android` lines, unmodified) of SDL_GameControllerDB,
+<https://github.com/mdqinc/SDL_GameControllerDB>, commit 01af257a606ebec9b932f274129c383873bbda67, under the
+zlib license (Copyright (C) 1997-2025 Sam Lantinga and contributors). SDL reads it when the game starts its
+gamepads, so pads without a built-in SDL entry get their buttons and sticks named.
+
 ### Mozilla CA certificate bundle - MPL-2.0
 
 `runtime/assets/certs/cacert.pem` (shipped in the APK as `assets/runtime/cacert.pem`) is the CA

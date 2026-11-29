@@ -79,7 +79,10 @@ final class GamepadButtons {
             sheet.dismiss();
         };
         sheet.onGamepad((dialog, keyCode, event) -> {
-            if (!fromGamepad(event.getSource()) && !fromGamepad(deviceSources(event.getDevice()))) return false;
+            // A keyboard-mode pad (SDLControllerManager.isKeyboardOnlyPad) counts too: the game reads it as one.
+            if (!fromGamepad(event.getSource()) && !fromGamepad(deviceSources(event.getDevice()))
+                    && !(event.getDevice() != null
+                         && org.libsdl.app.SDLControllerManager.isKeyboardOnlyPad(event.getDevice()))) return false;
             final String source = keySource(keyCode);
             if (source == null) return false;
             if (event.getAction() == KeyEvent.ACTION_DOWN) pick.accept(source);

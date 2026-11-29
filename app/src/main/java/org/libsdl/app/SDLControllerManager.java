@@ -135,8 +135,37 @@ public class SDLControllerManager
 
         return ((sources & InputDevice.SOURCE_CLASS_JOYSTICK) != 0 ||
                 ((sources & InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD) ||
-                ((sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD)
+                ((sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD) ||
+                isKeyboardOnlyPad(device)
         );
+    }
+
+    // SB3Utage: pads that Android lists only as a keyboard (cheap Bluetooth pads and PS3 clones in their
+    // "Android" or keyboard mode) reached SDL as key presses, so the game never saw them. One is taken as a
+    // joystick when it is external, not a typing keyboard, and has the gamepad face buttons (A/B) or the
+    // generic BUTTON_1/2. hasKeys asks the system, and this runs for every key press, so the answer is kept
+    // per device id (Android gives a reconnected device a new id).
+    private static final android.util.SparseBooleanArray sKeyboardPads = new android.util.SparseBooleanArray();
+
+    public static boolean isKeyboardOnlyPad(InputDevice device) {
+        final int id = device.getId();
+        synchronized (sKeyboardPads) {
+            final int at = sKeyboardPads.indexOfKey(id);
+            if (at >= 0) return sKeyboardPads.valueAt(at);
+        }
+        boolean pad = false;
+        if (device.isExternal()
+                && (device.getSources() & InputDevice.SOURCE_KEYBOARD) == InputDevice.SOURCE_KEYBOARD
+                && device.getKeyboardType() != InputDevice.KEYBOARD_TYPE_ALPHABETIC) {
+            final boolean[] keys = device.hasKeys(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B,
+                    KeyEvent.KEYCODE_BUTTON_1, KeyEvent.KEYCODE_BUTTON_2);
+            pad = (keys[0] && keys[1]) || (keys[2] && keys[3]);
+        }
+        synchronized (sKeyboardPads) {
+            sKeyboardPads.put(id, pad);
+        }
+        if (pad) Log.i(TAG, "Input device " + device.getName() + " is a keyboard-mode gamepad: read as a joystick");
+        return pad;
     }
 
 }
