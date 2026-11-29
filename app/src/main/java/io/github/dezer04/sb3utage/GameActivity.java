@@ -252,6 +252,11 @@ public final class GameActivity extends SDLActivity
             // The pipeline crash guard (gfx/pipeline_cache.cpp) tells a crash in the driver's shader
             // compiler from a swipe out of Recents mid-build by this.
             Os.setenv("AURORA_LAST_EXIT_CRASHED", CrashReport.lastGameExitCrashed(this) ? "1" : "0", true);
+            // SDL_GameControllerDB's Android mappings (assets/runtime/gamecontrollerdb.txt, copied with the
+            // runtime): SDL reads it when it starts its gamepads, so pads it has no built-in entry for (PS3
+            // clones, cheap Bluetooth pads) get their buttons and sticks named.
+            Os.setenv("SDL_GAMECONTROLLERCONFIG_FILE",
+                    new java.io.File(AppFiles.runtimeDir(this), "gamecontrollerdb.txt").getAbsolutePath(), true);
             // Disable Fog keys the shaders, so the renderer needs it before the cached ones load
             // (gfx/pipeline_cache.cpp); nativeSetDisableFog only comes once the game runs.
             Os.setenv("AURORA_DISABLE_FOG", settings.disableFog() ? "1" : "0", true);
