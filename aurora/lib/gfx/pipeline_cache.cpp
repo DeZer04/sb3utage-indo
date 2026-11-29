@@ -1061,11 +1061,24 @@ static void note_pipeline_queue_drained() {
 // BXM-8-256, Vulkan 1.1.170) crashed in the driver's compiler (libufwriter.so) during the boot
 // prewarm (1.0.5). A swipe out of Recents mid-build costs only a few pipelines built when first
 // drawn instead. Clear Shader Cache deletes both files (DevTools, names starting pipeline_cache.db).
+//
+// Slot i holds the pipeline worker i is building (WGSL, SPIR-V, then the driver); slot
+// PipelineBuildSlots + i the same pipeline while it is inside the driver (vkCreateGraphicsPipelines,
+// marked by the Vulkan backend on PowerVR, aurora_pipeline_driver_mark). With one build in the driver
+// at a time the other worker's pipeline was only being prepared, yet both went to the skip list: an
+// OPPO A16 (GE8320) added two or three pipelines at each of six crashes (1.0.7), and which one the
+// compiler crashed on could not be told. Where a start finds a mark, only the marked pipeline is left
+// out.
 constexpr size_t PipelineBuildSlots = 32;
 constexpr size_t MaxSkippedPipelines = 512;
 static volatile uint64_t* g_pipelineBuildSlots = nullptr;
 static std::atomic_uint32_t g_nextPipelineBuildSlot{0};
 static absl::flat_hash_set<PipelineRef> g_skippedPipelines;
+// This worker's slot and the pipeline it is building, for the driver mark.
+static thread_local volatile uint64_t* t_pipelineBuildSlot = nullptr;
+static thread_local uint64_t t_pipelineBuildHash = 0;
+static std::mutex g_skipFileMutex;
+static std::string g_skipFilePath;  // set before the workers start (open_pipeline_build_guard)
 
 // Where nothing builds behind the game (PowerVR B-Series on Vulkan 1.1/1.2, aurora_serial_pipeline_builds) a
 // pipeline that was in it when the app last stopped is never built again: its draws are skipped. An
@@ -1096,7 +1109,8 @@ static void open_pipeline_build_guard() {
   if (fd < 0) {
     return;
   }
-  constexpr size_t bytes = PipelineBuildSlots * sizeof(uint64_t);
+  // The building slots, then the driver marks (a file from before 1.0.7 grows by zeros).
+  constexpr size_t bytes = 2 * PipelineBuildSlots * sizeof(uint64_t);
   void* map = MAP_FAILED;
   if (ftruncate(fd, bytes) == 0) {
     map = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
@@ -1106,15 +1120,33 @@ static void open_pipeline_build_guard() {
     return;
   }
   auto* slots = static_cast<volatile uint64_t*>(map);
+  g_skipFilePath = skipPath;
+  size_t marked = 0;
+  for (size_t i = 0; i < PipelineBuildSlots; ++i) {
+    marked += slots[PipelineBuildSlots + i] != 0 ? 1 : 0;
+  }
   size_t found = 0;
+  size_t prepared = 0;
   std::FILE* skipFile = nullptr;
   for (size_t i = 0; i < PipelineBuildSlots; ++i) {
-    const auto hash = static_cast<PipelineRef>(slots[i]);
+    const auto building = static_cast<PipelineRef>(slots[i]);
+    const auto inDriver = static_cast<PipelineRef>(slots[PipelineBuildSlots + i]);
+    slots[i] = 0;
+    slots[PipelineBuildSlots + i] = 0;
+    // With a mark, the pipelines the other workers were preparing stay in the prewarm.
+    const auto hash = marked > 0 ? inDriver : building;
+    if (marked > 0 && building != 0 && inDriver == 0) {
+      ++prepared;
+      Log.info("Pipeline 0x{:x} was being prepared, not in the driver, when the app last stopped: kept",
+               static_cast<uint64_t>(building));
+    }
     if (hash == 0) {
       continue;
     }
-    slots[i] = 0;
     ++found;
+    if (marked > 0) {
+      Log.warn("Pipeline 0x{:x} was inside the driver when the app last stopped", static_cast<uint64_t>(hash));
+    }
     if (g_skippedPipelines.size() < MaxSkippedPipelines && g_skippedPipelines.insert(hash).second) {
       if (skipFile == nullptr) skipFile = std::fopen(skipPath.c_str(), "a");
       if (skipFile != nullptr) std::fprintf(skipFile, "%016llx\n", static_cast<unsigned long long>(hash));
@@ -1122,8 +1154,9 @@ static void open_pipeline_build_guard() {
   }
   if (skipFile != nullptr) std::fclose(skipFile);
   if (found > 0) {
-    Log.warn("{} pipeline(s) were in the driver when the app last stopped: left out of the prewarm ({} in all)",
-             found, g_skippedPipelines.size());
+    Log.warn("{} pipeline(s) were in the driver when the app last stopped: left out of the prewarm ({} in all{})",
+             found, g_skippedPipelines.size(),
+             marked > 0 ? fmt::format(", {} being prepared kept", prepared) : std::string(", none marked"));
   }
   // Pipelines in the driver when the last run ended in a native crash (AURORA_LAST_EXIT_CRASHED, from the
   // app's exit reasons; a swipe out of Recents mid-build leaves them there too, without the crash): the
@@ -1150,11 +1183,41 @@ static void open_pipeline_build_guard() {
 static void close_pipeline_build_guard() {
 #if defined(__linux__)
   if (g_pipelineBuildSlots != nullptr) {
-    munmap(const_cast<uint64_t*>(g_pipelineBuildSlots), PipelineBuildSlots * sizeof(uint64_t));
+    munmap(const_cast<uint64_t*>(g_pipelineBuildSlots), 2 * PipelineBuildSlots * sizeof(uint64_t));
     g_pipelineBuildSlots = nullptr;
   }
 #endif
 }
+
+} // namespace aurora::gfx
+
+// The Vulkan backend, around its driver calls for a pipeline on PowerVR (vk_webgpu.cpp): this worker's
+// pipeline is inside the driver (true) or out of it again (false). Other threads have no slot.
+extern "C" void aurora_pipeline_driver_mark(bool inDriver) {
+  using namespace aurora::gfx;
+  if (volatile uint64_t* slot = t_pipelineBuildSlot; slot != nullptr) {
+    slot[PipelineBuildSlots] = inDriver ? t_pipelineBuildHash : 0;
+  }
+}
+
+// The driver failed to build this worker's pipeline where that is not fatal (PowerVR on Vulkan 1.1/1.2):
+// it goes to pipeline_cache.db-skip now, so later starts leave it out of the prewarm. The set this start
+// reads stays as it was (read without a lock).
+extern "C" void aurora_pipeline_driver_failed() {
+  using namespace aurora::gfx;
+  if (t_pipelineBuildSlot == nullptr || g_skipFilePath.empty()) {
+    return;
+  }
+  std::lock_guard lock{g_skipFileMutex};
+  if (std::FILE* f = std::fopen(g_skipFilePath.c_str(), "a")) {
+    std::fprintf(f, "%016llx\n", static_cast<unsigned long long>(t_pipelineBuildHash));
+    std::fclose(f);
+  }
+  Log.warn("Pipeline 0x{:x}: the driver failed to build it; left out of later prewarms",
+           static_cast<uint64_t>(t_pipelineBuildHash));
+}
+
+namespace aurora::gfx {
 
 static void compile_pending_pipeline(PendingPipeline pending) {
   auto result = pending.create();
@@ -1282,8 +1345,14 @@ static void pipeline_worker(bool background) {
       ++g_activePipelineCompiles;
     }
     if (slot != nullptr) *slot = pending.hash;
+    t_pipelineBuildSlot = slot;
+    t_pipelineBuildHash = pending.hash;
     compile_pending_pipeline(std::move(pending));
-    if (slot != nullptr) *slot = 0;
+    t_pipelineBuildSlot = nullptr;
+    if (slot != nullptr) {
+      slot[PipelineBuildSlots] = 0;
+      *slot = 0;
+    }
     {
       std::lock_guard lock{g_pipelineMutex};
       --g_activePipelineCompiles;
