@@ -399,7 +399,12 @@ final class HomePage {
                     busy = true;
                     changed.run();
                     new Thread(() -> {
-                        GamePatch.remove(c.id);
+                        // Whatever happens, the page answers again: a stuck busy left every patch button dead.
+                        try {
+                            GamePatch.remove(c.id);
+                        } catch (RuntimeException e) {
+                            ErrorLog.write(activity, "Could not remove the patch", c.id, e);
+                        }
                         main.post(() -> {
                             busy = false;
                             if (c.id.equals(settings.activePatch())) settings.setActivePatch("");
@@ -514,7 +519,9 @@ final class HomePage {
             } catch (IOException e) {
                 failure = e.getMessage() != null ? e.getMessage() : e.toString();
                 cause = e;
-            } catch (RuntimeException | OutOfMemoryError e) {
+            } catch (RuntimeException | Error e) {
+                // Any Error too (not only OutOfMemoryError): an uncaught one ended this thread before the post
+                // below, and busy stayed on, so every button of the patch page did nothing until a restart.
                 failure = e.toString();
                 cause = e;
             }
