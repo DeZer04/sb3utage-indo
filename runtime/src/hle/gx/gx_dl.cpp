@@ -1286,6 +1286,17 @@ static void InvalidateAppliedAuroraState() {
     }
 }
 
+// Save states (savestate.cpp): after a load, what was last sent to aurora and the display-list scans start over.
+void GxSaveStateResetCaches() {
+    InvalidateAppliedAuroraState();
+    auto& cache = DlScanCache();
+    cache.records.clear();
+    std::fill(cache.slots.begin(), cache.slots.end(), DlScanCacheState::Slot{});
+    cache.storedCommandBytes = 0;
+    std::fill(cache.registerOnly.begin(), cache.registerOnly.end(), DlRegisterOnlyEntry{});
+    cache.registerOnlyCount = 0;
+}
+
 static void SyncAppliedVtxStateFromHleReal() {
     // skip the republish only when the mirror is already an exact copy of
     // HLE state

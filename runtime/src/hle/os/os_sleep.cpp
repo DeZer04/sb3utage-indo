@@ -348,6 +348,8 @@ bool ProcessSleepTimers(CpuContext* cpu)
 // thread and resuming it from a host-side timer. A host sleep here starves
 // lower-priority guest workers because the scheduler never gets control.
 // ---------------------------------------------------------------------------
+void SaveStateNoteWait(uint32_t thread, uint32_t kind, uint32_t arg, uint32_t lr, uint32_t sp, uint32_t r4,
+                       int32_t irq);  // savestate.cpp
 extern "C" void OS__SleepTicks_HLE_801aaca8(CpuContext* ctx)
 {
     CpuContext* cpu = ctx ? ctx : &GetPersistentCpuContext();
@@ -391,6 +393,7 @@ extern "C" void OS__SleepTicks_HLE_801aaca8(CpuContext* ctx)
             return;
         }
 
+        SaveStateNoteWait(currentThread, 2, static_cast<uint32_t>(ticks), cpu->lr, cpu->gpr[1], cpu->gpr[4], irqState);
         ScheduleSleepTimer(currentThread, ticks);
         MarkParkOutstanding(currentThread);
         cpu->gpr[3] = currentThread;
@@ -540,6 +543,7 @@ extern "C" void OSSleepThread_HLE_801aa9b8(CpuContext* ctx)
             return;
         }
 
+        SaveStateNoteWait(currentThread, 1, queuePtr, cpu->lr, cpu->gpr[1], cpu->gpr[4], irqState);  // save states
         // Mark thread as WAITING
         ::Memory::Write16(currentThread + 0x2C8u, 4);
 

@@ -1702,6 +1702,37 @@ void VI_HLE_SetXfbReady(uint32_t xfbAddr) {
 // VIInit (0x801BC7A0) and its lower-level helper __VIInit (0x801BC5A0) both
 // program MMIO at 0xCC0020xx on hardware. We skip all hardware access and seed
 // the same defaults instead, so the two entry points share one body.
+// Save states (savestate.cpp): kSaveStateViWords words in, or out with restore.
+constexpr size_t kSaveStateViWords = 32;
+bool VI_SaveStateWords(bool restore, uint32_t* w, size_t n) {
+    if (n != kSaveStateViWords) return false;
+    std::lock_guard<std::mutex> lock(g_viMutex);
+    ViState& v = g_vi;
+    uint32_t* const fields[] = {&v.tvFormat, &v.nextFrameBuffer, &v.currentFrameBuffer, &v.retraceCount,
+                                &v.preRetraceCallback, &v.postRetraceCallback, &v.renderWidth, &v.renderHeight,
+                                &v.viXOrigin, &v.viYOrigin, &v.xfbWidth, &v.xfbHeight, &v.readyXfb,
+                                &v.pendingNextFrameBuffer, &v.pendingTvFormat, &v.pendingRenderWidth,
+                                &v.pendingRenderHeight, &v.pendingViXOrigin, &v.pendingViYOrigin,
+                                &v.pendingXfbWidth, &v.pendingXfbHeight};
+    constexpr size_t kFields = sizeof(fields) / sizeof(fields[0]);
+    static_assert(kFields + 8 <= kSaveStateViWords);
+    bool* const bools[] = {&v.initialized, &v.black, &v.fieldOdd, &v.hasValidXfb, &v.pendingBlack, &v.flushArmed};
+    if (!restore) {
+        for (size_t i = 0; i < kSaveStateViWords; ++i) w[i] = 0;
+        for (size_t i = 0; i < kFields; ++i) w[i] = *fields[i];
+        for (size_t i = 0; i < 6; ++i) w[kFields + i] = *bools[i] ? 1u : 0u;
+        w[kFields + 6] = static_cast<uint32_t>(v.retraceInterval.count());
+        w[kFields + 7] = static_cast<uint32_t>(v.pendingRetraceInterval.count());
+        return true;
+    }
+    for (size_t i = 0; i < kFields; ++i) *fields[i] = w[i];
+    for (size_t i = 0; i < 6; ++i) *bools[i] = w[kFields + i] != 0;
+    if (w[kFields + 6] != 0) v.retraceInterval = std::chrono::microseconds(w[kFields + 6]);
+    if (w[kFields + 7] != 0) v.pendingRetraceInterval = std::chrono::microseconds(w[kFields + 7]);
+    v.lastRetrace = Clock::now();
+    return true;
+}
+
 static void SeedViStateForInit(CpuContext* ctx, const char* who)
 {
     RT_LOG(RT_TAG_VI) << who << " called: seeding VI state (HLE)" << std::endl;

@@ -90,6 +90,10 @@ public final class GameActivity extends SDLActivity
     static native void nativeSetBattery(int percent, float tempC);
     /** The Back menu: pause the game while it is open (true), carry on (false). */
     static native void nativeSetMenuPause(boolean paused);
+    /** Save states (experimental): op 1 save, 2 load, slot 1-3; false while another one runs. */
+    static native boolean nativeStateRequest(int op, int slot);
+    /** "" while one runs, then "saved|slot|size|time", "loaded|slot|scene|time", "fail|slot|why"... once. */
+    static native String nativeStateResult();
 
     /** How long leaving the app waits for the backup save and the pause, before SDL's own pause. */
     private static final long SUSPEND_WAIT_MS = 1500;
@@ -309,6 +313,9 @@ public final class GameActivity extends SDLActivity
             if (logs != null) Os.setenv("BASARA_LOG_DIR", logs.getAbsolutePath(), true);
             // Named in the native crash record (crash/crash_native.txt) with libmain's build id.
             Os.setenv("BASARA_APP_VERSION", BuildConfig.VERSION_NAME, true);
+            // Save states (experimental): the slots' folder, and the patch in use (a state belongs to one).
+            Os.setenv("BASARA_STATE_DIR", stateDir().getAbsolutePath(), true);
+            Os.setenv("BASARA_STATE_PATCH", statePatch(), true);
             // HD Textures keeps its own cache folder; without Custom Textures it is the only one indexed.
             // A patch with its own textures (GamePatch.textures) needs the index too, Custom Textures or not.
             final java.io.File patchTextures = GamePatch.textures(settings.activePatch());
@@ -851,6 +858,132 @@ public final class GameActivity extends SDLActivity
         restartForSession();
     }
 
+    // --- Save states (experimental) ----------------------------------------------------------------
+
+    /** SB3Utage/States (the app's own folder without "All files access"). */
+    private java.io.File stateDir() {
+        final java.io.File home = AppFiles.homeSub("States");
+        return home != null ? home : new java.io.File(AppFiles.dataDir(this), "States");
+    }
+
+    /** The translation patch in use as a state records it: "<id> <version>", or "none". */
+    private String statePatch() {
+        final String id = settings.activePatch();
+        if (id == null || id.isEmpty()) return "none";
+        final GamePatch.Info info = GamePatch.installed(id);
+        return id + " " + (info != null ? info.version : "?");
+    }
+
+    private static String stateScene(String scene) {
+        switch (scene) {
+            case "battle": return Tr.t("Battle");
+            case "battle-cutscene": return Tr.t("Battle cutscene");
+            case "cutscene": return Tr.t("Cutscene");
+            default: return Tr.t("Menu");
+        }
+    }
+
+    /** A filled slot's time, scene (and a note when another patch made it), or null when it is empty. */
+    private String stateSlotInfo(int slot) {
+        final java.io.File dir = stateDir();
+        final java.io.File json = new java.io.File(dir, "slot" + slot + ".json");
+        if (!json.isFile() || !new java.io.File(dir, "slot" + slot + ".sbs").isFile()) return null;
+        try {
+            final byte[] bytes = java.nio.file.Files.readAllBytes(json.toPath());
+            final org.json.JSONObject o = new org.json.JSONObject(new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
+            final java.util.Date when = new java.util.Date(o.optLong("time") * 1000L);
+            String text = android.text.format.DateFormat.getMediumDateFormat(this).format(when) + " "
+                    + android.text.format.DateFormat.getTimeFormat(this).format(when) + " · " + stateScene(o.optString("scene"));
+            if (!o.optString("patch").equals(statePatch())) text += " · " + Tr.t("other patch");
+            return text;
+        } catch (Exception e) {
+            return Tr.t("Unreadable");
+        }
+    }
+
+    /** Settings > Save State: save the game at this moment into a slot, or load one back. */
+    private void stateRows(SettingsMenu rows) {
+        rows.noteRow(Tr.t("(Experimental) A save state keeps the whole game at this moment. It is made or "
+                + "loaded at the game's next frame, not during a loading screen or a movie. Your game save is "
+                + "backed up before every load (SB3Utage/States/nand_backup); loading an older state and then "
+                + "saving in the game replaces newer progress."), Ui.MUTED);
+        rows.heading(Tr.t("Save State") + " " + Tr.t("(Experimental)"));
+        for (int i = 1; i <= 3; ++i) {
+            final int slot = i;
+            final String info = stateSlotInfo(slot);
+            rows.valueRow(Tr.t("Slot") + " " + slot, info != null ? info : Tr.t("Empty"), Tr.t("Save"), true, () -> {
+                if (info == null) {
+                    startStateOp(1, slot, rows);
+                    return;
+                }
+                new Sheet(this, Tr.t("Overwrite slot") + " " + slot + "?", info)
+                        .action(Tr.t("Save"), null, true, false, () -> startStateOp(1, slot, rows))
+                        .action(Tr.t("Cancel"), null, false, false, null)
+                        .show();
+            });
+        }
+        rows.heading(Tr.t("Load State") + " " + Tr.t("(Experimental)"));
+        for (int i = 1; i <= 3; ++i) {
+            final int slot = i;
+            final String info = stateSlotInfo(slot);
+            rows.valueRow(Tr.t("Slot") + " " + slot, info != null ? info : Tr.t("Empty"), Tr.t("Load"), info != null,
+                    () -> new Sheet(this, Tr.t("Load slot") + " " + slot + "?", info)
+                            .paragraph(Tr.t("The game goes back to that moment. Progress since then is lost unless "
+                                    + "you save in the game first."))
+                            .action(Tr.t("Load"), null, true, false, () -> startStateOp(2, slot, rows))
+                            .action(Tr.t("Cancel"), null, false, false, null)
+                            .show());
+        }
+    }
+
+    /** Asks the game for it, closes the menu (it is done at the game's next frame) and waits for the answer. */
+    private void startStateOp(int op, int slot, SettingsMenu rows) {
+        if (!nativeReady) return;
+        boolean accepted;
+        try {
+            accepted = nativeStateRequest(op, slot);
+        } catch (UnsatisfiedLinkError e) {
+            Log.e(TAG, "save state bridge missing from libmain.so", e);
+            return;
+        }
+        if (!accepted) {
+            Toast.makeText(this, Tr.t("Another save or load is still running."), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (rows.resumeGame != null) rows.resumeGame.run();
+        Toast.makeText(this, (op == 1 ? Tr.t("Saving state to slot") : Tr.t("Loading state from slot")) + " " + slot + "…",
+                Toast.LENGTH_SHORT).show();
+        pollState(0);
+    }
+
+    private void pollState(int tries) {
+        menuPoll.postDelayed(() -> {
+            String result = "";
+            try {
+                result = nativeStateResult();
+            } catch (UnsatisfiedLinkError ignored) {
+            }
+            if (result == null || result.isEmpty()) {
+                if (tries < 200) pollState(tries + 1);  // 40 s
+                return;
+            }
+            final String[] part = result.split("\\|", 4);
+            final String kind = part[0];
+            final String slot = part.length > 1 ? part[1] : "";
+            final String detail = part.length > 2 ? part[2] : "";
+            String text;
+            switch (kind) {
+                case "saved": text = Tr.t("State saved to slot") + " " + slot + " (" + detail + ")"; break;
+                case "loaded": text = Tr.t("State loaded from slot") + " " + slot; break;
+                case "nosave": text = Tr.t("Can't save right now (loading, a movie or the game is saving). Try again in a moment."); break;
+                case "noload": text = Tr.t("Can't load here right now. Try again in a battle, a menu or the title screen."); break;
+                case "busy": text = Tr.t("Another save or load is still running."); break;
+                default: text = Tr.t("Save state failed:") + " " + detail; break;
+            }
+            Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+        }, 200);
+    }
+
     /** Settings > System in the game: the game file, updates and the report tools. */
     private void systemRows(SettingsMenu rows) {
         rows.valueRow(Tr.t("Game File"), "S3HJ08", Tr.t("Change"), () ->
@@ -1363,6 +1496,7 @@ public final class GameActivity extends SDLActivity
             menu.pendingChanged = this::showPending;
             showPending();
             menu.systemRows = GameActivity.this::systemRows;
+            menu.stateRows = GameActivity.this::stateRows;
             menu.resumeGame = this::close;  // Settings > Textures: Save On-Screen Textures, Reload Textures
             // A new language: the window is made again around the same tab (the game stays paused).
             menu.languageChanged = () -> tabs.post(this::remake);

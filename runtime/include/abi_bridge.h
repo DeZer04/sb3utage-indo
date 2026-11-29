@@ -176,6 +176,14 @@ inline unsigned PpcLowestSetBitIndex(uint32_t value) noexcept {
     return static_cast<unsigned>(__builtin_ctz(value));
 }
 
+// Save states (savestate.cpp): a state load bumps this; a register guard made before the load must not put
+// the old session's r14-r31/f14-f31 back over the loaded ones. Every guest fiber runs on the one game thread,
+// which is also the thread that loads, so a plain variable; read only by guards that save something.
+#if defined(__ELF__)
+__attribute__((visibility("hidden")))
+#endif
+inline uint32_t g_saveStateLoadEpoch = 0;
+
 class PpcNonvolatileFprGuard {
 public:
     explicit PpcNonvolatileFprGuard(CpuContext* cpu, uint32_t mask = kPpcAllNonvolatileFprMask) noexcept
@@ -183,6 +191,7 @@ public:
         if (!cpu_ || mask_ == 0) {
             return;
         }
+        epoch_ = g_saveStateLoadEpoch;
         // Real masks are a single contiguous register run - f14..f31 for the
         // conservative default and f23..f31 or similar for a measured writer -
         // so resolve the run once and copy it as one straight-line block instead
@@ -210,7 +219,7 @@ public:
     }
 
     ~PpcNonvolatileFprGuard() noexcept {
-        if (!cpu_ || mask_ == 0) {
+        if (!cpu_ || mask_ == 0 || epoch_ != g_saveStateLoadEpoch) {
             return;
         }
         if (slotCount_ != 0) {
@@ -235,6 +244,7 @@ public:
 private:
     CpuContext* cpu_ = nullptr;
     uint32_t mask_ = 0;
+    uint32_t epoch_ = 0;  // g_saveStateLoadEpoch when the registers were saved
     // Contiguous-run description of mask_. slotCount_ == 0 means the mask is not
     // a single run, so the destructor mirrors the constructor's per-bit loop.
     uint8_t firstSlot_ = 0;
@@ -252,13 +262,14 @@ public:
         if (!cpu_) {
             return;
         }
+        epoch_ = g_saveStateLoadEpoch;
         for (size_t i = 0; i < saved_.size(); ++i) {
             saved_[i] = cpu_->gpr[14 + i];
         }
     }
 
     ~PpcNonvolatileGprGuard() noexcept {
-        if (!cpu_) {
+        if (!cpu_ || epoch_ != g_saveStateLoadEpoch) {
             return;
         }
         for (size_t i = 0; i < saved_.size(); ++i) {
@@ -271,6 +282,7 @@ public:
 
 private:
     CpuContext* cpu_ = nullptr;
+    uint32_t epoch_ = 0;  // g_saveStateLoadEpoch when the registers were saved
     // Left uninitialized: enabled writes all 18 slots before reading them, disabled reads none,
     // so skipping the zero-fill saves 72 bytes of stack work on the common disabled hot path.
     std::array<uint32_t, 18> saved_;

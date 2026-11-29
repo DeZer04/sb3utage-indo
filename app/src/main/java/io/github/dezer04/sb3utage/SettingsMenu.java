@@ -23,17 +23,17 @@ final class SettingsMenu {
     private static final String TAG = "Basara";
 
     static final int DISPLAY = 0, GRAPHICS = 1, PERFORMANCE = 2, CONTROLS = 3, SAVE_DATA = 4, CHEATS = 5,
-            TEXTURES = 6, SYSTEM = 7;
+            TEXTURES = 6, SYSTEM = 7, STATES = 8;
     private static final String[] NAMES = {"Display", "Graphics", "Performance", "Controls", "Save Data",
-        "Cheats", "Textures", "System"};
+        "Cheats", "Textures", "System", "Save State"};
     private static final int[] ICONS = {R.drawable.ic_display, R.drawable.ic_graphics, R.drawable.ic_performance,
         R.drawable.ic_controls, R.drawable.ic_save, R.drawable.ic_cheats, R.drawable.ic_textures,
-        R.drawable.ic_system};
+        R.drawable.ic_system, R.drawable.ic_save};
 
     static String name(int section) { return Tr.t(NAMES[section]); }
     static int icon(int section) { return ICONS[section]; }
     /** Sections a player should know are risky (warning colour on their tab). */
-    static boolean risky(int section) { return section == CHEATS; }
+    static boolean risky(int section) { return section == CHEATS || section == STATES; }
     /** A tab shown greyed out that cannot be opened: Cheats in a build without them (-PbasaraCheats). */
     static boolean disabled(int section) { return section == CHEATS && !BuildConfig.CHEATS; }
 
@@ -41,7 +41,7 @@ final class SettingsMenu {
      * The game's menu holds every setting, System last; the tabs shrink their text to fit one row.
      */
     static int[] gameSections() {
-        return new int[] {DISPLAY, GRAPHICS, PERFORMANCE, CONTROLS, SAVE_DATA, CHEATS, TEXTURES, SYSTEM};
+        return new int[] {DISPLAY, GRAPHICS, PERFORMANCE, CONTROLS, SAVE_DATA, STATES, CHEATS, TEXTURES, SYSTEM};
     }
 
     /** The game's own rows for System (game file, updates). */
@@ -54,6 +54,8 @@ final class SettingsMenu {
     private AppSettings settings;
     private int section = DISPLAY;
     SystemRows systemRows;
+    /** The game's Save State rows (experimental save states, GameActivity.stateRows). */
+    SystemRows stateRows;
     /** The owner draws its own frame (tabs, title, buttons) again in the new language. */
     Runnable languageChanged;
     /** Closes the menu and opens the touch layout editor (the game's menu), or null. */
@@ -100,6 +102,9 @@ final class SettingsMenu {
             case SAVE_DATA: showSaveData(); break;
             case CHEATS: showCheats(); break;
             case TEXTURES: showTextures(); break;
+            case STATES:
+                if (stateRows != null) stateRows.fill(this);
+                break;
             default:
                 if (systemRows != null) systemRows.fill(this);
                 break;
@@ -528,6 +533,10 @@ final class SettingsMenu {
                         + "folder here, then shown above, not ticked."),
                 Tr.t("Import"), () -> TextureImport.start(activity, this::changed));
     }
+
+    /** A heading and a wrapped line of text, for rows the owner fills (Save State). */
+    void heading(String title) { group(title); }
+    void noteRow(String text, int color) { note(text, color); }
 
     /** A wrapped line of text between rows (cards do not show their descriptions in this menu). */
     private void note(String text, int color) {

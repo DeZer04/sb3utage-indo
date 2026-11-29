@@ -165,6 +165,53 @@ public:
         m_mixWorkerEnabled = enabled;
     }
 
+    // Save states (savestate.cpp): the mail protocol and the carried mix values, with the worker idle.
+    void SaveStateBytes(std::vector<uint8_t>& out) {
+        JoinMix();
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const auto put = [&out](const void* p, size_t n) {
+            const auto* b = static_cast<const uint8_t*>(p);
+            out.insert(out.end(), b, b + n);
+        };
+        const uint32_t words[] = {static_cast<uint32_t>(m_mailState), m_toDspBusy ? 1u : 0u, m_cmdListSize,
+                                  m_lastCpuMail, m_compressorPos, m_deferredResumeCallbacks,
+                                  static_cast<uint32_t>(m_cpuMails.size()), m_lastMainVolume};
+        put(words, sizeof(words));
+        put(m_cmdList.data(), sizeof(m_cmdList));
+        for (uint32_t mail : m_cpuMails) put(&mail, 4);
+        put(&m_limiterGain, sizeof(m_limiterGain));
+        put(m_lastAuxVolumes.data(), sizeof(m_lastAuxVolumes));
+    }
+
+    bool LoadStateBytes(const uint8_t* p, size_t n) {
+        JoinMix();
+        std::lock_guard<std::mutex> lock(m_mutex);
+        uint32_t words[8];
+        const size_t fixed = sizeof(words) + sizeof(m_cmdList);
+        if (n < fixed) return false;
+        std::memcpy(words, p, sizeof(words));
+        const size_t mails = words[6];
+        if (n != fixed + mails * 4 + sizeof(m_limiterGain) + sizeof(m_lastAuxVolumes)) return false;
+        m_mailState = static_cast<MailState>(words[0]);
+        m_toDspBusy = words[1] != 0;
+        m_cmdListSize = words[2];
+        m_lastCpuMail = words[3];
+        m_compressorPos = words[4];
+        m_deferredResumeCallbacks = words[5];
+        m_lastMainVolume = static_cast<uint16_t>(words[7]);
+        std::memcpy(m_cmdList.data(), p + sizeof(words), sizeof(m_cmdList));
+        const uint8_t* q = p + fixed;
+        m_cpuMails.clear();
+        for (size_t i = 0; i < mails; ++i, q += 4) {
+            uint32_t mail;
+            std::memcpy(&mail, q, 4);
+            m_cpuMails.push_back(mail);
+        }
+        std::memcpy(&m_limiterGain, q, sizeof(m_limiterGain));
+        std::memcpy(m_lastAuxVolumes.data(), q + sizeof(m_limiterGain), sizeof(m_lastAuxVolumes));
+        return true;
+    }
+
     void SendMail(uint32_t mail) {
         std::lock_guard<std::mutex> lock(m_mutex);
         HandleMail(mail);
@@ -1757,6 +1804,10 @@ void Init() {
     InitAram();
     Instance().Initialize();
 }
+
+// Save states (savestate.cpp).
+void SaveStateBytes(std::vector<uint8_t>& out) { Instance().SaveStateBytes(out); }
+bool LoadStateBytes(const uint8_t* p, size_t n) { return Instance().LoadStateBytes(p, n); }
 
 void InitForAXOut(CpuContext* ctx) {
     Init();

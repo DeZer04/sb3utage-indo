@@ -4471,6 +4471,320 @@ extern "C" void UtageCaptionMove_HLE(CpuContext* ctx) {
 }
 PPC_NATIVE_OVERRIDE_VOID(802A39F8, UtageCaptionMove_HLE, (CpuContext* ctx), (ctx));
 '''),
+    # --- Save states (test build, feature/savestate; design: D:/basara_scratch/savestate_research_v2.md) ---
+    # A state is saved and loaded only at the frame head (sMain's update calling the fps apply 0x800EA558
+    # from 0x800CC6D4), where every other guest thread is parked in a known HLE wait; savestate.cpp does the
+    # work. A load installs the saved register files into the current process's parked threads, so a
+    # register guard made before the load must not put the old session's r14-r31/f14-f31 back: the epoch.
+    ('include/abi_bridge.h',
+     'class PpcNonvolatileFprGuard {\npublic:\n    explicit PpcNonvolatileFprGuard(CpuContext* cpu, uint32_t mask = kPpcAllNonvolatileFprMask) noexcept\n        : cpu_(cpu), mask_(mask & kPpcAllNonvolatileFprMask) {\n        if (!cpu_ || mask_ == 0) {\n            return;\n        }\n',
+     r'''// Save states (savestate.cpp): a state load bumps this; a register guard made before the load must not put
+// the old session's r14-r31/f14-f31 back over the loaded ones. Every guest fiber runs on the one game thread,
+// which is also the thread that loads, so a plain variable; read only by guards that save something.
+#if defined(__ELF__)
+__attribute__((visibility("hidden")))
+#endif
+inline uint32_t g_saveStateLoadEpoch = 0;
+
+class PpcNonvolatileFprGuard {
+public:
+    explicit PpcNonvolatileFprGuard(CpuContext* cpu, uint32_t mask = kPpcAllNonvolatileFprMask) noexcept
+        : cpu_(cpu), mask_(mask & kPpcAllNonvolatileFprMask) {
+        if (!cpu_ || mask_ == 0) {
+            return;
+        }
+        epoch_ = g_saveStateLoadEpoch;
+'''),
+    ('include/abi_bridge.h',
+     '    ~PpcNonvolatileFprGuard() noexcept {\n        if (!cpu_ || mask_ == 0) {\n            return;\n        }\n',
+     '    ~PpcNonvolatileFprGuard() noexcept {\n        if (!cpu_ || mask_ == 0 || epoch_ != g_saveStateLoadEpoch) {\n            return;\n        }\n'),
+    ('include/abi_bridge.h',
+     '    CpuContext* cpu_ = nullptr;\n    uint32_t mask_ = 0;\n    // Contiguous-run description of mask_.',
+     '    CpuContext* cpu_ = nullptr;\n    uint32_t mask_ = 0;\n    uint32_t epoch_ = 0;  // g_saveStateLoadEpoch when the registers were saved\n    // Contiguous-run description of mask_.'),
+    ('include/abi_bridge.h',
+     '        : cpu_(enabled ? cpu : nullptr) {\n        if (!cpu_) {\n            return;\n        }\n        for (size_t i = 0; i < saved_.size(); ++i) {\n            saved_[i] = cpu_->gpr[14 + i];\n        }\n    }\n\n    ~PpcNonvolatileGprGuard() noexcept {\n        if (!cpu_) {\n            return;\n        }\n',
+     '        : cpu_(enabled ? cpu : nullptr) {\n        if (!cpu_) {\n            return;\n        }\n        epoch_ = g_saveStateLoadEpoch;\n        for (size_t i = 0; i < saved_.size(); ++i) {\n            saved_[i] = cpu_->gpr[14 + i];\n        }\n    }\n\n    ~PpcNonvolatileGprGuard() noexcept {\n        if (!cpu_ || epoch_ != g_saveStateLoadEpoch) {\n            return;\n        }\n'),
+    ('include/abi_bridge.h',
+     'private:\n    CpuContext* cpu_ = nullptr;\n    // Left uninitialized: enabled writes all 18 slots',
+     'private:\n    CpuContext* cpu_ = nullptr;\n    uint32_t epoch_ = 0;  // g_saveStateLoadEpoch when the registers were saved\n    // Left uninitialized: enabled writes all 18 slots'),
+    # Save states: every fiber visited with the table lock held (the parked threads' register files).
+    ('include/fiber_manager.h',
+     '    static bool IsTerminated(uint32_t guestThreadAddr);\n',
+     '    static bool IsTerminated(uint32_t guestThreadAddr);\n'
+     '    // Save states (savestate.cpp): visit every fiber with the table lock held.\n'
+     '    static void ForEachFiberForSaveState(void (*fn)(void* user, uint32_t thread, GuestFiber& fiber), void* user);\n'),
+    ('src/fiber_manager.cpp',
+     'bool GuestFiberManager::IsTerminated(uint32_t guestThreadAddr) {\n',
+     'void GuestFiberManager::ForEachFiberForSaveState(void (*fn)(void*, uint32_t, GuestFiber&), void* user) {\n'
+     '    std::lock_guard<std::mutex> lock(s_mutex);\n'
+     '    for (auto& [thread, fiber] : s_fibers) fn(user, thread, fiber);\n'
+     '}\n\n'
+     'bool GuestFiberManager::IsTerminated(uint32_t guestThreadAddr) {\n'),
+    # Save states: a fiber that resumes without the OS showing its thread running put back the registers it
+    # had when it switched away (callerContext); after a state load those are the old session's, so it takes
+    # the fiber record, which the load filled.
+    ('src/fiber_manager.cpp',
+     '    const bool haveCallerContext = (cpu != nullptr);\n',
+     '    const bool haveCallerContext = (cpu != nullptr);\n    const uint32_t loadEpochAtSwitch = g_saveStateLoadEpoch;  // save states\n'),
+    ('src/fiber_manager.cpp',
+     '        } else {\n            if (cpu && haveCallerContext) {\n                *cpu = callerContext;\n                MkwApplyHostNiMode(cpu->fpscr);\n            }\n            s_currentGuestThread = 0;\n        }',
+     '        } else {\n'
+     '            if (cpu && haveCallerContext && loadEpochAtSwitch != g_saveStateLoadEpoch && previousThread != 0) {\n'
+     '                // A save state was loaded while this fiber was away: callerContext is the old session\'s.\n'
+     '                const auto loaded = s_fibers.find(previousThread);\n'
+     '                *cpu = loaded != s_fibers.end() ? loaded->second.cpuContext : callerContext;\n'
+     '                MkwApplyHostNiMode(cpu->fpscr);\n'
+     '            } else if (cpu && haveCallerContext) {\n'
+     '                *cpu = callerContext;\n'
+     '                MkwApplyHostNiMode(cpu->fpscr);\n'
+     '            }\n'
+     '            s_currentGuestThread = 0;\n'
+     '        }'),
+    # Save states: the time base goes on from a loaded state's value (guest alarms hold absolute time-base
+    # fire times), through an offset added to the host clock.
+    ('src/ppc_helpers.cpp',
+     '    return TimeBaseContract::NanosecondsToTicks(static_cast<uint64_t>(nanoseconds) - HostSuspend::PausedNanoseconds());\n}\n',
+     '    return TimeBaseContract::NanosecondsToTicks(static_cast<uint64_t>(nanoseconds) - HostSuspend::PausedNanoseconds()) +\n'
+     '           static_cast<uint64_t>(g_timeBaseOffsetTicks.load(std::memory_order_relaxed));  // save states\n}\n'
+     '} // namespace\n\n'
+     '// Save states (savestate.cpp): the time base now, and a load setting it to the saved value.\n'
+     'uint64_t SaveStateTimeBase() { return GetTimeBase(); }\n'
+     'void SaveStateSetTimeBase(uint64_t value) {\n'
+     '    const uint64_t now = GetTimeBase();\n'
+     '    g_timeBaseOffsetTicks.fetch_add(static_cast<int64_t>(value - now), std::memory_order_relaxed);\n'
+     '}\n\n'
+     'namespace {\n'),
+    ('src/ppc_helpers.cpp',
+     'const auto g_timeBaseStart = std::chrono::steady_clock::now();\n',
+     'const auto g_timeBaseStart = std::chrono::steady_clock::now();\n'
+     '// Save states: added to the time base so a loaded state\'s time goes on from where it was saved.\n'
+     'std::atomic<int64_t> g_timeBaseOffsetTicks{0};\n'),
+    # Save states: where each guest thread parks (kind, return address, guest SP, queue, r4, interrupt level),
+    # so a save knows the threads' wait sites and a load can match them.
+    ('src/hle/os/os_sleep.cpp',
+     'extern "C" void OS__SleepTicks_HLE_801aaca8(CpuContext* ctx)\n{\n',
+     'void SaveStateNoteWait(uint32_t thread, uint32_t kind, uint32_t arg, uint32_t lr, uint32_t sp, uint32_t r4,\n'
+     '                       int32_t irq);  // savestate.cpp\n'
+     'extern "C" void OS__SleepTicks_HLE_801aaca8(CpuContext* ctx)\n{\n'),
+    ('src/hle/os/os_sleep.cpp',
+     '        ScheduleSleepTimer(currentThread, ticks);\n        MarkParkOutstanding(currentThread);\n',
+     '        SaveStateNoteWait(currentThread, 2, static_cast<uint32_t>(ticks), cpu->lr, cpu->gpr[1], cpu->gpr[4], irqState);\n'
+     '        ScheduleSleepTimer(currentThread, ticks);\n        MarkParkOutstanding(currentThread);\n'),
+    ('src/hle/os/os_sleep.cpp',
+     '        // Mark thread as WAITING\n        ::Memory::Write16(currentThread + 0x2C8u, 4);\n',
+     '        SaveStateNoteWait(currentThread, 1, queuePtr, cpu->lr, cpu->gpr[1], cpu->gpr[4], irqState);  // save states\n'
+     '        // Mark thread as WAITING\n        ::Memory::Write16(currentThread + 0x2C8u, 4);\n'),
+    # Save states: served at the frame head, before anything else the fps apply does.
+    ('src/hle/basara_frameskip.cpp',
+     'extern "C" void UtageFpsApply_HLE(CpuContext* ctx) {\n    UtageRefreshViews();\n',
+     'void SaveState_FrameHead(CpuContext* ctx);  // savestate.cpp: a queued save or load, else nothing\n'
+     'extern "C" void UtageFpsApply_HLE(CpuContext* ctx) {\n'
+     '    if (ctx->lr == 0x800CC6D4u) SaveState_FrameHead(ctx);\n'
+     '    UtageRefreshViews();\n'),
+    ('src/hle/basara_frameskip.cpp',
+     '        RT_LOGF(RT_TAG_VI, "camera: battle view widened, distance %.2f (aspect %.3f)\\n", k,\n                m[0] != 0.0f ? m[5] / m[0] : 0.0f);\n    }\n}\n',
+     r'''        RT_LOGF(RT_TAG_VI, "camera: battle view widened, distance %.2f (aspect %.3f)\n", k,
+                m[0] != 0.0f ? m[5] / m[0] : 0.0f);
+    }
+}
+
+// Save states (savestate.cpp): the game state this file mirrors on the host, kept with a state (the fps
+// the game asked for, its frame wait, the movie wait), and on a load the per-session caches of guest
+// addresses (the camera the distance widened, the lock target, the views to rebuild) start over, so they
+// never write through an address from another session. fps: 1 float; flags: 4 bytes.
+void UtageSaveStateMirrors(bool restore, float* fps, uint8_t* flags) {
+    if (!restore) {
+        *fps = g_utageFps;
+        flags[0] = g_utageFpsSeen ? 1 : 0;
+        flags[1] = g_utageWait;
+        flags[2] = g_utageWaitSeen ? 1 : 0;
+        flags[3] = g_utageMovieWait ? 1 : 0;
+        return;
+    }
+    g_utageFps = *fps;
+    g_utageFpsSeen = flags[0] != 0;
+    g_utageWait = flags[1];
+    g_utageWaitSeen = flags[2] != 0;
+    g_utageMovieWait = flags[3] != 0;
+    g_utageMode = -1;  // the next frame head applies the fps and the wait to sMain again
+    g_renderSceneChange = true;
+    g_renderLeaveOut = false;
+    g_fovCamera = 0;
+    g_fovWritten = 0.0f;
+    LockOff();
+    g_utageViewCount = 0;
+}
+'''),
+    # Save states: the VI state a state carries (retrace count, framebuffers, black, callbacks, sizes and
+    # the pending values), as plain words; the retrace clock starts over from now.
+    ('src/hle/vi.cpp',
+     'static void SeedViStateForInit(CpuContext* ctx, const char* who)\n',
+     r'''// Save states (savestate.cpp): kSaveStateViWords words in, or out with restore.
+constexpr size_t kSaveStateViWords = 32;
+bool VI_SaveStateWords(bool restore, uint32_t* w, size_t n) {
+    if (n != kSaveStateViWords) return false;
+    std::lock_guard<std::mutex> lock(g_viMutex);
+    ViState& v = g_vi;
+    uint32_t* const fields[] = {&v.tvFormat, &v.nextFrameBuffer, &v.currentFrameBuffer, &v.retraceCount,
+                                &v.preRetraceCallback, &v.postRetraceCallback, &v.renderWidth, &v.renderHeight,
+                                &v.viXOrigin, &v.viYOrigin, &v.xfbWidth, &v.xfbHeight, &v.readyXfb,
+                                &v.pendingNextFrameBuffer, &v.pendingTvFormat, &v.pendingRenderWidth,
+                                &v.pendingRenderHeight, &v.pendingViXOrigin, &v.pendingViYOrigin,
+                                &v.pendingXfbWidth, &v.pendingXfbHeight};
+    constexpr size_t kFields = sizeof(fields) / sizeof(fields[0]);
+    static_assert(kFields + 8 <= kSaveStateViWords);
+    bool* const bools[] = {&v.initialized, &v.black, &v.fieldOdd, &v.hasValidXfb, &v.pendingBlack, &v.flushArmed};
+    if (!restore) {
+        for (size_t i = 0; i < kSaveStateViWords; ++i) w[i] = 0;
+        for (size_t i = 0; i < kFields; ++i) w[i] = *fields[i];
+        for (size_t i = 0; i < 6; ++i) w[kFields + i] = *bools[i] ? 1u : 0u;
+        w[kFields + 6] = static_cast<uint32_t>(v.retraceInterval.count());
+        w[kFields + 7] = static_cast<uint32_t>(v.pendingRetraceInterval.count());
+        return true;
+    }
+    for (size_t i = 0; i < kFields; ++i) *fields[i] = w[i];
+    for (size_t i = 0; i < 6; ++i) *bools[i] = w[kFields + i] != 0;
+    if (w[kFields + 6] != 0) v.retraceInterval = std::chrono::microseconds(w[kFields + 6]);
+    if (w[kFields + 7] != 0) v.pendingRetraceInterval = std::chrono::microseconds(w[kFields + 7]);
+    v.lastRetrace = Clock::now();
+    return true;
+}
+
+static void SeedViStateForInit(CpuContext* ctx, const char* who)
+'''),
+    # Save states: the AX DSP mail protocol and the values the mix carries from one frame to the next.
+    ('src/hle/audio/ax_mix.cpp',
+     '    void SetMixWorkerEnabled(bool enabled) {\n        std::lock_guard<std::mutex> lock(m_mutex);\n        m_mixWorkerEnabled = enabled;\n    }\n',
+     r'''    void SetMixWorkerEnabled(bool enabled) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_mixWorkerEnabled = enabled;
+    }
+
+    // Save states (savestate.cpp): the mail protocol and the carried mix values, with the worker idle.
+    void SaveStateBytes(std::vector<uint8_t>& out) {
+        JoinMix();
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const auto put = [&out](const void* p, size_t n) {
+            const auto* b = static_cast<const uint8_t*>(p);
+            out.insert(out.end(), b, b + n);
+        };
+        const uint32_t words[] = {static_cast<uint32_t>(m_mailState), m_toDspBusy ? 1u : 0u, m_cmdListSize,
+                                  m_lastCpuMail, m_compressorPos, m_deferredResumeCallbacks,
+                                  static_cast<uint32_t>(m_cpuMails.size()), m_lastMainVolume};
+        put(words, sizeof(words));
+        put(m_cmdList.data(), sizeof(m_cmdList));
+        for (uint32_t mail : m_cpuMails) put(&mail, 4);
+        put(&m_limiterGain, sizeof(m_limiterGain));
+        put(m_lastAuxVolumes.data(), sizeof(m_lastAuxVolumes));
+    }
+
+    bool LoadStateBytes(const uint8_t* p, size_t n) {
+        JoinMix();
+        std::lock_guard<std::mutex> lock(m_mutex);
+        uint32_t words[8];
+        const size_t fixed = sizeof(words) + sizeof(m_cmdList);
+        if (n < fixed) return false;
+        std::memcpy(words, p, sizeof(words));
+        const size_t mails = words[6];
+        if (n != fixed + mails * 4 + sizeof(m_limiterGain) + sizeof(m_lastAuxVolumes)) return false;
+        m_mailState = static_cast<MailState>(words[0]);
+        m_toDspBusy = words[1] != 0;
+        m_cmdListSize = words[2];
+        m_lastCpuMail = words[3];
+        m_compressorPos = words[4];
+        m_deferredResumeCallbacks = words[5];
+        m_lastMainVolume = static_cast<uint16_t>(words[7]);
+        std::memcpy(m_cmdList.data(), p + sizeof(words), sizeof(m_cmdList));
+        const uint8_t* q = p + fixed;
+        m_cpuMails.clear();
+        for (size_t i = 0; i < mails; ++i, q += 4) {
+            uint32_t mail;
+            std::memcpy(&mail, q, 4);
+            m_cpuMails.push_back(mail);
+        }
+        std::memcpy(&m_limiterGain, q, sizeof(m_limiterGain));
+        std::memcpy(m_lastAuxVolumes.data(), q + sizeof(m_limiterGain), sizeof(m_lastAuxVolumes));
+        return true;
+    }
+'''),
+    ('src/hle/audio/ax_mix.cpp',
+     'void Init() {\n    InitAram();\n    Instance().Initialize();\n}\n',
+     'void Init() {\n    InitAram();\n    Instance().Initialize();\n}\n\n'
+     '// Save states (savestate.cpp).\n'
+     'void SaveStateBytes(std::vector<uint8_t>& out) { Instance().SaveStateBytes(out); }\n'
+     'bool LoadStateBytes(const uint8_t* p, size_t n) { return Instance().LoadStateBytes(p, n); }\n'),
+    # Save states: the AI DMA registers (not in guest RAM); the elapsed-time accumulator starts over.
+    ('src/hle/audio/audio.cpp',
+     '\nnamespace {\n\n// Wall-clock delta since the previous poll, from whichever pump ran it.',
+     r'''
+// Save states (savestate.cpp): 8 words in, or out with restore.
+bool Audio_SaveStateWords(bool restore, uint32_t* w, size_t n) {
+    if (n != 8) return false;
+    std::lock_guard<std::mutex> lock(g_ai.mutex);
+    if (!restore) {
+        w[0] = g_ai.startAddr;
+        w[1] = g_ai.registerStartAddr;
+        w[2] = g_ai.length;
+        w[3] = g_ai.callback;
+        w[4] = g_ai.enabled ? 1u : 0u;
+        w[5] = g_ai.sampleRate;
+        w[6] = g_ai.bytesLeft;
+        w[7] = 0;
+        return true;
+    }
+    g_ai.startAddr = w[0];
+    g_ai.registerStartAddr = w[1];
+    g_ai.length = w[2];
+    g_ai.callback = w[3];
+    g_ai.enabled = w[4] != 0;
+    if (w[5] != 0) g_ai.sampleRate = w[5];
+    g_ai.bytesLeft = w[6];
+    g_ai.accumulatorSeconds = 0.0;
+    return true;
+}
+
+namespace {
+
+// Wall-clock delta since the previous poll, from whichever pump ran it.'''),
+    # Save states: the z scale the projection HLE keeps, saved and put back with a state.
+    ('src/hle/gx/gx_transform.cpp',
+     'static float g_utageZOffset = 0.0f;\n',
+     'static float g_utageZOffset = 0.0f;\n'
+     '// Save states (savestate.cpp): set (0/1), multiplier, offset.\n'
+     'void GxSaveStateZScale(bool restore, float* v) {\n'
+     '    if (!restore) {\n'
+     '        v[0] = g_utageZScaleSet ? 1.0f : 0.0f;\n'
+     '        v[1] = g_utageZMul;\n'
+     '        v[2] = g_utageZOffset;\n'
+     '        return;\n'
+     '    }\n'
+     '    g_utageZScaleSet = v[0] != 0.0f;\n'
+     '    g_utageZMul = v[1];\n'
+     '    g_utageZOffset = v[2];\n'
+     '}\n'),
+    # Save states: after a load what the HLE last sent aurora and the display-list caches start over.
+    ('src/hle/gx/gx_dl.cpp',
+     'static void InvalidateAppliedAuroraState() {\n    s_appliedVtxDescValid = false;\n    s_appliedVtxAttrFmtValid = false;\n    s_appliedVtxStateMatchesHle = false;\n    for (auto& array : s_appliedArrays) {\n        array.valid = false;\n    }\n}\n',
+     r'''static void InvalidateAppliedAuroraState() {
+    s_appliedVtxDescValid = false;
+    s_appliedVtxAttrFmtValid = false;
+    s_appliedVtxStateMatchesHle = false;
+    for (auto& array : s_appliedArrays) {
+        array.valid = false;
+    }
+}
+
+// Save states (savestate.cpp): after a load, what was last sent to aurora and the display-list scans start over.
+void GxSaveStateResetCaches() {
+    InvalidateAppliedAuroraState();
+    auto& cache = DlScanCache();
+    cache.records.clear();
+    std::fill(cache.slots.begin(), cache.slots.end(), DlScanCacheState::Slot{});
+    cache.storedCommandBytes = 0;
+    std::fill(cache.registerOnly.begin(), cache.registerOnly.end(), DlRegisterOnlyEntry{});
+    cache.registerOnlyCount = 0;
+}
+'''),
 ]
 
 

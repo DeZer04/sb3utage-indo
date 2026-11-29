@@ -190,6 +190,15 @@ void aurora_set_present_schedule(uint64_t baseNanos, uint64_t intervalNanos);
 // slot group from this, backing off after misses. Only paced presents may report.
 void aurora_report_producer_paced(bool paced);
 void aurora_request_frame_capture(uint32_t frame, const char* outputPath);
+// The frame counter aurora_request_frame_capture compares against.
+uint32_t aurora_current_frame(void);
+// Save states (the runtime's hle/savestate.cpp): the logical GX state (decoded registers, the GX API's
+// register shadow, the register caches) as one blob of aurora_savestate_gx_size() bytes. Restoring it
+// also drops the copy textures and has the texture caches prove their entries again. Both drain the GX
+// thread first.
+size_t aurora_savestate_gx_size(void);
+bool aurora_savestate_gx_capture(void* out, size_t size);
+bool aurora_savestate_gx_restore(const void* data, size_t size);
 bool aurora_flush_efb_copies_to_ram();
 bool aurora_flush_efb_copy_to_ram(void* dest);
 

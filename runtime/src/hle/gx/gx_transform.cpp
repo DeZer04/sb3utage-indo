@@ -48,6 +48,18 @@ namespace {
 static bool g_utageZScaleSet = false;
 static float g_utageZMul = 16777215.0f;
 static float g_utageZOffset = 0.0f;
+// Save states (savestate.cpp): set (0/1), multiplier, offset.
+void GxSaveStateZScale(bool restore, float* v) {
+    if (!restore) {
+        v[0] = g_utageZScaleSet ? 1.0f : 0.0f;
+        v[1] = g_utageZMul;
+        v[2] = g_utageZOffset;
+        return;
+    }
+    g_utageZScaleSet = v[0] != 0.0f;
+    g_utageZMul = v[1];
+    g_utageZOffset = v[2];
+}
 // Rewrites the viewport depth registers (XF 0x101C zRange, 0x101F farZ) from the stored viewport and
 // the SDK depth multiplier/offset.
 static void UtageEmitViewportDepth() {

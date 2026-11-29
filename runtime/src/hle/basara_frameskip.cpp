@@ -272,7 +272,9 @@ int BasaraFrameskip_Mode() {
     return g_utageThermalLock ? ThermalMode(Mode()) : Mode();
 }
 
+void SaveState_FrameHead(CpuContext* ctx);  // savestate.cpp: a queued save or load, else nothing
 extern "C" void UtageFpsApply_HLE(CpuContext* ctx) {
+    if (ctx->lr == 0x800CC6D4u) SaveState_FrameHead(ctx);
     UtageRefreshViews();
     UtageLockOnUpdate();
     Cheats::Apply();  // Settings > Cheats
@@ -1120,5 +1122,32 @@ void UtageWidenProjection(float* m, uint32_t lr) {
         RT_LOGF(RT_TAG_VI, "camera: battle view widened, distance %.2f (aspect %.3f)\n", k,
                 m[0] != 0.0f ? m[5] / m[0] : 0.0f);
     }
+}
+
+// Save states (savestate.cpp): the game state this file mirrors on the host, kept with a state (the fps
+// the game asked for, its frame wait, the movie wait), and on a load the per-session caches of guest
+// addresses (the camera the distance widened, the lock target, the views to rebuild) start over, so they
+// never write through an address from another session. fps: 1 float; flags: 4 bytes.
+void UtageSaveStateMirrors(bool restore, float* fps, uint8_t* flags) {
+    if (!restore) {
+        *fps = g_utageFps;
+        flags[0] = g_utageFpsSeen ? 1 : 0;
+        flags[1] = g_utageWait;
+        flags[2] = g_utageWaitSeen ? 1 : 0;
+        flags[3] = g_utageMovieWait ? 1 : 0;
+        return;
+    }
+    g_utageFps = *fps;
+    g_utageFpsSeen = flags[0] != 0;
+    g_utageWait = flags[1];
+    g_utageWaitSeen = flags[2] != 0;
+    g_utageMovieWait = flags[3] != 0;
+    g_utageMode = -1;  // the next frame head applies the fps and the wait to sMain again
+    g_renderSceneChange = true;
+    g_renderLeaveOut = false;
+    g_fovCamera = 0;
+    g_fovWritten = 0.0f;
+    LockOff();
+    g_utageViewCount = 0;
 }
 

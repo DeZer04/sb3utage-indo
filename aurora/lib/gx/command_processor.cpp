@@ -9,6 +9,7 @@
 #include "dolphin/gx/GXAurora.h"
 #include "gx.hpp"
 #include "gx_fmt.hpp"
+#include "frame_interpolation.hpp"
 #include "pipeline.hpp"
 #include "shader_info.hpp"
 #include "vertex_loader.hpp"
@@ -28,6 +29,8 @@
 #include <cstring>
 #include <mutex>
 #include <optional>
+#include <new>
+#include <type_traits>
 #include <vector>
 
 namespace aurora::gx::fifo {
@@ -3828,7 +3831,98 @@ bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
   return true;
 }
 
+// ---- Save states (the runtime's hle/savestate.cpp) ----
+// The logical GX state as one plain blob: every decoded register field of g_gxState that holds no
+// host object, the GX API's register shadow (__gx) and the three register caches that let unchanged
+// writes skip the decode. They are saved and put back together, so the decode carries on exactly as
+// it would have in the saved session: the game keeps its own shadow of what it set and skips calls it
+// thinks are redundant. Host objects (bound textures, vertex array pointers, copy textures) are not
+// in it; the runtime binds textures again and the copies are dropped.
+namespace savestate {
+#define AURORA_SAVESTATE_GX_FIELDS(X)                                                                          \
+  X(pnMtx) X(currentPnMtx) X(proj) X(projType) X(fog) X(cullMode) X(lineWidth) X(pointSize)                  \
+  X(lineTexOffset) X(pointTexOffset) X(lineHalfAspect) X(blendMode) X(blendFacSrc) X(blendFacDst) X(blendOp) \
+  X(depthFunc) X(clearColor) X(clearDepth) X(pixelFmt) X(zFmt) X(zCompLocBeforeTex) X(zTextureOp)           \
+  X(zTextureFmt) X(zTextureBias) X(dstAlpha) X(alphaCompare) X(colorRegs) X(kcolors) X(colorChannelConfig)  \
+  X(colorChannelState) X(lights) X(tevStages) X(viewportPolicy) X(logicalViewport) X(logicalScissor)        \
+  X(xfViewport) X(xfProjection) X(texMtxs) X(ptTexMtxs) X(tcgs) X(texCoordScales) X(vtxDesc)                \
+  X(sourceVtxDesc) X(vtxFmts) X(tevSwapTable) X(indStages) X(indTexMtxs) X(indTexMask) X(boundingBox)       \
+  X(texCopySrc) X(dispCopySrc) X(texCopySrcRenderSpace) X(texCopyFmt) X(texCopyDstWidth)                    \
+  X(texCopyDstHeight) X(texCopyHalfScale) X(dispCopyDstWidth) X(dispCopyDstHeight) X(dispCopyYScale)        \
+  X(dispCopyGamma) X(copyFilterAa) X(copyFilterVf) X(copyFilterSamplePattern) X(copyFilterVFilter)          \
+  X(copyClamp) X(dispCopyFrame2Field) X(fieldMask) X(fieldMode) X(revBits) X(fogRange) X(xfError)           \
+  X(dualTex) X(zScale) X(zOffset) X(scissorOffsetX) X(scissorOffsetY) X(depthCompare) X(depthUpdate)       \
+  X(colorUpdate) X(alphaUpdate) X(numChans) X(xfNumNormals) X(numIndStages) X(numTevStages) X(numTexGens)   \
+  X(bpRegCache) X(xfRegCache) X(xfRegCacheValid)
+
+struct Blob {
+  u32 magic = 0x53475842; // "BXGS"
+  u32 size = sizeof(Blob);
+#define AURORA_SAVESTATE_FIELD(f) decltype(GXState::f) f;
+  AURORA_SAVESTATE_GX_FIELDS(AURORA_SAVESTATE_FIELD)
+#undef AURORA_SAVESTATE_FIELD
+  __GXData_struct gxData;
+  std::array<u32, 0x100> cpCache;
+  std::array<bool, 0x100> cpCacheValid;
+};
+// The math types (Vec4, Mat3x4...) declare their own copy assignment, a memcpy of their floats, so
+// the blob is not formally trivially copyable; its bytes are still all it is.
+static_assert(std::is_trivially_copyable_v<__GXData_struct>, "gxData");
+static_assert(std::is_standard_layout_v<Blob>, "the save-state blob is copied as bytes");
+
+bool capture(void* out, size_t size) noexcept {
+  if (out == nullptr || size != sizeof(Blob)) return false;
+  AURORA_GX_SYNC(Other);
+  auto* blob = new (out) Blob{};
+#define AURORA_SAVESTATE_CAPTURE(f) blob->f = g_gxState.f;
+  AURORA_SAVESTATE_GX_FIELDS(AURORA_SAVESTATE_CAPTURE)
+#undef AURORA_SAVESTATE_CAPTURE
+  blob->gxData = *__gx;
+  blob->cpCache = s_cpRegisterCache;
+  blob->cpCacheValid = s_cpRegisterCacheValid;
+  return true;
+}
+
+bool restore(const void* data, size_t size) noexcept {
+  if (data == nullptr || size != sizeof(Blob)) return false;
+  Blob blob;
+  std::memcpy(static_cast<void*>(&blob), data, sizeof(Blob));
+  if (blob.magic != 0x53475842 || blob.size != sizeof(Blob)) return false;
+  AURORA_GX_SYNC(Other);
+#define AURORA_SAVESTATE_RESTORE(f) g_gxState.f = blob.f;
+  AURORA_SAVESTATE_GX_FIELDS(AURORA_SAVESTATE_RESTORE)
+#undef AURORA_SAVESTATE_RESTORE
+  *__gx = blob.gxData;
+  s_cpRegisterCache = blob.cpCache;
+  s_cpRegisterCacheValid = blob.cpCacheValid;
+  // The renderer's viewport and scissor follow the restored logical ones (the render size may differ
+  // from the saved session's): a value that can never match makes the viewport go out again.
+  g_gxState.renderViewport = gfx::Viewport{-1.f, -1.f, -1.f, -1.f, -1.f, -1.f};
+  set_logical_viewport(blob.logicalViewport);
+  set_logical_scissor(blob.logicalScissor);
+  g_gxState.preparedLightsDirty = true;
+  g_gxState.stateDirty = true;
+  g_gxState.pipelineStateGeneration = next_gx_state_epoch();
+  g_gxState.clearVtxSizeCache();
+  // GPU-only copies of the old session's frames mean nothing in the loaded one; the texture caches
+  // prove their entries again from guest bytes.
+  clear_copy_texture_cache();
+  invalidate_static_texture_cache();
+  mark_frame_interpolation_replay_unsafe();
+  return true;
+}
+} // namespace savestate
+
 } // namespace aurora::gx::fifo
+
+extern "C" size_t aurora_savestate_gx_size() { return sizeof(aurora::gx::fifo::savestate::Blob); }
+extern "C" bool aurora_savestate_gx_capture(void* out, size_t size) {
+  return aurora::gx::fifo::savestate::capture(out, size);
+}
+extern "C" bool aurora_savestate_gx_restore(const void* data, size_t size) {
+  return aurora::gx::fifo::savestate::restore(data, size);
+}
+extern "C" uint32_t aurora_current_frame() { return aurora::gfx::current_frame(); }
 
 // NSMBW: widen 16:9 perspective cameras to `aspect` (the screen's, when wider than 16:9; 0 = off).
 extern std::atomic<uint64_t> g_statCopies, g_statCopyCreates;

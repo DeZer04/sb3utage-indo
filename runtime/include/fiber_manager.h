@@ -99,6 +99,8 @@ public:
     // a watchdog can call it while guest code holds the fiber mutex without deadlocking.
     static void DumpGuestThreads(std::ostream& os);
     static bool IsTerminated(uint32_t guestThreadAddr);
+    // Save states (savestate.cpp): visit every fiber with the table lock held.
+    static void ForEachFiberForSaveState(void (*fn)(void* user, uint32_t thread, GuestFiber& fiber), void* user);
 
 private:
     // The fiber entry point wrapper
