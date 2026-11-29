@@ -438,11 +438,31 @@ void Quiesce() {
     aurora_wait_for_frame_worker();
 }
 
+// An MT object's class name: vtable slot 6 is getDTI, a lis/addi/blr returning its MtDTI, whose +4 is the name
+// (as basara_frameskip.cpp's lock target reads it).
+std::string ClassName(uint32_t obj) {
+    std::string name;
+    const uint32_t vt = Rd32(obj);
+    if (obj == 0 || vt < 0x80000000u || vt == 0xDEADDEADu) return name;
+    const uint32_t fn = Rd32(vt + 0x18u), i0 = Rd32(fn), i1 = Rd32(fn + 4u), i2 = Rd32(fn + 8u);
+    if ((i0 >> 26) != 15u || (i1 >> 26) != 14u || i2 != 0x4E800020u) return name;
+    const uint32_t dti = ((i0 & 0xFFFFu) << 16) + static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(i1 & 0xFFFFu)));
+    const uint32_t text = Rd32(dti + 4u);
+    for (uint32_t k = 0; k < 32 && text != 0xDEADDEADu; ++k) {
+        const uint32_t word = Rd32((text + k) & ~3u);
+        const char c = static_cast<char>((word >> (8 * (3 - ((text + k) & 3u)))) & 0xFFu);
+        if (c == 0) break;
+        name.push_back(c);
+    }
+    return name;
+}
+
+// For the slot list: a battle has the player camera (sUnit move line 38, uPlCamera); the game asks for 30 fps
+// in its cutscenes.
 std::string SceneLabel(float fps) {
     const uint32_t unitSystem = Rd32(0x808F4020u);
-    const bool battle = unitSystem != 0 && unitSystem != 0xDEADDEADu &&
-                        Rd32(unitSystem + 0x20u + 0x18u * 38u + 0xCu) != 0 &&
-                        Rd32(unitSystem + 0x20u + 0x18u * 38u + 0xCu) != 0xDEADDEADu;  // the player camera
+    const uint32_t camera = unitSystem != 0 && unitSystem != 0xDEADDEADu ? Rd32(unitSystem + 0x20u + 0x18u * 38u + 0xCu) : 0;
+    const bool battle = camera != 0 && camera != 0xDEADDEADu && ClassName(camera) == "uPlCamera";
     if (fps == 30.0f) return battle ? "battle-cutscene" : "cutscene";
     return battle ? "battle" : "menu";
 }
@@ -973,7 +993,7 @@ void Post(std::function<void()> job) {
 // ---------------------------------------------------------------------------------------------------
 // Requests. g_frameWork is the frame head's one check: nonzero while a request waits (or the PC test
 // driver runs).
-enum : int { kOpNone = 0, kOpSave = 1, kOpLoad = 2 };
+enum : int { kOpNone = 0, kOpSave = 1, kOpLoad = 2, kOpWriting = 3 };  // writing: a save's file is on the worker
 std::atomic<int> g_frameWork{0};
 std::atomic<int> g_op{kOpNone};      // what the frame head should do
 std::atomic<int> g_opSlot{0};
@@ -1218,6 +1238,7 @@ Try DoSave(CpuContext* ctx, int slot) {
     const size_t tmpNew = pending->size();
     ++g_savesDone;
     RequestShot("save", g_savesDone + g_loadsDone, 2);
+    g_op.store(kOpWriting, std::memory_order_relaxed);  // done here; Finish ends it once the file is written
     auto shared = std::make_shared<std::vector<uint8_t>>(std::move(payload));
     Post([slot, header, shared, pending, ramMs, nonZero, tmpFiles, tmpNew, scene] {
         const auto w0 = Clock::now();
@@ -1432,7 +1453,7 @@ const bool g_testDriverReady = InitTestDriver();
 void FrameHeadSlow(CpuContext* ctx) {
     PollTestDriver();
     const int op = g_op.load(std::memory_order_relaxed);
-    if (op == kOpNone) return;
+    if (op == kOpNone || op == kOpWriting) return;
     const int slot = g_opSlot.load(std::memory_order_relaxed);
     if (op == kOpLoad && !g_loadReady.load(std::memory_order_acquire)) return;  // still reading
     if (!g_opStarted) {
