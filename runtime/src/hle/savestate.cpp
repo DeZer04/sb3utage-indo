@@ -1094,12 +1094,28 @@ bool Request(int op, int slot) {
 // Save, at a frame head.
 enum class Try { Done, Retry };
 
+// The wait sites of the four permanent workers when they are idle (the census, every scene outside loading
+// screens, movies and save dialogs): the DVD status poll, sSound's StreamThread, MT's two loaders. A save
+// waits for a frame head where every other thread is parked at one of them, so a state can be loaded from
+// any idle scene; elsewhere (a load going on, a save dialog's worker) it is refused after a few seconds.
+bool IdleSite(uint32_t lr) {
+    return lr == 0x8065FDA0u || lr == 0x807409A8u || lr == 0x807262E4u || lr == 0x80726A18u;
+}
+
 Try DoSave(CpuContext* ctx, int slot) {
     std::string why;
     std::vector<ParkRec> parks;
     if (HostBusy(why) || !CollectParks(parks, why)) {
         g_lastRefusal = why;
         return Try::Retry;
+    }
+    for (const ParkRec& r : parks) {
+        if (!IdleSite(r.lr)) {
+            char buf[120];
+            std::snprintf(buf, sizeof(buf), "thread %08X is busy (waits at %08X: loading or saving)", r.thread, r.lr);
+            g_lastRefusal = buf;
+            return Try::Retry;
+        }
     }
     const auto t0 = Clock::now();
     Quiesce();
@@ -1108,12 +1124,20 @@ Try DoSave(CpuContext* ctx, int slot) {
     uint8_t flags[4] = {};
     UtageSaveStateMirrors(false, &fps, flags);
 
+    // RAM straight into the payload (no second copy): the worst case reserved, untouched pages cost nothing.
     std::vector<uint8_t> payload;
-    payload.reserve(96u << 20);
-    std::vector<uint8_t> body;
+    payload.reserve(160u << 20);
     size_t nonZero = 0;
-    CaptureRam(body, nonZero);
-    PutChunk(payload, Fourcc("RAM "), body);
+    {
+        Writer w{payload};
+        w.Pod(Fourcc("RAM "));
+        const size_t sizeAt = payload.size();
+        w.Pod(uint64_t{0});
+        CaptureRam(payload, nonZero);
+        const uint64_t ramBytes = payload.size() - sizeAt - sizeof(uint64_t);
+        std::memcpy(payload.data() + sizeAt, &ramBytes, sizeof(ramBytes));
+    }
+    std::vector<uint8_t> body;
     const auto tRam = Clock::now();
 
     body.clear();

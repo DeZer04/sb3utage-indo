@@ -4774,6 +4774,8 @@ namespace {
     }
 }
 
+} // namespace
+
 // Save states (savestate.cpp): after a load, what was last sent to aurora and the display-list scans start over.
 void GxSaveStateResetCaches() {
     InvalidateAppliedAuroraState();
@@ -4784,6 +4786,8 @@ void GxSaveStateResetCaches() {
     std::fill(cache.registerOnly.begin(), cache.registerOnly.end(), DlRegisterOnlyEntry{});
     cache.registerOnlyCount = 0;
 }
+
+namespace {
 '''),
 ]
 
