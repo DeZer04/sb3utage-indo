@@ -24,7 +24,7 @@ The game's PowerPC code is recompiled to C++ ahead of time on a PC and built int
 
 - **Project resmi DeZer04.** Ada project Utage 3 lain yang tidak terkait. Unduh hanya dari repository ini atau situsnya: <https://dezer04.github.io/sb3utage-indo/>.
 - **Kebutuhan:** Android 10 ke atas (arm64) dan dump disc milikmu sendiri (`.iso` atau `.rvz`, `S3HJ08`). Vulkan disarankan.
-- **Main di Dolphin (PC/Android) atau Wii:** pakai [patcher ISO di browser](https://dezer04.github.io/sb3utage-indo/patcher/) atau aplikasi Android [Basara 3 Utage : Patcher](https://github.com/DeZer04/sengoku-basara-2-heroes-id/releases/tag/app-v1.1.0) untuk membuat ISO berbahasa Indonesia dari game milikmu (ISO/RVZ), dicocokkan dengan SHA-1 rilis. Atau [patcher folder Riivolution](https://dezer04.github.io/sb3utage-indo/patcher/riivolution.html) (Dolphin PC, game Jepang tetap utuh).
+- **Main di Dolphin (PC/Android) atau Wii:** pakai [patcher ISO di browser](https://dezer04.github.io/sb3utage-indo/patcher/) atau aplikasi Android [Basara Indo Patcher](https://github.com/DeZer04/sengoku-basara-2-heroes-id/releases/tag/app-v1.1.1) untuk membuat ISO berbahasa Indonesia dari game milikmu (ISO/RVZ), dicocokkan dengan SHA-1 rilis. Atau [patcher folder Riivolution](https://dezer04.github.io/sb3utage-indo/patcher/riivolution.html) (Dolphin PC, game Jepang tetap utuh).
 - **Unduh** APK hanya dari halaman [Releases](../../releases) repository ini.
 - **Terjemahan Indonesia** teks game: di tab **Patch** layar awal aplikasi, pilih **Full Patch Indo**, **Full Indo + Tekstur Sin-Nohara** (Full Patch dengan mod tekstur buatan Sin-Nohara, sejak 1.0.4), atau **Deskripsi Only** lalu **Pasang**. Semuanya bisa diunduh langsung di aplikasi (daftar [`patches.json`](patches.json)); file `.patch` lain dipasang dari folder Download atau `SB3Utage/Patch`. Ganti ke Jepang asli kapan saja tanpa pasang ulang (Pengaturan > Sistem > Patch Terjemahan). Sejak 1.0.7, update patch cukup mengunduh file yang berubah.
 - **Pengaturan** ada di menu dalam game (tombol Back atau ikon roda gigi), dalam bahasa Inggris dan Indonesia.
@@ -88,7 +88,7 @@ Your phone is not here, or runs differently? Send a Share Log (see [Reporting a 
 
 **Updates:** new versions are posted on [Releases](../../releases), and the app offers them itself. Installing a new version over the old one keeps your save and settings.
 
-**Dolphin or a Wii:** the [ISO patcher](https://dezer04.github.io/sb3utage-indo/patcher/) in a browser, or the Android app [Basara 3 Utage : Patcher](https://github.com/DeZer04/sengoku-basara-2-heroes-id/releases/tag/app-v1.1.0), makes an Indonesian ISO from your own dump (ISO or RVZ) and checks it against the release's SHA-1. The ISO patches are the `disc-v*` and `disc-desc-v*` [releases](../../releases). For Dolphin on a PC, the [Riivolution patcher](https://dezer04.github.io/sb3utage-indo/patcher/riivolution.html) makes a folder instead and leaves the Japanese game untouched.
+**Dolphin or a Wii:** the [ISO patcher](https://dezer04.github.io/sb3utage-indo/patcher/) in a browser, or the Android app [Basara Indo Patcher](https://github.com/DeZer04/sengoku-basara-2-heroes-id/releases/tag/app-v1.1.1), makes an Indonesian ISO from your own dump (ISO or RVZ) and checks it against the release's SHA-1. The ISO patches are the `disc-v*` and `disc-desc-v*` [releases](../../releases). For Dolphin on a PC, the [Riivolution patcher](https://dezer04.github.io/sb3utage-indo/patcher/riivolution.html) makes a folder instead and leaves the Japanese game untouched.
 
 ## Saves
 
