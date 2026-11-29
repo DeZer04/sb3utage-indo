@@ -2,10 +2,24 @@
   "patches": [
     {
       "id": "full",
-      "version": "1.3",
-      "url": "https://github.com/DeZer04/sb3utage-indo/releases/download/v1.0.5/SB3U-INDO-Full-v1.3.patch",
-      "size": 256997369,
-      "sha256": "4652d92e9a75dd63e9e5270156b599152c716e5d311081fc598263f1d325dfe7"
+      "version": "1.3.2",
+      "url": "https://github.com/DeZer04/sb3utage-indo/releases/download/v1.0.7/SB3U-INDO-Full-v1.3.2.patch",
+      "size": 265247494,
+      "sha256": "b9a30e75ba110d7a33a485966c2c0594f40cbae3bc405592c9ac42a0b53eb86c",
+      "updates": [
+        {
+          "from": "1.3",
+          "url": "https://github.com/DeZer04/sb3utage-indo/releases/download/v1.0.7/SB3U-INDO-Full-v1.3.2-update-from-1.3.patch",
+          "size": 88934118,
+          "sha256": "355c6404ed78b1dcf4c733c03dfbe98651b1ac6b716f06a1c6d49146bca3388b"
+        },
+        {
+          "from": "1.3.1",
+          "url": "https://github.com/DeZer04/sb3utage-indo/releases/download/v1.0.7/SB3U-INDO-Full-v1.3.2-update-from-1.3.1.patch",
+          "size": 83441360,
+          "sha256": "6b25fc683f8f060597731f0757e943fe2026a70e5085957deba7601b872295bb"
+        }
+      ]
     },
     {
       "id": "desc",
@@ -18,10 +32,30 @@
   "patches2": [
     {
       "id": "full-sn",
-      "version": "1.3.1",
-      "url": "https://github.com/DeZer04/sb3utage-indo/releases/download/v1.0.6.1/SB3U-INDO-Full-SinNohara-v1.3.1.patch",
-      "size": 313996410,
-      "sha256": "a97221850a76549eb9252dbfeada8602e5faa09de9fc982a738fb3d632652ca2"
+      "version": "1.3.3",
+      "url": "https://github.com/DeZer04/sb3utage-indo/releases/download/v1.0.7/SB3U-INDO-Full-SinNohara-v1.3.3.patch",
+      "size": 322246580,
+      "sha256": "3dd3db83901d5d22cb6bcab0067bf2bb0d6fc0f4456d948356da5c0a5e9fd03b",
+      "updates": [
+        {
+          "from": "1.3.1",
+          "url": "https://github.com/DeZer04/sb3utage-indo/releases/download/v1.0.7/SB3U-INDO-Full-SinNohara-v1.3.3-update-from-1.3.1.patch",
+          "size": 88934202,
+          "sha256": "9962504ceb59be8baadf5fd7390bdb47d79d7a06acd05888035c4790a18396a8"
+        },
+        {
+          "from": "1.3.2",
+          "url": "https://github.com/DeZer04/sb3utage-indo/releases/download/v1.0.7/SB3U-INDO-Full-SinNohara-v1.3.3-update-from-1.3.2.patch",
+          "size": 83441442,
+          "sha256": "4198f5bee2d02ea708de56aa6416b1ae133ad3bc7e1e8ff0d06813843ff03f5e"
+        },
+        {
+          "from": "1.3",
+          "url": "https://github.com/DeZer04/sb3utage-indo/releases/download/v1.0.7/SB3U-INDO-Full-SinNohara-v1.3.3-update-from-1.3.patch",
+          "size": 93058907,
+          "sha256": "892645c73942ab1f5beb2c595b9f1840b7752661d7b220ce920d0ac3ab0c4792"
+        }
+      ]
     }
   ]
 }
