@@ -306,6 +306,27 @@ void process_event(SDL_Event& event) {
     });
     break;
   }
+  case SDL_EVENT_JOYSTICK_ADDED: {
+    // Every controller Android hands SDL, for reports of a pad that does nothing in the game (a PS3 pad,
+    // cheap USB pads): the game reads gamepads, and one SDL has no gamepad mapping for is only a joystick
+    // ("controller connected" below follows for a gamepad; generic USB pads get a mapping from the runtime
+    // right after, controller_mapping_wizard AutoMapGenericAndroidPad).
+    const SDL_JoystickID id = event.jdevice.which;
+    const char* name = SDL_GetJoystickNameForID(id);
+    int buttons = -1, axes = -1, hats = -1;
+    if (SDL_Joystick* joystick = SDL_OpenJoystick(id)) {
+      buttons = SDL_GetNumJoystickButtons(joystick);
+      axes = SDL_GetNumJoystickAxes(joystick);
+      hats = SDL_GetNumJoystickHats(joystick);
+      SDL_CloseJoystick(joystick);
+    }
+    char guid[33] = {};
+    SDL_GUIDToString(SDL_GetJoystickGUIDForID(id), guid, sizeof(guid));
+    Log.info("joystick added: {} (vendor {:04x}, product {:04x}), {} buttons, {} axes, {} hats, {}; guid {}",
+             name != nullptr ? name : "?", SDL_GetJoystickVendorForID(id), SDL_GetJoystickProductForID(id), buttons,
+             axes, hats, SDL_IsGamepad(id) ? "a gamepad" : "no gamepad mapping yet", guid);
+    break;
+  }
   case SDL_EVENT_GAMEPAD_ADDED: {
     auto instance = input::add_controller(event.gdevice.which);
     g_events.push_back(AuroraEvent{
