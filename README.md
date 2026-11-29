@@ -24,13 +24,13 @@ The game's PowerPC code is recompiled to C++ ahead of time on a PC and built int
 
 - **Project resmi DeZer04.** Ada project Utage 3 lain yang tidak terkait. Unduh hanya dari repository ini atau situsnya: <https://dezer04.github.io/sb3utage-indo/>.
 - **Kebutuhan:** Android 10 ke atas (arm64) dan dump disc milikmu sendiri (`.iso` atau `.rvz`, `S3HJ08`). Vulkan disarankan.
-- **Main di Dolphin (PC/Android) atau Wii:** pakai [patcher ISO di browser](https://dezer04.github.io/sb3utage-indo/patcher/) untuk membuat ISO berbahasa Indonesia dari game milikmu (ISO/RVZ), atau [patcher folder Riivolution](https://dezer04.github.io/sb3utage-indo/patcher/riivolution.html) (Dolphin PC, game Jepang tetap utuh).
+- **Main di Dolphin (PC/Android) atau Wii:** pakai [patcher ISO di browser](https://dezer04.github.io/sb3utage-indo/patcher/) atau aplikasi Android [Basara 3 Utage : Patcher](https://github.com/DeZer04/sengoku-basara-2-heroes-id/releases/tag/app-v1.1.0) untuk membuat ISO berbahasa Indonesia dari game milikmu (ISO/RVZ), dicocokkan dengan SHA-1 rilis. Atau [patcher folder Riivolution](https://dezer04.github.io/sb3utage-indo/patcher/riivolution.html) (Dolphin PC, game Jepang tetap utuh).
 - **Unduh** APK hanya dari halaman [Releases](../../releases) repository ini.
-- **Terjemahan Indonesia** teks game: di halaman awal aplikasi, pilih **Full Patch Indo**, **Full Indo + Tekstur Sin-Nohara** (Full Patch dengan mod tekstur buatan Sin-Nohara, sejak 1.0.4), atau **Deskripsi Only** lalu **Pasang**. Semuanya bisa diunduh langsung di aplikasi (daftar [`patches.json`](patches.json)); file `.patch` lain dipasang dari folder Download atau `SB3Utage/Patch`. Ganti ke Jepang asli kapan saja tanpa pasang ulang (Pengaturan > Sistem > Patch Terjemahan).
+- **Terjemahan Indonesia** teks game: di tab **Patch** layar awal aplikasi, pilih **Full Patch Indo**, **Full Indo + Tekstur Sin-Nohara** (Full Patch dengan mod tekstur buatan Sin-Nohara, sejak 1.0.4), atau **Deskripsi Only** lalu **Pasang**. Semuanya bisa diunduh langsung di aplikasi (daftar [`patches.json`](patches.json)); file `.patch` lain dipasang dari folder Download atau `SB3Utage/Patch`. Ganti ke Jepang asli kapan saja tanpa pasang ulang (Pengaturan > Sistem > Patch Terjemahan). Sejak 1.0.7, update patch cukup mengunduh file yang berubah.
 - **Pengaturan** ada di menu dalam game (tombol Back atau ikon roda gigi), dalam bahasa Inggris dan Indonesia.
 - **Pengguna GPU PowerVR** (misalnya OPPO A54, Helio P35 / PowerVR GE8320): sejak 1.0.7 ultimate dan Mode Basara tidak lagi berkilau kuning. Beberapa efek masih bisa berkedip oranye atau biru sesaat di battle: nyalakan Kurangi Efek di Pengaturan › Performa untuk menghilangkannya. Pakai preset Low atau render 0.5x–0.75x dengan Kunci 30 FPS, dan setelah update tunggu Shaders 100% sebelum main.
 - **Dukung pengembangan:** [saweria.co/deozz](https://saweria.co/deozz) (DeZer04). Untuk pembuat tekstur: [saweria.co/SinNohara](https://saweria.co/SinNohara).
-- **Ada masalah?** Pengaturan > Sistem > **Share Log**, lalu lampirkan di [GitHub issue](../../issues) baru (lihat [Reporting a problem](#reporting-a-problem)).
+- **Ada masalah?** Pengaturan > Sistem > **Kirim Log ke Telegram** (tombol yang sama juga ada di pesan error), lalu kirim ke [t.me/deoexp](https://t.me/deoexp). Atau **Bagikan Log**, lalu lampirkan zip-nya di [GitHub issue](../../issues) baru (lihat [Reporting a problem](#reporting-a-problem)).
 
 **Contents:** [Status](#status) · [Features](#features) · [Getting started](#getting-started) · [Saves](#saves) · [Reporting a problem](#reporting-a-problem) · [Patch catalog](#patch-catalog-patchesjson) · [Building](#building) · [Credits](#credits) · [License](#license)
 
@@ -51,7 +51,7 @@ Results from our own phone and from testers' logs. "Version" is the build it was
 
 | Phone | Chip / GPU | Android | Battles | Version |
 |---|---|---|---|---|
-| Poco X6 5G | Snapdragon 7s Gen 2 / Adreno 710 | 16 | 45–60 fps at 1x render resolution, 40–52 at 1.5x in busy battles; Game Speed 150% holds 1.47–1.50x; the recorder at 720p 60 FPS | 1.0.1 |
+| Poco X6 5G | Snapdragon 7s Gen 2 / Adreno 710 | 16 | 55–60 fps at 1.5x render resolution in menus and battles; 46–53 in busy battles with 2x Camera Distance and Widescreen 3D | 1.0.7 |
 | Poco X7 Pro | Dimensity 8400 Ultra / Mali-G720 MC7 | 16 | 47 fps median at 2x render resolution over a 28-minute session, lowest 10-second average 29 (a profiling build, slower than the release) | 1.0.0 |
 | Infinix GT 10 Pro (X6739) | Dimensity 8050 / Mali-G77 MC9 | 14 | 50–58 fps median at 1.5x render resolution | 0.5.x |
 | Infinix X6882 | Helio G99 / Mali-G57 MC2 | | 25–36 fps in busy battles with GX Thread | 0.5.x |
@@ -71,7 +71,9 @@ Your phone is not here, or runs differently? Send a Share Log (see [Reporting a 
 | **Display** | Aspect Ratio (4:3, 16:9, Fill Screen with Widescreen 3D and Proportional HUD (Experimental)), Camera Distance for a wider battle view, Lock Target (Experimental), Performance Overlay (Bar or Minimal, chosen items, frame-time graph). |
 | **Controls** | On-screen Classic Controller with one icon per move, a layout editor and opacity, touch camera and its sensitivity, LOCK, zoom and Switch Character buttons, Button Symbols (Default, PlayStation 3, Xbox), Swap ○ and ×, Touch Skin (your own pictures); gamepads in the Classic Controller layout with remappable buttons. |
 | **Textures** | Texture mods (.png or .dds, Dolphin names) in their own folders, ticked and ordered in the Textures tab; Texture Size (Full, 2x, 1x) to shrink large mod textures on phones with little RAM; texture dumping (also per session), Save On-Screen Textures, Reload Textures, Import Mod (.zip), texture key reports, HD Textures. |
-| **Tools** | Save backup and import, Share Log, Device Info, Reset and Clear, What's New. |
+| **Extras** | Built-in recorder (the game's picture and sound, without the touch buttons, to Movies/SB3Utage); cheats (Infinite HP, Infinite Basara, Infinite Sengoku Boost, Money, Unlock All). |
+| **Launcher** | Start screen with the game's disc, Play and Saweria support, and Patch, Game and About tabs; portrait or landscape. Translation patches download in the app, and a patch update fetches only the files that changed. |
+| **Tools** | Save backup and import, Share Log, Send Log to Telegram (also on error messages), Device Info, Testing Options (env.txt), Reset and Clear, What's New, Credits. |
 
 ## Getting started
 
@@ -79,12 +81,14 @@ Your phone is not here, or runs differently? Send a Share Log (see [Reporting a 
 
 1. Install the APK from this repository's [latest release](../../releases). Do not use APKs from anywhere else.
 2. Open the app and allow file access when asked (the logs, saves and texture mods live in `SB3Utage/` (an older `SB3UtageINDO/` moves there by itself) on the phone).
-3. Pick your own dump of the game (`.iso` or `.rvz`, Wii NTSC-J `S3HJ08`). Unpack it once (about 4 GB) or play it straight from the file; after that the app opens on its first page: the game's details, the translation patches and Play.
+3. Pick your own dump of the game (`.iso` or `.rvz`, Wii NTSC-J `S3HJ08`). Unpack it once (about 4 GB) or play it straight from the file; after that the app opens on its start screen: the game's disc, Play, and the Patch, Game and About tabs.
 4. The first start chooses settings for your phone and builds the shaders in the background. Change any setting from the game's menu (Back, or the gear).
 
-**Indonesian translation:** the game's own text (dialogue, menus) comes as a `.patch` file (only the differences from the original disc, about 112 MB for the full patch). On the app's first page choose **Full Patch Indo** or **Deskripsi Only** and **Install**: the patch is built from your own dump, whether the app reads the ISO/RVZ or unpacked it, into `SB3Utage/Riivolution/<patch>`; your game file is not changed. Each patch keeps its own folder, so switching between Indonesian and the original Japanese is instant, on the first page or in Settings > System > **Translation Patch** (after Restart). A Riivolution package copied by hand into `SB3Utage/Riivolution` (its `riivolution` and `S3HJ08` folders) shows up there too.
+**Indonesian translation:** the game's own text (dialogue, menus) comes as a `.patch` file (only the differences from the original disc: about 265 MB for Full Patch Indo, 322 MB with Sin-Nohara's textures). In the **Patch** tab of the start screen choose **Full Patch Indo**, **Full Indo + Sin-Nohara Textures** or **Deskripsi Only** and **Install**: the patch is built from your own dump, whether the app reads the ISO/RVZ or unpacked it, into `SB3Utage/Riivolution/<patch>`; your game file is not changed. Each patch keeps its own folder, so switching between Indonesian and the original Japanese is instant, in the Patch tab or in Settings > System > **Translation Patch** (after Restart). When a newer version of an installed patch comes out, 1.0.7 and later download only the files that changed (about 89 MB from Full Patch Indo 1.3 to 1.3.2). A Riivolution package copied by hand into `SB3Utage/Riivolution` (its `riivolution` and `S3HJ08` folders) shows up there too.
 
-**Updates:** new versions are posted on [Releases](../../releases). Installing a new version over the old one keeps your save and settings.
+**Updates:** new versions are posted on [Releases](../../releases), and the app offers them itself. Installing a new version over the old one keeps your save and settings.
+
+**Dolphin or a Wii:** the [ISO patcher](https://dezer04.github.io/sb3utage-indo/patcher/) in a browser, or the Android app [Basara 3 Utage : Patcher](https://github.com/DeZer04/sengoku-basara-2-heroes-id/releases/tag/app-v1.1.0), makes an Indonesian ISO from your own dump (ISO or RVZ) and checks it against the release's SHA-1. The ISO patches are the `disc-v*` and `disc-desc-v*` [releases](../../releases). For Dolphin on a PC, the [Riivolution patcher](https://dezer04.github.io/sb3utage-indo/patcher/riivolution.html) makes a folder instead and leaves the Japanese game untouched.
 
 ## Saves
 
@@ -99,7 +103,7 @@ The save lives in the app's own storage. In **Settings > Save Data**:
 
 ## Reporting a problem
 
-In the app, Settings > System > **Share Log** puts the logs of the runs you pick (the crashed one first) and your device info in one zip. Attach it, with what you were doing, to a new [GitHub issue](../../issues).
+In the app, Settings > System > **Send Log to Telegram** (the same button is also on error messages) opens Telegram with the newest log and your device info, ready to send to [deoexp](https://t.me/deoexp). Or **Share Log** puts the logs of the runs you pick (the crashed one first) and your device info in one zip: attach it, with what you were doing, to a new [GitHub issue](../../issues).
 
 The logs are also on the phone, one folder per game start: `SB3Utage/Logs/<date and time>/`.
 
@@ -121,7 +125,7 @@ The app reads [`patches.json`](patches.json) from this repository's `main` branc
 }
 ```
 
-`id` is `full`, `full-sn` or `desc` (the app names and describes these itself), or a new id with its own `name` and `description`. Patches that carry textures (header format 2, `tools/u_patch_add_textures.py`) go in a second list, `"patches2"`, which only 1.0.4 and later read, so older apps don't offer a download they can't install. To release a patch, upload the `.patch` (made with `tools/u_make_patch.py`, checked with `tools/u_check_patch.py`) to a release and raise `version`, `url`, `size` and `sha256` here. App updates come from the releases themselves (pre-releases included): the APK asset must end in `-android-arm64.apk`, and the release's version must be higher than the installed one.
+`id` is `full`, `full-sn` or `desc` (the app names and describes these itself), or a new id with its own `name` and `description`. Patches that carry textures (header format 2, `tools/u_patch_add_textures.py`) go in a second list, `"patches2"`, which only 1.0.4 and later read, so older apps don't offer a download they can't install. To release a patch, upload the `.patch` (made with `tools/u_make_patch.py`, checked with `tools/u_check_patch.py`) to a release and raise `version`, `url`, `size` and `sha256` here. An entry can also list `updates` (`from`, `url`, `size`, `sha256`): small `.patch` files (header format 3, made with `tools/u_patch_update.py`) that hold only what changed since the version in `from`; 1.0.7 and later download the one that matches the installed version instead of the whole patch. App updates come from the releases themselves (pre-releases included): the APK asset must end in `-android-arm64.apk`, and the release's version must be higher than the installed one.
 
 ## Building
 
