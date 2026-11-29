@@ -127,6 +127,28 @@ final class CrashReport {
         }
     }
 
+    /**
+     * Whether the last game run ended in a native crash (API 30+), for the renderer's pipeline crash guard
+     * (AURORA_LAST_EXIT_CRASHED): pipelines in the driver at a crash mean its shader compiler crashed, while
+     * a swipe out of Recents mid-build leaves them there too. Reads only: the launcher's notice is separate.
+     */
+    static boolean lastGameExitCrashed(Context context) {
+        if (Build.VERSION.SDK_INT < 30) return false;
+        try {
+            final ActivityManager am = context.getSystemService(ActivityManager.class);
+            if (am == null) return false;
+            ApplicationExitInfo newest = null;
+            for (ApplicationExitInfo exit : am.getHistoricalProcessExitReasons(context.getPackageName(), 0, 10)) {
+                final String process = exit.getProcessName();
+                if (process == null || !process.endsWith(":game")) continue;
+                if (newest == null || exit.getTimestamp() > newest.getTimestamp()) newest = exit;
+            }
+            return newest != null && newest.getReason() == ApplicationExitInfo.REASON_CRASH_NATIVE;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
     static String checkLastGameExit(Context context) {
         // Exit reasons are API 30: Android 10 shows no crash notice for the last run.
         if (Build.VERSION.SDK_INT < 30) return null;

@@ -249,6 +249,9 @@ public final class GameActivity extends SDLActivity
             }
             // Written by the Vulkan renderer when the GPU stops responding (GpuDrivers.checkGpuLost).
             Os.setenv("AURORA_GPU_LOST_FILE", GpuDrivers.gpuLostFile(this).getAbsolutePath(), true);
+            // The pipeline crash guard (gfx/pipeline_cache.cpp) tells a crash in the driver's shader
+            // compiler from a swipe out of Recents mid-build by this.
+            Os.setenv("AURORA_LAST_EXIT_CRASHED", CrashReport.lastGameExitCrashed(this) ? "1" : "0", true);
             // Disable Fog keys the shaders, so the renderer needs it before the cached ones load
             // (gfx/pipeline_cache.cpp); nativeSetDisableFog only comes once the game runs.
             Os.setenv("AURORA_DISABLE_FOG", settings.disableFog() ? "1" : "0", true);

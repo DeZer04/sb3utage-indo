@@ -129,6 +129,9 @@ const char* aurora_driver_cache_id();
 // at a time. False everywhere else, Rogue on the same drivers too (an OPPO A54 builds the prewarm fine;
 // it still gets one build at a time inside the Vulkan backend).
 bool aurora_serial_pipeline_builds();
+// The same for Rogue on those drivers once its compiler has crashed on this phone (pipeline_cache.cpp's
+// crash guard, an OPPO A16): aurora_serial_pipeline_builds is true from then on. No effect elsewhere.
+void aurora_stop_background_pipeline_builds();
 // The renderer drawing, for logs: "vulkan" (aurora's own backend), "dawn vulkan", "opengles", "opengl",
 // "null" or "other". AuroraInfo.backend stays the API asked for (Vulkan when the GPU falls back to GLES).
 const char* aurora_renderer_name();
