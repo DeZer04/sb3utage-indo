@@ -8,7 +8,7 @@ Perbaikan keamanan hanya dibuat untuk **rilis terbaru** di halaman [Releases](ht
 
 ## Yang termasuk cakupan
 
-Masalah pada aplikasi SB3 UTAGE:INDO dan infrastrukturnya, misalnya:
+Masalah pada aplikasi SB3Utage dan infrastrukturnya, misalnya:
 
 - pemasangan patch terjemahan (file `.patch`, katalog [`patches.json`](https://github.com/DeZer04/sb3utage-indo/blob/main/patches.json), dan unduhannya);
 - cara aplikasi membaca file dari penyimpanan HP: dump game, mod tekstur, save, dan log;
@@ -33,5 +33,5 @@ Pengelola akan menanggapi secepatnya dan memberi kabar perkembangan perbaikannya
 
 ## Tips aman untuk pemain
 
-- Pasang APK **hanya** dari halaman [Releases](https://github.com/DeZer04/sb3utage-indo/releases) repository ini. Nama aplikasi resminya **SB3 UTAGE:INDO** dengan package id `io.github.dezer04.sb3utage`. APK dari tempat lain bisa saja sudah diubah.
+- Pasang APK **hanya** dari halaman [Releases](https://github.com/DeZer04/sb3utage-indo/releases) repository ini. Nama aplikasi resminya **SB3Utage** (sampai 1.0.6.1: SB3 UTAGE:INDO) dengan package id `io.github.dezer04.sb3utage`. APK dari tempat lain bisa saja sudah diubah.
 - Patch terjemahan yang diunduh dari dalam aplikasi dicek dengan sha256 dari `patches.json` sebelum dipasang.

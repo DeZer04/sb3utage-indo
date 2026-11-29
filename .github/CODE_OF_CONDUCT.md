@@ -4,7 +4,7 @@
 
 ## Janji kami
 
-Kami, sebagai pengelola dan anggota komunitas SB3 UTAGE:INDO, berjanji menjadikan komunitas ini tempat yang bebas pelecehan bagi siapa pun. Itu berlaku tanpa memandang usia, ukuran tubuh, disabilitas, suku, identitas dan ekspresi gender, tingkat pengalaman, pendidikan, status sosial ekonomi, kebangsaan, penampilan, ras, agama, atau orientasi seksual.
+Kami, sebagai pengelola dan anggota komunitas SB3Utage, berjanji menjadikan komunitas ini tempat yang bebas pelecehan bagi siapa pun. Itu berlaku tanpa memandang usia, ukuran tubuh, disabilitas, suku, identitas dan ekspresi gender, tingkat pengalaman, pendidikan, status sosial ekonomi, kebangsaan, penampilan, ras, agama, atau orientasi seksual.
 
 Kami berjanji bersikap dan berinteraksi dengan cara yang membuat komunitas ini terbuka, ramah, beragam, dan sehat.
 

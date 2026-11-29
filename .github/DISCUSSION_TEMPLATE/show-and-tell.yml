@@ -18,7 +18,7 @@ body:
     id: android
     attributes:
       label: Versi Android dan versi aplikasi
-      placeholder: "contoh: Android 13, aplikasi 1.0.6.1"
+      placeholder: "contoh: Android 13, aplikasi 1.0.7"
     validations:
       required: true
   - type: textarea

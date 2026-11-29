@@ -17,7 +17,7 @@ body:
     attributes:
       label: Versi aplikasi
       description: Ada di Pengaturan > Sistem atau di layar What's New.
-      placeholder: "contoh: 1.0.6.1"
+      placeholder: "contoh: 1.0.7"
     validations:
       required: true
   - type: input

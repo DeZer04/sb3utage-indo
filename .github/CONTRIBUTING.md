@@ -1,6 +1,6 @@
 # Cara Berkontribusi
 
-Terima kasih sudah mau membantu SB3 UTAGE:INDO. Laporan dari HP kamu (berjalan lancar atau tidak), koreksi terjemahan, dan perbaikan kode semuanya berguna. Sebelum ikut serta, baca [Kode Etik](CODE_OF_CONDUCT.md).
+Terima kasih sudah mau membantu SB3Utage. Laporan dari HP kamu (berjalan lancar atau tidak), koreksi terjemahan, dan perbaikan kode semuanya berguna. Sebelum ikut serta, baca [Kode Etik](CODE_OF_CONDUCT.md).
 
 *English: bug reports, device reports, translation fixes and code are all welcome. Issues and discussions can be written in Indonesian or English. Start with the templates on the New issue page; attach the zip from Settings > System > Share Log to any bug report.*
 
@@ -22,7 +22,7 @@ Terima kasih sudah mau membantu SB3 UTAGE:INDO. Laporan dari HP kamu (berjalan l
 3. Di aplikasi, buka **Pengaturan > Sistem > Share Log**, lalu pilih sesi yang bermasalah (sesi yang crash otomatis ada di urutan pertama). Hasilnya satu file zip.
 4. Buat issue dengan template **Laporan bug** dan lampirkan zip itu. Tulis apa yang kamu lakukan sebelum masalahnya muncul: mode, stage, adegan, dan pengaturan yang baru diubah.
 
-Log ada juga di HP, satu folder per sekali buka game: `SB3UtageINDO/Logs/<tanggal dan jam>/`.
+Log ada juga di HP, satu folder per sekali buka game: `SB3Utage/Logs/<tanggal dan jam>/` (sampai 1.0.6.1: `SB3UtageINDO/Logs/`).
 
 Yang paling membantu:
 

@@ -15,7 +15,7 @@ body:
     id: device
     attributes:
       label: HP dan versi aplikasi
-      placeholder: "contoh: Redmi 10 2022, versi 1.0.6.1"
+      placeholder: "contoh: Redmi 10 2022, versi 1.0.7"
   - type: textarea
     id: tried
     attributes:
