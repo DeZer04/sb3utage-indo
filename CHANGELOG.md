@@ -29,6 +29,7 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 - Cheat: Sengoku Boost Tak Terbatas, cincin di sekitar potret langsung penuh begitu bertambah.
 
 #### Diperbaiki
+- Game bisa tertutup sesaat setelah dimulai (Poco X6): gambar pertama diserahkan ke layar saat renderer sedang menyiapkan frame berikutnya. Kini keduanya bergantian.
 - Setelah update dari 1.0.6, game melewati Menyiapkan shader dan membuat shader baru di tengah permainan (patah-patah, efek sempat hilang): update kini menyiapkannya saat pertama dibuka, seperti pemasangan baru.
 - Pengaturan bisa kembali ke bawaan bila aplikasi dan game menyimpan pengaturan bersamaan: file pengaturan kini ditulis utuh lalu ditukar.
 - Crash native kini meninggalkan laporan crash Android dan catatan singkat berisi build-nya di Logs, sehingga bisa dilacak, bukan menutup game tanpa jejak; dump memori besar di setiap crash dihapus.
@@ -123,6 +124,7 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 - Cheats: Infinite Sengoku Boost, the ring around the portrait, full as soon as it grows.
 
 #### Fixed
+- The game could close a moment after starting (a Poco X6): the first picture was handed to the screen while the renderer was getting the next frame ready. Both now take turns.
 - After updating from 1.0.6, the game skipped Preparing shaders and built the new ones in the middle of play (stutter, effects missing for a moment): an update now prepares them at the first start, as a new install does.
 - Settings could go back to their defaults when the app and the game saved a setting at the same moment: the settings file is now written whole and then swapped in.
 - A native crash now leaves Android's own crash report and a short record with the build in Logs, so it can be traced, instead of ending the game without a trace; the large memory dumps at each crash are gone.

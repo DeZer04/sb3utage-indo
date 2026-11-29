@@ -57,6 +57,7 @@ final class ReleaseNotes {
                     "Cheats: Infinite Sengoku Boost, the ring around the portrait, full as soon as it grows.",
                 },
                 new String[] {
+                    "The game could close a moment after starting (a Poco X6): the first picture was handed to the screen while the renderer was getting the next frame ready. Both now take turns.",
                     "After updating from 1.0.6, the game skipped Preparing shaders and built the new ones in the middle of play (stutter, effects missing for a moment): an update now prepares them at the first start, as a new install does.",
                     "Settings could go back to their defaults when the app and the game saved a setting at the same moment: the settings file is now written whole and then swapped in.",
                     "A native crash now leaves Android's own crash report and a short record with the build in Logs, so it can be traced, instead of ending the game without a trace; the large memory dumps at each crash are gone.",
