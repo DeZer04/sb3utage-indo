@@ -181,6 +181,12 @@ public final class GameActivity extends SDLActivity
         try {
             final String driverOff = GpuDrivers.checkLastStart(this, settings);
             if (driverOff != null) Toast.makeText(this, driverOff, Toast.LENGTH_LONG).show();
+            // A lost GPU the launcher has not handled yet: the game was started again from its fatal
+            // dialog or from the recent apps while the old process still listed (a Redmi Note 10 Pro
+            // started again with Reduce Effects still off after losing the device). This start gets
+            // the lower Render Resolution or Reduce Effects, before writeConfig and the renderer read them.
+            final String lost = GpuDrivers.checkGpuLost(this, settings);
+            if (lost != null) Toast.makeText(this, lost, Toast.LENGTH_LONG).show();
             GpuDrivers.applyToGame(this, settings);
         } catch (Exception e) {
             notePrepareError(prepareErrors, "gpu drivers", e);

@@ -1118,6 +1118,10 @@ extern std::atomic<uint64_t> g_gpuNanos;
 extern std::atomic<uint64_t> g_gpuFrames;
 } // namespace aurora
 
+// Reduce Effects (lib/gx/command_processor.cpp), switched on by the heavy-pass guard in AddGpuTiming.
+extern "C" void aurora_set_reduce_effects(bool on);
+extern "C" bool aurora_get_reduce_effects();
+
 namespace {
 
 WGPUDeviceImpl* g_device = nullptr;
@@ -1702,6 +1706,28 @@ uint64_t PollCompleted(WGPUDeviceImpl* dev) {
   return std::max(value, prev);
 }
 
+// Heavy-pass guard. A Redmi Note 10 Pro (Adreno 618, stock driver 512.502) drew single passes of 47 and
+// 73 ms in a battle 30-50 s before it hung and lost the device; the present guard in aurora.cpp saw only
+// the hang itself (666 ms), too late for Reduce Effects to help. One pass of 60 ms, or a second of 45 ms
+// within 60 s, turns Reduce Effects on for the session while the GPU still answers (that phone's other
+// passes stayed under 42 ms). Called with the stats lock held; not on timestamps found implausible.
+void NoteHeavyPass(double passMs) {
+  static std::chrono::steady_clock::time_point s_lastHeavy{};
+  if (passMs < 45.0 || aurora_get_reduce_effects()) {
+    return;
+  }
+  const auto now = std::chrono::steady_clock::now();
+  const bool repeated = s_lastHeavy.time_since_epoch().count() != 0 && now - s_lastHeavy <= std::chrono::seconds(60);
+  s_lastHeavy = now;
+  if (passMs >= 60.0 || repeated) {
+    aurora_set_reduce_effects(true);
+    Log("GPU strain: a render pass took %.1f ms; Reduce Effects on for this session so the GPU does not hang",
+        passMs);
+  } else {
+    Log("GPU strain: a render pass took %.1f ms (Reduce Effects goes on at a second within 60 s)", passMs);
+  }
+}
+
 // Adds a finished command buffer's timestamps to the GPU time stats, and logs them every 2 s:
 // GPU busy time a presented frame, how much of it is inside render passes, and the heaviest pass.
 void AddGpuTiming(WGPUDeviceImpl* dev, SlotTiming& timing) {
@@ -1731,6 +1757,9 @@ void AddGpuTiming(WGPUDeviceImpl* dev, SlotTiming& timing) {
     if (passMs > s.heaviestPassMs) {
       s.heaviestPassMs = passMs;
       s.heaviestPass = pass;
+    }
+    if (!s.implausible) {
+      NoteHeavyPass(passMs);
     }
   }
   for (const SlotTiming::Draw& draw : timing.draws) {
