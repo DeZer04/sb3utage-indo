@@ -247,6 +247,8 @@ public final class GameActivity extends SDLActivity
             // (gfx/pipeline_cache.cpp); nativeSetDisableFog only comes once the game runs.
             Os.setenv("AURORA_DISABLE_FOG", settings.disableFog() ? "1" : "0", true);
             if (logs != null) Os.setenv("BASARA_LOG_DIR", logs.getAbsolutePath(), true);
+            // Named in the native crash record (crash/crash_native.txt) with libmain's build id.
+            Os.setenv("BASARA_APP_VERSION", BuildConfig.VERSION_NAME, true);
             // HD Textures keeps its own cache folder; without Custom Textures it is the only one indexed.
             // A patch with its own textures (GamePatch.textures) needs the index too, Custom Textures or not.
             final java.io.File patchTextures = GamePatch.textures(settings.activePatch());

@@ -29,6 +29,10 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 - Cheat: Sengoku Boost Tak Terbatas, cincin di sekitar potret langsung penuh begitu bertambah.
 
 #### Diperbaiki
+- Setelah update dari 1.0.6, game melewati Menyiapkan shader dan membuat shader baru di tengah permainan (patah-patah, efek sempat hilang): update kini menyiapkannya saat pertama dibuka, seperti pemasangan baru.
+- Pengaturan bisa kembali ke bawaan bila aplikasi dan game menyimpan pengaturan bersamaan: file pengaturan kini ditulis utuh lalu ditukar.
+- Crash native kini meninggalkan laporan crash Android dan catatan singkat berisi build-nya di Logs, sehingga bisa dilacak, bukan menutup game tanpa jejak; dump memori besar di setiap crash dihapus.
+- env.txt hanya dibaca dari folder SB3Utage, bukan dari folder di atasnya, dan tidak bisa lagi mengubah folder yang diatur aplikasi.
 - Suara telat dari gambar di semua HP: aplikasi meminta 32 kHz ke Android, yang tidak pernah mendapat jalur latensi rendah. Kini suara diputar di rate asli HP lewat jalur itu, dan satu frame panjang (loading) tidak lagi membuat suara tertinggal berdetik-detik sesudahnya.
 - Penuhi Layar berkedip di kiri dan kanan saat ulti, Mode Basara, dan cutscene, dan goresan kuas pergantian cutscene tertinggal di sisi: latar kini sampai ke tepi, dan warna ulti atau Mode Basara tetap di area 16:9 milik game, tidak lagi berkedip di sisi.
 - Penuhi Layar: pita dan bar yang melintang kini sampai ke tepi layar (layar simpan, bar bantuan di bawah menu, pemilihan karakter).
@@ -119,6 +123,10 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 - Cheats: Infinite Sengoku Boost, the ring around the portrait, full as soon as it grows.
 
 #### Fixed
+- After updating from 1.0.6, the game skipped Preparing shaders and built the new ones in the middle of play (stutter, effects missing for a moment): an update now prepares them at the first start, as a new install does.
+- Settings could go back to their defaults when the app and the game saved a setting at the same moment: the settings file is now written whole and then swapped in.
+- A native crash now leaves Android's own crash report and a short record with the build in Logs, so it can be traced, instead of ending the game without a trace; the large memory dumps at each crash are gone.
+- An env.txt is only read from the SB3Utage folder, not from any folder above it, and can no longer change the folders the app sets.
 - The sound was late behind the picture on every phone: the app asked Android for 32 kHz, which no phone gives its low-latency path. It now plays at the phone's own rate on that path, and one long frame (a load) no longer keeps the sound behind for many seconds after.
 - Fill Screen flickered at the left and right in ultimates, Basara mode and cutscenes, and brush strokes of a cutscene change stayed at the sides: backdrops reach the edges, and the colour wash of an ultimate or Basara mode now stays on the game's own 16:9 view instead of flickering at the sides.
 - Fill Screen: bands and bars across the screen reach its edges (the save screen, the help bar under the menus, the character select).

@@ -6,7 +6,9 @@ param(
     [string]$Ndk = (Join-Path $env:LOCALAPPDATA 'Android\Sdk\ndk\28.2.13676358'),
     # Another build tree (b-pgo.ps1 keeps the instrumented build apart) and extra -D options.
     [string]$BuildDir = 'generated\android-build',
-    [string[]]$Extra = @()
+    [string[]]$Extra = @(),
+    # stage: where the unstripped libmain.so is kept, named by its GNU build id ('' skips it).
+    [string]$SymbolsDir = 'F:\basara_work\apk_work\utage\symbols'
 )
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
@@ -50,6 +52,19 @@ if ($Mode -eq 'stage') {
     $libDir = Join-Path $native 'jniLibs\arm64-v8a'
     New-Item -ItemType Directory -Force $libDir | Out-Null
     & $strip --strip-unneeded -o (Join-Path $libDir 'libmain.so') (Join-Path $bd 'libmain.so')
+    # The unstripped libmain.so by its build id: the native crash record (crash/crash_native.txt) and the
+    # startup log name that id, so every build, dev builds included, can be symbolized with its own library
+    # (they were archived by hand before, and stopped at 1.0.7-dev17; the backbone audit, 2026-11-28).
+    if ($SymbolsDir -and (Test-Path $SymbolsDir)) {
+        $readelf = Join-Path $Ndk 'toolchains\llvm\prebuilt\windows-x86_64\bin\llvm-readelf.exe'
+        $note = & $readelf -n (Join-Path $bd 'libmain.so') | Select-String 'Build ID:\s*([0-9a-f]+)'
+        if ($note) {
+            $id = $note.Matches[0].Groups[1].Value
+            $kept = Join-Path $SymbolsDir "libmain_$id.so"
+            if (-not (Test-Path $kept)) { Copy-Item (Join-Path $bd 'libmain.so') $kept }
+            "symbols libmain_$id.so"
+        } else { "symbols: no build id in libmain.so" }
+    }
     $hookNames = 'libhook_impl.so', 'libmain_hook.so', 'libfile_redirect_hook.so', 'libgsl_alloc_hook.so'
     Get-ChildItem $bd -Recurse -Filter '*.so' | Where-Object { $_.Name -ne 'libmain.so' -and $hookNames -notcontains $_.Name } |
         ForEach-Object { & $strip --strip-unneeded -o (Join-Path $libDir $_.Name) $_.FullName; "bundled $($_.Name)" }

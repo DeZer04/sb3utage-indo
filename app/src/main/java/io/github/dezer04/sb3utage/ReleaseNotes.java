@@ -57,6 +57,10 @@ final class ReleaseNotes {
                     "Cheats: Infinite Sengoku Boost, the ring around the portrait, full as soon as it grows.",
                 },
                 new String[] {
+                    "After updating from 1.0.6, the game skipped Preparing shaders and built the new ones in the middle of play (stutter, effects missing for a moment): an update now prepares them at the first start, as a new install does.",
+                    "Settings could go back to their defaults when the app and the game saved a setting at the same moment: the settings file is now written whole and then swapped in.",
+                    "A native crash now leaves Android's own crash report and a short record with the build in Logs, so it can be traced, instead of ending the game without a trace; the large memory dumps at each crash are gone.",
+                    "An env.txt is only read from the SB3Utage folder, not from any folder above it, and can no longer change the folders the app sets.",
                     "The sound was late behind the picture on every phone: the app asked Android for 32 kHz, which no phone gives its low-latency path. It now plays at the phone's own rate on that path, and one long frame (a load) no longer keeps the sound behind for many seconds after.",
                     "Fill Screen flickered at the left and right in ultimates, Basara mode and cutscenes, and brush strokes of a cutscene change stayed at the sides: backdrops reach the edges, and the colour wash of an ultimate or Basara mode now stays on the game's own 16:9 view instead of flickering at the sides.",
                     "Fill Screen: bands and bars across the screen reach its edges (the save screen, the help bar under the menus, the character select).",

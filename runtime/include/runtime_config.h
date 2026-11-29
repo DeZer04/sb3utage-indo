@@ -12,6 +12,7 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -744,6 +745,10 @@ inline const std::optional<std::string>& ControllerButton(size_t index) {
 // Update one TOML value without discarding comments, unrelated settings, or
 // user-specific paths. This is used by the in-game F10 settings bar.
 inline bool WriteSetting(std::string_view section, std::string_view key, std::string_view value) {
+    // One writer at a time: the app's settings (JNI, the UI thread) and the game's own (the settings bar,
+    // volume) both come here, and two read-modify-writes crossing lost one change or tore the file.
+    static std::mutex s_writeMutex;
+    const std::lock_guard<std::mutex> lock(s_writeMutex);
     const auto path = ResolveConfigPath();
     std::ifstream input(path);
     std::vector<std::string> lines;
@@ -754,6 +759,7 @@ inline bool WriteSetting(std::string_view section, std::string_view key, std::st
         }
         lines.push_back(std::move(line));
     }
+    input.close();
 
     const std::string normalizedSection = Trim(section);
     const std::string normalizedKey = Trim(key);
@@ -809,15 +815,36 @@ inline bool WriteSetting(std::string_view section, std::string_view key, std::st
     if (path.has_parent_path()) {
         std::filesystem::create_directories(path.parent_path(), ec);
     }
-    std::ofstream output(path, std::ios::trunc);
-    if (!output) {
-        std::cerr << "[runtime-config] Unable to write " << PathToUtf8(path) << std::endl;
+    // Written whole to Config.toml.tmp, then renamed over Config.toml: a reader (the app, the next start)
+    // never sees a half-written file, which loaded as built-in defaults (every setting reset; the backbone
+    // audit, C6).
+    std::filesystem::path temporary = path;
+    temporary += ".tmp";
+    {
+        std::ofstream output(temporary, std::ios::trunc);
+        if (!output) {
+            std::cerr << "[runtime-config] Unable to write " << PathToUtf8(temporary) << std::endl;
+            return false;
+        }
+        for (const auto& outputLine : lines) {
+            output << outputLine << '\n';
+        }
+        output.flush();
+        if (!output) {
+            std::cerr << "[runtime-config] Unable to write " << PathToUtf8(temporary) << std::endl;
+            output.close();
+            std::filesystem::remove(temporary, ec);
+            return false;
+        }
+    }
+    std::filesystem::rename(temporary, path, ec);
+    if (ec) {
+        std::cerr << "[runtime-config] Unable to replace " << PathToUtf8(path) << ": " << ec.message() << std::endl;
+        std::error_code ignored;
+        std::filesystem::remove(temporary, ignored);
         return false;
     }
-    for (const auto& outputLine : lines) {
-        output << outputLine << '\n';
-    }
-    return static_cast<bool>(output);
+    return true;
 }
 
 inline std::string FormatString(std::string_view value) {

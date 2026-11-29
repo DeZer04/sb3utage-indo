@@ -422,7 +422,7 @@ def main():
     replace('src/hle/gx/gx_hud.cpp', '// Basara 2D layer (HUD, markers over characters, menus)', '// The game\'s 2D layer (HUD, markers over characters, menus)')
     replace('src/hle/gx/gx_internal.h', '// gx_hud.cpp: the Basara 2D layer (BASARA_LOG_2D).', '// gx_hud.cpp: the game\'s 2D layer (BASARA_LOG_2D).')
     replace('src/main.cpp', '/sdcard/Basara2Heroes(-Beta)', '/sdcard/SB3UtageINDO')
-    replace('src/main.cpp', '/sdcard/Basara2Heroes-Beta/env.txt', '/sdcard/SB3UtageINDO/env.txt')
+    # (the env.txt comment is rewritten by u_manual's 1.0.7 env.txt fix)
     replace('src/main.cpp', '/sdcard/Basara2Heroes[-Beta]/Textures', '/sdcard/SB3UtageINDO/Textures')
 
     # Mario Kart's offscreen-screen bypass: called on every viewport read, it swept nothing in this game.
