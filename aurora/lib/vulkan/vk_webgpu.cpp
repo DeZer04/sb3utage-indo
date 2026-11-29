@@ -3612,6 +3612,18 @@ bool aurora_vk_pipeline_cache_uuid(uint8_t out[VK_UUID_SIZE]) {
 
 bool aurora_vk_no_background_pipeline_builds() { return g_device != nullptr && g_device->noBackgroundBuilds; }
 
+// PowerVR Rogue on a Vulkan 1.1/1.2 driver builds behind the game (an OPPO A54 keeps its boot prewarm) until
+// the driver's compiler has crashed on this phone: an OPPO A16 (CPH2269, GE8320, Vulkan 1.1.131) crashed in
+// libufwriter.so during the boot prewarm on two starts in a row (1.0.7). From then on it builds as B-Series
+// does from the start (pipeline_cache.cpp, before the pipeline workers start).
+void aurora_vk_stop_background_pipeline_builds() {
+  if (g_device == nullptr || !g_device->serialPipelineBuilds || g_device->noBackgroundBuilds) {
+    return;
+  }
+  g_device->noBackgroundBuilds = true;
+  Log("pipelines: none built behind the game from now on (the driver's compiler crashed on this phone)");
+}
+
 WGPUInstance wgpuCreateInstance(const WGPUInstanceDescriptor*) {
 #if defined(__ANDROID__)
   // Once with the custom driver if one is named, then with the system driver if that fails.

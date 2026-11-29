@@ -1125,6 +1125,24 @@ static void open_pipeline_build_guard() {
     Log.warn("{} pipeline(s) were in the driver when the app last stopped: left out of the prewarm ({} in all)",
              found, g_skippedPipelines.size());
   }
+  // Pipelines in the driver when the last run ended in a native crash (AURORA_LAST_EXIT_CRASHED, from the
+  // app's exit reasons; a swipe out of Recents mid-build leaves them there too, without the crash): the
+  // compiler crashed here, so PowerVR Rogue stops building behind the game for good, as B-Series does from the
+  // start. An OPPO A16 (GE8320) crashed in libufwriter.so during the boot prewarm on two starts in a row
+  // (1.0.7), a new pipeline each time. pipeline_cache.db-nobg keeps it; Clear Shader Cache removes it.
+  const auto noBackgroundPath = fs_path_to_string(dir / "pipeline_cache.db-nobg");
+  bool stopBackground = false;
+  if (std::FILE* f = std::fopen(noBackgroundPath.c_str(), "r")) {
+    std::fclose(f);
+    stopBackground = true;
+  } else if (const char* crashed = std::getenv("AURORA_LAST_EXIT_CRASHED");
+             found > 0 && crashed != nullptr && crashed[0] == '1') {
+    if (std::FILE* marker = std::fopen(noBackgroundPath.c_str(), "w")) std::fclose(marker);
+    stopBackground = true;
+  }
+  if (stopBackground) {
+    aurora_stop_background_pipeline_builds();
+  }
   g_pipelineBuildSlots = slots;
 #endif
 }
