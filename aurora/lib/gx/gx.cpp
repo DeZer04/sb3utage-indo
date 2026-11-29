@@ -2656,5 +2656,16 @@ extern "C" void aurora_set_disable_fog(bool disabled) {
   aurora::gx::g_disableFog.store(disabled, std::memory_order_relaxed);
 }
 extern "C" bool aurora_get_disable_fog() { return aurora::gx::g_disableFog.load(std::memory_order_relaxed); }
-// "m1": the merged variants (fog type and fraction bits as uniforms, 0.6.0).
-extern "C" const char* aurora_shader_generation() { return aurora::gx::merge_variants() ? "m1" : ""; }
+// "m1": the merged variants (fog type and fraction bits as uniforms, 0.6.0). "m2": 1.0.7's shaders (TEV and
+// texcoords in float math on every GPU, the GLES path without vertex storage buffers): an update from 1.0.6.x
+// kept "m1", so the boot skipped its shader build and every shader built at its first draw in play (stutter,
+// effects missing for a moment; the backbone audit, 2026-11-28). "-int" / "-s24": the exact TEV / texcoord paths
+// an env (AURORA_GX_FAST_TEV=0, AURORA_GX_FAST_UV=0) asked for make other shaders too. Bump the number whenever
+// the generated code changes for the same pipelines.
+extern "C" const char* aurora_shader_generation() {
+  if (!aurora::gx::merge_variants()) return "";
+  static std::string generation;
+  generation = std::string("m2") + (aurora::webgpu::g_fastTev ? "" : "-int") +
+               (aurora::webgpu::g_fastTexcoords ? "" : "-s24");
+  return generation.c_str();
+}

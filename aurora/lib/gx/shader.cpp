@@ -1766,7 +1766,7 @@ wgpu::ShaderModule build_shader(const ShaderConfig& config) noexcept {
       continue;
     }
     if (uvIn.empty() && webgpu::g_fastTexcoords) {
-      // No indirect texturing, fast texcoords (webgpu::g_fastTexcoords, PowerVR by default): the same
+      // No indirect texturing, fast texcoords (webgpu::g_fastTexcoords, on by default): the same
       // normalized coordinate in float, without the trip through GX's s24 fixed point (1/128 texel
       // steps, then f32 -> i32 -> shifts -> f32 per sample), which differs only below 1/128 texel.
       // AURORA_GX_FAST_UV=0 turns it off.
