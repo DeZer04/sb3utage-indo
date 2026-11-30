@@ -154,6 +154,7 @@ uint32_t g_shaderDebug = 0;
 // PowerVR: GX TEV and texcoords in float math (gx/shader.cpp; see choose_gpu_compat).
 bool g_fastTev = false;
 bool g_fastTexcoords = false;
+bool g_floatTevFallback = false;
 static std::string g_adapterName;
 // Written by Dawn's device-loss callback and consumed at ordered frame boundaries. Keep the
 // callback free of logging, allocation, teardown and renderer state mutation.
@@ -375,6 +376,16 @@ static void choose_gpu_compat() {
     };
     g_fastTev = choose("AURORA_GX_FAST_TEV", "nofasttev");
     g_fastTexcoords = choose("AURORA_GX_FAST_UV", "nofastuv");
+    // An OPPO A16 (GE8320, Vulkan 1.1.131) played 1.0.7-dev19, still on the integer forms, without a
+    // problem; from 1.0.7 its driver's compiler crashed or failed on the float ones (libufwriter.so,
+    // VK_ERROR_OUT_OF_HOST_MEMORY) six starts in a row. On PowerVR the crash guard turns the float forms
+    // off on such a phone (pipeline_cache.db-inttev), unless the env chose them.
+    const auto given = [](const char* env) {
+      const char* v = std::getenv(env);
+      return v != nullptr && v[0] != '\0';
+    };
+    g_floatTevFallback = powervr && (g_fastTev || g_fastTexcoords) && !given("AURORA_GX_FAST_TEV") &&
+                         !given("AURORA_GX_FAST_UV");
     Log.info("GX TEV: {} math, texcoords {} (AURORA_GX_FAST_TEV, AURORA_GX_FAST_UV)",
              g_fastTev ? "float" : "8-bit integer", g_fastTexcoords ? "float" : "s24 fixed point");
   }
