@@ -822,7 +822,7 @@ FIXES = [
      '        return;\n'
      '    }\n'
      '    const ImGuiViewport* viewport = ImGui::GetMainViewport();\n'
-     '    const float scale = std::clamp(viewport->Size.y / 400.0f, 1.2f, 2.6f);\n'
+     '    const float scale = std::clamp(std::min(viewport->Size.x, viewport->Size.y) / 400.0f, 1.2f, 2.6f);\n'
      '    char line[64];\n'
      '    std::snprintf(line, sizeof(line), "Shaders %d%%", static_cast<int>(100.0f * static_cast<float>(total - remaining) / static_cast<float>(total)));\n'
      '    ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + 8.0f * scale, viewport->Pos.y + viewport->Size.y - 8.0f * scale), ImGuiCond_Always, ImVec2(0.0f, 1.0f));\n'
@@ -854,9 +854,9 @@ FIXES = [
      '                                        ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoNav |\n'
      '                                        ImGuiWindowFlags_NoSavedSettings;\n'
      '    if (ImGui::Begin("Boot Shader Precompile", nullptr, kFlags)) {\n'
-     '        // Sized from the screen height (a phone\'s default font is tiny at 1080p and up), in the\n'
+     '        // Sized from the screen\'s short side (a phone\'s default font is tiny at 1080p and up), in the\n'
      '        // launcher\'s colours: red accent bar on a dark track, rounded.\n'
-     '        const float scale = std::clamp(viewport->Size.y / 400.0f, 1.4f, 3.2f);\n'
+     '        const float scale = std::clamp(std::min(viewport->Size.x, viewport->Size.y) / 400.0f, 1.4f, 3.2f);\n'
      '        const float width = std::min(viewport->Size.x * 0.62f, 520.0f * scale);\n'
      '        const float left = (viewport->Size.x - width) * 0.5f;\n'
      '        const float fraction = static_cast<float>(done) / static_cast<float>(total);\n'
@@ -4305,6 +4305,11 @@ struct ShownFps {
      '            // A "match screen" render follows every size, and every render a turn between landscape\n'
      '            // and portrait (Fill becomes 16:9 there: EffectiveAspect).\n'
      '            if (g_current.renderScale <= 0.0f || (surfaceWidth >= surfaceHeight) != wasLandscape) {\n'),
+    # Portrait (Screen Orientation): the overlay is sized from the screen's short side; from the height it
+    # came out at its largest on a tall screen and ran off the right edge (2026-11-30).
+    ('src/settings_overlay.cpp',
+     '    const float ui = std::clamp(io.DisplaySize.y * 0.03f / 13.0f, 1.0f, 3.0f);\n',
+     '    const float ui = std::clamp(std::min(io.DisplaySize.x, io.DisplaySize.y) * 0.03f / 13.0f, 1.0f, 3.0f);\n'),
 ]
 
 

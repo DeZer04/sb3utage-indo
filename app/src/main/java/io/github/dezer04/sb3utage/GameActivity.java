@@ -125,7 +125,6 @@ public final class GameActivity extends SDLActivity
         getWindowManager().getDefaultDisplay().getRealMetrics(m);
         final int longSide = Math.max(m.widthPixels, m.heightPixels), shortSide = Math.min(m.widthPixels, m.heightPixels);
         if (shortSide <= 0 || lines >= shortSide * 0.95f) lines = 0;
-        if (lines == appliedLines) return;
         // Screen Orientation: a fixed size keeps its shape through a turn, so it follows the screen's.
         final boolean tall = getResources().getConfiguration().orientation
                 == android.content.res.Configuration.ORIENTATION_PORTRAIT;
@@ -174,6 +173,9 @@ public final class GameActivity extends SDLActivity
     public void onConfigurationChanged(android.content.res.Configuration config) {
         super.onConfigurationChanged(config);
         applyDisplayResolution();
+        if (pauseMenu != null) {
+            pauseMenu.turned(config.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT);
+        }
     }
 
     private static void notePrepareError(StringBuilder errors, String step, Exception e) {
@@ -1088,9 +1090,13 @@ public final class GameActivity extends SDLActivity
         private final int[] sections = SettingsMenu.gameSections();
         /** A section row's height and the gap under it: smaller when the window is short (fitTabs). */
         private int tabHeight = dp(42), tabGap = dp(4);
-        /** Portrait (Screen Orientation): the window is narrow, so the section list shows its icons only. */
-        private final boolean iconTabs = getResources().getDisplayMetrics().heightPixels
-                > getResources().getDisplayMetrics().widthPixels;
+        /**
+         * Portrait (Screen Orientation): the window is narrow, so the section list shows its icons only and
+         * the footer's actions wrap. A turn while it is open makes the window again (turned).
+         */
+        private final boolean iconTabs = getResources().getConfiguration().orientation
+                == android.content.res.Configuration.ORIENTATION_PORTRAIT;
+        private final boolean inSession;
         private android.widget.TextView note;
         private android.widget.TextView restartButton;
         private android.graphics.drawable.Drawable restartLook;
@@ -1119,6 +1125,7 @@ public final class GameActivity extends SDLActivity
         }
 
         PauseMenu(boolean inSession) {
+            this.inSession = inSession;
             final GameActivity a = GameActivity.this;
             final android.widget.LinearLayout window = new android.widget.LinearLayout(a);
             window.setOrientation(android.widget.LinearLayout.VERTICAL);
@@ -1172,28 +1179,48 @@ public final class GameActivity extends SDLActivity
             note = Ui.text(a, "", 11, Ui.MUTED);
             note.setMaxLines(2);
             note.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            footer.addView(note, new android.widget.LinearLayout.LayoutParams(0,
-                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-            footer.addView(action(GameRecorder.recording() ? Tr.t("Stop Recording") : Tr.t("Record"), false, v -> {
+            final java.util.List<android.widget.TextView> actions = new java.util.ArrayList<>();
+            actions.add(action(GameRecorder.recording() ? Tr.t("Stop Recording") : Tr.t("Record"), false, v -> {
                 close();
                 toggleRecording();
-            }), actionParams());
-            footer.addView(action(Tr.t("Layout"), false, v -> {
+            }));
+            actions.add(action(Tr.t("Layout"), false, v -> {
                 close();
                 startLayoutEdit();
-            }), actionParams());
+            }));
             restartButton = action(Tr.t("Restart"), false, v -> confirmRestart(null));
             restartLook = restartButton.getBackground();
             restartText = restartButton.getTextColors();
-            footer.addView(restartButton, actionParams());
+            actions.add(restartButton);
             if (inSession) {
-                footer.addView(action(Tr.t("Leave LAN"), false, v -> {
+                actions.add(action(Tr.t("Leave LAN"), false, v -> {
                     close();
                     leaveSession();
-                }), actionParams());
+                }));
             }
-            footer.addView(action(Tr.t("Quit"), false, v -> confirmQuit()), actionParams());
-            footer.addView(action(Tr.t("Resume"), true, v -> close()), actionParams());
+            actions.add(action(Tr.t("Quit"), false, v -> confirmQuit()));
+            actions.add(action(Tr.t("Resume"), true, v -> close()));
+            if (!iconTabs) {
+                footer.addView(note, new android.widget.LinearLayout.LayoutParams(0,
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                for (android.widget.TextView button : actions) footer.addView(button, actionParams());
+            } else {
+                // Portrait: the note above, then the actions three to a row, Resume last.
+                footer.setOrientation(android.widget.LinearLayout.VERTICAL);
+                footer.addView(note, Ui.matchWidth(0));
+                android.widget.LinearLayout row = null;
+                for (int i = 0; i < actions.size(); ++i) {
+                    if (i % 3 == 0) {
+                        row = new android.widget.LinearLayout(a);
+                        footer.addView(row, Ui.matchWidth(dp(8)));
+                    }
+                    final android.widget.LinearLayout.LayoutParams params =
+                            new android.widget.LinearLayout.LayoutParams(0, dp(38), 1f);
+                    if (i % 3 != 0) params.leftMargin = dp(8);
+                    actions.get(i).setMinWidth(0);
+                    row.addView(actions.get(i), params);
+                }
+            }
             window.addView(Ui.line(a));
             window.addView(footer, Ui.matchWidth(0));
 
@@ -1203,14 +1230,7 @@ public final class GameActivity extends SDLActivity
             menu.systemRows = GameActivity.this::systemRows;
             menu.resumeGame = this::close;  // Settings > Textures: Save On-Screen Textures, Reload Textures
             // A new language: the window is made again around the same tab (the game stays paused).
-            menu.languageChanged = () -> tabs.post(() -> {
-                final int open = menu.section();
-                PauseMenu.this.dialog.dismiss();
-                final PauseMenu again = new PauseMenu(inSession);
-                again.select(open);
-                pauseMenu = again;
-                again.show();
-            });
+            menu.languageChanged = () -> tabs.post(this::remake);
             // Touch Skin > Make or edit your own: straight into the layout editor.
             menu.layoutEditor = () -> {
                 close();
@@ -1243,6 +1263,22 @@ public final class GameActivity extends SDLActivity
         }
 
         void show() { dialog.show(); }
+
+        /** Made again around the same section (the game stays paused): a new language, or a turn. */
+        private void remake() {
+            if (!dialog.isShowing()) return;
+            final int open = menu.section();
+            dialog.dismiss();
+            final PauseMenu again = new PauseMenu(inSession);
+            again.select(open);
+            pauseMenu = again;
+            again.show();
+        }
+
+        /** A turn while open (Screen Orientation chosen here): the window is made for the new shape. */
+        void turned(boolean portrait) {
+            if (portrait != iconTabs) tabs.post(this::remake);
+        }
 
         /** Its section drawn again with what changed meanwhile (a touch skin imported), while it is open. */
         void refresh() {

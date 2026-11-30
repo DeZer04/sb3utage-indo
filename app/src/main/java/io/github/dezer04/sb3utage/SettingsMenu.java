@@ -1265,6 +1265,7 @@ final class SettingsMenu {
                 LinearLayout.LayoutParams.WRAP_CONTENT, 0f));
         if (restartOnly) {
             final TextView tag = Ui.text(activity, "⟳ Restart", 10, Ui.PENDING);
+            tag.setSingleLine(true);
             tag.setBackground(Ui.box(activity, Ui.PENDING_BG, 0, Ui.RADIUS_PILL));
             tag.setPadding(dp(7), dp(1), dp(7), dp(1));
             final LinearLayout.LayoutParams tagParams = new LinearLayout.LayoutParams(
@@ -1306,6 +1307,13 @@ final class SettingsMenu {
 
     /** A setting's card: the name and its description, and `control` on the right (or under it, full width, when `underneath`). */
     LinearLayout card(String title, String about, View control, boolean underneath, boolean enabled) {
+        // In the game in portrait (Screen Orientation) the window is narrow: a stepper or slider goes under
+        // the name, full width, so its value and the name's description are not cut short.
+        final android.view.ViewGroup.LayoutParams ownSize = control == null ? null : control.getLayoutParams();
+        final boolean stacked = !underneath && control != null && inGame && (ownSize == null || ownSize.width <= 0)
+                && activity.getResources().getConfiguration().orientation
+                        == android.content.res.Configuration.ORIENTATION_PORTRAIT;
+        if (stacked) underneath = true;
         final LinearLayout row = new LinearLayout(activity);
         row.setOrientation(underneath ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         row.setGravity(underneath ? Gravity.START : Gravity.CENTER_VERTICAL);
@@ -1317,7 +1325,11 @@ final class SettingsMenu {
         rowValue = null;
         if (underneath) {
             row.addView(name, Ui.matchWidth(0));
-            if (control != null) row.addView(control, Ui.matchWidth(dp(8)));
+            if (control != null) {
+                final LinearLayout.LayoutParams params = Ui.matchWidth(dp(8));
+                if (stacked) params.height = dp(control instanceof Ui.Slider ? 48 : 36);
+                row.addView(control, params);
+            }
         } else {
             row.addView(name, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
             if (control != null) {

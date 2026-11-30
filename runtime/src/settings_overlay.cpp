@@ -1762,7 +1762,7 @@ void DrawFpsOverlay() {
     s_minimalLayout = minimal;
     constexpr float kMargin = 6.0f;
     const float top = g_topBarVisible ? ImGui::GetFrameHeight() + kMargin : kMargin;
-    const float ui = std::clamp(io.DisplaySize.y * 0.03f / 13.0f, 1.0f, 3.0f);
+    const float ui = std::clamp(std::min(io.DisplaySize.x, io.DisplaySize.y) * 0.03f / 13.0f, 1.0f, 3.0f);
     if (minimal) {
         ImGui::SetNextWindowPos(ImVec2(kMargin * ui, top), ImGuiCond_Always, ImVec2(0.0f, 0.0f));
         ImGui::SetNextWindowBgAlpha(0.0f);
@@ -1856,7 +1856,7 @@ void DrawBootShaderBackground() {
         return;
     }
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    const float scale = std::clamp(viewport->Size.y / 400.0f, 1.2f, 2.6f);
+    const float scale = std::clamp(std::min(viewport->Size.x, viewport->Size.y) / 400.0f, 1.2f, 2.6f);
     char line[64];
     std::snprintf(line, sizeof(line), "Shaders %d%%", static_cast<int>(100.0f * static_cast<float>(total - remaining) / static_cast<float>(total)));
     ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + 8.0f * scale, viewport->Pos.y + viewport->Size.y - 8.0f * scale), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
@@ -1889,9 +1889,9 @@ void DrawBootShaderProgress() {
                                         ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoNav |
                                         ImGuiWindowFlags_NoSavedSettings;
     if (ImGui::Begin("Boot Shader Precompile", nullptr, kFlags)) {
-        // Sized from the screen height (a phone's default font is tiny at 1080p and up), in the
+        // Sized from the screen's short side (a phone's default font is tiny at 1080p and up), in the
         // launcher's colours: red accent bar on a dark track, rounded.
-        const float scale = std::clamp(viewport->Size.y / 400.0f, 1.4f, 3.2f);
+        const float scale = std::clamp(std::min(viewport->Size.x, viewport->Size.y) / 400.0f, 1.4f, 3.2f);
         const float width = std::min(viewport->Size.x * 0.62f, 520.0f * scale);
         const float left = (viewport->Size.x - width) * 0.5f;
         const float fraction = static_cast<float>(done) / static_cast<float>(total);
