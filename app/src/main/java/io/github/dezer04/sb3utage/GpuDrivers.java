@@ -78,8 +78,11 @@ final class GpuDrivers {
      * The last game closed because the GPU stopped responding (a hang under too much work a frame). Above
      * 1x, Render Resolution goes one step lower. At 1x or below the hang is not the resolution's: a Redmi
      * Note 10 Pro (Adreno 618) lost the device again at 1x with dynamic resolution at 60% (597x336), with
-     * single passes of 50-66 ms in effect-heavy scenes, so Reduce Effects goes on instead. With both done,
-     * only another driver or renderer is left to suggest. Null if the GPU did not stop.
+     * single passes of 50-66 ms in effect-heavy scenes, so Reduce Effects goes on instead. A Samsung A72
+     * (Adreno 618) lost it again at 1x with Reduce Effects on, in a 60 fps battle with the camera at 2x: then
+     * Camera Distance goes back to Default (fewer draws a frame), then 30 FPS Lock goes on (half the frames,
+     * and the GPU rests between them). With all done, only another driver or renderer is left to suggest.
+     * Null if the GPU did not stop.
      */
     static String checkGpuLost(Context context, AppSettings settings) {
         final File lost = gpuLostFile(context);
@@ -100,6 +103,16 @@ final class GpuDrivers {
             settings.setReduceEffects(true);
             return Tr.t("The GPU stopped responding and the game closed. Reduce Effects is now on: it skips the "
                     + "heaviest glow and spark effects, where this GPU stopped.");
+        }
+        if (settings.cameraDistance() > 0) {
+            settings.setCameraDistance(0);
+            return Tr.t("The GPU stopped responding and the game closed. Camera Distance is back to Default: a farther "
+                    + "camera draws more of the battlefield every frame.");
+        }
+        if (!settings.fpsLock30()) {
+            settings.setFpsLock30(true);
+            return Tr.t("The GPU stopped responding and the game closed. 30 FPS Lock is now on: the GPU draws half as "
+                    + "many frames and rests between them.");
         }
         return Tr.t("The GPU stopped responding and the game closed. Render Resolution is already low and Reduce "
                 + "Effects is on: another GPU Driver (Turnip, for Adreno) or Renderer may help.");
