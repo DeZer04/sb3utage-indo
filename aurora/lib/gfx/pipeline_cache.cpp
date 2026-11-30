@@ -1158,20 +1158,39 @@ static void open_pipeline_build_guard() {
              found, g_skippedPipelines.size(),
              marked > 0 ? fmt::format(", {} being prepared kept", prepared) : std::string(", none marked"));
   }
-  // Pipelines in the driver when the last run ended in a native crash (AURORA_LAST_EXIT_CRASHED, from the
+  // Pipelines inside the driver when the last run ended in a native crash (AURORA_LAST_EXIT_CRASHED, from the
   // app's exit reasons; a swipe out of Recents mid-build leaves them there too, without the crash): the
-  // compiler crashed here, so PowerVR Rogue stops building behind the game for good, as B-Series does from the
-  // start. An OPPO A16 (GE8320) crashed in libufwriter.so during the boot prewarm on two starts in a row
-  // (1.0.7), a new pipeline each time. pipeline_cache.db-nobg keeps it; Clear Shader Cache removes it.
-  const auto noBackgroundPath = fs_path_to_string(dir / "pipeline_cache.db-nobg");
+  // compiler crashed here. The guard now names only that pipeline and a failed build is no longer fatal, so
+  // one crash no longer stops the background build: building at draw time instead ran an OPPO A16's battles
+  // (GE8320) at 1-4 fps for minutes, each build ~300 ms and holding up the frame worker (1.0.7.1-test2).
+  // After a third such crash PowerVR Rogue stops building behind the game for good, as B-Series does from
+  // the start. pipeline_cache.db-crashes counts them and pipeline_cache.db-nobg3 keeps the stop; Clear Shader
+  // Cache removes both (names starting pipeline_cache.db). The test builds' one-crash marker goes.
+  std::error_code markerError;
+  std::filesystem::remove(dir / "pipeline_cache.db-nobg", markerError);
+  const auto noBackgroundPath = fs_path_to_string(dir / "pipeline_cache.db-nobg3");
+  const auto crashesPath = fs_path_to_string(dir / "pipeline_cache.db-crashes");
   bool stopBackground = false;
   if (std::FILE* f = std::fopen(noBackgroundPath.c_str(), "r")) {
     std::fclose(f);
     stopBackground = true;
   } else if (const char* crashed = std::getenv("AURORA_LAST_EXIT_CRASHED");
              found > 0 && crashed != nullptr && crashed[0] == '1') {
-    if (std::FILE* marker = std::fopen(noBackgroundPath.c_str(), "w")) std::fclose(marker);
-    stopBackground = true;
+    unsigned crashes = 0;
+    if (std::FILE* f = std::fopen(crashesPath.c_str(), "r")) {
+      if (std::fscanf(f, "%u", &crashes) != 1) crashes = 0;
+      std::fclose(f);
+    }
+    ++crashes;
+    if (std::FILE* f = std::fopen(crashesPath.c_str(), "w")) {
+      std::fprintf(f, "%u\n", crashes);
+      std::fclose(f);
+    }
+    Log.warn("The driver's shader compiler crashed here ({} of 3 before the background build stops)", crashes);
+    if (crashes >= 3) {
+      if (std::FILE* marker = std::fopen(noBackgroundPath.c_str(), "w")) std::fclose(marker);
+      stopBackground = true;
+    }
   }
   if (stopBackground) {
     aurora_stop_background_pipeline_builds();
