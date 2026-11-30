@@ -50,6 +50,8 @@ public final class GameActivity extends SDLActivity
     static native boolean nativeToggleLockOn();
     static native void nativeSetDisableFog(boolean disabled);
     static native void nativeSetReduceEffects(boolean on);
+    /** Settings > Display > Screen Colours: brightness, contrast, saturation, gamma 0-100 (50 = as drawn), FXAA. */
+    static native void nativeSetColorAdjust(int brightness, int contrast, int saturation, int gamma, boolean fxaa);
 
     /** Settings > Controls > Gamepad Buttons (GamepadButtons): "a=b,b=a,...", "" = the default layout. */
     static native void nativeSetGamepadMap(String map);
@@ -941,6 +943,12 @@ public final class GameActivity extends SDLActivity
             nativeSetReduceEffects(settings.reduceEffects());
         } catch (UnsatisfiedLinkError e) {
             Log.e(TAG, "effects bridge missing from libmain.so", e);
+        }
+        try {
+            nativeSetColorAdjust(settings.colorBrightness(), settings.colorContrast(), settings.colorSaturation(),
+                    settings.colorGamma(), settings.fxaa());
+        } catch (UnsatisfiedLinkError e) {
+            Log.e(TAG, "screen colours bridge missing from libmain.so", e);
         }
         try {
             nativeSetGamepadMap(settings.gamepadMapInUse());

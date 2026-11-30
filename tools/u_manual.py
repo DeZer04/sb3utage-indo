@@ -4275,6 +4275,19 @@ struct ShownFps {
     ('src/main.cpp',
      '    const std::string setupVersion = ReadInstalledSetupVersion();\n',
      '    std::string setupVersion = ReadInstalledSetupVersion();\n#if defined(__ANDROID__)\n    if (const char* app = std::getenv("BASARA_APP_VERSION"); setupVersion.empty() && app != nullptr && app[0] != \'\x00\') {\n        setupVersion = std::string("(SB3Utage ") + app + ")";\n    }\n#endif\n'),
+    # Settings > Display > Screen Colours (aurora gpu.cpp): brightness, contrast, saturation and gamma
+    # 0-100 and FXAA on the final copy of the picture (a player asked for AetherSX2's Shade Boost and
+    # Dolphin's post-processing, 2026-11-30).
+    ('src/android/android_bridge.cpp',
+     '// GameActivity.nativeSetGamepadMap: Settings > Controls > Gamepad Buttons (virtual_remote.h).\n',
+     '// GameActivity.nativeSetColorAdjust: Settings > Display > Screen Colours (aurora gpu.cpp).\n'
+     'JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSetColorAdjust(JNIEnv*, jclass, jint brightness,\n'
+     '                                                                                        jint contrast, jint saturation,\n'
+     '                                                                                        jint gamma, jboolean fxaa)\n'
+     '{\n'
+     '    aurora_set_color_adjust(brightness, contrast, saturation, gamma, fxaa == JNI_TRUE);\n'
+     '}\n\n'
+     '// GameActivity.nativeSetGamepadMap: Settings > Controls > Gamepad Buttons (virtual_remote.h).\n'),
 ]
 
 

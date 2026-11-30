@@ -148,6 +148,7 @@ final class SettingsMenu {
                 settings.proportionalHud(), fill, on -> settings.setProportionalHud(on));
         resolutionRow();
         displayResolutionRow();
+        screenColourRows();
         final String[] cameraOptions = new String[AppSettings.CAMERA_DISTANCES.length];
         for (int i = 0; i < cameraOptions.length; ++i) cameraOptions[i] = AppSettings.cameraDistanceLabel(i);
         choiceRow(Tr.t("Camera Distance"), Tr.t("Zooms the battle camera out so more of the field is on screen. "
@@ -187,6 +188,37 @@ final class SettingsMenu {
                 });
         actionRow(Tr.t("What the Numbers Mean"), Tr.t("CPU near 100% is normal; FPS and MAX tell whether the game runs "
                         + "well."), Tr.t("Read"), this::showOverlayHelp);
+    }
+
+    /**
+     * Screen Colours (AetherSX2's Shade Boost: brightness, contrast, saturation, plus gamma) and FXAA, drawn on the
+     * copy of the picture to the screen: right away, nearly free on the GPU. Not with an Upscaler, which draws it.
+     */
+    private void screenColourRows() {
+        final boolean plain = settings.fsr() == 0;
+        final String[] presets = {Tr.t("Natural"), Tr.t("Bright"), Tr.t("Vivid"), Tr.t("Film"), Tr.t("Dim"),
+                Tr.t("Custom")};
+        choiceRow(Tr.t("Screen Colours"), plain
+                        ? Tr.t("Brightness, contrast and saturation of the picture, as Shade Boost in AetherSX2. Natural is "
+                                + "the game's own colours; moving a slider below makes it Custom.")
+                        : Tr.t("Set Upscaler to Off to use it."),
+                presets, Math.min(settings.colorPreset(), AppSettings.COLOR_CUSTOM), plain, which -> {
+                    if (which < AppSettings.COLOR_CUSTOM) settings.setColorPreset(which);
+                });
+        final String[] levels = new String[21];
+        for (int i = 0; i < levels.length; ++i) levels[i] = String.valueOf(i * 5);
+        final String[] names = {Tr.t("Brightness"), Tr.t("Contrast"), Tr.t("Saturation"), Tr.t("Gamma")};
+        final int[] values = {settings.colorBrightness(), settings.colorContrast(), settings.colorSaturation(),
+                settings.colorGamma()};
+        for (int i = 0; i < names.length; ++i) {
+            final int which = i;
+            sliderRow(names[i], levels, Math.round(values[i] / 5f), plain, step -> settings.setColorLevel(which, step * 5));
+        }
+        toggleRow(Tr.t("FXAA"), plain
+                        ? Tr.t("Smooths jagged edges, as Dolphin's FXAA. Costs a little GPU: on weaker phones (PowerVR, "
+                                + "older Adreno and Mali) it can lower the FPS.")
+                        : Tr.t("Set Upscaler to Off to use it."),
+                settings.fxaa(), plain, on -> settings.setFxaa(on));
     }
 
     /** The overlay's numbers, in words: CPU 80-100% is the game waiting for its next frame, not a problem. */

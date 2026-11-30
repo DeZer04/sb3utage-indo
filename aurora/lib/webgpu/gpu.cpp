@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <cmath>
 #include <mutex>
 #include <cctype>
 #include <string>
@@ -706,6 +707,22 @@ static TextureWithSampler create_depth_texture(uint32_t width, uint32_t height) 
   };
 }
 
+// Settings > Display > Screen Colours (aurora_set_color_adjust): the copy into the presentation image with
+// colour adjustment and FXAA, drawn instead of g_CopyPipeline when either is on (aurora.cpp).
+struct GradeUniform {
+  float adjust[4];
+  float flags[4];
+};
+static wgpu::RenderPipeline g_GradePipeline;
+static wgpu::Buffer g_GradeBuffer;
+static wgpu::BindGroup g_GradeBindGroup;
+static std::mutex g_gradeMutex;
+static struct {
+  int brightness = 50, contrast = 50, saturation = 50, gamma = 50;
+  bool fxaa = false;
+  bool dirty = true;
+} g_grade;
+
 void create_copy_pipeline() {
   wgpu::ShaderSourceWGSL sourceDescriptor{};
   sourceDescriptor.code = R"""(
@@ -769,6 +786,58 @@ fn vs_rot270(@builtin(vertex_index) vtxIdx: u32) -> VertexOutput {
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let color = textureSample(efb_texture, efb_sampler, in.uv);
     return vec4(color.rgb, 1.0);
+}
+
+// Settings > Display > Screen Colours (aurora_set_color_adjust): PCSX2's Shade Boost (brightness, then
+// saturation around the luma, then contrast around mid grey) and a gamma curve, after the compact FXAA
+// (Timothy Lottes' reduce/span form) when it is on. adjust: brightness, contrast, saturation as factors
+// (1 = as the game draws) and 1/gamma; flags.x: FXAA.
+struct Grade {
+    adjust: vec4<f32>,
+    flags: vec4<f32>,
+};
+@group(1) @binding(0)
+var<uniform> grade: Grade;
+
+fn grade_tap(uv: vec2<f32>) -> vec3<f32> {
+    return textureSampleLevel(efb_texture, efb_sampler, uv, 0.0).rgb;
+}
+
+fn fxaa(uv: vec2<f32>) -> vec3<f32> {
+    let px = 1.0 / vec2<f32>(textureDimensions(efb_texture));
+    let weights = vec3<f32>(0.299, 0.587, 0.114);
+    let middle = grade_tap(uv);
+    let lumaNW = dot(grade_tap(uv + vec2<f32>(-1.0, -1.0) * px), weights);
+    let lumaNE = dot(grade_tap(uv + vec2<f32>(1.0, -1.0) * px), weights);
+    let lumaSW = dot(grade_tap(uv + vec2<f32>(-1.0, 1.0) * px), weights);
+    let lumaSE = dot(grade_tap(uv + vec2<f32>(1.0, 1.0) * px), weights);
+    let lumaM = dot(middle, weights);
+    let lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
+    let lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
+    var dir = vec2<f32>(-((lumaNW + lumaNE) - (lumaSW + lumaSE)), (lumaNW + lumaSW) - (lumaNE + lumaSE));
+    let reduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * (0.25 / 8.0), 1.0 / 128.0);
+    let rcpMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + reduce);
+    dir = clamp(dir * rcpMin, vec2<f32>(-8.0), vec2<f32>(8.0)) * px;
+    let a = 0.5 * (grade_tap(uv + dir * (1.0 / 3.0 - 0.5)) + grade_tap(uv + dir * (2.0 / 3.0 - 0.5)));
+    let b = a * 0.5 + 0.25 * (grade_tap(uv - dir * 0.5) + grade_tap(uv + dir * 0.5));
+    let lumaB = dot(b, weights);
+    if (lumaB < lumaMin || lumaB > lumaMax) {
+        return a;
+    }
+    return b;
+}
+
+@fragment
+fn fs_grade(in: VertexOutput) -> @location(0) vec4<f32> {
+    var color = grade_tap(in.uv);
+    if (grade.flags.x > 0.5) {
+        color = fxaa(in.uv);
+    }
+    let bright = color * grade.adjust.x;
+    let luma = dot(bright, vec3<f32>(0.2125, 0.7154, 0.0721));
+    let saturated = mix(vec3<f32>(luma), bright, grade.adjust.z);
+    let contrasted = mix(vec3<f32>(0.5), saturated, grade.adjust.y);
+    return vec4(pow(clamp(contrasted, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(grade.adjust.w)), 1.0);
 }
 )""";
   const wgpu::ShaderModuleDescriptor moduleDescriptor{
@@ -842,6 +911,79 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
       g_CopyPipelineRotated[i] = g_device.CreateRenderPipeline(&rotated);
     }
   }
+  // Screen Colours: the same vertex stage, its own fragment entry and a small uniform buffer (group 1).
+  const wgpu::BindGroupLayoutEntry gradeEntry{
+      .binding = 0,
+      .visibility = wgpu::ShaderStage::Fragment,
+      .buffer =
+          wgpu::BufferBindingLayout{
+              .type = wgpu::BufferBindingType::Uniform,
+              .minBindingSize = sizeof(GradeUniform),
+          },
+  };
+  const wgpu::BindGroupLayoutDescriptor gradeLayoutDescriptor{
+      .entryCount = 1,
+      .entries = &gradeEntry,
+  };
+  const auto gradeLayout = g_device.CreateBindGroupLayout(&gradeLayoutDescriptor);
+  const std::array gradeLayouts{g_CopyBindGroupLayout, gradeLayout};
+  const wgpu::PipelineLayoutDescriptor gradePipelineLayoutDescriptor{
+      .bindGroupLayoutCount = gradeLayouts.size(),
+      .bindGroupLayouts = gradeLayouts.data(),
+  };
+  wgpu::FragmentState gradeFragment = fragmentState;
+  gradeFragment.entryPoint = "fs_grade";
+  auto gradeDescriptor = pipelineDescriptor;
+  gradeDescriptor.layout = g_device.CreatePipelineLayout(&gradePipelineLayoutDescriptor);
+  gradeDescriptor.fragment = &gradeFragment;
+  g_GradePipeline = g_device.CreateRenderPipeline(&gradeDescriptor);
+  const wgpu::BufferDescriptor gradeBufferDescriptor{
+      .label = "Screen Colours Uniform",
+      .usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst,
+      .size = sizeof(GradeUniform),
+  };
+  g_GradeBuffer = g_device.CreateBuffer(&gradeBufferDescriptor);
+  const wgpu::BindGroupEntry gradeBinding{
+      .binding = 0,
+      .buffer = g_GradeBuffer,
+      .size = sizeof(GradeUniform),
+  };
+  const wgpu::BindGroupDescriptor gradeBindGroupDescriptor{
+      .layout = gradeLayout,
+      .entryCount = 1,
+      .entries = &gradeBinding,
+  };
+  g_GradeBindGroup = g_device.CreateBindGroup(&gradeBindGroupDescriptor);
+  std::lock_guard lock(g_gradeMutex);
+  g_grade.dirty = true;
+}
+
+bool prepare_color_grade() noexcept {
+  if (!g_GradePipeline) {
+    return false;
+  }
+  std::lock_guard lock(g_gradeMutex);
+  const bool active = g_grade.fxaa || g_grade.brightness != 50 || g_grade.contrast != 50 ||
+                      g_grade.saturation != 50 || g_grade.gamma != 50;
+  if (active && g_grade.dirty) {
+    // 0-100 with 50 as drawn: factors 0-2 for brightness, contrast and saturation, gamma 0.5-2.
+    const float gamma = std::pow(2.f, (static_cast<float>(g_grade.gamma) - 50.f) / 50.f);
+    const GradeUniform uniform{
+        .adjust = {static_cast<float>(g_grade.brightness) / 50.f, static_cast<float>(g_grade.contrast) / 50.f,
+                   static_cast<float>(g_grade.saturation) / 50.f, 1.f / gamma},
+        .flags = {g_grade.fxaa ? 1.f : 0.f, 0.f, 0.f, 0.f},
+    };
+    g_queue.WriteBuffer(g_GradeBuffer, 0, &uniform, sizeof(uniform));
+    g_grade.dirty = false;
+  }
+  return active;
+}
+
+void draw_color_grade(const wgpu::RenderPassEncoder& pass, const wgpu::BindGroup& source) noexcept {
+  pass.SetPipeline(g_GradePipeline);
+  pass.SetBindGroup(0, source, 0, nullptr);
+  pass.SetBindGroup(1, g_GradeBindGroup, 0, nullptr);
+  pass.Draw(3);
 }
 
 int surface_rotation() {
@@ -1708,6 +1850,24 @@ extern "C" bool aurora_vk_pipeline_cache_uuid(uint8_t out[16]);
 extern "C" bool aurora_vk_no_background_pipeline_builds();
 extern "C" void aurora_vk_stop_background_pipeline_builds();
 #endif
+
+extern "C" void aurora_set_color_adjust(int brightness, int contrast, int saturation, int gamma, bool fxaa) {
+  using namespace aurora::webgpu;
+  const auto level = [](int v) { return std::clamp(v, 0, 100); };
+  std::lock_guard lock(g_gradeMutex);
+  if (g_grade.brightness == level(brightness) && g_grade.contrast == level(contrast) &&
+      g_grade.saturation == level(saturation) && g_grade.gamma == level(gamma) && g_grade.fxaa == fxaa) {
+    return;
+  }
+  g_grade.brightness = level(brightness);
+  g_grade.contrast = level(contrast);
+  g_grade.saturation = level(saturation);
+  g_grade.gamma = level(gamma);
+  g_grade.fxaa = fxaa;
+  g_grade.dirty = true;
+  Log.info("Screen Colours: brightness {}, contrast {}, saturation {}, gamma {}, FXAA {}", g_grade.brightness,
+           g_grade.contrast, g_grade.saturation, g_grade.gamma, fxaa ? "on" : "off");
+}
 
 extern "C" bool aurora_serial_pipeline_builds() {
 #if defined(__ANDROID__) && defined(AURORA_VULKAN_BACKEND)

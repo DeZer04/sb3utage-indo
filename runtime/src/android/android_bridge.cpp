@@ -186,6 +186,14 @@ JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSetRed
     aurora_set_reduce_effects(on == JNI_TRUE);
 }
 
+// GameActivity.nativeSetColorAdjust: Settings > Display > Screen Colours (aurora gpu.cpp).
+JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSetColorAdjust(JNIEnv*, jclass, jint brightness,
+                                                                                        jint contrast, jint saturation,
+                                                                                        jint gamma, jboolean fxaa)
+{
+    aurora_set_color_adjust(brightness, contrast, saturation, gamma, fxaa == JNI_TRUE);
+}
+
 // GameActivity.nativeSetGamepadMap: Settings > Controls > Gamepad Buttons (virtual_remote.h).
 JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSetGamepadMap(JNIEnv* env, jclass, jstring map)
 {

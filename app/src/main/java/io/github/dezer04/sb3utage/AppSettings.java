@@ -350,6 +350,40 @@ final class AppSettings {
     boolean touchCamera() { return prefs.getBoolean("touch_camera", false); }
     void setTouchCamera(boolean on) { prefs.edit().putBoolean("touch_camera", on).commit(); }
     /** Touch camera sensitivity, 0 low .. 3 very high (TouchControlsView.setCameraSensitivity). */
+    /**
+     * Settings > Display > Screen Colours: brightness, contrast, saturation and gamma 0-100 (50 = as the game
+     * draws, as AetherSX2's Shade Boost), FXAA, and the preset last picked (COLOR_PRESETS; CUSTOM after a slider).
+     */
+    static final int[][] COLOR_PRESETS = {
+            {50, 50, 50, 50},  // Natural: as the game draws
+            {54, 50, 52, 60},  // Bright: the midtones lifted
+            {50, 56, 66, 50},  // Vivid
+            {48, 58, 42, 46},  // Film
+            {40, 46, 46, 44},  // Dim: for a dark room
+    };
+    static final int COLOR_CUSTOM = COLOR_PRESETS.length;
+    int colorBrightness() { return prefs.getInt("color_brightness", 50); }
+    int colorContrast() { return prefs.getInt("color_contrast", 50); }
+    int colorSaturation() { return prefs.getInt("color_saturation", 50); }
+    int colorGamma() { return prefs.getInt("color_gamma", 50); }
+    int colorPreset() { return prefs.getInt("color_preset", 0); }
+    boolean fxaa() { return prefs.getBoolean("fxaa", false); }
+    void setColorPreset(int preset) {
+        final android.content.SharedPreferences.Editor edit = prefs.edit().putInt("color_preset", preset);
+        if (preset >= 0 && preset < COLOR_PRESETS.length) {
+            final int[] v = COLOR_PRESETS[preset];
+            edit.putInt("color_brightness", v[0]).putInt("color_contrast", v[1]).putInt("color_saturation", v[2])
+                    .putInt("color_gamma", v[3]);
+        }
+        edit.commit();
+    }
+    /** One slider moved: `which` 0 brightness, 1 contrast, 2 saturation, 3 gamma; the preset becomes Custom. */
+    void setColorLevel(int which, int value) {
+        final String[] keys = {"color_brightness", "color_contrast", "color_saturation", "color_gamma"};
+        prefs.edit().putInt(keys[which], Math.max(0, Math.min(100, value))).putInt("color_preset", COLOR_CUSTOM).commit();
+    }
+    void setFxaa(boolean on) { prefs.edit().putBoolean("fxaa", on).commit(); }
+
     int touchCameraSensitivity() { return prefs.getInt("touch_camera_sensitivity", 1); }
     void setTouchCameraSensitivity(int level) { prefs.edit().putInt("touch_camera_sensitivity", level).commit(); }
     /** The touch ○ and × trade what they do (TouchControlsView.setSwapCircleCross). */

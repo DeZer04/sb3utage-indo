@@ -135,6 +135,9 @@ void aurora_stop_background_pipeline_builds();
 // The renderer drawing, for logs: "vulkan" (aurora's own backend), "dawn vulkan", "opengles", "opengl",
 // "null" or "other". AuroraInfo.backend stays the API asked for (Vulkan when the GPU falls back to GLES).
 const char* aurora_renderer_name();
+// Settings > Display > Screen Colours: brightness, contrast, saturation and gamma 0-100 (50 = as the game
+// draws) and FXAA, on the copy of the picture to the screen (not with FSR or SGSR, which draw it). Any thread.
+void aurora_set_color_adjust(int brightness, int contrast, int saturation, int gamma, bool fxaa);
 // Settings > Performance > Reduce Effects (Experimental): skip additive 3D effect draws.
 void aurora_set_reduce_effects(bool on);
 bool aurora_get_reduce_effects();

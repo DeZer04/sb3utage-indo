@@ -1511,6 +1511,8 @@ wgpu::BindGroup encode_presentation_snapshot(wgpu::CommandEncoder& encoder,
   } else {
     fsrUpscaled = webgpu::fsr::encode_upscale(encoder, presentSource.bindGroup, presentSource.size, viewport);
   }
+  // Screen Colours and FXAA ride on the plain copy (no upscaler): uploaded before the pass begins.
+  const bool colorGrade = !sgsrUpscaled && !fsrUpscaled && webgpu::prepare_color_grade();
   {
     const std::array attachments{
         wgpu::RenderPassColorAttachment{
@@ -1531,6 +1533,8 @@ wgpu::BindGroup encode_presentation_snapshot(wgpu::CommandEncoder& encoder,
       webgpu::sgsr::draw(pass);
     } else if (fsrUpscaled) {
       webgpu::fsr::draw_sharpened(pass);
+    } else if (colorGrade) {
+      webgpu::draw_color_grade(pass, presentBindGroup);
     } else {
       pass.SetPipeline(webgpu::g_CopyPipeline);
       pass.SetBindGroup(0, presentBindGroup, 0, nullptr);

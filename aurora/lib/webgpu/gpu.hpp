@@ -60,6 +60,11 @@ int surface_rotation();
 // The copy pipeline for that rotation (g_CopyPipeline for 0).
 wgpu::RenderPipeline surface_copy_pipeline(int rotation);
 extern wgpu::BindGroupLayout g_CopyBindGroupLayout;
+// Settings > Display > Screen Colours (aurora_set_color_adjust). Before the final copy's pass:
+// prepare_color_grade uploads a change and says whether colours or FXAA are on; then draw_color_grade
+// draws the copy in place of g_CopyPipeline.
+bool prepare_color_grade() noexcept;
+void draw_color_grade(const wgpu::RenderPassEncoder& pass, const wgpu::BindGroup& source) noexcept;
 extern wgpu::BindGroup g_CopyBindGroup;
 extern wgpu::Instance g_instance;
 extern bool g_bcTexturesSupported;
