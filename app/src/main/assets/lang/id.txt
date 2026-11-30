@@ -914,3 +914,5 @@ Portrait shows the picture at the top and the touch controls below it: play with
 Landscape	Lanskap
 Portrait	Potret
 Auto-rotate	Putar otomatis
+The GPU stopped responding and the game closed. Camera Distance is back to Default: a farther camera draws more of the battlefield every frame.	GPU berhenti merespons dan game tertutup. Jarak Kamera kembali ke Bawaan: kamera yang lebih jauh menggambar lebih banyak medan perang di setiap frame.
+The GPU stopped responding and the game closed. 30 FPS Lock is now on: the GPU draws half as many frames and rests between them.	GPU berhenti merespons dan game tertutup. Kunci 30 FPS kini menyala: GPU menggambar setengah jumlah frame dan bisa beristirahat di antaranya.
