@@ -153,7 +153,8 @@ final class TouchIcons {
         p.setAlpha(Math.round(255 * Math.max(0f, Math.min(1f, alpha * level(held)))));
     }
 
-    private float level(boolean held) { return held ? Math.max(opacity, 0.95f) : opacity; }
+    // Held shows clearly, except at 0%: invisible controls stay invisible while pressed (a player streaming).
+    private float level(boolean held) { return held && opacity > 0f ? Math.max(opacity, 0.95f) : opacity; }
 
     /** The PS3 face symbols' colours (the buttons are named as on the PS3), 0 for any other name. */
     private static int psColor(String key) {

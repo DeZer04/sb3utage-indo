@@ -228,6 +228,7 @@ final class TouchControlsView extends View {
     private int skinGeneration;      // the newest load: an older one's pictures are thrown away
     private Map<String, Integer> requestedSizes = java.util.Collections.emptyMap();  // what it decoded for
     private float drawOpacity = 0.6f;  // the pictures' alpha, as the icons' opacity
+    private static final float MENU_MIN_OPACITY = 0.25f;
     private final Paint picture = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final RectF pictureRect = new RectF();
 
@@ -1346,13 +1347,27 @@ final class TouchControlsView extends View {
             return;
         }
         if (editing) drawEditBackdrop(canvas);
-        drawOpacity = opacity;
-        icons.setOpacity(opacity);
+        // 0% hides the controls but they still work; the editor shows them faintly so they can be placed.
+        drawOpacity = editing ? Math.max(opacity, 0.35f) : opacity;
+        icons.setOpacity(drawOpacity);
         drawStick(canvas, leftStick, "lstick_base", "lstick_knob");
         if (rightStickShown()) drawStick(canvas, rightStick, "rstick_base", "rstick_knob");
         drawPad(canvas);
         // No HOME: Utage's Wii HOME Menu is a module this port cannot run (the runtime drops HOME too).
-        for (Button b : buttons) if (b.bit != HOME && b.bit != REC && (b.bit != LOCK || lockShown)) drawButton(canvas, b);
+        for (Button b : buttons) {
+            if (b.bit == HOME || b.bit == REC || (b.bit == LOCK && !lockShown)) continue;
+            if (b.bit == MENU && drawOpacity < MENU_MIN_OPACITY) {
+                // Under 25% the gear stays at 25%: the way to the menu (the phone's Back works as well).
+                final float was = drawOpacity;
+                drawOpacity = MENU_MIN_OPACITY;
+                icons.setOpacity(MENU_MIN_OPACITY);
+                drawButton(canvas, b);
+                drawOpacity = was;
+                icons.setOpacity(was);
+                continue;
+            }
+            drawButton(canvas, b);
+        }
         // The REC badge in the editor too, so it can be placed before a recording.
         if (recordMs >= 0 || editing) drawRec(canvas);
         if (editing) drawEditMarks(canvas);
@@ -1371,7 +1386,7 @@ final class TouchControlsView extends View {
         final float k = Math.min(2f * halfW / bitmap.getWidth(), 2f * halfH / bitmap.getHeight()) * (pressIn ? 0.94f : 1f);
         final float w = bitmap.getWidth() * k / 2f, h = bitmap.getHeight() * k / 2f;
         pictureRect.set(cx - w, cy - h, cx + w, cy + h);
-        picture.setAlpha(Math.round(255 * Math.min(1f, down ? Math.max(drawOpacity, 0.95f) : drawOpacity)));
+        picture.setAlpha(Math.round(255 * Math.min(1f, down && drawOpacity > 0f ? Math.max(drawOpacity, 0.95f) : drawOpacity)));
         picture.setColorFilter(pressIn ? HELD : null);
         canvas.drawBitmap(bitmap, null, pictureRect, picture);
         return true;

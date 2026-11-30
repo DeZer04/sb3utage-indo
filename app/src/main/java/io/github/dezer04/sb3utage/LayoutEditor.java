@@ -35,7 +35,8 @@ final class LayoutEditor implements TouchControlsView.EditListener {
 
     private static final int SIZE_MIN = Math.round(TouchControlsView.MIN_SCALE * 100);
     private static final int SIZE_MAX = Math.round(TouchControlsView.MAX_SCALE * 100);
-    private static final int OPACITY_MIN = 10, OPACITY_MAX = 100, STEP = 5;
+    // 0%: the controls are invisible but still work (players streaming the screen asked for it).
+    private static final int OPACITY_MIN = 0, OPACITY_MAX = 100, STEP = 5;
 
     private final Activity activity;
     private final TouchControlsView touch;

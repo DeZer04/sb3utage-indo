@@ -1093,10 +1093,11 @@ final class SettingsMenu {
                 () -> new GamepadButtons(activity, settings, this::changed).show());
         toggleRow(Tr.t("Touch Controls"), Tr.t("The on-screen Classic Controller."), settings.touchControls(),
                 on -> settings.setTouchControls(on));
-        final String[] opacities = {"20%", "40%", "60%", "80%", "100%"};
-        final int opacity = Math.max(0, Math.min(4, Math.round(settings.touchOpacity() * 5f) - 1));
+        // 0%: invisible but still working (for streaming the screen); the gear stays faint.
+        final String[] opacities = {"0%", "20%", "40%", "60%", "80%", "100%"};
+        final int opacity = Math.max(0, Math.min(5, Math.round(settings.touchOpacity() * 5f)));
         sliderRow(Tr.t("Touch Control Opacity"), opacities, opacity,
-                settings.touchControls(), which -> settings.setTouchOpacity((which + 1) / 5f));
+                settings.touchControls(), which -> settings.setTouchOpacity(which / 5f));
         actionRow(Tr.t("Touch Control Layout"), settings.touchLayout().isEmpty()
                         ? Tr.t("Move and resize the controls while playing: Back > Layout.")
                         : Tr.t("Arranged by you. Change it while playing: Back > Layout."),
