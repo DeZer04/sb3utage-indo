@@ -1158,6 +1158,30 @@ static void open_pipeline_build_guard() {
              found, g_skippedPipelines.size(),
              marked > 0 ? fmt::format(", {} being prepared kept", prepared) : std::string(", none marked"));
   }
+  // PowerVR on the default float TEV/texcoords (webgpu::g_floatTevFallback): a compiler crash here (a
+  // pipeline inside the driver at a native crash) or a failed build (aurora_pipeline_driver_failed) turns
+  // them off for good on this phone, before anything is built: the integer forms of 1.0.6 and 1.0.7-dev19,
+  // which an OPPO A16 (GE8320) played without a problem. The shader generation changes with them, so the
+  // boot build starts again once. pipeline_cache.db-inttev keeps it; Clear Shader Cache removes it.
+  {
+    const auto intTevPath = fs_path_to_string(dir / "pipeline_cache.db-inttev");
+    bool intTev = false;
+    if (std::FILE* f = std::fopen(intTevPath.c_str(), "r")) {
+      std::fclose(f);
+      intTev = true;
+    } else if (const char* crashed = std::getenv("AURORA_LAST_EXIT_CRASHED");
+               found > 0 && crashed != nullptr && crashed[0] == '1' && webgpu::g_floatTevFallback) {
+      if (std::FILE* marker = std::fopen(intTevPath.c_str(), "w")) std::fclose(marker);
+      intTev = true;
+    }
+    if (intTev && webgpu::g_floatTevFallback) {
+      webgpu::g_fastTev = false;
+      webgpu::g_fastTexcoords = false;
+      webgpu::g_floatTevFallback = false;
+      Log.warn("GX TEV: 8-bit integer and texcoords s24 on this phone from now on: its shader compiler crashed or "
+               "failed on the float forms (pipeline_cache.db-inttev)");
+    }
+  }
   // Pipelines inside the driver when the last run ended in a native crash (AURORA_LAST_EXIT_CRASHED, from the
   // app's exit reasons; a swipe out of Recents mid-build leaves them there too, without the crash): the
   // compiler crashed here. The guard now names only that pipeline and a failed build is no longer fatal, so
@@ -1234,6 +1258,12 @@ extern "C" void aurora_pipeline_driver_failed() {
   }
   Log.warn("Pipeline 0x{:x}: the driver failed to build it; left out of later prewarms",
            static_cast<uint64_t>(t_pipelineBuildHash));
+  // PowerVR on the default float TEV: the next start uses the integer forms (see open_pipeline_build_guard).
+  // Not this run: the workers read the flags while they build.
+  if (aurora::webgpu::g_floatTevFallback && g_skipFilePath.size() > 4) {
+    const std::string intTevPath = g_skipFilePath.substr(0, g_skipFilePath.size() - 4) + "inttev";
+    if (std::FILE* marker = std::fopen(intTevPath.c_str(), "w")) std::fclose(marker);
+  }
 }
 
 namespace aurora::gfx {

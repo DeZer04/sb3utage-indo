@@ -84,6 +84,9 @@ extern uint32_t g_shaderDebug;
 // GX's s24 fixed point (gx/shader.cpp; PowerVR by default, see choose_gpu_compat).
 extern bool g_fastTev;
 extern bool g_fastTexcoords;
+// PowerVR with the float TEV/texcoords chosen by default (no AURORA_GX_FAST_TEV/UV given): the pipeline
+// crash guard (gfx/pipeline_cache.cpp) may go back to the integer forms for good on this phone.
+extern bool g_floatTevFallback;
 // Tier 0 Vulkan (VkRenderPass + fences: Adreno 5xx, PowerVR Rogue on Vulkan 1.1), false elsewhere.
 bool vulkan_tier0() noexcept;
 // The adapter's device name, for AuroraInfo.gpuName.
