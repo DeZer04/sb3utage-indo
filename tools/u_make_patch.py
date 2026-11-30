@@ -58,7 +58,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--package', required=True, type=Path)
     ap.add_argument('--original', required=True, type=Path, help='the unpacked original game (sys/, files/)')
-    ap.add_argument('--id', required=True, choices=['full', 'desc'])
+    ap.add_argument('--id', required=True, choices=['full', 'desc', 'full-en'])
     ap.add_argument('--name', required=True)
     ap.add_argument('--version', required=True)
     ap.add_argument('--description', default='')
