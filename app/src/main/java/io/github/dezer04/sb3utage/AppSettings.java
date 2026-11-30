@@ -407,6 +407,17 @@ final class AppSettings {
     void setFixedStick(boolean on) { prefs.edit().putBoolean("touch_fixed_stick", on).commit(); }
 
     String touchLayout() { return prefs.getString("touch_layout", ""); }
+    /** The layout in portrait, arranged on its own (TouchControlsView.setLayouts; "" is the default). */
+    String touchLayoutPortrait() { return prefs.getString("touch_layout_portrait", ""); }
+
+    /**
+     * Settings > Display > Screen Orientation: landscape either way up (the default), portrait upright with
+     * the picture at the top and the touch controls below it (to play without turning the phone, or to
+     * stream it upright), or the phone's own auto-rotate.
+     */
+    static final int ORIENTATION_LANDSCAPE = 0, ORIENTATION_PORTRAIT = 1, ORIENTATION_AUTO = 2;
+    int screenOrientation() { return prefs.getInt("screen_orientation", ORIENTATION_LANDSCAPE); }
+    void setScreenOrientation(int which) { prefs.edit().putInt("screen_orientation", which).commit(); }
 
     /** Settings > Controls > Touch Skin: a folder in SB3Utage/TouchSkins (TouchSkins), "" for the built-in look. */
     String touchSkin() { return prefs.getString("touch_skin", ""); }
@@ -437,6 +448,7 @@ final class AppSettings {
     void setRenderer(int which) { prefs.edit().putInt("renderer", which).commit(); }
     void setGpuDriver(String id) { prefs.edit().putString("gpu_driver", id == null ? "" : id).commit(); }
     void setTouchLayout(String layout) { prefs.edit().putString("touch_layout", layout).commit(); }
+    void setTouchLayoutPortrait(String layout) { prefs.edit().putString("touch_layout_portrait", layout).commit(); }
 
     /** GX Thread: GX work on its own thread; read when the game starts. */
     boolean gxThread() { return prefs.getBoolean("gx_thread", false); }

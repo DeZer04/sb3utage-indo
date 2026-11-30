@@ -131,6 +131,11 @@ final class SettingsMenu {
                     changed();  // drawn again in the new language
                     if (languageChanged != null) languageChanged.run();  // the tabs, title and buttons too
                 });
+        choiceRow(Tr.t("Screen Orientation"), Tr.t("Portrait shows the picture at the top and the touch controls below "
+                        + "it: play without turning the phone, or stream it upright. Auto-rotate follows the phone's own "
+                        + "setting. Each orientation keeps its own touch layout."),
+                new String[] {Tr.t("Landscape"), Tr.t("Portrait"), Tr.t("Auto-rotate")}, settings.screenOrientation(),
+                true, which -> settings.setScreenOrientation(which));
         choiceRow(Tr.t("Aspect Ratio"), Tr.t("The shape of the picture."),
                 new String[] {Tr.t("Original 4:3"), "16:9", Tr.t("Fill Screen")}, settings.aspectMode(), true,
                 which -> settings.setAspectMode(which));
@@ -1098,10 +1103,14 @@ final class SettingsMenu {
         final int opacity = Math.max(0, Math.min(5, Math.round(settings.touchOpacity() * 5f)));
         sliderRow(Tr.t("Touch Control Opacity"), opacities, opacity,
                 settings.touchControls(), which -> settings.setTouchOpacity(which / 5f));
-        actionRow(Tr.t("Touch Control Layout"), settings.touchLayout().isEmpty()
+        final boolean defaultLayout = settings.touchLayout().isEmpty() && settings.touchLayoutPortrait().isEmpty();
+        actionRow(Tr.t("Touch Control Layout"), defaultLayout
                         ? Tr.t("Move and resize the controls while playing: Back > Layout.")
                         : Tr.t("Arranged by you. Change it while playing: Back > Layout."),
-                settings.touchLayout().isEmpty() ? null : Tr.t("Reset"), () -> settings.setTouchLayout(""));
+                defaultLayout ? null : Tr.t("Reset"), () -> {
+                    settings.setTouchLayout("");
+                    settings.setTouchLayoutPortrait("");
+                });
         touchSkinRow();
         toggleRow(Tr.t("Swap ○ and ×"), Tr.t("The touch × becomes OK in the menus and BASARA in battle, and ○ "
                         + "becomes Back and Jump, as PlayStation players confirm with ×. Gamepads: Gamepad Buttons."),

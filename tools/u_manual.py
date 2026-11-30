@@ -4288,6 +4288,23 @@ struct ShownFps {
      '    aurora_set_color_adjust(brightness, contrast, saturation, gamma, fxaa == JNI_TRUE);\n'
      '}\n\n'
      '// GameActivity.nativeSetGamepadMap: Settings > Controls > Gamepad Buttons (virtual_remote.h).\n'),
+    # Portrait (the app's Screen Orientation): the picture sits above the touch controls in 16:9; Fill
+    # would make it as narrow as the screen and Hor+ would narrow the cameras. A turn between landscape
+    # and portrait renders again with the other aspect (2026-11-30).
+    ('src/display_settings.cpp',
+     'int32_t EffectiveAspect(int32_t aspect) {\n    return aspect;\n}\n',
+     'int32_t EffectiveAspect(int32_t aspect) {\n'
+     '    if (aspect == kAspectFill && g_surfaceHeight > g_surfaceWidth) {\n'
+     '        return kAspect16x9;  // portrait: the picture above the touch controls\n'
+     '    }\n'
+     '    return aspect;\n}\n'),
+    ('src/display_settings.cpp',
+     '            g_surfaceWidth = surfaceWidth;\n            g_surfaceHeight = surfaceHeight;\n            // A "match screen" render follows every size.\n            if (g_current.renderScale <= 0.0f) {\n',
+     '            const bool wasLandscape = g_surfaceWidth >= g_surfaceHeight;\n'
+     '            g_surfaceWidth = surfaceWidth;\n            g_surfaceHeight = surfaceHeight;\n'
+     '            // A "match screen" render follows every size, and every render a turn between landscape\n'
+     '            // and portrait (Fill becomes 16:9 there: EffectiveAspect).\n'
+     '            if (g_current.renderScale <= 0.0f || (surfaceWidth >= surfaceHeight) != wasLandscape) {\n'),
 ]
 
 

@@ -640,9 +640,15 @@ Viewport calculate_present_viewport_for_aspect(uint32_t surface_width, uint32_t 
                                                                                 static_cast<double>(content_aspect)))));
   }
 
+  // Portrait (the app's Screen Orientation): the picture near the top, 5% down to clear a camera cutout,
+  // and the touch controls below it (TouchControlsView.layoutPortrait places them from the same rule).
+  const uint32_t centredTop = (surface_height - viewport_height) / 2;
+  const uint32_t top = surface_height > surface_width
+                           ? std::min(centredTop, static_cast<uint32_t>(std::lround(surface_height * 0.05)))
+                           : centredTop;
   return {
       .left = static_cast<float>((surface_width - viewport_width) / 2),
-      .top = static_cast<float>((surface_height - viewport_height) / 2),
+      .top = static_cast<float>(top),
       .width = static_cast<float>(viewport_width),
       .height = static_cast<float>(viewport_height),
       .znear = 0.f,

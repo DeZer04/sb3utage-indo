@@ -130,6 +130,9 @@ constexpr double kDynHoldShare = 59.0 / 60.0; // ...and this close to it (59, 29
 // Basara's cameras are all 4:3 and widescreen is the host's (ApplyGuestCameraAspect, aurora's wide
 // projection), so every aspect applies while playing: 4:3 writes the stock camera aspect back.
 int32_t EffectiveAspect(int32_t aspect) {
+    if (aspect == kAspectFill && g_surfaceHeight > g_surfaceWidth) {
+        return kAspect16x9;  // portrait: the picture above the touch controls
+    }
     return aspect;
 }
 
@@ -508,10 +511,12 @@ void OnFrameBoundary(uint32_t surfaceWidth, uint32_t surfaceHeight) {
         }
         if (surfaceWidth != 0 && surfaceHeight != 0 &&
             (surfaceWidth != g_surfaceWidth || surfaceHeight != g_surfaceHeight)) {
+            const bool wasLandscape = g_surfaceWidth >= g_surfaceHeight;
             g_surfaceWidth = surfaceWidth;
             g_surfaceHeight = surfaceHeight;
-            // A "match screen" render follows every size.
-            if (g_current.renderScale <= 0.0f) {
+            // A "match screen" render follows every size, and every render a turn between landscape
+            // and portrait (Fill becomes 16:9 there: EffectiveAspect).
+            if (g_current.renderScale <= 0.0f || (surfaceWidth >= surfaceHeight) != wasLandscape) {
                 g_rendererDirty = true;
             }
         }

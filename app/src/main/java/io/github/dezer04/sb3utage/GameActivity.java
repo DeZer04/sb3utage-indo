@@ -126,25 +126,54 @@ public final class GameActivity extends SDLActivity
         final int longSide = Math.max(m.widthPixels, m.heightPixels), shortSide = Math.min(m.widthPixels, m.heightPixels);
         if (shortSide <= 0 || lines >= shortSide * 0.95f) lines = 0;
         if (lines == appliedLines) return;
+        // Screen Orientation: a fixed size keeps its shape through a turn, so it follows the screen's.
+        final boolean tall = getResources().getConfiguration().orientation
+                == android.content.res.Configuration.ORIENTATION_PORTRAIT;
+        if (lines == appliedLines && (lines <= 0 || tall == appliedTall)) return;
         final boolean first = appliedLines < 0;
         appliedLines = lines;
+        appliedTall = tall;
         if (lines <= 0) {
             if (!first) mSurface.getHolder().setSizeFromLayout();  // the screen's own size again
             if (!first) Log.i(TAG, "display resolution: the screen's own");
             return;
         }
-        final int width = Math.round(longSide * (float) lines / shortSide) & ~1;
-        mSurface.getHolder().setFixedSize(width, lines);  // the game is landscape (sensorLandscape)
-        Log.i(TAG, "display resolution: " + width + "x" + lines + " on a " + longSide + "x" + shortSide + " screen");
+        final int across = Math.round(longSide * (float) lines / shortSide) & ~1;
+        if (tall) mSurface.getHolder().setFixedSize(lines, across);
+        else mSurface.getHolder().setFixedSize(across, lines);
+        Log.i(TAG, "display resolution: " + (tall ? lines + "x" + across : across + "x" + lines) + " on a "
+                + longSide + "x" + shortSide + " screen" + (tall ? " (portrait)" : ""));
     }
 
+    /** The Display Resolution's surface was sized for a portrait screen (applyDisplayResolution). */
+    private boolean appliedTall;
+
     /**
-     * Always landscape, either way up by the sensor, whether or not auto-rotate is on. SDL would ask
-     * for USER_LANDSCAPE, which stays on one side while the player has rotation locked.
+     * Screen Orientation (Settings > Display). Landscape is either way up by the sensor, whether or not
+     * auto-rotate is on: SDL would ask for USER_LANDSCAPE, which stays on one side while the player has
+     * rotation locked. Portrait is upright (the picture at the top, the controls below); Auto-rotate follows
+     * the phone's own setting.
      */
+    private void applyOrientation() {
+        final AppSettings s = settings;
+        final int which = s == null ? AppSettings.ORIENTATION_LANDSCAPE : s.screenOrientation();
+        setRequestedOrientation(which == AppSettings.ORIENTATION_PORTRAIT
+                ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                : which == AppSettings.ORIENTATION_AUTO ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER
+                : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+    }
+
+    /** SDL asks for its hint's orientation (landscape) when the window is made: the setting's instead. */
     @Override
     public void setOrientationBis(int w, int h, boolean resizable, String hint) {
-        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        applyOrientation();
+    }
+
+    /** A turn (Auto-rotate, or a new Screen Orientation): the Display Resolution's surface takes the new shape. */
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        applyDisplayResolution();
     }
 
     private static void notePrepareError(StringBuilder errors, String step, Exception e) {
@@ -320,6 +349,7 @@ public final class GameActivity extends SDLActivity
             Toast.makeText(this, Tr.t("Could not prepare the game's files: ") + e.getMessage(), Toast.LENGTH_LONG).show();
         }
         super.onCreate(savedInstanceState);
+        applyOrientation();
         applyDisplayResolution();
         nativeReady = !SDLActivity.mBrokenLibraries;
         if (nativeReady) {
@@ -553,7 +583,8 @@ public final class GameActivity extends SDLActivity
     @Override
     public void onLayoutChanged() {
         if (layoutEditor != null && layoutEditor.isOpen()) return;  // the editor saves its own
-        settings.setTouchLayout(touch.layout());
+        settings.setTouchLayout(touch.landscapeLayout());
+        settings.setTouchLayoutPortrait(touch.portraitLayout());
     }
 
     /** GameSessionService asked for by this activity (on its first resume, while it is on screen). */
@@ -903,10 +934,12 @@ public final class GameActivity extends SDLActivity
         if (!settings.lockTarget() && lockOn) onLock();  // turned off in the settings while locked
         // Live: a new skin, or pictures changed in its folder meanwhile, are decoded off the UI thread.
         touch.setSkin(TouchSkins.dir(settings.touchSkin()), false);
+        // Portrait: the controls go below the picture, whose height follows its shape (4:3 or 16:9).
+        touch.setPictureAspect(settings.aspectMode() == 0 ? 4f / 3f : 16f / 9f);
         if (layoutEditor != null && layoutEditor.isOpen()) return;  // the editor holds unsaved changes
         touch.setOpacity(settings.touchOpacity());
         touch.setFixedStick(settings.fixedStick());
-        touch.setLayout(settings.touchLayout());
+        touch.setLayouts(settings.touchLayout(), settings.touchLayoutPortrait());
     }
 
     /** What the game can change while it runs: picture, upscaler, frame pacing, overlay, cheats. */
@@ -973,6 +1006,7 @@ public final class GameActivity extends SDLActivity
     private void applyLiveSettings() {
         settings = new AppSettings(this);
         applyNativeSettings();
+        applyOrientation();
         applyDisplayResolution();
         getWindow().setSustainedPerformanceMode(sustainedMode());
         applyControlSettings();
@@ -1054,6 +1088,9 @@ public final class GameActivity extends SDLActivity
         private final int[] sections = SettingsMenu.gameSections();
         /** A section row's height and the gap under it: smaller when the window is short (fitTabs). */
         private int tabHeight = dp(42), tabGap = dp(4);
+        /** Portrait (Screen Orientation): the window is narrow, so the section list shows its icons only. */
+        private final boolean iconTabs = getResources().getDisplayMetrics().heightPixels
+                > getResources().getDisplayMetrics().widthPixels;
         private android.widget.TextView note;
         private android.widget.TextView restartButton;
         private android.graphics.drawable.Drawable restartLook;
@@ -1107,7 +1144,7 @@ public final class GameActivity extends SDLActivity
             navScroll.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
                 if (b - t != ob - ot) v.post(() -> fitTabs(b - t));
             });
-            body.addView(navScroll, new android.widget.LinearLayout.LayoutParams(dp(176),
+            body.addView(navScroll, new android.widget.LinearLayout.LayoutParams(iconTabs ? dp(50) : dp(176),
                     android.widget.LinearLayout.LayoutParams.MATCH_PARENT));
 
             final android.widget.LinearLayout root = new android.widget.LinearLayout(a);
@@ -1242,13 +1279,14 @@ public final class GameActivity extends SDLActivity
             for (int id : sections) {
                 final boolean open = id == section, enabled = !SettingsMenu.disabled(id);
                 final android.widget.LinearLayout item = new android.widget.LinearLayout(GameActivity.this);
-                item.setGravity(android.view.Gravity.CENTER_VERTICAL);
-                item.setPadding(dp(12), 0, dp(10), 0);
+                item.setGravity(iconTabs ? android.view.Gravity.CENTER : android.view.Gravity.CENTER_VERTICAL);
+                if (!iconTabs) item.setPadding(dp(12), 0, dp(10), 0);
                 item.setBackground(open ? Ui.box(GameActivity.this, Ui.ACCENT_SUBTLE, 0, Ui.RADIUS_CONTROL)
                         : Ui.touchBox(GameActivity.this, 0x00000000, 0, Ui.RADIUS_CONTROL));
                 final int tint = open ? Ui.ACCENT_PRESSED : SettingsMenu.risky(id) ? Ui.WARNING : Ui.SECONDARY;
                 final int iconRes = SettingsMenu.icon(id);
                 if (iconRes != 0) item.addView(Ui.icon(GameActivity.this, iconRes, tint, 18));
+                if (iconTabs) item.setContentDescription(SettingsMenu.name(id));
                 final android.widget.TextView name = Ui.text(GameActivity.this, SettingsMenu.name(id), 13.5f,
                         open ? Ui.TEXT : Ui.SECONDARY);
                 name.setTypeface(open ? android.graphics.Typeface.DEFAULT_BOLD : Ui.MEDIUM);
@@ -1257,7 +1295,7 @@ public final class GameActivity extends SDLActivity
                 final android.widget.LinearLayout.LayoutParams nameParams = new android.widget.LinearLayout.LayoutParams(
                         0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
                 nameParams.leftMargin = dp(10);
-                item.addView(name, nameParams);
+                if (!iconTabs || iconRes == 0) item.addView(name, nameParams);
                 if (!enabled) item.setAlpha(0.4f);
                 if (enabled && !open) item.setOnClickListener(v -> select(id));
                 final android.widget.LinearLayout.LayoutParams params = new android.widget.LinearLayout.LayoutParams(

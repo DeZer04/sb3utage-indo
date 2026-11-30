@@ -46,7 +46,7 @@ final class LayoutEditor implements TouchControlsView.EditListener {
     private final TextView selection, sizeValue, opacityValue, stickChip, resetChip, imageChip, resetImageChip, skinLabel;
     private final SeekBar size, opacity;
     private boolean open, atBottom, quiet;
-    private String savedLayout = "";
+    private String savedLayout = "", savedPortraitLayout = "";
     private boolean savedFixed;
     private float savedOpacity = 0.6f;
 
@@ -171,6 +171,7 @@ final class LayoutEditor implements TouchControlsView.EditListener {
     void open() {
         final AppSettings settings = host.settings();
         savedLayout = settings.touchLayout();
+        savedPortraitLayout = settings.touchLayoutPortrait();
         savedFixed = settings.fixedStick();
         savedOpacity = settings.touchOpacity();
         touch.setOpacity(savedOpacity);
@@ -189,7 +190,8 @@ final class LayoutEditor implements TouchControlsView.EditListener {
     void save() {
         if (!open) return;
         final AppSettings settings = host.settings();
-        settings.setTouchLayout(touch.layout());
+        settings.setTouchLayout(touch.landscapeLayout());
+        settings.setTouchLayoutPortrait(touch.portraitLayout());
         settings.setFixedStick(touch.fixedStick());
         settings.setTouchOpacity(touch.opacity());
         close();
@@ -198,7 +200,7 @@ final class LayoutEditor implements TouchControlsView.EditListener {
     void cancel() {
         if (!open) return;
         touch.setEditMode(false);
-        touch.setLayout(savedLayout);
+        touch.setLayouts(savedLayout, savedPortraitLayout);
         touch.setFixedStick(savedFixed);
         touch.setOpacity(savedOpacity);
         close();

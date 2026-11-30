@@ -177,6 +177,14 @@ final class TouchControlsView extends View {
     static final String[] ELEMENTS = {"lstick", "rstick", "pad", "A", "B", "X", "Y", "L", "ZL", "R", "ZR",
         "LX", "LB", "minus", "menu", "plus", "zoom", "lock", "rec"};  // no "home": see onDraw
     private final java.util.HashMap<String, float[]> custom = new java.util.HashMap<>();
+    /**
+     * Portrait (Screen Orientation): the controls are laid out below the picture, and arranged in the editor on
+     * their own. `custom` holds the layout for the screen's shape now; the other one waits here for a turn.
+     */
+    private boolean portrait;
+    private String otherLayout = "";
+    /** The picture's shape (4:3 or 16:9; Fill is 16:9 in portrait), which sets how far down the controls start. */
+    private float pictureAspect = 16f / 9f;
     private boolean editing;
     private String selected;
     private EditListener editListener;
@@ -504,6 +512,23 @@ final class TouchControlsView extends View {
         layoutControls(getWidth(), getHeight());
     }
 
+    /** Both orientations' layouts as saved: the one for the screen's shape now is shown, the other kept. */
+    void setLayouts(String landscape, String portraitLayout) {
+        final String other = portrait ? landscape : portraitLayout;
+        otherLayout = other == null ? "" : other;
+        setLayout(portrait ? portraitLayout : landscape);
+    }
+
+    String landscapeLayout() { return portrait ? otherLayout : layout(); }
+
+    String portraitLayout() { return portrait ? layout() : otherLayout; }
+
+    void setPictureAspect(float aspect) {
+        if (aspect == pictureAspect) return;
+        pictureAspect = aspect;
+        layoutControls(getWidth(), getHeight());
+    }
+
     /** The layout as setLayout takes it ("" for the default one). */
     String layout() {
         final StringBuilder out = new StringBuilder();
@@ -573,6 +598,16 @@ final class TouchControlsView extends View {
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
+        final boolean tall = h > w;
+        if (w > 0 && tall != portrait) {
+            // A turn: the other orientation's layout comes in, and this one waits for the turn back.
+            final String shown = layout();
+            portrait = tall;
+            final String next = otherLayout;
+            otherLayout = shown;
+            setLayout(next);  // lays the controls out
+            return;
+        }
         layoutControls(w, h);
     }
 
@@ -591,18 +626,27 @@ final class TouchControlsView extends View {
             left = insets.getDisplayCutout().getSafeInsetLeft();
             right = insets.getDisplayCutout().getSafeInsetRight();
         }
-        final float u = h;  // everything scales with the short side
+        // Portrait: the picture is at the top (aurora's calculate_present_viewport_for_aspect: 5% down, or
+        // centred when that is less) and the controls fill the area below it in three rows, the d-pad under
+        // the left stick and the right stick under the face buttons. Landscape: the area is the whole screen.
+        final boolean tall = h > w;
+        final float pictureHeight = w / pictureAspect;
+        final float areaTop = tall ? Math.min((h - pictureHeight) / 2f, Math.round(h * 0.05f)) + pictureHeight : 0f;
+        final float area = h - areaTop;
+        final float u = tall ? Math.min(w, area / 1.1f) : h;  // everything scales with the short side
         final float leftEdge = left + 0.03f * u, rightEdge = w - right - 0.03f * u;
+        final float midY = tall ? areaTop + 0.36f * area : 0.50f * u;
+        final float lowY = tall ? areaTop + 0.70f * area : 0.80f * u;
 
         leftStick.r = 0.16f * u;
         leftStick.x = leftEdge + 0.04f * u + leftStick.r;
-        leftStick.y = 0.50f * u;
+        leftStick.y = midY;
         padR = 0.13f * u;
-        padX = leftStick.x + 0.34f * u;
-        padY = 0.80f * u;
+        padX = tall ? leftStick.x : leftStick.x + 0.34f * u;
+        padY = lowY;
 
         // The diamond, as on the controller: A right, B bottom, X top, Y left.
-        final float fx = rightEdge - 0.19f * u, fy = 0.50f * u, face = 0.115f * u, faceR = 0.07f * u;
+        final float fx = rightEdge - 0.19f * u, fy = midY, face = 0.115f * u, faceR = 0.07f * u;
         place(A, fx + face, fy, faceR);
         place(B, fx, fy + face, faceR);
         place(X, fx, fy - face, faceR);
@@ -612,14 +656,14 @@ final class TouchControlsView extends View {
         // Switch character, down and left of the diamond between Y and B.
         place(SWITCH_CHAR, fx - 1.17f * face, fy + 1.17f * face, 0.052f * u);
         rightStick.r = 0.115f * u;
-        rightStick.x = fx - 0.34f * u;
-        rightStick.y = 0.80f * u;
+        rightStick.x = tall ? fx : fx - 0.34f * u;
+        rightStick.y = lowY;
         // Lock target, up and left of the right stick (R3 on a gamepad).
         place(LOCK, rightStick.x - 0.16f * u, rightStick.y - 0.15f * u, 0.042f * u);
 
         if (style == STYLE_CLASSIC) {
             // Pills along the top corners.
-            final float pillY = 0.085f * u, pillWidth = 0.085f * u, pillR = pillWidth / TouchIcons.PILL_RATIO,
+            final float pillY = areaTop + 0.085f * u, pillWidth = 0.085f * u, pillR = pillWidth / TouchIcons.PILL_RATIO,
                     gap = 0.02f * u;
             placePill(L, leftEdge + pillWidth, pillY, pillR, pillWidth);
             placePill(ZL, leftEdge + 3 * pillWidth + gap, pillY, pillR, pillWidth);
@@ -627,7 +671,7 @@ final class TouchControlsView extends View {
             placePill(ZR, rightEdge - 3 * pillWidth - gap, pillY, pillR, pillWidth);
         } else {
             // Round, along the top corners, low enough for their letter badge to show.
-            final float shoulderR = 0.062f * u, shoulderY = 0.13f * u, shoulderGap = 0.04f * u;
+            final float shoulderR = 0.062f * u, shoulderY = areaTop + 0.13f * u, shoulderGap = 0.04f * u;
             place(L, leftEdge + 0.01f * u + shoulderR, shoulderY, shoulderR);
             place(ZL, leftEdge + 0.01f * u + 3 * shoulderR + shoulderGap, shoulderY, shoulderR);
             place(R, rightEdge - 0.01f * u - shoulderR, shoulderY, shoulderR);
@@ -636,7 +680,8 @@ final class TouchControlsView extends View {
 
         // -, the gear and + in one row at the bottom centre, the gear in the middle. HOME is not drawn
         // (Utage's Wii HOME Menu cannot run here); it sits under the gear, hidden and never hit.
-        final float centreY = 0.925f * u, centreR = 0.042f * u, centreGap = 0.125f * u;
+        final float centreY = tall ? areaTop + 0.92f * area : 0.925f * u, centreR = 0.042f * u,
+                centreGap = 0.125f * u;
         place(MINUS, w / 2f - centreGap, centreY, centreR);
         place(MENU, w / 2f, centreY, centreR);
         place(HOME, w / 2f, centreY, centreR);

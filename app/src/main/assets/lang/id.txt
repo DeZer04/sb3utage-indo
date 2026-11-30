@@ -909,3 +909,8 @@ Saturation	Saturasi
 Gamma	Gamma
 FXAA	FXAA
 Smooths jagged edges, as Dolphin's FXAA. Costs a little GPU: on weaker phones (PowerVR, older Adreno and Mali) it can lower the FPS.	Menghaluskan tepi bergerigi, seperti FXAA di Dolphin. Sedikit menambah beban GPU: di HP yang lebih lemah (PowerVR, Adreno dan Mali lama) FPS bisa turun.
+Screen Orientation	Orientasi Layar
+Portrait shows the picture at the top and the touch controls below it: play without turning the phone, or stream it upright. Auto-rotate follows the phone's own setting. Each orientation keeps its own touch layout.	Potret menampilkan gambar di atas dan kontrol sentuh di bawahnya: main tanpa memiringkan HP, atau live streaming dengan HP tegak. Putar otomatis mengikuti pengaturan rotasi HP. Tiap orientasi punya tata letak kontrol sentuhnya sendiri.
+Landscape	Lanskap
+Portrait	Potret
+Auto-rotate	Putar otomatis
