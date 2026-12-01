@@ -79,10 +79,10 @@ final class AppSettings {
     /** Every setting a preset may change; what they were before is kept for Undo. */
     static final String[] LOW_END_KEYS = {"display_lines", "resolution_scale", "texture_filter", "fsr_on",
         "upscaler", "frameskip", "dynamic_resolution", "hd_textures", "show_fps", "overlay_items", "frame_graph",
-        "fps_lock_30", "reduce_effects", "disable_fog", "gx_thread", "texture_scale", "real_widescreen"};
+        "fps_lock_30", "fps_limit", "reduce_effects", "disable_fog", "gx_thread", "texture_scale", "real_widescreen"};
     /** Preset keys the player may still change while it is on. */
     private static final java.util.Set<String> LOW_END_FREE = new java.util.HashSet<>(java.util.Arrays.asList(
-            "resolution_scale", "fsr_on", "upscaler", "show_fps", "overlay_items", "frame_graph", "fps_lock_30",
+            "resolution_scale", "fsr_on", "upscaler", "show_fps", "overlay_items", "frame_graph", "fps_lock_30", "fps_limit",
             "texture_scale", "real_widescreen"));
 
     boolean lowEndApplied() { return prefs.contains("low_end_backup"); }
@@ -242,8 +242,28 @@ final class AppSettings {
     /** Frameskip Auto: skip drawing a frame while the game runs behind (off by default). */
     boolean frameskip() { return prefs.getBoolean("frameskip", false); }
     void setFrameskip(boolean on) { prefs.edit().putBoolean("frameskip", on).commit(); }
-    /** 30 FPS Lock: draw every other frame, game logic and audio still at full speed (off by default). */
-    boolean fpsLock30() { return prefs.getBoolean("fps_lock_30", false); }
+    /**
+     * FPS Limit (Settings > Performance, 1.0.8): at most this many frames a second, paced by the game itself,
+     * game logic and audio still at full speed; 60 is none. It replaced the 30 FPS Lock (fps_lock_30), which
+     * reads as 30 until a limit is chosen; the presets still write both.
+     */
+    static final int[] FPS_LIMITS = {60, 50, 45, 40, 30, 20, 15};
+    int fpsLimit() {
+        if (!prefs.contains("fps_limit")) return prefs.getBoolean("fps_lock_30", false) ? 30 : 60;
+        final int fps = prefs.getInt("fps_limit", 60);
+        for (int limit : FPS_LIMITS) if (limit == fps) return fps;
+        return 60;
+    }
+    void setFpsLimit(int fps) {
+        prefs.edit().putInt("fps_limit", fps).putBoolean("fps_lock_30", fps <= 30).commit();
+    }
+    /** Under a limit of 30 or less (the old 30 FPS Lock and below). */
+    boolean fpsLock30() { return fpsLimit() <= 30; }
+    /** Config.toml [video] frameskip and the live setting: 0 none, 2 the 30 FPS Lock, else the limit. */
+    int frameskipCode() {
+        final int fps = fpsLimit();
+        return fps >= 60 ? 0 : fps == 30 ? 2 : fps;
+    }
     /** Cutscene 60 FPS: the game's 3D cutscenes drawn at up to 60 fps instead of its own 30 (on by default). */
     boolean cutscene60() { return prefs.getBoolean("cutscene_60", true); }
     /**
@@ -260,7 +280,6 @@ final class AppSettings {
     }
     int gameSpeed() { return GAME_SPEEDS[gameSpeedIndex()]; }
     void setGameSpeedIndex(int which) { prefs.edit().putInt("game_speed", which).commit(); }
-    void setFpsLock30(boolean on) { prefs.edit().putBoolean("fps_lock_30", on).commit(); }
     /**
      * Upscaling when the game renders below the screen's resolution (on by default): 0 FSR Light
      * (sharpen the stretched picture), 1 FSR Full (FSR1's edge-aware upscale, heavier on the GPU),

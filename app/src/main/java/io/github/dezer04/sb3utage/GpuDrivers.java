@@ -110,8 +110,8 @@ final class GpuDrivers {
                     + "camera draws more of the battlefield every frame.");
         }
         if (!settings.fpsLock30()) {
-            settings.setFpsLock30(true);
-            return Tr.t("The GPU stopped responding and the game closed. 30 FPS Lock is now on: the GPU draws half as "
+            settings.setFpsLimit(30);
+            return Tr.t("The GPU stopped responding and the game closed. FPS Limit is now 30: the GPU draws half as "
                     + "many frames and rests between them.");
         }
         return Tr.t("The GPU stopped responding and the game closed. Render Resolution is already low and Reduce "

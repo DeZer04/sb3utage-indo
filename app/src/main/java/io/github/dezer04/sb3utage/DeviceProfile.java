@@ -161,6 +161,7 @@ final class DeviceProfile {
         if (!low) v.put("upscaler", level == AppSettings.PRESET_HIGH ? 1 : 0);
         v.put("frameskip", true);
         v.put("fps_lock_30", low);
+        v.put("fps_limit", low ? 30 : 60);
         v.put("dynamic_resolution", low);
         v.put("hd_textures", level == AppSettings.PRESET_HIGH ? 1 : 0);
         // Texture Size for mods and Full Indo + Sin-Nohara Textures: their larger images cost a weak GPU
