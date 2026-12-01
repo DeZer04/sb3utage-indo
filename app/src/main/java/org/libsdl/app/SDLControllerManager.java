@@ -1,20 +1,27 @@
 package org.libsdl.app;
 
+import java.io.FileDescriptor;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 
 import android.content.Context;
+import android.hardware.input.InputManager;
 import android.hardware.lights.Light;
 import android.hardware.lights.LightsRequest;
 import android.hardware.lights.LightsManager;
 import android.hardware.lights.LightState;
 import android.graphics.Color;
 import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
+import android.system.Os;
 import android.util.Log;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -68,7 +75,9 @@ public class SDLControllerManager
     }
 
     /**
-     * This method is called by SDL using JNI.
+     * This method is called by SDL using JNI: at SDL_InitJoysticks, then every 3 s from SDL_UpdateJoysticks
+     * on the game thread and from a pad event of a device SDL does not know (UI thread), always with
+     * SDL_LockJoysticks held. SB3Utage: after the first call it returns at once (SDLJoystickHandler).
      */
     static void pollInputDevices() {
         mJoystickHandler.pollInputDevices();
@@ -205,6 +214,14 @@ public class SDLControllerManager
         return pad;
     }
 
+    // SB3Utage: a device Android changed (a pad's second HID part merged into it, keys remapped) is asked
+    // again on its next check, and a removed one leaves the cache.
+    static void forgetKeyboardPad(int deviceId) {
+        synchronized (sKeyboardPads) {
+            sKeyboardPads.delete(deviceId);
+        }
+    }
+
 }
 
 
@@ -218,7 +235,20 @@ class SDLJoystickHandler {
         ArrayList<InputDevice.MotionRange> axes;
         ArrayList<InputDevice.MotionRange> hats;
         ArrayList<Light> lights;
-        LightsManager.LightsSession lightsSession;
+        // SB3Utage: closed on the device thread when the pad goes while the game thread may be in setLED
+        volatile LightsManager.LightsSession lightsSession;
+        // SB3Utage: what nativeAddJoystick got, worked out before the joystick is listed (see deviceAdded)
+        int vendor_id;
+        int product_id;
+        int button_mask;
+        boolean can_rumble;
+
+        // SB3Utage: what SDL made of the device. Android merges a pad's HID parts into one device and says
+        // it changed: a pad first seen as its keyboard part has no sticks in SDL until it is added again.
+        boolean sameShape(SDLJoystick other) {
+            return java.util.Objects.equals(name, other.name) && axes.size() == other.axes.size()
+                    && hats.size() == other.hats.size() && button_mask == other.button_mask;
+        }
     }
     static class RangeComparator implements Comparator<InputDevice.MotionRange> {
         @Override
@@ -267,6 +297,10 @@ class SDLJoystickHandler {
         }
     }
 
+    private static final String TAG = "SDLControllerManager";
+
+    // Guarded by this. The monitor is held only for work on the list itself, never across a native call or
+    // a system call (see pollInputDevices).
     private final ArrayList<SDLJoystick> mJoysticks;
 
     SDLJoystickHandler() {
@@ -274,101 +308,393 @@ class SDLJoystickHandler {
         mJoysticks = new ArrayList<SDLJoystick>();
     }
 
+    // SB3Utage: pads come and go by an InputDeviceListener, as upstream SDL does since PR #15659, instead of
+    // SDL's poll every 3 s. The poll ran inside SDL_LockJoysticks (SDL_UpdateJoysticks on the game thread),
+    // the lock every pad event on the UI thread takes too (onNativePadDown, onNativeJoy): an OPPO A16 had two
+    // ANRs with the UI thread waiting while the game thread was in here. The vendored SDL C sources stay as
+    // they are, so SDL still calls pollInputDevices every 3 s. The first call passes the pads present now to
+    // SDL before SDL_InitJoysticks returns, so the game finds them at start, and starts the listener; every
+    // later call returns at once, with no lock and no system call.
+    //
+    // The locks: SDL_LockJoysticks (recursive; every native caller of pollInputDevices holds it, and the
+    // native side of nativeAddJoystick/nativeRemoveJoystick takes it), this handler's monitor (the list),
+    // mStartLock (the first call) and mLogLock (the pad line). No Java lock is held while a native call
+    // waits for SDL_LockJoysticks, so a thread inside SDL's lock (the game thread opening a pad and calling
+    // setLED, the first call here) never waits on a Java lock whose holder waits for SDL's.
+    //
+    // The listener runs on a thread of its own, not the UI thread: a pad plugged in while the game thread
+    // holds SDL's lock waits there and not in input dispatch, and the system calls of describe() (hasKeys,
+    // vibrators, lights) stay off the UI thread. All adds and removes after the first call happen on that
+    // one thread, in the order Android reports them.
+    private final Object mStartLock = new Object();
+    private boolean mStarted;               // guarded by mStartLock
+    private boolean mDetecting;             // guarded by mStartLock
+    private volatile boolean mListening;
+    private Handler mDeviceHandler;         // the listener's thread; written before mListening
+
+    void pollInputDevices() {
+        if (mListening) {
+            return;
+        }
+        synchronized (mStartLock) {
+            // mDetecting: SDL called back in from a nativeAddJoystick of this very call (its add looks the
+            // pad up, and the lookup polls once 3 s have gone by, which a slow first scan can take)
+            if (mListening || mDetecting) {
+                return;
+            }
+            mDetecting = true;
+            try {
+                if (!mStarted) {
+                    mStarted = true;
+                    if (startListening()) {
+                        // Adds only. A pad the listener lists meanwhile is not in this call's getDeviceIds,
+                        // and taking it back here would leave SDL with a pad whose sticks Java no longer
+                        // forwards.
+                        try {
+                            detectDevices(false);
+                        } finally {
+                            mListening = true;
+                            mDeviceHandler.post(this::logPads);
+                        }
+                        return;
+                    }
+                }
+                // No listener (it could not be registered): the old poll, adding and taking back.
+                detectDevices(true);
+                logPads();
+            } catch (RuntimeException e) {
+                // Thrown back into SDL's JNI call it would stay pending there and abort the game
+                Log.w(TAG, "Gamepad scan failed: " + e, e);
+            } finally {
+                mDetecting = false;
+            }
+        }
+    }
+
     /**
-     * Handles adding and removing of input devices.
+     * The listener on its own thread. Android updates its device list before it calls the listener, so a pad
+     * that arrives between registering and the first detectDevices is seen by one or both, and deviceAdded
+     * passes it to SDL once.
      */
-    synchronized void pollInputDevices() {
+    private boolean startListening() {
+        HandlerThread thread = null;
+        try {
+            final Context context = SDL.getContext().getApplicationContext();
+            final InputManager input = (InputManager) context.getSystemService(Context.INPUT_SERVICE);
+            thread = new HandlerThread("SDLInputDevices");
+            thread.start();
+            mDeviceHandler = new Handler(thread.getLooper());
+            input.registerInputDeviceListener(new InputManager.InputDeviceListener() {
+                @Override
+                public void onInputDeviceAdded(int deviceId) {
+                    guarded(deviceId, () -> {
+                        if (SDLControllerManager.isDeviceSDLJoystick(deviceId)) {
+                            deviceAdded(deviceId);
+                        }
+                    });
+                }
+
+                @Override
+                public void onInputDeviceChanged(int deviceId) {
+                    guarded(deviceId, () -> deviceChanged(deviceId));
+                }
+
+                @Override
+                public void onInputDeviceRemoved(int deviceId) {
+                    guarded(deviceId, () -> deviceRemoved(deviceId));
+                }
+            }, mDeviceHandler);
+            return true;
+        } catch (Exception e) {
+            Log.w(TAG, "No InputDeviceListener: gamepads are polled every 3 s", e);
+            if (thread != null) {
+                thread.quit();
+            }
+            mDeviceHandler = null;
+            return false;
+        }
+    }
+
+    // An exception on the listener's thread would end the game through the crash handler. A pad that goes
+    // while it is read (or a system call that fails) only costs that one event: it is logged, and the
+    // next event carries on.
+    private void guarded(int deviceId, Runnable work) {
+        try {
+            work.run();
+            logPads();
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Input device " + deviceId + ": " + e, e);
+        }
+    }
+
+    /**
+     * Passes every pad Android lists to SDL that SDL does not have yet; with takeBackGone also takes back
+     * the ones Android no longer lists (the old poll; with the listener, deviceRemoved does that).
+     */
+    private void detectDevices(boolean takeBackGone) {
         int[] deviceIds = InputDevice.getDeviceIds();
 
         for (int device_id : deviceIds) {
             if (SDLControllerManager.isDeviceSDLJoystick(device_id)) {
-                SDLJoystick joystick = getJoystick(device_id);
-                if (joystick == null) {
-                    InputDevice joystickDevice = InputDevice.getDevice(device_id);
-                    joystick = new SDLJoystick();
-                    joystick.device_id = device_id;
-                    joystick.name = SDLControllerManager.sdlName(joystickDevice.getName());
-                    joystick.desc = getJoystickDescriptor(joystickDevice);
-                    joystick.axes = new ArrayList<InputDevice.MotionRange>();
-                    joystick.hats = new ArrayList<InputDevice.MotionRange>();
-                    joystick.lights = new ArrayList<Light>();
-
-                    List<InputDevice.MotionRange> ranges = joystickDevice.getMotionRanges();
-                    Collections.sort(ranges, new RangeComparator());
-                    for (InputDevice.MotionRange range : ranges) {
-                        if ((range.getSource() & InputDevice.SOURCE_CLASS_JOYSTICK) != 0) {
-                            if (range.getAxis() == MotionEvent.AXIS_HAT_X || range.getAxis() == MotionEvent.AXIS_HAT_Y) {
-                                joystick.hats.add(range);
-                            } else {
-                                joystick.axes.add(range);
-                            }
-                        }
-                    }
-
-                    boolean can_rumble = false;
-                    boolean has_rgb_led = false;
-                    if (Build.VERSION.SDK_INT >= 31 /* Android 12.0 (S) */) {
-                        VibratorManager vibratorManager = joystickDevice.getVibratorManager();
-                        int[] vibrators = vibratorManager.getVibratorIds();
-                        if (vibrators.length > 0) {
-                            can_rumble = true;
-                        }
-                        LightsManager lightsManager = joystickDevice.getLightsManager();
-                        List<Light> lights = lightsManager.getLights();
-                        for (Light light : lights) {
-                            if (light.hasRgbControl()) {
-                                joystick.lights.add(light);
-                            }
-                        }
-                        if (!joystick.lights.isEmpty()) {
-                            joystick.lightsSession = lightsManager.openSession();
-                            has_rgb_led = true;
-                        }
-                    }
-
-                    mJoysticks.add(joystick);
-                    SDLControllerManager.nativeAddJoystick(joystick.device_id, joystick.name, joystick.desc,
-                            getVendorId(joystickDevice), getProductId(joystickDevice),
-                            getButtonMask(joystickDevice), joystick.axes.size(), getAxisMask(joystick.axes), joystick.hats.size()/2, can_rumble, has_rgb_led);
-                }
+                deviceAdded(device_id);
             }
+        }
+
+        if (!takeBackGone) {
+            return;
         }
 
         /* Check removed devices */
-        ArrayList<Integer> removedDevices = null;
-        for (SDLJoystick joystick : mJoysticks) {
-            int device_id = joystick.device_id;
-            int i;
-            for (i = 0; i < deviceIds.length; i++) {
-                if (device_id == deviceIds[i]) break;
-            }
-            if (i == deviceIds.length) {
-                if (removedDevices == null) {
-                    removedDevices = new ArrayList<Integer>();
+        ArrayList<SDLJoystick> removed = null;
+        synchronized (this) {
+            for (int i = mJoysticks.size() - 1; i >= 0; i--) {
+                int device_id = mJoysticks.get(i).device_id;
+                int k;
+                for (k = 0; k < deviceIds.length; k++) {
+                    if (device_id == deviceIds[k]) break;
                 }
-                removedDevices.add(device_id);
+                if (k == deviceIds.length) {
+                    if (removed == null) {
+                        removed = new ArrayList<SDLJoystick>();
+                    }
+                    removed.add(mJoysticks.remove(i));
+                }
+            }
+        }
+        if (removed != null) {
+            for (SDLJoystick joystick : removed) {
+                SDLControllerManager.nativeRemoveJoystick(joystick.device_id);
+                closeLights(joystick);
+            }
+        }
+    }
+
+    /**
+     * Passes the device to SDL unless it has it already; the caller checked isDeviceSDLJoystick. The
+     * joystick is described first (system calls, no lock), listed under the monitor, and passed to SDL
+     * after the monitor is let go.
+     */
+    void deviceAdded(int device_id) {
+        if (getJoystick(device_id) != null) {
+            return;
+        }
+        InputDevice joystickDevice = InputDevice.getDevice(device_id);
+        if (joystickDevice == null) {
+            return;
+        }
+        SDLJoystick joystick = describe(joystickDevice);
+
+        boolean has_rgb_led = false;
+        if (Build.VERSION.SDK_INT >= 31 /* Android 12.0 (S) */ && !joystick.lights.isEmpty()) {
+            try {
+                joystick.lightsSession = joystickDevice.getLightsManager().openSession();
+                has_rgb_led = true;
+            } catch (Exception e) {
+                // The pad went meanwhile, or its lights are taken: it works without them
             }
         }
 
-        if (removedDevices != null) {
-            for (int device_id : removedDevices) {
-                SDLControllerManager.nativeRemoveJoystick(device_id);
-                for (int i = 0; i < mJoysticks.size(); i++) {
-                    if (mJoysticks.get(i).device_id == device_id) {
-                        if (Build.VERSION.SDK_INT >= 31 /* Android 12.0 (S) */) {
-                            if (mJoysticks.get(i).lightsSession != null) {
-                                try {
-                                    mJoysticks.get(i).lightsSession.close();
-                                } catch (Exception e) {
-                                    // Session may already be unregistered when device disconnects
-                                }
-                                mJoysticks.get(i).lightsSession = null;
-                            }
-                        }
-                        mJoysticks.remove(i);
-                        break;
+        boolean listed;
+        synchronized (this) {
+            // The first poll and the listener's thread can both get here for a pad that came at start.
+            listed = getJoystick(device_id) == null;
+            if (listed) {
+                mJoysticks.add(joystick);
+            }
+        }
+        if (!listed) {
+            closeLights(joystick);
+            return;
+        }
+        // Listed before SDL has it, so only the caller that listed it passes it on. A stick event in between
+        // finds no SDL joystick for it and is dropped, as one before the add always was.
+        SDLControllerManager.nativeAddJoystick(joystick.device_id, joystick.name, joystick.desc,
+                joystick.vendor_id, joystick.product_id,
+                joystick.button_mask, joystick.axes.size(), getAxisMask(joystick.axes), joystick.hats.size()/2, joystick.can_rumble, has_rgb_led);
+    }
+
+    /**
+     * The listener's thread only. SDL is told for every device Android removed, listed or not: SDL takes no
+     * notice of an id it does not have, and a pad that a first poll passed to SDL just as Android removed it
+     * is then not left behind in SDL (the add is done under SDL_LockJoysticks before this one gets it).
+     */
+    void deviceRemoved(int device_id) {
+        SDLJoystick joystick = null;
+        synchronized (this) {
+            for (int i = 0; i < mJoysticks.size(); i++) {
+                if (mJoysticks.get(i).device_id == device_id) {
+                    joystick = mJoysticks.remove(i);
+                    break;
+                }
+            }
+        }
+        SDLControllerManager.forgetKeyboardPad(device_id);
+        SDLControllerManager.nativeRemoveJoystick(device_id);
+        if (joystick != null) {
+            closeLights(joystick);
+        }
+    }
+
+    /**
+     * The listener's thread only. The old poll added a pad on its next round after it became one (a
+     * keyboard part that got its stick part merged in, sources that came late), and the 3 s it waited let
+     * Android finish merging a pad's HID parts. Here a device that now counts as a pad is added, and a
+     * listed pad whose buttons, sticks or name changed is passed to SDL again, so it does not stay in SDL
+     * the way its first part looked. A listed pad that no longer counts stays, as with the poll.
+     */
+    void deviceChanged(int device_id) {
+        SDLControllerManager.forgetKeyboardPad(device_id);
+        if (!SDLControllerManager.isDeviceSDLJoystick(device_id)) {
+            return;
+        }
+        SDLJoystick listed = getJoystick(device_id);
+        if (listed == null) {
+            deviceAdded(device_id);
+            return;
+        }
+        InputDevice device = InputDevice.getDevice(device_id);
+        if (device == null || describe(device).sameShape(listed)) {
+            return;
+        }
+        Log.i(TAG, "Input device " + device.getName() + " changed its buttons or sticks: passed to SDL again");
+        deviceRemoved(device_id);
+        deviceAdded(device_id);
+    }
+
+    /** The joystick as SDL will get it. Asks the system (hasKeys, vibrators, lights), so no lock is held. */
+    private SDLJoystick describe(InputDevice joystickDevice) {
+        SDLJoystick joystick = new SDLJoystick();
+        joystick.device_id = joystickDevice.getId();
+        joystick.name = SDLControllerManager.sdlName(joystickDevice.getName());
+        joystick.desc = getJoystickDescriptor(joystickDevice);
+        joystick.axes = new ArrayList<InputDevice.MotionRange>();
+        joystick.hats = new ArrayList<InputDevice.MotionRange>();
+        joystick.lights = new ArrayList<Light>();
+
+        // SB3Utage: sorted as a copy. getMotionRanges is the device's own list, and the device object is
+        // shared by every thread that asks InputDevice.getDevice for it.
+        List<InputDevice.MotionRange> ranges = new ArrayList<InputDevice.MotionRange>(joystickDevice.getMotionRanges());
+        Collections.sort(ranges, new RangeComparator());
+        for (InputDevice.MotionRange range : ranges) {
+            if ((range.getSource() & InputDevice.SOURCE_CLASS_JOYSTICK) != 0) {
+                if (range.getAxis() == MotionEvent.AXIS_HAT_X || range.getAxis() == MotionEvent.AXIS_HAT_Y) {
+                    joystick.hats.add(range);
+                } else {
+                    joystick.axes.add(range);
+                }
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= 31 /* Android 12.0 (S) */) {
+            VibratorManager vibratorManager = joystickDevice.getVibratorManager();
+            int[] vibrators = vibratorManager.getVibratorIds();
+            if (vibrators.length > 0) {
+                joystick.can_rumble = true;
+            }
+            LightsManager lightsManager = joystickDevice.getLightsManager();
+            List<Light> lights = lightsManager.getLights();
+            for (Light light : lights) {
+                if (light.hasRgbControl()) {
+                    joystick.lights.add(light);
+                }
+            }
+        }
+
+        joystick.vendor_id = getVendorId(joystickDevice);
+        joystick.product_id = getProductId(joystickDevice);
+        joystick.button_mask = getButtonMask(joystickDevice);
+        return joystick;
+    }
+
+    private static void closeLights(SDLJoystick joystick) {
+        if (Build.VERSION.SDK_INT >= 31 /* Android 12.0 (S) */) {
+            LightsManager.LightsSession session = joystick.lightsSession;
+            joystick.lightsSession = null;
+            if (session != null) {
+                try {
+                    session.close();
+                } catch (Exception e) {
+                    // Session may already be unregistered when device disconnects
+                }
+            }
+        }
+    }
+
+    // SB3Utage: one line in console.log each time the pads Android lists change, what Android sees next to
+    // what went to SDL (as RE4Wii-Android's "gamepads:" line), so a pad SDL never got stands out in a
+    // player's log:
+    //   [android] gamepads: Gamepad Keyboard (1949:0402, sources 0x1000511, 13 axes) -> SDL "Gamepad"; ...
+    // "-> SDL" is what Java passed to nativeAddJoystick (isDeviceSDLJoystick said yes) under sdlName. SDL can
+    // still drop it (its words for keyboards and mice, a pad one of its HIDAPI drivers takes); the runtime's
+    // "joystick added:" line follows for each one it kept. Listed: pads by their sources, keyboard-mode pads,
+    // external devices with a D-pad (the media-key part of a pad) and every device passed to SDL.
+    //
+    // The runtime copies the process's stderr (fd 2) into console.log (main.cpp, the process transcript),
+    // the same way its own log lines get there. Java's System.err goes to logcat instead, so the line is
+    // written to fd 2 itself, in one write under 4 KB, which a pipe never splits or mixes with another.
+    private final Object mLogLock = new Object();
+    private String mLoggedPads;             // guarded by mLogLock
+
+    void logPads() {
+        try {
+            logPadsLocked();
+        } catch (RuntimeException e) {
+            Log.w(TAG, "No gamepad line: " + e, e);
+        }
+    }
+
+    private void logPadsLocked() {
+        synchronized (mLogLock) {
+            StringBuilder text = new StringBuilder();
+            for (int id : InputDevice.getDeviceIds()) {
+                InputDevice device = InputDevice.getDevice(id);
+                if (device == null || id < 0 || device.isVirtual()) {
+                    continue;
+                }
+                int sources = device.getSources();
+                SDLJoystick joystick = getJoystick(id);
+                boolean padSources = (sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+                        || (sources & InputDevice.SOURCE_CLASS_JOYSTICK) != 0;
+                boolean keyboardPad = !padSources && SDLControllerManager.isKeyboardOnlyPad(device);
+                boolean dpad = device.isExternal() && (sources & InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD;
+                if (joystick == null && !padSources && !keyboardPad && !dpad) {
+                    continue;
+                }
+                int axes = 0;
+                boolean hat = false;
+                for (InputDevice.MotionRange range : device.getMotionRanges()) {
+                    if ((range.getSource() & InputDevice.SOURCE_CLASS_JOYSTICK) == 0) {
+                        continue;
+                    }
+                    if (range.getAxis() == MotionEvent.AXIS_HAT_X || range.getAxis() == MotionEvent.AXIS_HAT_Y) {
+                        hat = true;
+                    } else {
+                        axes++;
                     }
                 }
+                if (text.length() > 0) {
+                    text.append("; ");
+                }
+                text.append(String.format(Locale.ROOT, "%s (%04x:%04x, sources 0x%x, %d axes%s%s) -> %s",
+                        device.getName(), device.getVendorId(), device.getProductId(), sources, axes,
+                        hat ? " and a hat" : "", keyboardPad ? ", keyboard-mode pad" : "",
+                        joystick != null ? "SDL \"" + joystick.name + "\"" : "not to SDL"));
+            }
+            String pads = text.length() > 0 ? text.toString() : "none";
+            if (pads.equals(mLoggedPads)) {
+                return;
+            }
+            mLoggedPads = pads;
+            String line = "[android] gamepads: " + pads;
+            if (line.length() > 1300) {
+                line = line.substring(0, 1300) + "...";
+            }
+            Log.i(TAG, line);
+            try {
+                byte[] bytes = (line + "\n").getBytes(StandardCharsets.UTF_8);
+                Os.write(FileDescriptor.err, bytes, 0, bytes.length);
+            } catch (Exception e) {
+                // No console.log in this process (the transcript is not set up): logcat has it
             }
         }
     }
@@ -575,6 +901,13 @@ class SDLJoystickHandler {
         if (joystick == null || joystick.lights.isEmpty()) {
             return;
         }
+        // SB3Utage: the session is read once and may be closed by now: the pad is removed on the listener's
+        // thread while SDL calls this from the game thread. An exception thrown back into SDL's JNI call
+        // would stay pending there and abort the game.
+        LightsManager.LightsSession session = joystick.lightsSession;
+        if (session == null) {
+            return;
+        }
         LightsRequest.Builder lightsRequest = new LightsRequest.Builder();
         LightState lightState = new LightState.Builder().setColor(Color.rgb(red, green, blue)).build();
         for (Light light : joystick.lights) {
@@ -582,7 +915,11 @@ class SDLJoystickHandler {
                 lightsRequest.addLight(light, lightState);
             }
         }
-        joystick.lightsSession.requestLights(lightsRequest.build());
+        try {
+            session.requestLights(lightsRequest.build());
+        } catch (Exception e) {
+            // Closed meanwhile: the pad is gone
+        }
     }
 }
 
