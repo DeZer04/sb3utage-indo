@@ -2,6 +2,46 @@
 
 The app shows these under **What's New** (in Indonesian or English, as the app is set). Earlier versions: the [Releases](../../releases) page and What's New in the app.
 
+## 1.0.7.1 — HP PowerVR, gamepad, dan status bar (2026-12-01)
+
+### Bahasa Indonesia
+
+#### Diperbaiki
+- Game bisa tertutup saat mulai atau saat loading di beberapa HP PowerVR (OPPO A16, ADVAN S50): driver GPU-nya crash saat membuat shader game. Semua GPU PowerVR kembali memakai perhitungan shader 1.0.6, dan HP yang drivernya pernah crash tidak lagi membuat shader di latar belakang.
+- Di Adreno 618 (Redmi Note 10 Pro) GPU bisa berhenti di resolusi penuh: Kurangi Efek kini menyala di adegan sangat berat yang pertama dan saat game dibuka lagi, dan pesannya menyarankan Jarak Kamera Bawaan dan Kunci 30 FPS sebelum driver lain.
+- Gamepad yang bisa diatur di Tombol Gamepad tapi tidak berfungsi di dalam game kini bisa dipakai: pad yang dianggap keyboard oleh Android, pad yang tombol wajahnya tidak dilaporkan Android, dan pad yang L2/R2-nya berupa tombol, bukan trigger. Mapping untuk banyak gamepad yang dikenal (SDL_GameControllerDB) kini disertakan.
+- Di beberapa HP status bar tetap tampil saat bermain: game tidak lagi memunculkannya saat mulai, menjaganya tetap tersembunyi, dan menyembunyikannya lagi dua detik setelah muncul karena diusap.
+- Pemasangan atau penghapusan patch yang gagal tidak lagi membuat tombol di halaman patch tidak merespons.
+- File game RVZ yang terpotong (unduhan belum selesai) kini langsung disebut tidak lengkap saat dipilih, bukan di tengah pemasangan patch.
+- Bagikan Log kini mencantumkan setiap kontroler yang terdeteksi HP, untuk laporan gamepad.
+
+#### Masalah yang diketahui
+- Di GPU PowerVR game kembali memakai perhitungan shader 1.0.6 (versi ringan dari 1.0.7 membuat beberapa driver PowerVR crash): beberapa layar bisa sedikit lebih lambat di sana dibanding 1.0.7.
+- Stik PS3 lewat Bluetooth memang tidak bisa tersambung ke Android: pakai dengan kabel, atau gamepad lain.
+- Battle yang ramai masih bisa turun di bawah 30 FPS di HP yang lebih lambat.
+
+### Teknis (untuk tester dan developer)
+- PowerVR (Rogue dan B-Series): TEV dan texcoord integer/s24 seperti 1.0.6 secara bawaan (`AURORA_GX_FAST_TEV=1` / `AURORA_GX_FAST_UV=1` untuk menguji float); modul shader dan simpan cache di bawah mutex build; build pipeline di latar berhenti setelah driver crash; crash guard mencatat pipeline yang sedang di dalam driver.
+- Adreno 618 device lost: Kurangi Efek otomatis di render pass yang sangat berat dan saat start berikutnya.
+- Gamepad: pad mode keyboard dibaca sebagai joystick; `gamecontrollerdb.txt` (SDL_GameControllerDB, Android) dibundel; setiap joystick Android minimal 20 tombol di SDL (bit 16 ke atas, GUID tetap); pad dengan stik tanpa tombol wajah di `hasKeys` dapat layout Android SDL; L2/R2 (b15/b16) ditambahkan sebagai trigger di setiap mapping Android; perangkat D-pad internal (sensor sidik jari) bukan joystick lagi.
+- Status bar: `COMMAND_CHANGE_WINDOW_STYLE` SDL tidak dijalankan di GameActivity (dulu menghapus `FLAG_FULLSCREEN` tema dan memasang `FLAG_FORCE_NOT_FULLSCREEN` saat start); bar disembunyikan lagi 2 detik setelah muncul (Android 11+ lewat insets, Android 10 lewat `onSystemUiVisibilityChange`).
+
+### English — PowerVR phones, gamepads and the status bar
+
+#### Fixed
+- The game could close at the start or while loading on some PowerVR phones (an OPPO A16, an ADVAN S50): their GPU driver crashed while building the game's shaders. Every PowerVR GPU uses the shader math of 1.0.6 again, and a phone whose driver crashed no longer builds shaders in the background.
+- On an Adreno 618 (a Redmi Note 10 Pro) the GPU could stop at full resolution: Reduce Effects now turns on at the first very heavy scenes and at the next start, and the message suggests Camera Distance Default and the 30 FPS Lock before another driver.
+- Gamepads that could be set in Gamepad Buttons but did nothing in the game now work: pads Android lists as a keyboard, pads whose face buttons Android doesn't report, and pads whose L2/R2 are buttons instead of triggers. Mappings for many known gamepads (SDL_GameControllerDB) are included.
+- On some phones the status bar stayed on screen during play: the game no longer brings it back at the start, keeps it hidden, and hides it again two seconds after a swipe shows it.
+- A failed patch install or removal no longer leaves the patch page's buttons unresponsive.
+- An RVZ game file that is cut short (an unfinished download) is named incomplete when you choose it, not halfway through installing a patch.
+- Share Log lists every controller the phone sees, for gamepad reports.
+
+#### Known issues
+- On PowerVR GPUs the game is back to the shader math of 1.0.6 (the lighter one of 1.0.7 crashed some PowerVR drivers): some screens can be a little slower there than in 1.0.7.
+- A PS3 controller over Bluetooth can't connect to Android itself: use it with a cable, or another gamepad.
+- Busy battles may still drop below 30 FPS on slower phones.
+
 ## 1.0.7 — Lebih cepat, suara pas, gambar tidak gepeng (2026-11-28)
 
 ### Bahasa Indonesia
