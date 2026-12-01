@@ -2,6 +2,7 @@
 #include "display_settings.h"
 #include "hle_stubs.h"
 #include "host_suspend.h"
+#include "graphics_info.h"
 
 #include "memory.h"
 #include "runtime_config.h"
@@ -11,6 +12,7 @@
 #include <dolphin/gx/GXAurora.h>
 #include <dolphin/vi.h>
 
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -108,6 +110,15 @@ int g_dynSinceChange = 1 << 20;
 constexpr int kDynHotStep = 2;                // 80%
 // ...but only while the GPU does a real share of the frame: a CPU-bound game gains nothing from it.
 constexpr double kDynHotBusyMs = 8.0;
+// PowerVR: an OPPO A54 (GE8320) ran out of GPU memory in a battle (vkQueueSubmit2:
+// VK_ERROR_OUT_OF_DEVICE_MEMORY) after dynamic resolution held 90%, and froze another time 10 s after a
+// step to 100%; every run that stayed at 80% or below was clean, and the game's own GPU memory stayed
+// flat (no leak). Dynamic resolution goes no higher than 80% there; a fixed resolution is left alone.
+int DynTopStep() {
+    std::string name = GraphicsInfo::Name();
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return std::tolower(c); });
+    return name.find("powervr") != std::string::npos ? 2 : 0;
+}
 std::atomic<bool> g_dynEnabled{false};
 int g_dynStep = 0;
 int g_dynCalm = 0;
@@ -197,6 +208,15 @@ bool DynamicResolutionTick() {
         g_dynStep -= 1;
         g_dynCalm = 0;
         if (g_dynStep == 0) g_dynEmergency = false;
+        return true;
+    }
+    if (dynamic && g_dynStep < DynTopStep()) {
+        RT_LOGF(RT_TAG_VI, "dynamic resolution: %.0f%% -> %.0f%% (the most on PowerVR)\n",
+                kDynSteps[g_dynStep] * 100.0f, kDynSteps[DynTopStep()] * 100.0f);
+        g_dynStep = DynTopStep();
+        g_dynCalm = 0;
+        g_dynSinceChange = 0;
+        g_dynSkipWindow = true;
         return true;
     }
     ++g_dynFrames;
@@ -328,7 +348,7 @@ bool DynamicResolutionTick() {
         g_dynCalm = 0;  // hold: no step up while hot (CPU-bound: stays where it is, often 100%)
     } else if (!dynamic) {
         step -= 1;  // hot only: below the heat's step from an earlier dynamic run, back up to it
-    } else if (step > 0) {
+    } else if (step > DynTopStep()) {
         // Predicted worker time one step up. Measured on Mali (G81, ~9,000 draws) the worker grows about
         // linearly with the line factor, not with the pixel count: most of it is per draw, not per pixel
         // (50% 8 ms, 100% 16.7 ms). The square kept it at 50% for good (8.2 ms -> 11.8 > 11.5).
