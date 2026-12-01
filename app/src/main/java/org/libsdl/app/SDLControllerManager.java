@@ -137,10 +137,13 @@ public class SDLControllerManager
         // alone no longer counts. The media-key part of a pad or of earphones ("GamePadPlus V3 Consumer
         // Control", "Glass5+ Consumer Control" in Infinix logs) has menu arrows and a select key, which SDL made
         // a gamepad: it sat in player 1's port, so the real pad worked in Gamepad Buttons but not in the game.
-        // Inside the phone it is things like a fingerprint sensor's swipe keys. Their keys still reach the game
-        // as keyboard keys.
+        // Such a part has no sticks. Some pads are one device under that name, sticks and all ("Gamepad
+        // Consumer Control", 1949:0402, eight axes, on an OPPO A16): 1.0.7.1 left those out and the game never
+        // saw them. Inside the phone it is things like a fingerprint sensor's swipe keys. Their keys still
+        // reach the game as keyboard keys.
         final String name = device.getName();
-        if (name != null && (name.endsWith("Consumer Control") || name.endsWith("System Control"))) {
+        if (name != null && (name.endsWith("Consumer Control") || name.endsWith("System Control"))
+                && (sources & InputDevice.SOURCE_CLASS_JOYSTICK) == 0) {
             return false;
         }
         return ((sources & InputDevice.SOURCE_CLASS_JOYSTICK) != 0 ||

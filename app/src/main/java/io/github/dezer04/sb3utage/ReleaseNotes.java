@@ -33,6 +33,18 @@ final class ReleaseNotes {
     }
 
     private static final Entry[] ALL = {
+        new Entry("1.0.7.2", "Gamepads named Consumer Control work again", "2026-12-01",
+                new String[] {
+                },
+                new String[] {
+                    "A gamepad that Android names \"... Consumer Control\" (on an OPPO A16) was not read at all in 1.0.7.1: it works again. Only the media-key part of a pad or earphones, which has no sticks, is still left out.",
+                },
+                new String[] {
+                    "On PowerVR GPUs the game is back to the shader math of 1.0.6 (the lighter one of 1.0.7 crashed some PowerVR drivers): some screens can be a little slower there than in 1.0.7.",
+                    "Oda Nobunaga's ultimate can flicker on PowerVR GPUs (an OPPO A54). Still being looked into.",
+                    "A PS3 controller over Bluetooth can't connect to Android itself: use it with a cable, or another gamepad.",
+                    "Busy battles may still drop below 30 FPS on slower phones.",
+                }),
         new Entry("1.0.7.1", "PowerVR phones, gamepads and the status bar", "2026-12-01",
                 new String[] {
                 },

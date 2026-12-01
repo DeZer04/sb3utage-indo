@@ -2,6 +2,26 @@
 
 The app shows these under **What's New** (in Indonesian or English, as the app is set). Earlier versions: the [Releases](../../releases) page and What's New in the app.
 
+## 1.0.7.2 — Gamepad bernama Consumer Control berfungsi lagi (2026-12-01)
+
+### Bahasa Indonesia
+
+#### Diperbaiki
+- Gamepad yang dinamai Android "... Consumer Control" (di OPPO A16) sama sekali tidak terbaca di 1.0.7.1: kini berfungsi lagi. Hanya bagian tombol media dari pad atau earphone, yang tidak punya stik, yang tetap diabaikan.
+
+#### Masalah yang diketahui
+- Ulti Oda Nobunaga bisa berkedip di GPU PowerVR (OPPO A54). Masih diselidiki.
+- Masalah lain sama seperti 1.0.7.1.
+
+### English — Gamepads named Consumer Control work again
+
+#### Fixed
+- A gamepad that Android names "... Consumer Control" (on an OPPO A16) was not read at all in 1.0.7.1: it works again. Only the media-key part of a pad or earphones, which has no sticks, is still left out.
+
+#### Known issues
+- Oda Nobunaga's ultimate can flicker on PowerVR GPUs (an OPPO A54). Still being looked into.
+- The others as in 1.0.7.1.
+
 ## 1.0.7.1 — HP PowerVR, gamepad, dan status bar (2026-12-01)
 
 ### Bahasa Indonesia
