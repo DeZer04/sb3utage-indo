@@ -38,6 +38,7 @@ final class ReleaseNotes {
                 },
                 new String[] {
                     "Gamepads that Android names \"... Keyboard\" or \"... Consumer Control\" (an Infinix X6525's, an OPPO A16's) showed up in Gamepad Buttons but not in the game: they work now. Only the media-key part of a pad or earphones, which has no sticks, is still left out.",
+                    "Gamepads in Xbox mode and USB clip-on pads (such as GameSir X2/X3) are read through Android instead of SDL's own USB driver, which could leave them out of the game.",
                     "Send Log to Telegram now attaches a run that ended with the game not responding (ANR): before, only the newest run went, without the one that closed.",
                 },
                 new String[] {
