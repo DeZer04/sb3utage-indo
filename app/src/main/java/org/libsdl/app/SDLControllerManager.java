@@ -234,10 +234,11 @@ public class SDLControllerManager
         if (sLooseAdded) return false;
         sLooseAdded = true;
         sLooseAddedAt = android.os.SystemClock.uptimeMillis();
-        // "Gamepad" has none of SDL's words for keyboards and mice. Buttons 0..19: the face buttons in the
-        // low 16 bits make SDL's Android mapping a gamepad, and 20 keep L2/R2 (15/16). Six axes: the sticks
-        // on 0-3, the triggers on 4/5. The hat becomes the D-pad.
-        nativeAddJoystick(LOOSE_ID, "Gamepad", "sb3utage-loose-gamepad", 0, 0, 0xFFFFF, 6, 0x3F, 1, false, false);
+        // "Gamepad" has none of SDL's words for keyboards and mice. Every button (an all-ones mask is SDL's
+        // 36): the face buttons in the low 16 bits make SDL's Android mapping a gamepad, L2/R2 are 15/16, and a
+        // generic pad's BUTTON_1..16 (20..35) can still be set in Gamepad Buttons. Six axes: the sticks on 0-3,
+        // the triggers on 4/5. The hat becomes the D-pad.
+        nativeAddJoystick(LOOSE_ID, "Gamepad", "sb3utage-loose-gamepad", 0, 0, 0xFFFFFFFF, 6, 0x3F, 1, false, false);
         return true;
     }
 
