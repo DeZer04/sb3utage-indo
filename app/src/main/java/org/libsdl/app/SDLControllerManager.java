@@ -133,8 +133,17 @@ public class SDLControllerManager
         }
         */
 
+        // SB3Utage: a joystick needs sticks, gamepad buttons, or a keyboard-mode pad's buttons; a D-pad source
+        // alone no longer counts. The media-key part of a pad or of earphones ("GamePadPlus V3 Consumer
+        // Control", "Glass5+ Consumer Control" in Infinix logs) has menu arrows and a select key, which SDL made
+        // a gamepad: it sat in player 1's port, so the real pad worked in Gamepad Buttons but not in the game.
+        // Inside the phone it is things like a fingerprint sensor's swipe keys. Their keys still reach the game
+        // as keyboard keys.
+        final String name = device.getName();
+        if (name != null && (name.endsWith("Consumer Control") || name.endsWith("System Control"))) {
+            return false;
+        }
         return ((sources & InputDevice.SOURCE_CLASS_JOYSTICK) != 0 ||
-                ((sources & InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD) ||
                 ((sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD) ||
                 isKeyboardOnlyPad(device)
         );
@@ -515,6 +524,16 @@ class SDLJoystickHandler {
         for (int i = 0; i < keys.length; ++i) {
             if (has_keys[i]) {
                 button_mask |= masks[i];
+            }
+        }
+        // SB3Utage: SDL counts the buttons up to the highest one hasKeys reported and drops a press past it,
+        // so L2/R2 (15/16) or BUTTON_5..12 did nothing on a pad that under-reports them. Every pad gets at
+        // least 20 buttons, and 32 when it has a generic BUTTON_n; bits 16 and up are not in the GUID, so
+        // gamecontrollerdb.txt and SDL's own mapping still match it.
+        if (button_mask != 0xFFFFFFFF) {
+            button_mask |= (1 << 16) | (1 << 17) | (1 << 18) | (1 << 19);
+            if ((button_mask & 0xFFF00000) != 0) {
+                button_mask |= (1 << 31);
             }
         }
         return button_mask;

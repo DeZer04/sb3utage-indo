@@ -102,6 +102,11 @@ public final class GameActivity extends SDLActivity
      */
     private TouchControlsView touch;
     private final android.os.Handler recTick = new android.os.Handler(android.os.Looper.getMainLooper());
+    /** The bars hidden again a moment after they show while the game has the screen (SystemBars.watch). */
+    private final android.os.Handler barsHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable rehideBars = () -> {
+        if (hasWindowFocus() && !isFinishing()) hideSystemBars();
+    };
     private boolean nativeReady;
     private boolean lockOn;  // lock target is on (onLock)
     private int touchButtons;
@@ -366,6 +371,12 @@ public final class GameActivity extends SDLActivity
         }
 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        // SDL hides the bars again only for its own fullscreen window, which aurora's isn't: a status bar
+        // swiped in during play (or left by a phone that ignored hide()) stayed on screen.
+        SystemBars.watch(getWindow(), () -> {
+            barsHandler.removeCallbacks(rehideBars);
+            barsHandler.postDelayed(rehideBars, 2000);
+        });
         touch = new TouchControlsView(this);
         touch.setListener(this);
         applyControlSettings();
@@ -1016,6 +1027,32 @@ public final class GameActivity extends SDLActivity
 
     private void hideSystemBars() {
         SystemBars.hide(getWindow());
+    }
+
+    /**
+     * SDL's window style is skipped: for aurora's window, which isn't SDL fullscreen, it cleared the
+     * theme's FLAG_FULLSCREEN and set FLAG_FORCE_NOT_FULLSCREEN when the game started (Android 11+ then
+     * brings the status bar back on its own, Android 10 lost the immersive flags), and F11 or Alt+Enter
+     * on a keyboard did the same. This activity keeps the bars hidden itself.
+     */
+    @Override
+    protected boolean sendCommand(int command, Object data) {
+        if (command == COMMAND_CHANGE_WINDOW_STYLE) {
+            barsHandler.post(this::hideSystemBars);
+            return true;
+        }
+        return super.sendCommand(command, data);
+    }
+
+    /** Android 10: the bars came back without a swipe (IMMERSIVE_STICKY keeps the flags on a swipe). */
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onSystemUiVisibilityChange(int visibility) {
+        final int hidden = android.view.View.SYSTEM_UI_FLAG_FULLSCREEN | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION;
+        if ((visibility & hidden) != hidden) {
+            barsHandler.removeCallbacks(rehideBars);
+            barsHandler.postDelayed(rehideBars, 2000);
+        }
     }
 
     // --- menu ----------------------------------------------------------------------------------

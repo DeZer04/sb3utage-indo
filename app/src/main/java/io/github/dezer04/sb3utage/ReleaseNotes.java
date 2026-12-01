@@ -33,7 +33,26 @@ final class ReleaseNotes {
     }
 
     private static final Entry[] ALL = {
-        new Entry("1.0.7", "Faster, sound in time, a picture that keeps its shape", "2026-11-28",
+        new Entry("1.0.7.1", "PowerVR phones, gamepads and the status bar", "2026-12-01",
+                new String[] {
+                },
+                new String[] {
+                    "The game could close at the start or while loading on some PowerVR phones (an OPPO A16, an ADVAN S50): their GPU driver crashed while building the game's shaders. Every PowerVR GPU uses the shader math of 1.0.6 again, and a phone whose driver crashed no longer builds shaders in the background.",
+                    "On PowerVR phones the game could close in a battle when Dynamic Resolution climbed to 90-100% (an OPPO A54's GPU ran out of memory): Dynamic Resolution now goes no higher than 80% there. A fixed resolution is left as you set it.",
+                    "On an Adreno 618 (a Redmi Note 10 Pro) the GPU could stop at full resolution: Reduce Effects now turns on at the first very heavy scenes and at the next start, and the message suggests Camera Distance Default and the 30 FPS Lock before another driver.",
+                    "Gamepads that could be set in Gamepad Buttons but did nothing in the game now work: pads Android lists as a keyboard, pads whose face buttons Android doesn't report, and pads whose L2/R2 are buttons instead of triggers. Mappings for many known gamepads (SDL_GameControllerDB) are included.",
+                    "On some phones the status bar stayed on screen during play: the game no longer brings it back at the start, keeps it hidden, and hides it again two seconds after a swipe shows it.",
+                    "A failed patch install or removal no longer leaves the patch page's buttons unresponsive.",
+                    "An RVZ game file that is cut short (an unfinished download) is named incomplete when you choose it, not halfway through installing a patch.",
+                    "Share Log lists every controller the phone sees, for gamepad reports.",
+                    "Send Log to Telegram opens the chat with deoexp right away with the phone's details typed in, then hands over the log file, with deoexp at the top of Telegram's list: before, a player who had never written there couldn't find the chat.",
+                },
+                new String[] {
+                    "On PowerVR GPUs the game is back to the shader math of 1.0.6 (the lighter one of 1.0.7 crashed some PowerVR drivers): some screens can be a little slower there than in 1.0.7.",
+                    "A PS3 controller over Bluetooth can't connect to Android itself: use it with a cable, or another gamepad.",
+                    "Busy battles may still drop below 30 FPS on slower phones.",
+                }),
+        new Entry("1.0.7","Faster, sound in time, a picture that keeps its shape", "2026-11-28",
                 new String[] {
                     "Busy battles take less CPU: the game's own code calls, its single-precision math and the graphics path were made lighter, and a new optimization profile covers the graphics code too.",
                     "The game's sound reverb runs as native code, bit for bit the same: less CPU on every phone (about 9% of the game thread on an OPPO A54).",
