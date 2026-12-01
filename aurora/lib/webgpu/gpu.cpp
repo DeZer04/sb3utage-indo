@@ -155,6 +155,8 @@ uint32_t g_shaderDebug = 0;
 bool g_fastTev = false;
 bool g_fastTexcoords = false;
 bool g_floatTevFallback = false;
+bool g_powervrVulkan13 = false;
+bool g_powervrVulkan = false;
 static std::string g_adapterName;
 // Written by Dawn's device-loss callback and consumed at ordered frame boundaries. Keep the
 // callback free of logging, allocation, teardown and renderer state mutation.
@@ -372,8 +374,16 @@ static void choose_gpu_compat() {
     // (B-Series BXM-8-256, Vulkan 1.1.170) after 12 minutes of play (1.0.7, 2026-11-29 and 12-01), each
     // time in a different TEV program. The A16 played without a problem with AURORA_GX_FAST_TEV=0 and
     // AURORA_GX_FAST_UV=0 (2026-11-30). =1 turns them on (Testing Options).
-    const auto choose = [powervr](const char* env, std::string_view off) {
-      bool want = !gfx_flag(off) && !powervr;
+    // Except B-Series (or newer) on a Vulkan 1.3 driver: an Infinix X6851 (BXM-8-256, 1.3.303) played 1.0.7 on
+    // the float forms for 40 minutes without a compiler crash, its battles at ~34 ms of GPU a frame against
+    // ~76 ms on the integer forms (1.0.7.2). Its 1.0.7.1/1.0.7.2 crashes were four builds racing in the
+    // driver (one at a time since 1.0.7.3). A compiler that fails there still turns them off on that phone
+    // (g_floatTevFallback, pipeline_cache.db-inttev).
+    g_powervrVulkan = powervr && g_backendType == wgpu::BackendType::Vulkan;
+    g_powervrVulkan13 = g_powervrVulkan && !powervrOldVulkan;
+    const bool integerTev = powervr && !(g_powervrVulkan13 && !powervrRogue);
+    const auto choose = [integerTev](const char* env, std::string_view off) {
+      bool want = !gfx_flag(off) && !integerTev;
       if (const char* v = std::getenv(env); v != nullptr && v[0] != '\0') {
         want = v[0] == '1';
       }
