@@ -677,7 +677,7 @@ final class AppFiles {
                 + "real_widescreen = " + settings.realWidescreen() + "\n"
                 + "fill_2d = " + settings.proportionalHud() + "\n"
                 + "gpu_compat = " + settings.gpuCompat() + "\n"
-                + "frameskip = " + (settings.fpsLock30() ? 2 : 0) + "\n"
+                + "frameskip = " + settings.frameskipCode() + "\n"
                 + "render_frameskip = " + settings.renderFrameskip() + "\n"
                 + "cutscene_60 = " + settings.cutscene60() + "\n"
                 + "fsr = " + settings.fsr() + "\n"

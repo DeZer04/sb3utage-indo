@@ -841,16 +841,25 @@ final class SettingsMenu {
                         + "Off: every frame is drawn."),
                 new String[] {Tr.t("Off"), "1", "2", "3", "4"}, settings.renderFrameskip(), true,
                 which -> settings.setRenderFrameskip(which));
-        toggleRow(Tr.t("30 FPS Lock"), Tr.t("At most 30 frames a second, evenly paced, while the game "
-                        + "and sound keep full speed. For phones that cannot hold 60. Includes Frameskip "
-                        + "Auto while on."),
-                settings.fpsLock30(), on -> settings.setFpsLock30(on));
+        // FPS Limit (1.0.8) in place of the 30 FPS Lock: the game's own frame pacing (sMain's max fps) at any of
+        // these rates, the game and sound at full speed.
+        final String[] limits = new String[AppSettings.FPS_LIMITS.length];
+        int limitIndex = 0;
+        for (int i = 0; i < limits.length; ++i) {
+            limits[i] = AppSettings.FPS_LIMITS[i] == 60 ? Tr.t("Off") : String.valueOf(AppSettings.FPS_LIMITS[i]);
+            if (AppSettings.FPS_LIMITS[i] == settings.fpsLimit()) limitIndex = i;
+        }
+        choiceRow(Tr.t("FPS Limit"), Tr.t("At most this many frames a second, evenly paced by the game itself, while "
+                        + "the game and sound keep full speed: fewer frames, less work and heat. 50, 45 and 40 are "
+                        + "smoother than 30, but a 60 Hz screen cannot show them perfectly even (40 is even on a 90 or "
+                        + "120 Hz screen). 20 and 15 are for the weakest phones. Off: up to 60."),
+                limits, limitIndex, true, which -> settings.setFpsLimit(AppSettings.FPS_LIMITS[which]));
         toggleRow(Tr.t("Cutscene 60 FPS"), Tr.t("The game itself draws its 3D cutscenes at 30 FPS: on the Wii those "
                         + "close-ups (detailed faces, more lights and characters) were too heavy for 60, so Capcom timed "
                         + "every animation, camera cut and voice to steady 1/30 s steps. On: they are drawn at up to 60 FPS "
-                        + "in half steps, at the same speed and with the voices still in time. Only while the 30 FPS Lock "
+                        + "in half steps, at the same speed and with the voices still in time. Only while the FPS Limit "
                         + "is off; movies stay at 30. From the next start of the game."),
-                settings.cutscene60(), !settings.fpsLock30(), on -> settings.setCutscene60(on));
+                settings.cutscene60(), settings.fpsLimit() >= 60, on -> settings.setCutscene60(on));
         final String[] speeds = new String[AppSettings.GAME_SPEEDS.length];
         for (int i = 0; i < speeds.length; ++i) {
             speeds[i] = i == 0 ? Tr.t("Normal") : AppSettings.GAME_SPEEDS[i] + "%";
@@ -913,7 +922,7 @@ final class SettingsMenu {
             Tr.t("High")};
         final StringBuilder about = new StringBuilder(Tr.t("Graphics in one tap. Every preset keeps the game at "
                 + "full speed (Frameskip Auto) and runs GX Thread."));
-        final String[] notes = {null, Tr.t("30 FPS Lock, fewer effects"), Tr.t("30 FPS Lock, Dynamic Resolution"),
+        final String[] notes = {null, Tr.t("FPS Limit 30, fewer effects"), Tr.t("FPS Limit 30, Dynamic Resolution"),
             Tr.t("FSR Light"), Tr.t("FSR Light"), Tr.t("FSR Full, HD Textures")};
         for (int level = AppSettings.PRESET_EXTREME_LOW; level <= AppSettings.PRESET_HIGH; ++level) {
             final java.util.Map<String, Object> v = DeviceProfile.lowEndValues(gpu, level);
@@ -1132,7 +1141,7 @@ final class SettingsMenu {
                 which -> settings.setRumble(which));
         toggleRow(Tr.t("Two Players (Touch + Gamepad)"), Tr.t("The touch controls play player 1 and a Bluetooth "
                         + "gamepad plays player 2, for the game's two-player mode. Its split screen is heavier: the "
-                        + "30 FPS Lock helps. Off: a gamepad plays player 1 with the touch controls."),
+                        + "an FPS Limit of 30 helps. Off: a gamepad plays player 1 with the touch controls."),
                 settings.touchPlusPad(), on -> settings.setTouchPlusPad(on));
         toggleRow(Tr.t("Touch camera"), Tr.t("Drag on the empty right side of the screen to turn the camera. The right stick is hidden while this is on."),
                 settings.touchCamera(), on -> settings.setTouchCamera(on));

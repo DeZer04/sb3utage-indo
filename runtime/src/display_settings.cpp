@@ -275,7 +275,10 @@ bool DynamicResolutionTick() {
     // worker and the GPU get twice the time: a GPU at 16-22 ms there costs no frame, and the 60 fps
     // thresholds took a Mali-G52 MC2 at a steady 30 fps from 720 down to 360 lines for nothing. Render
     // frameskip N draws one frame in N+1: a picture has N+1 times that.
-    const double budget = (BasaraFrameskip_Mode() == 2 ? 2.0 : 1.0) * (1 + BasaraRenderSkip_Effective());
+    // An FPS Limit (BasaraFrameskip_Mode 2 = 30, 10-59 = that limit) gives each picture 60/limit retraces.
+    const int fsMode = BasaraFrameskip_Mode();
+    const int fpsCap = fsMode == 2 ? 30 : fsMode >= 10 && fsMode < 60 ? fsMode : 60;
+    const double budget = (60.0 / fpsCap) * (1 + BasaraRenderSkip_Effective());
     const double targetFps = 60.0 / budget;
     const bool missed = (fps > 0.0 && fps < targetFps * kDynMissShare) || dropped > 0 || waitMs > kDynDownWaitMs;
     static const bool s_cycleTest = [] {

@@ -91,7 +91,7 @@ JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeApplyD
 }
 
 // GameActivity.nativeApplyLiveSettings: settings the in-game menu changes while playing. Upscaler
-// 0 off, 1 FSR Light, 2 FSR Full, 3 SGSR; frameskip 0 off, 1 auto, 2 30 FPS lock.
+// 0 off, 1 FSR Light, 2 FSR Full, 3 SGSR; frameskip 0 off, 1 auto, 2 30 FPS lock, 10-59 an FPS Limit.
 JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeApplyLiveSettings(
     JNIEnv*, jclass, jint upscaler, jint frameskip)
 {

@@ -1,6 +1,6 @@
 // Frameskip and Game Speed for Utage (MT Framework's sMain, below), the camera distance and Lock
-// Target. Config: [video] frameskip = 0 off, 1 auto, 2 30 fps lock. BASARA_FRAMESKIP=0/1/2
-// overrides it.
+// Target. Config: [video] frameskip = 0 off, 1 auto, 2 30 fps lock, 10-59 that many frames a second at most
+// (FPS Limit, 1.0.8: 50, 45, 40, 20, 15). BASARA_FRAMESKIP overrides it.
 #include "hle_stubs.h"
 #include "abi_bridge.h"
 #include "ppc_runtime.h"
@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cmath>
+#include <cstdio>
 #include <string>
 #include <unordered_map>
 #include <cstdlib>
@@ -31,7 +32,24 @@ using Clock = std::chrono::steady_clock;
 constexpr double kThermalHoldSeconds = 60.0;
 constexpr uint64_t kThermalCheckFrames = 60;
 
-const char* ModeName(int value) { return value == 0 ? "off" : value == 1 ? "auto" : "30 fps lock"; }
+const char* ModeName(int value) {
+    static thread_local char s_name[24];
+    if (value >= 10) {
+        std::snprintf(s_name, sizeof(s_name), "fps limit %d", value);
+        return s_name;
+    }
+    return value == 0 ? "off" : value == 1 ? "auto" : "30 fps lock";
+}
+
+// The frames-a-second limit a mode sets: 30 for the 30 FPS Lock (2), the value itself for an FPS Limit
+// (10-59), none (0) for off and auto.
+int CapOf(int mode) { return mode == 2 ? 30 : mode >= 10 && mode < 60 ? mode : 0; }
+
+// A mode from the config, the app or BASARA_FRAMESKIP: 0, 1, 2 or a limit of 10-59 (30 is the lock, 2).
+int ValidMode(int value) {
+    if (value >= 10 && value < 60) return value == 30 ? 2 : value;
+    return std::clamp(value, 0, 2);
+}
 
 // -1 until first read. The in-game settings can change it while playing (BasaraFrameskip_SetMode),
 // unless BASARA_FRAMESKIP fixed it.
@@ -50,7 +68,7 @@ int Mode() {
         value = std::atoi(env);
         g_modeFromEnv.store(true, std::memory_order_relaxed);
     }
-    value = std::clamp(value, 0, 2);
+    value = ValidMode(value);
     int expected = -1;
     if (g_mode.compare_exchange_strong(expected, value, std::memory_order_relaxed)) {
         RT_LOGF(RT_TAG_VI, "frameskip: %s\n", ModeName(value));
@@ -61,7 +79,7 @@ int Mode() {
 } // namespace
 
 void BasaraFrameskip_SetMode(int mode) {
-    mode = std::clamp(mode, 0, 2);
+    mode = ValidMode(mode);
     if (g_mode.load(std::memory_order_relaxed) < 0) {
         g_requested.store(mode, std::memory_order_relaxed);  // decided at the game's first read
         return;
@@ -169,7 +187,9 @@ void UtageApplyFps(uint32_t main, int mode) {
     Memory::Write8(main + 0x80u, 1);
     WriteF32(main + 0x84u, fps);
     Memory::Write8(main + 0x81u, 1);
-    WriteF32(main + 0x88u, CutsceneSmooth(mode) ? 59.94f : mode == 2 && !cutscene ? std::min(fps, 30.0f) : fps);
+    // mMaxFps: sMain waits out 1/mMaxFps by the clock (0x80716F24), so any limit paces evenly, 45 as well as 30.
+    const float cap = static_cast<float>(CapOf(mode));
+    WriteF32(main + 0x88u, CutsceneSmooth(mode) ? 59.94f : cap > 0.0f && !cutscene ? std::min(fps, cap) : fps);
     WriteF32(main + 0x70u, cutscene ? 16.0f : std::min((mode != 0 ? 4.0f : 2.0f) * speed, 6.0f));  // mDeltaTimeLimite
     WriteF32(main + 0x6Cu, cutscene ? 10000.0f : 100.0f);                // mDeltaTimeBorder
 }
@@ -220,6 +240,12 @@ extern "C" void UtageSetGameSpeed(int percent) {
 // Thermal Control: while the phone is warm (Thermal::Warm, ten seconds ahead) the player's mode
 // becomes 30 FPS Lock, held kThermalHoldSeconds past the last warm reading so it does not flap.
 // The game keeps full speed (2 steps a frame), the CPU and GPU do half the frames.
+// Warm: the 30 FPS Lock, or the player's own limit when it is lower (20, 15).
+int ThermalMode(int mode) {
+    const int cap = CapOf(mode);
+    return cap > 0 && cap < 30 ? mode : 2;
+}
+
 int UtageThermalMode(int mode) {
     if (++g_utageThermalFrames % kThermalCheckFrames == 0) {
         const Clock::time_point now = Clock::now();
@@ -237,13 +263,13 @@ int UtageThermalMode(int mode) {
                     Thermal::Headroom());
         }
     }
-    return g_utageThermalLock ? 2 : mode;
+    return g_utageThermalLock ? ThermalMode(mode) : mode;
 }
 
 // The mode in use: the player's, or 30 FPS Lock while Thermal Control holds it there (dynamic
 // resolution's budget, which kept the 60 fps thresholds through a thermal lock).
 int BasaraFrameskip_Mode() {
-    return g_utageThermalLock ? 2 : Mode();
+    return g_utageThermalLock ? ThermalMode(Mode()) : Mode();
 }
 
 extern "C" void UtageFpsApply_HLE(CpuContext* ctx) {

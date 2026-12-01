@@ -266,8 +266,8 @@ def main():
         '#include "hle_stubs.h"\n')
     replace(f, '#include "hle_stubs.h"\n',
             '// Frameskip and Game Speed for Utage (MT Framework\'s sMain, below), the camera distance and Lock\n'
-            '// Target. Config: [video] frameskip = 0 off, 1 auto, 2 30 fps lock. BASARA_FRAMESKIP=0/1/2\n'
-            '// overrides it.\n'
+            '// Target. Config: [video] frameskip = 0 off, 1 auto, 2 30 fps lock, 10-59 that many frames a second at most\n'
+            '// (FPS Limit, 1.0.8: 50, 45, 40, 20, 15). BASARA_FRAMESKIP overrides it.\n'
             '#include "hle_stubs.h"\n')
     replace(f, 'extern "C" bool AuroraGxThreadEnabled();\nextern "C" uint64_t AuroraGxThreadMark();\n'
                'extern "C" void AuroraGxThreadWaitMark(uint64_t ticket);\n\n', '')

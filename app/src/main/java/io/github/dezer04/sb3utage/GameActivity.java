@@ -1002,7 +1002,7 @@ public final class GameActivity extends SDLActivity
             Log.e(TAG, "gamepad map bridge missing from libmain.so", e);
         }
         try {
-            nativeApplyLiveSettings(settings.fsr(), settings.fpsLock30() ? 2 : 0);
+            nativeApplyLiveSettings(settings.fsr(), settings.frameskipCode());
             nativeSetRenderFrameskip(settings.renderFrameskip());
             // Only a change: the start's own choice (or env.txt's BASARA_CPU_BOOST) stays otherwise.
             if (sustainedMode() != appliedSustained) {
