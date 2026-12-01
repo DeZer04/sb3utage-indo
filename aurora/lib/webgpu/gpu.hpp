@@ -92,6 +92,11 @@ extern bool g_fastTexcoords;
 // PowerVR with the float TEV/texcoords chosen by default (no AURORA_GX_FAST_TEV/UV given): the pipeline
 // crash guard (gfx/pipeline_cache.cpp) may go back to the integer forms for good on this phone.
 extern bool g_floatTevFallback;
+// PowerVR on a Vulkan 1.3 (or newer) driver: before 1.0.7.3 it built four pipelines at a time in the driver
+// without marks, so the pipeline crash guard's records from then are reset once (gfx/pipeline_cache.cpp).
+extern bool g_powervrVulkan13;
+// PowerVR on the Vulkan backend: every pipeline build is marked inside the driver since 1.0.7.3.
+extern bool g_powervrVulkan;
 // Tier 0 Vulkan (VkRenderPass + fences: Adreno 5xx, PowerVR Rogue on Vulkan 1.1), false elsewhere.
 bool vulkan_tier0() noexcept;
 // The adapter's device name, for AuroraInfo.gpuName.

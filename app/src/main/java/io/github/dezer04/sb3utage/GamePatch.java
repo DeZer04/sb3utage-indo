@@ -283,6 +283,11 @@ final class GamePatch {
         final int threads = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 2));
         final ExecutorService pool = Executors.newFixedThreadPool(threads);
         final Semaphore inFlight = new Semaphore(threads + 1);
+        // The Java heap the files being rebuilt may hold at once, in MiB (Entry.costMb): a TECNO KL4 (128 MB
+        // heap, 4 GB RAM) ran out of memory with several movies of ~28 MB rebuilt together (1.0.7.2). A file
+        // that needs more than all of it waits until it is the only one.
+        final int budgetMb = (int) Math.max(32, (Runtime.getRuntime().maxMemory() >> 20) / 2);
+        final Semaphore memory = new Semaphore(budgetMb);
         final List<Future<?>> jobs = new ArrayList<>();
         final Set<String> outputs = new HashSet<>();
         final AtomicLong done = new AtomicLong();
@@ -306,6 +311,8 @@ final class GamePatch {
                 }
                 outputs.add(entry.output);
                 inFlight.acquireUninterruptibly();
+                final int cost = Math.min(budgetMb, entry.costMb());
+                memory.acquireUninterruptibly(cost);
                 jobs.add(pool.submit(() -> {
                     try {
                         if (failure.get() == null && !cancel.get()) {
@@ -318,6 +325,7 @@ final class GamePatch {
                     } catch (RuntimeException | OutOfMemoryError e) {
                         failure.compareAndSet(null, new IOException(entry.output + ": " + e));
                     } finally {
+                        memory.release(cost);
                         inFlight.release();
                     }
                 }));
@@ -393,6 +401,12 @@ final class GamePatch {
         long sourceSize, resultSize;
         byte[] sourceSha1 = new byte[20], resultSha1 = new byte[20], payload;
 
+        /** Roughly the heap apply() holds for this file, in MiB: its payload, the original, the delta, the result. */
+        int costMb() {
+            final long bytes = (payload != null ? payload.length : 0) + sourceSize + 2 * resultSize;
+            return (int) Math.max(1, (bytes + (1 << 20) - 1) >> 20);
+        }
+
         static Entry read(DataInputStream in) throws IOException {
             final Entry e = new Entry();
             e.output = utf(in);
@@ -421,7 +435,7 @@ final class GamePatch {
     /** One file: skipped when already there and right, else rebuilt from the original and written. */
     private static void apply(Entry entry, File root, Originals originals) throws IOException {
         final File out = new File(root, entry.output);
-        if (out.isFile() && out.length() == entry.resultSize && Arrays.equals(sha1(readAll(out)), entry.resultSha1)) {
+        if (out.isFile() && out.length() == entry.resultSize && Arrays.equals(sha1(out), entry.resultSha1)) {
             return;  // from an earlier, stopped install
         }
         final byte[] stored;
@@ -430,6 +444,7 @@ final class GamePatch {
         } catch (IOException e) {
             throw new IOException(entry.output + ": " + e.getMessage());
         }
+        entry.payload = null;  // only the inflated copy is needed from here
         final byte[] result;
         if (entry.kind == 0) {
             final byte[] source = originals.read(entry.discPath);
@@ -502,6 +517,18 @@ final class GamePatch {
     static byte[] sha1(byte[] bytes) {
         try {
             return MessageDigest.getInstance("SHA-1").digest(bytes);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** The SHA-1 of a file, read in pieces: a movie's whole copy is not held for it. */
+    private static byte[] sha1(File file) throws IOException {
+        try (InputStream in = new FileInputStream(file)) {
+            final MessageDigest digest = MessageDigest.getInstance("SHA-1");
+            final byte[] buffer = new byte[1 << 16];
+            for (int n; (n = in.read(buffer)) > 0; ) digest.update(buffer, 0, n);
+            return digest.digest();
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }

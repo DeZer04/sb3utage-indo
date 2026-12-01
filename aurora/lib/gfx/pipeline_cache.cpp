@@ -1097,6 +1097,35 @@ static void open_pipeline_build_guard() {
   }
   const auto dir = fs_path_from_string(g_config.pipelineCachePath);
   const auto skipPath = fs_path_to_string(dir / "pipeline_cache.db-skip");
+  // 1.0.7.3: a PowerVR on a Vulkan 1.3 driver builds one pipeline at a time and marks it in the driver.
+  // Before, four workers raced inside its compiler (Scudo aborts on a Xiaomi 24094RAD4G and an Infinix
+  // X6851, 1.0.7.1/1.0.7.2) and each crash put two unmarked pipelines on the skip list and counted toward
+  // the background stop; with the stop working now, never_built() would drop their draws for good (the
+  // Infinix had 29 and pipeline_cache.db-nobg3). Those records start over once (pipeline_cache.db-guard).
+  bool resetGuard = false;
+  {
+    const auto guardPath = fs_path_to_string(dir / "pipeline_cache.db-guard");
+    unsigned version = 0;
+    if (std::FILE* f = std::fopen(guardPath.c_str(), "r")) {
+      if (std::fscanf(f, "%u", &version) != 1) version = 0;
+      std::fclose(f);
+    }
+    if (version < 2) {
+      resetGuard = webgpu::g_powervrVulkan13;
+      if (resetGuard) {
+        std::error_code ec;
+        for (const char* name : {"pipeline_cache.db-skip", "pipeline_cache.db-crashes", "pipeline_cache.db-nobg3"}) {
+          std::filesystem::remove(dir / name, ec);
+        }
+        Log.warn("Pipeline crash guard: the skip list, crash count and background stop from before 1.0.7.3 are "
+                 "cleared (PowerVR, Vulkan 1.3: they came from four builds racing in the driver)");
+      }
+      if (std::FILE* f = std::fopen(guardPath.c_str(), "w")) {
+        std::fprintf(f, "2\n");
+        std::fclose(f);
+      }
+    }
+  }
   if (std::FILE* f = std::fopen(skipPath.c_str(), "r")) {
     unsigned long long hash = 0;
     while (g_skippedPipelines.size() < MaxSkippedPipelines && std::fscanf(f, "%llx", &hash) == 1) {
@@ -1125,6 +1154,11 @@ static void open_pipeline_build_guard() {
   for (size_t i = 0; i < PipelineBuildSlots; ++i) {
     marked += slots[PipelineBuildSlots + i] != 0 ? 1 : 0;
   }
+  // Every PowerVR marks the pipeline inside the driver (1.0.7.3, serial builds on every driver). A crash with
+  // no mark there came from outside the compiler (an OPPO A54's libsrv_um crash at the first frame): the
+  // pipelines being prepared are kept, and it neither counts toward the background stop nor turns the float
+  // TEV forms off.
+  const bool marksActive = webgpu::g_powervrVulkan;
   size_t found = 0;
   size_t prepared = 0;
   std::FILE* skipFile = nullptr;
@@ -1133,8 +1167,11 @@ static void open_pipeline_build_guard() {
     const auto inDriver = static_cast<PipelineRef>(slots[PipelineBuildSlots + i]);
     slots[i] = 0;
     slots[PipelineBuildSlots + i] = 0;
+    if (resetGuard) {
+      continue;  // the last run before 1.0.7.3: unmarked, from the race
+    }
     // With a mark, the pipelines the other workers were preparing stay in the prewarm.
-    const auto hash = marked > 0 ? inDriver : building;
+    const auto hash = marked > 0 ? inDriver : marksActive ? PipelineRef{0} : building;
     if (marked > 0 && building != 0 && inDriver == 0) {
       ++prepared;
       Log.info("Pipeline 0x{:x} was being prepared, not in the driver, when the app last stopped: kept",

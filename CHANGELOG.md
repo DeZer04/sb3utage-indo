@@ -2,6 +2,30 @@
 
 The app shows these under **What's New** (in Indonesian or English, as the app is set). Earlier versions: the [Releases](../../releases) page and What's New in the app.
 
+## 1.0.7.3 — Pasang patch di HP RAM 4 GB, crash shader PowerVR (2026-12-01)
+
+### Bahasa Indonesia
+
+#### Diperbaiki
+- Pemasangan patch bisa berhenti dengan "OutOfMemoryError" di file video pada HP RAM 4 GB (TECNO KL4): file besar kini dibangun satu per satu, dan aplikasi boleh memakai memori lebih banyak.
+- Game bisa tertutup saat membuat shader di HP PowerVR dengan driver yang lebih baru (Xiaomi dengan GPU BXM-8-256): semua driver PowerVR kini membuat shader satu per satu.
+- HP PowerVR dengan driver yang lebih baru (BXM-8-256 di Vulkan 1.3, seperti Infinix X6851 atau Xiaomi) kembali lebih cepat saat battle karena perhitungan shader yang lebih ringan dari 1.0.7 dipakai lagi, dan efek yang hilang setelah crash shader di 1.0.7.1 dan 1.0.7.2 muncul kembali.
+
+#### Masalah yang diketahui
+- Sejak 1.0.7.2 Kurangi Efek tidak lagi menyala sendiri: kalau battle lebih lambat dibanding 1.0.7.1, nyalakan di Pengaturan.
+- Masalah lain sama seperti 1.0.7.2.
+
+### English — Patch install on 4 GB phones, PowerVR shader crash
+
+#### Fixed
+- Installing a patch could stop with "OutOfMemoryError" at a movie file on phones with 4 GB of RAM (a TECNO KL4): big files are now rebuilt one at a time, and the app may use more memory.
+- The game could close while building shaders on PowerVR phones with a newer driver (a Xiaomi with a BXM-8-256 GPU): every PowerVR driver now builds one shader at a time.
+- PowerVR phones with a newer driver (BXM-8-256 on Vulkan 1.3, such as an Infinix X6851 or a Xiaomi) run battles faster again with the lighter shader math of 1.0.7, and effects left out after the shader crashes of 1.0.7.1 and 1.0.7.2 come back.
+
+#### Known issues
+- Since 1.0.7.2 Reduce Effects no longer turns itself on: if battles run slower than in 1.0.7.1, turn it on in Settings.
+- The others as in 1.0.7.2.
+
 ## 1.0.7.2 — Gamepad bernama Keyboard atau Consumer Control kini berfungsi (2026-12-01)
 
 ### Bahasa Indonesia

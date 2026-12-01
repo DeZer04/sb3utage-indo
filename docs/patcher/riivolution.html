@@ -72,6 +72,7 @@ kbd { font: 13px var(--mono); border: 1px solid var(--line); border-bottom-width
         <div class="how">
           <p>Unduh salah satu patch dari GitHub, lalu pilih file <span class="mono">.patch</span>-nya di sini.</p>
           <p><a id="dl-full" href="https://github.com/DeZer04/sb3utage-indo/releases">Full Patch Indo</a> (seluruh game, termasuk grafis) · <a id="dl-full-sn" href="https://github.com/DeZer04/sb3utage-indo/releases">Full Indo + Tekstur Sin-Nohara</a> (Full Patch dengan tekstur buatan Sin-Nohara) · <a id="dl-desc" href="https://github.com/DeZer04/sb3utage-indo/releases/download/v1.0.0/SB3U-INDO-Desc-v1.0.patch">Deskripsi Only</a> (hanya deskripsi)</p>
+          <p>English Patch (beta, <span class="mono">SB3U-EN-…patch</span>) juga bisa dipasang di sini. Patch yang terpasang sebelumnya di folder <span class="mono">Riivolution/S3HJ08</span> diganti, jadi bahasanya tidak tercampur.</p>
         </div>
         <div class="act">
           <input type="file" id="patch-file" accept=".patch">
@@ -292,6 +293,9 @@ $('go').addEventListener('click', async () => {
   let wakeLock = null;
   try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* fine without */ }
   try {
+    // A patch replaces what an earlier one left in Riivolution/S3HJ08: Indonesian and English write the same
+    // folder (and riivolution/S3HJ08.xml), and leftover files of the other would mix the two.
+    try { await outRoot.removeEntry('S3HJ08', { recursive: true }); } catch { /* none yet */ }
     // A patch's textures replace what an earlier version of it left there.
     if (hasTextures()) {
       try { await (await walkDir(texRoot, texBase, true)).removeEntry(texFolder(), { recursive: true }); } catch { /* none yet */ }
