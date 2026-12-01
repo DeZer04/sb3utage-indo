@@ -127,10 +127,10 @@ details li { margin: 6px 0; color: var(--muted); }
       <details>
         <summary>Bantuan</summary>
         <ul>
-          <li><b>Patch penuh</b> (Full Patch Indo) dipasang ke dump asli Jepang, atau ke ISO Deskripsi Only hasil patcher ini. <b>Update</b> hanya untuk ISO Full Patch Indo versi sebelumnya hasil patcher ini (unduhannya kecil). <b>Deskripsi Only</b> dipasang ke dump asli.</li>
+          <li><b>Patch penuh</b> (Full Patch Indo) dipasang ke dump asli Jepang, atau ke ISO Deskripsi Only hasil patcher ini. <b>Update</b> hanya untuk ISO Full Patch Indo versi sebelumnya hasil patcher ini (unduhannya kecil). <b>Deskripsi Only</b> dipasang ke dump asli. <b>English Patch</b> (beta) juga dipasang ke dump asli Jepang; hasilnya ISO berbahasa Inggris.</li>
           <li>Isi game diperiksa dulu (ID disk dan isi partisi). Dump yang sudah diubah, versi lain, atau game lain ditolak sebelum apa pun ditulis.</li>
           <li>WBFS: ubah dulu ke ISO atau RVZ di Dolphin. PC: klik kanan game › <i>Convert File…</i>. Android: tekan lama game › <i>Convert File</i>. Format <b>RVZ</b>, Compression <b>Zstandard</b>. File aslimu tidak diubah.</li>
-          <li>Butuh ruang kosong ±4,2 GB (Full) atau ±4,5 GB (Deskripsi Only). ISO Full di bawah 4 GB, jadi muat di kartu SD FAT32; ISO Deskripsi Only sedikit di atas 4 GB (butuh exFAT/NTFS atau memori internal, atau ubah ke RVZ di Dolphin).</li>
+          <li>Butuh ruang kosong ±4,2 GB (Full) atau ±4,5 GB (Deskripsi Only dan English Patch). ISO Full di bawah 4 GB, jadi muat di kartu SD FAT32; ISO Deskripsi Only dan English Patch sedikit di atas 4 GB (butuh exFAT/NTFS atau memori internal, atau ubah ke RVZ di Dolphin).</li>
           <li>Di Chrome/Edge desktop kamu memilih lokasi simpan dulu, ISO ditulis langsung ke sana, lalu langsung diperiksa ulang. Di HP, ISO diunduh secara streaming ke folder Download; setelah selesai, pilih file itu di langkah 4 untuk diperiksa.</li>
           <li>HP: biarkan layar menyala dan jangan pindah aplikasi sampai selesai. Lebih nyaman lewat aplikasi Android patcher (jalan di latar). Proses memakai semua inti CPU, jadi HP bisa terasa hangat.</li>
           <li>Wii asli: pakai USB loader (USB Loader GX / WiiFlow) dengan cIOS; ISO hasil memakai fakesign, partisi update dibuang.</li>
@@ -161,9 +161,10 @@ const KNOWN = {
   '6032f39bec3d7d361b82cd257435e1be1068b42f': { label: 'ISO Full Patch Indo v1.3', family: 'full', version: '1.3' },
   '092e919e4f70cea17712398c2ebb80e90a2be9be': { label: 'ISO Full Patch Indo v1.3.1', family: 'full', version: '1.3.1' },
   'ed9d6bf6e44bd784dca201e29283bdccef14a0a1': { label: 'ISO Full Patch Indo v1.3.2', family: 'full', version: '1.3.2' },
+  'ba67b0ef43a21a4b257c11a74646356744ae1981': { label: 'ISO English Patch v0.1 (beta)', family: 'en', version: '0.1' },
 };
 let game = null, ident = null, patch = null, hdr = null, busy = false, worker = null, lastOut = null;
-let rel = { full: null, updaters: [], desc: null };
+let rel = { full: null, updaters: [], desc: null, en: null };
 
 const gb = n => (n / 1e9).toLocaleString('id-ID', { maximumFractionDigits: 2 }) + ' GB';
 const mb = n => (n / 1e6).toLocaleString('id-ID', { maximumFractionDigits: n < 1e7 ? 1 : 0 }) + ' MB';
@@ -177,7 +178,9 @@ function setState(n, text, kind) {
 }
 function message(html, kind) { $('msg').innerHTML = html; $('msg').className = 'msg ' + (kind || ''); $('msg').hidden = !html; }
 const isDesc = () => hdr && /deskripsi/i.test(hdr.name || '');
-const outName = () => `Sengoku Basara 3 Utage (Wii) [${isDesc() ? 'Deskripsi ' : ''}Indonesia v${hdr.version}].iso`;
+const isEn = () => hdr && /english/i.test(hdr.name || '');
+const outName = () => isEn() ? `Sengoku Basara 3 Utage (Wii) [English v${hdr.version}].iso`
+  : `Sengoku Basara 3 Utage (Wii) [${isDesc() ? 'Deskripsi ' : ''}Indonesia v${hdr.version}].iso`;
 const pairOk = () => !(hdr && ident && hdr.src_tmd.length && !hdr.src_tmd.includes(ident.tmd));
 function refresh() {
   $('go').disabled = busy || !CAN || !(game && ident && ident.id === 'S3HJ08' && hdr && pairOk());
@@ -192,7 +195,8 @@ if (!CAN) $('unsupported').hidden = false;
 $('mode').textContent = !CAN ? '' : FSA ? 'Mode: tulis langsung ke file, lalu diperiksa ulang otomatis (desktop).'
   : 'Mode: unduhan streaming (hemat memori, cocok untuk HP). Setelah selesai, periksa file hasil di langkah 4.';
 
-// ---- the patches on GitHub: disc-v<version> (Full + updaters), disc-desc-v<version> (Deskripsi Only)
+// ---- the patches on GitHub: disc-v<version> (Full + updaters), disc-desc-v<version> (Deskripsi Only),
+// disc-en-v<version> (English Patch)
 function latest(all, prefix) {
   let best = null;
   for (const r of all) {
@@ -204,13 +208,14 @@ function latest(all, prefix) {
 }
 fetch(`https://api.github.com/repos/${REPO}/releases?per_page=50`).then(r => (r.ok ? r.json() : Promise.reject()))
   .then(all => {
-    const f = latest(all, 'disc-v'), d = latest(all, 'disc-desc-v');
+    const f = latest(all, 'disc-v'), d = latest(all, 'disc-desc-v'), en = latest(all, 'disc-en-v');
     if (f) for (const a of f.r.assets) {
       if (a.name === `SB3U-INDO-ISO-Full-v${f.v}.patch`) rel.full = { v: f.v, url: a.browser_download_url, size: a.size };
       const m = a.name.match(/^SB3U-INDO-ISO-Full-v(.+)_to_v(.+)\.patch$/);
       if (m && m[2] === f.v) rel.updaters.push({ from: m[1], v: f.v, url: a.browser_download_url, size: a.size });
     }
     if (d) for (const a of d.r.assets) if (a.name === `SB3U-INDO-ISO-Desc-v${d.v}.patch`) rel.desc = { v: d.v, url: a.browser_download_url, size: a.size };
+    if (en) for (const a of en.r.assets) if (a.name === `SB3U-EN-ISO-Full-v${en.v}.patch`) rel.en = { v: en.v, url: a.browser_download_url, size: a.size };
     rel.loaded = true;
     renderDownloads();
   })
@@ -228,6 +233,7 @@ function renderDownloads() {
   if (upd) rows.push([upd, `Update Full Patch Indo v${upd.from} → v${upd.v}`, 'untuk ISO-mu', true]);
   if (rel.full) rows.push([rel.full, `Full Patch Indo v${rel.full.v}`, 'seluruh game', !upd && (!fam || fam.family !== 'full')]);
   if (rel.desc) rows.push([rel.desc, `Deskripsi Only v${rel.desc.v}`, 'hanya deskripsi item', false]);
+  if (rel.en) rows.push([rel.en, `English Patch v${rel.en.v}`, 'seluruh teks dalam bahasa Inggris', false]);
   for (const u of rel.updaters) if (u !== upd) rows.push([u, `Update v${u.from} → v${u.v}`, `hanya untuk ISO Full v${u.from}`, false]);
   box.innerHTML = rows.length ? rows.map(([a, t, s, rec]) => `<a href="${a.url}" class="${rec ? 'rec' : ''}"><b>${esc(t)}${rec ? '<span class="tag">cocok</span>' : ''}</b><span>${esc(s)} · ${mb(a.size)}</span></a>`).join('')
     : `<p class="note">Patch ISO belum dirilis. Pantau <a href="https://github.com/${REPO}/releases">halaman rilis</a>.</p>`;
