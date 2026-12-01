@@ -1150,17 +1150,25 @@ bool present_presentation_job(const PresentationJob& job) {
   // stall of 400 ms, or a second of 200 ms within 30 s, Reduce Effects goes on for the rest of the
   // session: it skips the glow and spark draws those scenes are full of. Once a lost device has closed
   // the game, the launcher keeps it on (GpuDrivers.checkGpuLost).
+  // 1.0.8: only logged unless AURORA_STRAIN_REDUCE_EFFECTS=1. On slow phones that merely lagged (an OPPO A16)
+  // the effects went missing for the rest of the session; the launcher's switch after a lost device stays.
   {
+    static const bool s_strainSwitch = [] {
+      const char* v = std::getenv("AURORA_STRAIN_REDUCE_EFFECTS");
+      return v != nullptr && v[0] == '1';
+    }();
     static PresentClock::time_point s_lastStrain{};
     const double presentMs = std::chrono::duration<double, std::milli>(presentDuration).count();
     if (presentMs >= 200.0 && !aurora_get_reduce_effects()) {
       const auto now = PresentClock::now();
       const bool repeated = s_lastStrain != PresentClock::time_point{} && now - s_lastStrain <= std::chrono::seconds(30);
       s_lastStrain = now;
-      if (presentMs >= 400.0 || repeated) {
+      if ((presentMs >= 400.0 || repeated) && s_strainSwitch) {
         aurora_set_reduce_effects(true);
         Log.warn("GPU strain: present blocked {:.0f} ms; Reduce Effects on for this session so the GPU does "
                  "not hang", presentMs);
+      } else if (presentMs >= 400.0 || repeated) {
+        Log.warn("GPU strain: present blocked {:.0f} ms (Reduce Effects left as set)", presentMs);
       } else {
         Log.warn("GPU strain: present blocked {:.0f} ms (Reduce Effects goes on at a second within 30 s)",
                  presentMs);

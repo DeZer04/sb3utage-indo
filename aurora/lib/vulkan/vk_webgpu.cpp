@@ -1718,7 +1718,13 @@ uint64_t PollCompleted(WGPUDeviceImpl* dev) {
 // the hang itself (666 ms), too late for Reduce Effects to help. One pass of 60 ms, or a second of 45 ms
 // within 60 s, turns Reduce Effects on for the session while the GPU still answers (that phone's other
 // passes stayed under 42 ms). Called with the stats lock held; not on timestamps found implausible.
+// 1.0.8: only logged unless AURORA_STRAIN_REDUCE_EFFECTS=1, as the present guard in aurora.cpp (slow phones that
+// merely lagged lost their effects for the session).
 void NoteHeavyPass(double passMs) {
+  static const bool s_strainSwitch = [] {
+    const char* v = std::getenv("AURORA_STRAIN_REDUCE_EFFECTS");
+    return v != nullptr && v[0] == '1';
+  }();
   static std::chrono::steady_clock::time_point s_lastHeavy{};
   if (passMs < 45.0 || aurora_get_reduce_effects()) {
     return;
@@ -1726,10 +1732,12 @@ void NoteHeavyPass(double passMs) {
   const auto now = std::chrono::steady_clock::now();
   const bool repeated = s_lastHeavy.time_since_epoch().count() != 0 && now - s_lastHeavy <= std::chrono::seconds(60);
   s_lastHeavy = now;
-  if (passMs >= 60.0 || repeated) {
+  if ((passMs >= 60.0 || repeated) && s_strainSwitch) {
     aurora_set_reduce_effects(true);
     Log("GPU strain: a render pass took %.1f ms; Reduce Effects on for this session so the GPU does not hang",
         passMs);
+  } else if (passMs >= 60.0 || repeated) {
+    Log("GPU strain: a render pass took %.1f ms (Reduce Effects left as set)", passMs);
   } else {
     Log("GPU strain: a render pass took %.1f ms (Reduce Effects goes on at a second within 60 s)", passMs);
   }
