@@ -5088,6 +5088,205 @@ namespace {
     ('src/pgo_dump.cpp',
      '                std::this_thread::sleep_for(std::chrono::seconds(seconds));\n                __llvm_profile_write_file();\n            }\n',
      '                std::this_thread::sleep_for(std::chrono::seconds(seconds));\n                std::remove(temp.c_str());\n                if (__llvm_profile_write_file() == 0) std::rename(temp.c_str(), path.c_str());\n            }\n'),
+    # PC release: the first start asks for the game file itself (ISO, or RVZ with Zstandard or no
+    # compression, read in place by dvd.cpp as the Android app's Read mode does) or the folder Dolphin's
+    # Extract Entire Disc made; the Indonesian ISO of the web ISO patcher is such a file. The Basara 2
+    # Heroes texts these replace are the ones u_clean renames, so its count there is 4 (the Linux ones).
+    ('src/game_folder.cpp', r'''constexpr const wchar_t* kTitle = L"Sengoku Basara 2 Heroes";
+
+constexpr const wchar_t* kSteps =
+    L"This port runs your own copy of Sengoku Basara 3 Utage (Japan, S3HJ08). "
+    L"Extract it once with Dolphin:\n\n"
+    L"1. Open Dolphin on this computer and find Sengoku Basara 2 Heroes in the game list.\n"
+    L"2. Right-click it, choose Properties, then the Filesystem tab.\n"
+    L"3. Right-click the disc at the top and choose Extract Entire Disc, then pick an empty folder.\n"
+    L"4. Click OK here and choose that folder. Keep it: the game reads it every time.\n\n"
+    L"(Or put the extracted folder next to this "
+    L"program and name it \"game\".)";
+''', r'''constexpr const wchar_t* kTitle = L"SB3Utage";
+
+// Yes / No / Cancel (MessageBoxW); Windows names the buttons in its own language (Ya / Tidak / Batal).
+constexpr const wchar_t* kSteps =
+    L"This port runs your own copy of Sengoku Basara 3 Utage (Japan, S3HJ08).\n\n"
+    L"Yes: choose your game file, an .iso or an .rvz (Dolphin's RVZ with Zstandard or no "
+    L"compression). The Indonesian ISO the SB3Utage ISO patcher makes from your game works too.\n\n"
+    L"No: choose a folder Dolphin extracted the game to (right-click the game, Properties, "
+    L"Filesystem, right-click the disc, Extract Entire Disc).\n\n"
+    L"Keep it where it is: the game reads it every time. (Or put it next to this program as "
+    L"game.iso, game.rvz or a folder named \"game\".)\n\n"
+    L"Ya: pilih file game (.iso atau .rvz), termasuk ISO Indonesia dari patcher ISO SB3Utage. "
+    L"Tidak: pilih folder hasil Extract Entire Disc di Dolphin. Jangan pindahkan file atau folder "
+    L"itu setelah dipilih.";
+'''),
+    ('src/game_folder.cpp', r'''// The Windows folder picker; empty when cancelled.
+fs::path PickFolder() {
+    fs::path result;
+    const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    IFileOpenDialog* dialog = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) {
+        DWORD options = 0;
+        dialog->GetOptions(&options);
+        dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+        dialog->SetTitle(L"Choose the folder Dolphin extracted Sengoku Basara 2 Heroes to");
+''', r'''// The Windows picker: the game file (.iso, .rvz), or with `folder` an extracted game's folder; empty
+// when cancelled.
+fs::path Pick(bool folder) {
+    fs::path result;
+    const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    IFileOpenDialog* dialog = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) {
+        DWORD options = 0;
+        dialog->GetOptions(&options);
+        if (folder) {
+            dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+            dialog->SetTitle(L"Choose the folder Dolphin extracted Sengoku Basara 3 Utage to");
+        } else {
+            static const COMDLG_FILTERSPEC kTypes[] = {
+                {L"Wii disc image (*.iso, *.rvz)", L"*.iso;*.rvz"},
+                {L"All files (*.*)", L"*.*"},
+            };
+            dialog->SetFileTypes(2, kTypes);
+            dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST);
+            dialog->SetTitle(L"Choose your Sengoku Basara 3 Utage game file (.iso or .rvz)");
+        }
+'''),
+    ('src/game_folder.cpp', r'''    // A "game" folder next to the program needs no questions, and wins over the saved folder: every
+    // install shares Documents\BasaraSaveData, so this is how two installs play two games (say the
+    // original and a mod), each with its own saves (nand_path.h keeps saves per game).
+    if (const fs::path beside = Find(ProgramDirectory() / "game"); !beside.empty() && Problem(beside).empty()) {
+''', r'''    // A "game" folder next to the program (or the game file there, as game.iso or game.rvz) needs no
+    // questions, and wins over the saved one: every install shares Documents\SB3Utage, so this is how
+    // two installs play two games (say the original and a mod), each extracted game with its own saves
+    // (nand_path.h).
+    for (const char* name : {"game", "game.iso", "game.rvz"}) {
+        const fs::path beside = Find(ProgramDirectory() / name);
+        if (beside.empty() || !Problem(beside).empty()) {
+            continue;
+        }
+'''),
+    ('src/game_folder.cpp', r'''    for (;;) {
+        if (MessageBoxW(nullptr, message.c_str(), kTitle, MB_OKCANCEL | MB_ICONINFORMATION) != IDOK) {
+            return false;
+        }
+        const fs::path picked = PickFolder();
+''', r'''    for (;;) {
+        // Yes: the game file, No: an extracted folder, Cancel: quit.
+        const int answer = MessageBoxW(nullptr, message.c_str(), kTitle, MB_YESNOCANCEL | MB_ICONINFORMATION);
+        if (answer != IDYES && answer != IDNO) {
+            return false;
+        }
+        const fs::path picked = Pick(answer == IDNO);
+'''),
+    # PC release: Documents\SB3Utage, not Documents\BasaraSaveData: the Basara 2 Heroes port's Windows
+    # build keeps its settings there, and its Config.toml names that game (the two would keep asking for
+    # each other's disc). Only an earlier SB3Utage's portable UserData is taken over, never another
+    # port's (NSMBW, Basara 2 Heroes, %LOCALAPPDATA%\WiiCompiled).
+    ('include/runtime_config.h', r'''// NSMBW: on Windows the settings (with the game folder), saves and caches live in
+// Documents\BasaraSaveData, so a new version extracted anywhere carries on where the last left off.
+inline constexpr const wchar_t* kDocumentsDataDirectoryName = L"BasaraSaveData";
+
+// The first start with an empty BasaraSaveData takes over the newest earlier data: a portable
+// UserData beside this executable or beside another version's NSMBW.exe in the folder above it
+// (each release extracts to its own NSMBW-x.y.z-windows-x64 folder), or %LOCALAPPDATA%\WiiCompiled.
+// Logs stay behind.
+inline void AdoptEarlierUserData(const std::filesystem::path& target) {
+    std::error_code ec;
+    if (std::filesystem::exists(target / kConfigFileName, ec)) {
+        return;
+    }
+    std::vector<std::filesystem::path> candidates;
+    if (const auto executableDirectory = ExecutableDirectory()) {
+        candidates.push_back(*executableDirectory / kPortableUserDataDirectoryName);
+        const auto parent = executableDirectory->parent_path();
+        for (std::filesystem::directory_iterator it(parent, ec), end; !ec && it != end; it.increment(ec)) {
+            if (it->is_directory(ec) && it->path() != *executableDirectory) {
+                candidates.push_back(it->path() / kPortableUserDataDirectoryName);
+            }
+        }
+    }
+    PWSTR localPath = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &localPath)) && localPath) {
+        candidates.push_back(std::filesystem::path(localPath) / kApplicationDirectoryName);
+        CoTaskMemFree(localPath);
+    }
+''', r'''// On Windows the settings (with the game file or folder), saves and caches live in Documents\SB3Utage,
+// so a new version extracted anywhere carries on where the last left off. Not Documents\BasaraSaveData:
+// the Basara 2 Heroes port's Windows build keeps its own settings there.
+inline constexpr const wchar_t* kDocumentsDataDirectoryName = L"SB3Utage";
+
+// The first start with an empty Documents\SB3Utage takes over the newest earlier data: a portable
+// UserData beside this executable or beside another SB3Utage version in the folder above it (each
+// release extracts to its own SB3Utage-x.y.z-windows-x64 folder). Other ports' data (NSMBW, Basara 2
+// Heroes, %LOCALAPPDATA%\WiiCompiled) is left alone. Logs stay behind.
+inline void AdoptEarlierUserData(const std::filesystem::path& target) {
+    std::error_code ec;
+    if (std::filesystem::exists(target / kConfigFileName, ec)) {
+        return;
+    }
+    // A folder whose name starts with SB3Utage, in any case.
+    const auto isSb3Utage = [](const std::filesystem::path& path) {
+        const std::wstring name = path.filename().wstring();
+        constexpr std::wstring_view kPrefix = L"sb3utage";
+        if (name.size() < kPrefix.size()) {
+            return false;
+        }
+        for (size_t i = 0; i < kPrefix.size(); ++i) {
+            wchar_t c = name[i];
+            if (c >= L'A' && c <= L'Z') {
+                c = static_cast<wchar_t>(c - L'A' + L'a');
+            }
+            if (c != kPrefix[i]) {
+                return false;
+            }
+        }
+        return true;
+    };
+    std::vector<std::filesystem::path> candidates;
+    if (const auto executableDirectory = ExecutableDirectory()) {
+        candidates.push_back(*executableDirectory / kPortableUserDataDirectoryName);
+        const auto parent = executableDirectory->parent_path();
+        for (std::filesystem::directory_iterator it(parent, ec), end; !ec && it != end; it.increment(ec)) {
+            if (it->is_directory(ec) && it->path() != *executableDirectory && isSb3Utage(it->path())) {
+                candidates.push_back(it->path() / kPortableUserDataDirectoryName);
+            }
+        }
+    }
+'''),
+    # PC release: Discord Rich Presence off unless the player turns it on and names an application. The
+    # default ID was the Basara 2 Heroes port's application, which a PC with Discord running would have
+    # shown. (The Android app writes [discord] enabled = false itself.)
+    ('include/runtime_config.h', r'''              "# to WiiCompiled's Discord application ID for basic base-game presence.\n"
+              "enabled = true\n"
+''', r'''              "# to a Discord application ID of your own to show it (SB3Utage has none yet).\n"
+              "enabled = false\n"
+'''),
+    ('include/runtime_config.h', r'''inline bool DiscordPresenceEnabled(bool fallback = true) {
+    return Get().discordPresenceEnabled.value_or(fallback);
+}
+
+inline std::string DiscordClientId(std::string fallback = "1543984562369990706") {
+''', r'''inline bool DiscordPresenceEnabled(bool fallback = false) {
+    return Get().discordPresenceEnabled.value_or(fallback);
+}
+
+// No default application: "1543984562369990706" was the Basara 2 Heroes port's.
+inline std::string DiscordClientId(std::string fallback = "") {
+'''),
+    # PC release: the fatal error box with the app's name and where its logs are (Android unchanged).
+    ('src/main.cpp', r'''        message.append("\n\nSee the WiiCompiled Logs folder for the full diagnostic.");
+#if defined(_WIN32)
+        ::MessageBoxA(nullptr, message.c_str(), "WiiCompiled - Fatal Error",
+''', r'''#if defined(_WIN32)
+        message.append("\n\nThe full diagnostic is in the newest folder of Documents\\SB3Utage\\Logs "
+                       "(UserData\\Logs beside the program in a portable install): send it with the report.");
+        ::MessageBoxA(nullptr, message.c_str(), "SB3Utage - Fatal Error",
+'''),
+    ('src/main.cpp', r'''#else
+        // The console keeps the diagnostic; a Linux desktop also gets a dialog (SDL's, through X11,
+''', r'''#else
+        message.append("\n\nSee the WiiCompiled Logs folder for the full diagnostic.");
+        // The console keeps the diagnostic; a Linux desktop also gets a dialog (SDL's, through X11,
+'''),
 ]
 
 

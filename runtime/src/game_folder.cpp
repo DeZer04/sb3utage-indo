@@ -34,32 +34,46 @@ bool IsExtractedDisc(const fs::path& path) {
 }
 
 #if defined(_WIN32)
-constexpr const wchar_t* kTitle = L"Sengoku Basara 3 Utage";
+constexpr const wchar_t* kTitle = L"SB3Utage";
 
+// Yes / No / Cancel (MessageBoxW); Windows names the buttons in its own language (Ya / Tidak / Batal).
 constexpr const wchar_t* kSteps =
-    L"This port runs your own copy of Sengoku Basara 3 Utage (Japan, S3HJ08). "
-    L"Extract it once with Dolphin:\n\n"
-    L"1. Open Dolphin on this computer and find Sengoku Basara 3 Utage in the game list.\n"
-    L"2. Right-click it, choose Properties, then the Filesystem tab.\n"
-    L"3. Right-click the disc at the top and choose Extract Entire Disc, then pick an empty folder.\n"
-    L"4. Click OK here and choose that folder. Keep it: the game reads it every time.\n\n"
-    L"(Or put the extracted folder next to this "
-    L"program and name it \"game\".)";
+    L"This port runs your own copy of Sengoku Basara 3 Utage (Japan, S3HJ08).\n\n"
+    L"Yes: choose your game file, an .iso or an .rvz (Dolphin's RVZ with Zstandard or no "
+    L"compression). The Indonesian ISO the SB3Utage ISO patcher makes from your game works too.\n\n"
+    L"No: choose a folder Dolphin extracted the game to (right-click the game, Properties, "
+    L"Filesystem, right-click the disc, Extract Entire Disc).\n\n"
+    L"Keep it where it is: the game reads it every time. (Or put it next to this program as "
+    L"game.iso, game.rvz or a folder named \"game\".)\n\n"
+    L"Ya: pilih file game (.iso atau .rvz), termasuk ISO Indonesia dari patcher ISO SB3Utage. "
+    L"Tidak: pilih folder hasil Extract Entire Disc di Dolphin. Jangan pindahkan file atau folder "
+    L"itu setelah dipilih.";
 
 fs::path ProgramDirectory() {
     return RuntimeConfigFile::ExecutableDirectory().value_or(fs::path{});  // the compat build's too
 }
 
-// The Windows folder picker; empty when cancelled.
-fs::path PickFolder() {
+// The Windows picker: the game file (.iso, .rvz), or with `folder` an extracted game's folder; empty
+// when cancelled.
+fs::path Pick(bool folder) {
     fs::path result;
     const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     IFileOpenDialog* dialog = nullptr;
     if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) {
         DWORD options = 0;
         dialog->GetOptions(&options);
-        dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
-        dialog->SetTitle(L"Choose the folder Dolphin extracted Sengoku Basara 3 Utage to");
+        if (folder) {
+            dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+            dialog->SetTitle(L"Choose the folder Dolphin extracted Sengoku Basara 3 Utage to");
+        } else {
+            static const COMDLG_FILTERSPEC kTypes[] = {
+                {L"Wii disc image (*.iso, *.rvz)", L"*.iso;*.rvz"},
+                {L"All files (*.*)", L"*.*"},
+            };
+            dialog->SetFileTypes(2, kTypes);
+            dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST);
+            dialog->SetTitle(L"Choose your Sengoku Basara 3 Utage game file (.iso or .rvz)");
+        }
         if (SUCCEEDED(dialog->Show(nullptr))) {
             IShellItem* item = nullptr;
             if (SUCCEEDED(dialog->GetResult(&item))) {
@@ -201,10 +215,15 @@ std::string Problem(const fs::path& root) {
 
 bool EnsureConfigured() {
 #if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
-    // A "game" folder next to the program needs no questions, and wins over the saved folder: every
-    // install shares Documents\BasaraSaveData, so this is how two installs play two games (say the
-    // original and a mod), each with its own saves (nand_path.h keeps saves per game).
-    if (const fs::path beside = Find(ProgramDirectory() / "game"); !beside.empty() && Problem(beside).empty()) {
+    // A "game" folder next to the program (or the game file there, as game.iso or game.rvz) needs no
+    // questions, and wins over the saved one: every install shares Documents\SB3Utage, so this is how
+    // two installs play two games (say the original and a mod), each extracted game with its own saves
+    // (nand_path.h).
+    for (const char* name : {"game", "game.iso", "game.rvz"}) {
+        const fs::path beside = Find(ProgramDirectory() / name);
+        if (beside.empty() || !Problem(beside).empty()) {
+            continue;
+        }
         if (RuntimeConfigFile::DvdRoot().empty()) {
             RuntimeConfigFile::SetDvdRoot(beside);
         } else {
@@ -224,10 +243,12 @@ bool EnsureConfigured() {
         message = Widen(Problem(configured)) + L"\n\n" + message;
     }
     for (;;) {
-        if (MessageBoxW(nullptr, message.c_str(), kTitle, MB_OKCANCEL | MB_ICONINFORMATION) != IDOK) {
+        // Yes: the game file, No: an extracted folder, Cancel: quit.
+        const int answer = MessageBoxW(nullptr, message.c_str(), kTitle, MB_YESNOCANCEL | MB_ICONINFORMATION);
+        if (answer != IDYES && answer != IDNO) {
             return false;
         }
-        const fs::path picked = PickFolder();
+        const fs::path picked = Pick(answer == IDNO);
         if (picked.empty()) {
             continue;
         }

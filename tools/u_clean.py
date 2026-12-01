@@ -406,7 +406,8 @@ def main():
             '    RT_LOGF(RT_TAG_OS, "exit(status=%d) called\\n", status);\n')
     replace('src/hle/os/os_reset.cpp', '// 0x801B89E0 -> exit(int status)\n', '// exit(int status)\n')
     replace('src/android/android_bridge.cpp', '(com.shiinobu.basara)', '(io.github.dezer04.sb3utage)')
-    replace('src/game_folder.cpp', 'Sengoku Basara 2 Heroes', 'Sengoku Basara 3 Utage', 7)
+    # 4: the Linux texts (the Windows ones are SB3Utage's own since the PC release entries in u_manual)
+    replace('src/game_folder.cpp', 'Sengoku Basara 2 Heroes', 'Sengoku Basara 3 Utage', 4)
     replace('include/game_folder.h',
             '// The player\'s own copy of Sengoku Basara 2 Heroes, extracted with Dolphin ("Extract Entire Disc"):\n'
             '// a folder holding files/ and sys/. This port runs only the Japanese disc (RBSJ08); other discs\n',

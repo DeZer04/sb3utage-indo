@@ -312,33 +312,47 @@ inline const std::optional<std::filesystem::path>& PortableRootDirectory() {
 }
 
 #ifdef _WIN32
-// NSMBW: on Windows the settings (with the game folder), saves and caches live in
-// Documents\BasaraSaveData, so a new version extracted anywhere carries on where the last left off.
-inline constexpr const wchar_t* kDocumentsDataDirectoryName = L"BasaraSaveData";
+// On Windows the settings (with the game file or folder), saves and caches live in Documents\SB3Utage,
+// so a new version extracted anywhere carries on where the last left off. Not Documents\BasaraSaveData:
+// the Basara 2 Heroes port's Windows build keeps its own settings there.
+inline constexpr const wchar_t* kDocumentsDataDirectoryName = L"SB3Utage";
 
-// The first start with an empty BasaraSaveData takes over the newest earlier data: a portable
-// UserData beside this executable or beside another version's NSMBW.exe in the folder above it
-// (each release extracts to its own NSMBW-x.y.z-windows-x64 folder), or %LOCALAPPDATA%\WiiCompiled.
-// Logs stay behind.
+// The first start with an empty Documents\SB3Utage takes over the newest earlier data: a portable
+// UserData beside this executable or beside another SB3Utage version in the folder above it (each
+// release extracts to its own SB3Utage-x.y.z-windows-x64 folder). Other ports' data (NSMBW, Basara 2
+// Heroes, %LOCALAPPDATA%\WiiCompiled) is left alone. Logs stay behind.
 inline void AdoptEarlierUserData(const std::filesystem::path& target) {
     std::error_code ec;
     if (std::filesystem::exists(target / kConfigFileName, ec)) {
         return;
     }
+    // A folder whose name starts with SB3Utage, in any case.
+    const auto isSb3Utage = [](const std::filesystem::path& path) {
+        const std::wstring name = path.filename().wstring();
+        constexpr std::wstring_view kPrefix = L"sb3utage";
+        if (name.size() < kPrefix.size()) {
+            return false;
+        }
+        for (size_t i = 0; i < kPrefix.size(); ++i) {
+            wchar_t c = name[i];
+            if (c >= L'A' && c <= L'Z') {
+                c = static_cast<wchar_t>(c - L'A' + L'a');
+            }
+            if (c != kPrefix[i]) {
+                return false;
+            }
+        }
+        return true;
+    };
     std::vector<std::filesystem::path> candidates;
     if (const auto executableDirectory = ExecutableDirectory()) {
         candidates.push_back(*executableDirectory / kPortableUserDataDirectoryName);
         const auto parent = executableDirectory->parent_path();
         for (std::filesystem::directory_iterator it(parent, ec), end; !ec && it != end; it.increment(ec)) {
-            if (it->is_directory(ec) && it->path() != *executableDirectory) {
+            if (it->is_directory(ec) && it->path() != *executableDirectory && isSb3Utage(it->path())) {
                 candidates.push_back(it->path() / kPortableUserDataDirectoryName);
             }
         }
-    }
-    PWSTR localPath = nullptr;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &localPath)) && localPath) {
-        candidates.push_back(std::filesystem::path(localPath) / kApplicationDirectoryName);
-        CoTaskMemFree(localPath);
     }
     std::optional<std::filesystem::path> newest;
     std::filesystem::file_time_type newestTime{};
@@ -486,8 +500,8 @@ inline bool WriteDefaultConfigFile(const std::filesystem::path& path) {
               "[discord]\n"
               "# Rich Presence talks only to a locally-running Discord client.\n"
               "# Retro Rewind supplies its official app ID automatically. Set this\n"
-              "# to WiiCompiled's Discord application ID for basic base-game presence.\n"
-              "enabled = true\n"
+              "# to a Discord application ID of your own to show it (SB3Utage has none yet).\n"
+              "enabled = false\n"
               "# client_id = \"123456789012345678\"\n\n"
               "[paths]\n"
               "# dvd_root = \"D:\\\\Games\\\\Basara\"\n"
@@ -1432,11 +1446,12 @@ inline std::string RetroRewindRoot(std::string fallback = "") {
     return Get().retroRewindRoot.value_or(std::move(fallback));
 }
 
-inline bool DiscordPresenceEnabled(bool fallback = true) {
+inline bool DiscordPresenceEnabled(bool fallback = false) {
     return Get().discordPresenceEnabled.value_or(fallback);
 }
 
-inline std::string DiscordClientId(std::string fallback = "1543984562369990706") {
+// No default application: "1543984562369990706" was the Basara 2 Heroes port's.
+inline std::string DiscordClientId(std::string fallback = "") {
     return Get().discordClientId.value_or(std::move(fallback));
 }
 
