@@ -159,16 +159,27 @@ public class SDLControllerManager
     // per device id (Android gives a reconnected device a new id).
     private static final android.util.SparseBooleanArray sKeyboardPads = new android.util.SparseBooleanArray();
 
-    // SB3Utage: SDL drops a joystick whose name has one of its words for keyboards, touchpads and laptops
-    // ("PG-90215 Keyboard", " Laptop ", "Mouse ", " LED "; SDL_gamepad_blacklist_words, matched with
-    // capitals as written) before it reaches the game. Android names some whole pads that way: "Gamepad
-    // Keyboard" (1949:0402, 13 axes, on an Infinix X6525) was seen in Gamepad Buttons but never in the
-    // game, and so was every keyboard-mode pad called "... Keyboard". The devices that get here already
-    // passed isDeviceSDLJoystick, so the words are written in small letters for SDL. The GUID comes from
-    // the descriptor, not the name, so gamecontrollerdb.txt still matches.
+    // SB3Utage: SDL drops a joystick whose name has one of its words for keyboards, mice, touchpads and laptops
+    // (SDL_gamepad_blacklist_words) before it reaches the game. Linux splits a pad's HID collections into
+    // devices with a suffix (" Keyboard", " Consumer Control"...) and Android merges them back under the first
+    // name it saw: "Gamepad Keyboard" (1949:0402, 13 axes, an Infinix X6525) was seen in Gamepad Buttons but
+    // never in the game. As upstream SDL does since 3633ffa8 (issue #14294), a device that got here (a pad by
+    // its sources, isDeviceSDLJoystick) loses that suffix, and the words left anywhere else in its name go
+    // in small letters. The GUID comes from the descriptor, not the name, so gamecontrollerdb.txt still matches.
+    private static final String[] HID_COLLECTION_SUFFIXES = {
+        " Consumer Control", " System Control", " Keyboard", " Mouse",
+    };
+
     static String sdlName(String name) {
         if (name == null) return null;
-        String out = name.replace(" Keyboard", " keyboard").replace(" Laptop ", " laptop ").replace(" LED ", " led ");
+        String out = name;
+        for (String suffix : HID_COLLECTION_SUFFIXES) {
+            if (out.endsWith(suffix) && out.length() > suffix.length()) {
+                out = out.substring(0, out.length() - suffix.length());
+                break;
+            }
+        }
+        out = out.replace(" Keyboard", " keyboard").replace(" Laptop ", " laptop ").replace(" LED ", " led ");
         if (out.startsWith("Mouse ")) out = "mouse " + out.substring(6);
         return out;
     }
