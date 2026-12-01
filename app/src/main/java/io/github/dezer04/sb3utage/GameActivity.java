@@ -100,6 +100,11 @@ public final class GameActivity extends SDLActivity
      */
     private TouchControlsView touch;
     private final android.os.Handler recTick = new android.os.Handler(android.os.Looper.getMainLooper());
+    /** The bars hidden again a moment after they show while the game has the screen (SystemBars.watch). */
+    private final android.os.Handler barsHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable rehideBars = () -> {
+        if (hasWindowFocus() && !isFinishing()) hideSystemBars();
+    };
     private boolean nativeReady;
     private boolean lockOn;  // lock target is on (onLock)
     private int touchButtons;
@@ -332,6 +337,12 @@ public final class GameActivity extends SDLActivity
         }
 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        // SDL hides the bars again only for its own fullscreen window, which aurora's isn't: a status bar
+        // swiped in during play (or left by a phone that ignored hide()) stayed on screen.
+        SystemBars.watch(getWindow(), () -> {
+            barsHandler.removeCallbacks(rehideBars);
+            barsHandler.postDelayed(rehideBars, 2000);
+        });
         touch = new TouchControlsView(this);
         touch.setListener(this);
         applyControlSettings();

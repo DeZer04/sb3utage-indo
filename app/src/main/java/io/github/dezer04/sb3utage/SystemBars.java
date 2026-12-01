@@ -26,13 +26,29 @@ final class SystemBars {
             window.setDecorFitsSystemWindows(false);
             final WindowInsetsController controller = window.getInsetsController();
             if (controller != null) {
-                controller.hide(WindowInsets.Type.systemBars());
+                // The behaviour before hide(): set after it, some phones kept a swiped-in status bar on screen.
                 controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.hide(WindowInsets.Type.systemBars());
             }
             return;
         }
         window.getDecorView().setSystemUiVisibility(LAYOUT_EDGE_TO_EDGE | View.SYSTEM_UI_FLAG_FULLSCREEN
                 | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+    }
+
+    /**
+     * Calls onShown when the status or navigation bar comes on screen on Android 11 and later: a swipe from
+     * the edge, or a phone that left them showing after hide(). Below 11, IMMERSIVE_STICKY hides them again.
+     */
+    static void watch(Window window, Runnable onShown) {
+        if (window == null || Build.VERSION.SDK_INT < 30) return;
+        window.getDecorView().setOnApplyWindowInsetsListener((v, insets) -> {
+            if (insets.isVisible(WindowInsets.Type.statusBars())
+                    || insets.isVisible(WindowInsets.Type.navigationBars())) {
+                onShown.run();
+            }
+            return v.onApplyWindowInsets(insets);
+        });
     }
 
     /** Drawn edge to edge under visible bars. */
