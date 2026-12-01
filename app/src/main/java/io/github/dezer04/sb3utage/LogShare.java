@@ -61,7 +61,10 @@ final class LogShare {
             this.start = start;
             this.end = end;
             this.reason = reason;
-            this.crashed = reason != null && (reason.contains("crash") || reason.contains("anr"));
+            // CrashReport writes "ANR" in capitals: 1.0.7.1 never counted such a run as crashed, so Send Log
+            // left it out (an OPPO A16's ANR, 2026-12-01).
+            final String r = reason == null ? "" : reason.toLowerCase(Locale.ROOT);
+            this.crashed = r.contains("crash") || r.contains("anr");
         }
 
         boolean lowMemory() { return "low memory".equals(reason); }

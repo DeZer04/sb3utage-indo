@@ -8,6 +8,7 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 
 #### Diperbaiki
 - Gamepad yang dinamai Android "... Consumer Control" (di OPPO A16) sama sekali tidak terbaca di 1.0.7.1: kini berfungsi lagi. Hanya bagian tombol media dari pad atau earphone, yang tidak punya stik, yang tetap diabaikan.
+- Kirim Log ke Telegram kini ikut melampirkan sesi yang berakhir karena game tidak merespons (ANR): sebelumnya hanya sesi terbaru yang terkirim, tanpa sesi yang tertutup.
 
 #### Masalah yang diketahui
 - Ulti Oda Nobunaga bisa berkedip di GPU PowerVR (OPPO A54). Masih diselidiki.
@@ -17,6 +18,7 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 
 #### Fixed
 - A gamepad that Android names "... Consumer Control" (on an OPPO A16) was not read at all in 1.0.7.1: it works again. Only the media-key part of a pad or earphones, which has no sticks, is still left out.
+- Send Log to Telegram now attaches a run that ended with the game not responding (ANR): before, only the newest run went, without the one that closed.
 
 #### Known issues
 - Oda Nobunaga's ultimate can flicker on PowerVR GPUs (an OPPO A54). Still being looked into.

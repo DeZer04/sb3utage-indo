@@ -38,6 +38,7 @@ final class ReleaseNotes {
                 },
                 new String[] {
                     "A gamepad that Android names \"... Consumer Control\" (on an OPPO A16) was not read at all in 1.0.7.1: it works again. Only the media-key part of a pad or earphones, which has no sticks, is still left out.",
+                    "Send Log to Telegram now attaches a run that ended with the game not responding (ANR): before, only the newest run went, without the one that closed.",
                 },
                 new String[] {
                     "On PowerVR GPUs the game is back to the shader math of 1.0.6 (the lighter one of 1.0.7 crashed some PowerVR drivers): some screens can be a little slower there than in 1.0.7.",
