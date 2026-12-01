@@ -48,6 +48,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <iostream>
+#include <map>
 #include <mutex>
 #include <thread>
 
@@ -559,8 +560,55 @@ static void SampleGuestThread(int round) {
     }
     RT_LOG(RT_TAG_VI) << os.str() << std::endl;
 }
+// Every host thread of the process: its name, state (R running, S sleeping, D in the kernel) and the CPU
+// it used over one second, so a stall shows which thread spins and which waits.
+static void LogHostThreads() {
+    struct Sample {
+        std::string name;
+        char state = '?';
+        unsigned long long ticks = 0;
+    };
+    const auto read = [] {
+        std::map<int, Sample> threads;
+        std::error_code ec;
+        for (const auto& entry : std::filesystem::directory_iterator("/proc/self/task", ec)) {
+            const std::string dir = entry.path().string();
+            Sample s;
+            std::ifstream comm(dir + "/comm");
+            std::getline(comm, s.name);
+            std::ifstream statFile(dir + "/stat");
+            std::string stat;
+            std::getline(statFile, stat);
+            // "tid (name) S ppid ... utime stime": fields after the name's closing parenthesis.
+            const size_t close = stat.rfind(')');
+            if (close == std::string::npos) continue;
+            std::istringstream rest(stat.substr(close + 2));
+            std::string field;
+            rest >> s.state;
+            for (int i = 0; i < 10 && rest >> field; ++i) {
+            }
+            unsigned long long utime = 0, stime = 0;
+            rest >> utime >> stime;
+            s.ticks = utime + stime;
+            threads[std::atoi(entry.path().filename().string().c_str())] = s;
+        }
+        return threads;
+    };
+    const auto before = read();
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    const auto after = read();
+    std::ostringstream os;
+    os << "[watchdog] host threads (state, cpu ticks in 1 s):";
+    for (const auto& [tid, s] : after) {
+        const auto it = before.find(tid);
+        const unsigned long long used = it != before.end() && s.ticks >= it->second.ticks ? s.ticks - it->second.ticks : 0;
+        os << ' ' << tid << ':' << s.name << ':' << s.state << ':' << used;
+    }
+    RT_LOG(RT_TAG_VI) << os.str() << std::endl;
+}
 #else
 static void SampleGuestThread(int) {}
+static void LogHostThreads() {}
 #endif
 
 void StartStallWatchdogOnce() {
@@ -603,6 +651,44 @@ void StartStallWatchdogOnce() {
                     SampleGuestThread(round);
                     std::this_thread::sleep_for(std::chrono::milliseconds(37));
                 }
+            }
+            // Utage: later in the run as well. An OPPO A54 froze in a battle (1.0.7.1-pvr1): no frame for
+            // good while the game thread still polled VI (a pause still came through) and
+            // sSound::StreamThread went unserviced, with nothing in the log to say where it stood. 10 s
+            // without a presented frame while running gives the guest threads, the game thread's native
+            // stack and every host thread's state, twice a run at most.
+            uint32_t lastFrames = s_presentedXfbFrames.load(std::memory_order_relaxed);
+            uint64_t lastPaused = HostSuspend::PausedNanoseconds();
+            auto lastChange = std::chrono::steady_clock::now();
+            for (int dumps = 0; dumps < 2;) {
+                std::this_thread::sleep_for(std::chrono::seconds(2));
+                const uint32_t frames = s_presentedXfbFrames.load(std::memory_order_relaxed);
+                const uint64_t paused = HostSuspend::PausedNanoseconds();
+                const auto now = std::chrono::steady_clock::now();
+                if (frames != lastFrames || paused != lastPaused || HostSuspend::Paused() ||
+                    settings_overlay::BootShaderProgressVisible()) {
+                    lastFrames = frames;
+                    lastPaused = paused;
+                    lastChange = now;
+                    continue;
+                }
+                if (now - lastChange < std::chrono::seconds(10)) {
+                    continue;
+                }
+                ++dumps;
+                lastChange = now;
+                RT_LOGF(RT_TAG_VI,
+                        "[watchdog] no frame for 10 s while running (%u presented, retraces %u, disc reads %u); "
+                        "guest threads:\n",
+                        frames, g_vi.retraceCount, DvdReadCount());
+                std::ostringstream dump;
+                Fiber::GuestFiberManager::DumpGuestThreads(dump);
+                RT_LOG(RT_TAG_VI) << dump.str() << std::endl;
+                for (int round = 0; round < 6; ++round) {
+                    SampleGuestThread(round);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(37));
+                }
+                LogHostThreads();
             }
         }).detach();
     });

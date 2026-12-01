@@ -133,11 +133,17 @@ public class SDLControllerManager
         }
         */
 
-        // SB3Utage: a D-pad source counts only on an external device. Inside the phone it is something like a
-        // fingerprint sensor's swipe keys, and one SDL took for a gamepad would sit in player 1's port ahead
-        // of the real pad (built-in devices come first). Built-in handheld controls are gamepads anyway.
+        // SB3Utage: a joystick needs sticks, gamepad buttons, or a keyboard-mode pad's buttons; a D-pad source
+        // alone no longer counts. The media-key part of a pad or of earphones ("GamePadPlus V3 Consumer
+        // Control", "Glass5+ Consumer Control" in Infinix logs) has menu arrows and a select key, which SDL made
+        // a gamepad: it sat in player 1's port, so the real pad worked in Gamepad Buttons but not in the game.
+        // Inside the phone it is things like a fingerprint sensor's swipe keys. Their keys still reach the game
+        // as keyboard keys.
+        final String name = device.getName();
+        if (name != null && (name.endsWith("Consumer Control") || name.endsWith("System Control"))) {
+            return false;
+        }
         return ((sources & InputDevice.SOURCE_CLASS_JOYSTICK) != 0 ||
-                ((sources & InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD && device.isExternal()) ||
                 ((sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD) ||
                 isKeyboardOnlyPad(device)
         );
