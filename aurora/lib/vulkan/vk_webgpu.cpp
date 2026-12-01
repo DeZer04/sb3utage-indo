@@ -1007,13 +1007,16 @@ struct WGPUDeviceImpl : Object {
     std::chrono::steady_clock::time_point windowStart{};
     uint64_t passes = 0, frames = 0, loadBytes = 0, storeBytes = 0, clears = 0;
   } traffic;
-  // One pipeline build in the driver at a time (pipelineBuildMutex): PowerVR on a Vulkan 1.1/1.2
-  // driver. An ADVAN S50 (BXM-8-256, Vulkan 1.1.170) crashed inside the driver's shader compiler
-  // (libufwriter.so) with four workers building the boot prewarm (1.0.5).
+  // One pipeline build in the driver at a time (pipelineBuildMutex): every PowerVR driver. An ADVAN S50
+  // (BXM-8-256, Vulkan 1.1.170) crashed inside the driver's shader compiler (libufwriter.so) with four
+  // workers building the boot prewarm (1.0.5); a Xiaomi 24094RAD4G (BXM-8-256, Vulkan 1.3.303) aborted in
+  // Scudo ("invalid chunk state when deallocating") inside vkCreateGraphicsPipelines with four workers
+  // building (1.0.7.1), so Vulkan 1.3 drivers build one at a time too.
   bool serialPipelineBuilds = false;
   std::mutex pipelineBuildMutex;
   // No pipeline builds behind the game, and one that crashed the driver is never built again
-  // (aurora_serial_pipeline_builds): PowerVR B-Series on a Vulkan 1.1/1.2 driver. The ADVAN S50's
+  // (aurora_serial_pipeline_builds): PowerVR B-Series on a Vulkan 1.1/1.2 driver (on 1.3 only after its
+  // compiler crashed, aurora_vk_stop_background_pipeline_builds). The ADVAN S50's
   // compiler still crashed one build at a time behind the game (1.0.6.1). Rogue on the same drivers (an
   // OPPO A54, GE8320, Vulkan 1.1.131) builds the boot prewarm one at a time without a crash and keeps it.
   bool noBackgroundBuilds = false;
@@ -3530,8 +3533,9 @@ WGPUDeviceImpl* CreateDevice() {
     if (rename) {
       Log("index buffers are written by the CPU (%s)", adreno5xx ? "tier 0 Adreno 5xx" : "job-manager Mali driver");
     }
-    bool serial = dev->props.vendorID == 0x1010 && VK_API_VERSION_MAJOR(dev->props.apiVersion) == 1 &&
-                  VK_API_VERSION_MINOR(dev->props.apiVersion) < 3;
+    const bool oldPowerVR = dev->props.vendorID == 0x1010 && VK_API_VERSION_MAJOR(dev->props.apiVersion) == 1 &&
+                            VK_API_VERSION_MINOR(dev->props.apiVersion) < 3;
+    bool serial = dev->props.vendorID == 0x1010;
     if (const char* v = std::getenv("AURORA_VK_SERIAL_PIPELINES"); v != nullptr && *v != 0) {
       serial = *v == '1';
     }
@@ -3540,7 +3544,7 @@ WGPUDeviceImpl* CreateDevice() {
       Log("pipelines: one build in the driver at a time (PowerVR, Vulkan %u.%u)",
           VK_API_VERSION_MAJOR(dev->props.apiVersion), VK_API_VERSION_MINOR(dev->props.apiVersion));
     }
-    bool noBackground = serial && name.find("Rogue") == std::string::npos;
+    bool noBackground = serial && oldPowerVR && name.find("Rogue") == std::string::npos;
     if (const char* v = std::getenv("AURORA_VK_NO_BACKGROUND_BUILDS"); v != nullptr && *v != 0) {
       noBackground = *v == '1';
     }
@@ -3632,10 +3636,11 @@ bool aurora_vk_pipeline_cache_uuid(uint8_t out[VK_UUID_SIZE]) {
 
 bool aurora_vk_no_background_pipeline_builds() { return g_device != nullptr && g_device->noBackgroundBuilds; }
 
-// PowerVR Rogue on a Vulkan 1.1/1.2 driver builds behind the game (an OPPO A54 keeps its boot prewarm) until
-// the driver's compiler has crashed on this phone: an OPPO A16 (CPH2269, GE8320, Vulkan 1.1.131) crashed in
-// libufwriter.so during the boot prewarm on two starts in a row (1.0.7). From then on it builds as B-Series
-// does from the start (pipeline_cache.cpp, before the pipeline workers start).
+// PowerVR Rogue on a Vulkan 1.1/1.2 driver, and any PowerVR on 1.3, builds behind the game (an OPPO A54 keeps
+// its boot prewarm) until the driver's compiler has crashed on this phone: an OPPO A16 (CPH2269, GE8320,
+// Vulkan 1.1.131) crashed in libufwriter.so during the boot prewarm on two starts in a row (1.0.7). From then
+// on it builds as B-Series on 1.1/1.2 does from the start (pipeline_cache.cpp, before the pipeline workers
+// start).
 void aurora_vk_stop_background_pipeline_builds() {
   if (g_device == nullptr || !g_device->serialPipelineBuilds || g_device->noBackgroundBuilds) {
     return;
