@@ -1,4 +1,6 @@
 #include <atomic>
+#include <tuple>
+#include <absl/container/flat_hash_set.h>
 #include "gx.hpp"
 #include "../../gx/gx_thread.hpp"
 #include "__gx.h"
@@ -595,6 +597,19 @@ void GXCopyTex(void* dest, GXBool clear) {
   const auto logicalDstHeight = std::max<u32>(std::min<u32>(g_gxState.texCopyDstHeight, std::max<u32>(copiedHeight, 1)), 1);
   const auto [scaledDstWidth, scaledDstHeight] = scale_copy_dst(logicalDstWidth, logicalDstHeight);
   const auto texCopyFmt = g_gxState.texCopyFmt;
+  // BASARA_LOG_COPY_MISSES also logs each distinct copy whose copied size differs from its destination size.
+  static const bool logCopySizes = std::getenv("BASARA_LOG_COPY_MISSES") != nullptr;
+  if (logCopySizes && (copiedWidth != g_gxState.texCopyDstWidth || copiedHeight != g_gxState.texCopyDstHeight)) {
+    static absl::flat_hash_set<std::tuple<void*, u32, u32, u32, u32>> seen;
+    if (seen.size() < 100 &&
+        seen.insert({dest, copiedWidth, copiedHeight, g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight}).second) {
+      std::fprintf(stderr, "[copysize] frame %u dest %p src %d,%d %dx%d half %d -> copied %ux%u, dst %ux%u, texture %ux%u fmt %d\n",
+                   aurora::gfx::current_frame(), dest, g_gxState.texCopySrc.x, g_gxState.texCopySrc.y,
+                   g_gxState.texCopySrc.width, g_gxState.texCopySrc.height, g_gxState.texCopyHalfScale ? 1 : 0,
+                   copiedWidth, copiedHeight, g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight,
+                   logicalDstWidth, logicalDstHeight, static_cast<int>(texCopyFmt));
+    }
+  }
   const bool sourceHasAlpha = aurora::gx::render_target_has_alpha(g_gxState.pixelFmt);
   const bool forceOpaqueAlpha = !sourceHasAlpha && !aurora::gx::is_depth_format(texCopyFmt);
   const auto resolveFmt = texCopyFmt;
@@ -706,7 +721,10 @@ void GXCopyTex(void* dest, GXBool clear) {
     const char* value = std::getenv("BASARA_PATCH_READBACK");
     return value != nullptr && value[0] == '1';
   }();
-  const bool patch = g_gxState.texCopyDstWidth > logicalDstWidth && g_texturePatches.load(std::memory_order_relaxed);
+  // Utage's cutscene screen filters sample 160x112 made of two copies (160x80, then 160x36 at row 76):
+  // the same patch puts each copy's rows into that texture.
+  const bool patch = (g_gxState.texCopyDstWidth > logicalDstWidth || aurora::gx::copy_has_taller_samplers(dest)) &&
+                     g_texturePatches.load(std::memory_order_relaxed);
   if (patch && !patchReadback) {
     for (auto& target : aurora::gx::find_patch_targets(dest)) {
       aurora::gfx::add_resolve_patch(handle.handle, std::move(target.texture), target.x, target.y,

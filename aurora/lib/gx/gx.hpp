@@ -498,6 +498,10 @@ struct PatchTarget {
   u32 x = 0, y = 0;
 };
 std::vector<PatchTarget> find_patch_targets(const void* dest);
+// Utage: whether `dest` lies in the RAM of a texture sampled taller than the copy at its address. Its
+// cutscene screen filters read 160x112 made of two copies from the EFB rows below the picture (160x80,
+// then 160x36 from row 76); such copies patch their rows into that texture.
+bool copy_has_taller_samplers(const void* dest) noexcept;
 // Drops retired GX copy targets so they cannot outlive the destination they were recycled for.
 void prune_copy_texture_pool(const void* dest) noexcept;
 void evict_texture_object(u32 texObjId) noexcept;

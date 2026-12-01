@@ -1404,9 +1404,34 @@ static void drop_static_texture_sources() noexcept {
   invalidate_static_texture_cache();
 }
 
+// The RAM of textures sampled taller than the copy at their address (find_copy_texture_for_texobj): any
+// copy into that range patches them. Utage packs two copies into one: 80 rows, then 36 rows from row 76.
+struct TallerSampler {
+  const u8* base;
+  u32 size;
+};
+static std::vector<TallerSampler> s_tallerSamplers;
+
+static void note_taller_sampler(const GXTexObj_& obj) noexcept {
+  const auto* base = static_cast<const u8*>(obj.data);
+  if (s_tallerSamplers.size() >= 64 ||
+      std::ranges::any_of(s_tallerSamplers, [base](const TallerSampler& s) { return s.base == base; })) {
+    return;
+  }
+  s_tallerSamplers.push_back({base, GXGetTexBufferSize(static_cast<u16>(obj.width()), static_cast<u16>(obj.height()),
+                                                       static_cast<GXTexFmt>(obj.format()), GX_FALSE, 0)});
+}
+
+bool copy_has_taller_samplers(const void* dest) noexcept {
+  const auto* d = static_cast<const u8*>(dest);
+  return std::ranges::any_of(s_tallerSamplers,
+                             [d](const TallerSampler& s) { return d >= s.base && d < s.base + s.size; });
+}
+
 void clear_copy_texture_cache() noexcept {
   g_gxState.copyTextures.clear();
   g_gxState.copyTextureCache.clear();
+  s_tallerSamplers.clear();
   prune_copy_texture_pool(nullptr);
   mark_copy_texture_cache_changed();
   clear_display_copy_cache();
@@ -1555,6 +1580,12 @@ GXState::CopyTextureRef* find_copy_texture_for_texobj(const GXTexObj_& obj) noex
   if (exact != g_gxState.copyTextures.end() && copy_ref_matches_texobj(exact->second, obj)) {
     mark_copy_texture_sampled(obj.data, exact->second);
     return &exact->second;
+  }
+  // The copy fills only the top rows of this texture (same row stride). The texture resolves from RAM
+  // and the next copies into its range patch their rows into it (GXCopyTex, copy_has_taller_samplers).
+  if (exact != g_gxState.copyTextures.end() && exact->second && exact->second.width == obj.width() &&
+      exact->second.height < obj.height() && copy_texture_format_compatible(exact->second.format, obj.format())) {
+    note_taller_sampler(obj);
   }
   // NSMBW debugging: BASARA_LOG_COPY_MISSES logs a texture whose address holds an EFB copy that it
   // doesn't match (so it falls back to guest RAM, which GPU-only copies never wrote).
