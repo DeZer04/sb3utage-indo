@@ -285,7 +285,12 @@ using TextureHandle = std::shared_ptr<TextureRef>;
 enum class ShaderType : uint8_t {
   Clear = 0,
   GX = 1,
+  Reinterpret = 2,
 };
+
+// The EFB's 24 colour bits read in the new pixel format (RGB8 <-> RGBA6), as GX does when the format
+// changes (Dolphin's EFBEmulateFormatChanges). Other pairs are left as they are.
+void reinterpret_efb(GXPixelFmt from, GXPixelFmt to) noexcept;
 
 void initialize();
 void shutdown();

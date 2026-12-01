@@ -48,11 +48,20 @@ DebugFrameData g_debugFrame;
 constexpr uint64_t StagingBufferSize = UniformBufferSize + VertexBufferSize + IndexBufferSize + StorageBufferSize +
                                        (UseTextureBuffer ? TextureUploadSize : 0);
 
+// reinterpret_efb: a full-target triangle that writes the copied EFB colour (bindGroup, group 2) back
+// with its bits split for the new pixel format.
+struct ReinterpretDrawData {
+  WGPURenderPipeline pipeline;
+  WGPUBindGroup bindGroup;
+  Range uniformRange;
+};
+
 struct ShaderDrawCommand {
   ShaderType type;
   union {
     clear::DrawData clear;
     gx::DrawData gx;
+    ReinterpretDrawData reinterpret;
   };
 };
 enum class CommandType {
@@ -783,6 +792,154 @@ void resolve_pass(TextureHandle texture, ClipRect rect, bool clearColor, bool cl
         .clearDepth = clearDepth,
     });
   }
+  push_command(CommandType::SetViewport, Command::Data{.setViewport = g_cachedViewport});
+  push_command(CommandType::SetScissor, Command::Data{.setScissor = g_cachedScissor});
+}
+
+// Adapted from Dolphin's format conversion shaders (FramebufferShaderGen.cpp, GPL-2.0-or-later). The
+// RGBA6 fields are stored as n/63 so that the 8-bit render target gives them back exactly.
+static constexpr std::string_view ReinterpretShaderHead = R"(
+@group(2) @binding(0) var src: texture_2d<f32>;
+
+struct VertexOutput {
+    @builtin(position) pos: vec4f,
+};
+
+var<private> positions: array<vec2f, 3> = array(vec2f(-1.0, 1.0), vec2f(-1.0, -3.0), vec2f(3.0, 1.0));
+
+@vertex fn vs_main(@builtin(vertex_index) vi: u32) -> VertexOutput {
+    var out: VertexOutput;
+    out.pos = vec4f(positions[vi], 0.0, 1.0);
+    return out;
+}
+)";
+static constexpr std::string_view ReinterpretToRgba6 = R"(
+@fragment fn fs_main(in: VertexOutput) -> @location(0) vec4f {
+    let s = vec4u(round(clamp(textureLoad(src, vec2i(in.pos.xy), 0), vec4f(0.0), vec4f(1.0)) * 255.0));
+    let r = s.r >> 2u;
+    let g = ((s.r & 3u) << 4u) | (s.g >> 4u);
+    let b = ((s.g & 15u) << 2u) | (s.b >> 6u);
+    let a = s.b & 63u;
+    return vec4f(vec4u(r, g, b, a)) / 63.0;
+}
+)";
+static constexpr std::string_view ReinterpretToRgb8 = R"(
+@fragment fn fs_main(in: VertexOutput) -> @location(0) vec4f {
+    let s = vec4u(round(clamp(textureLoad(src, vec2i(in.pos.xy), 0), vec4f(0.0), vec4f(1.0)) * 63.0));
+    let r = (s.r << 2u) | (s.g >> 4u);
+    let g = ((s.g & 15u) << 4u) | (s.b >> 2u);
+    let b = ((s.b & 3u) << 6u) | s.a;
+    return vec4f(vec3f(vec3u(r, g, b)) / 255.0, 1.0);
+}
+)";
+
+static wgpu::BindGroupLayout g_reinterpretLayout;
+
+static WGPURenderPipeline reinterpret_pipeline(bool toRgba6, uint32_t msaaSamples) {
+  static absl::flat_hash_map<uint32_t, wgpu::RenderPipeline> pipelines;
+  auto& pipeline = pipelines[(msaaSamples << 1) | (toRgba6 ? 1u : 0u)];
+  if (pipeline) {
+    return pipeline.Get();
+  }
+  if (!g_reinterpretLayout) {
+    const wgpu::BindGroupLayoutEntry entry{
+        .binding = 0,
+        .visibility = wgpu::ShaderStage::Fragment,
+        .texture = wgpu::TextureBindingLayout{.sampleType = wgpu::TextureSampleType::UnfilterableFloat,
+                                              .viewDimension = wgpu::TextureViewDimension::e2D},
+    };
+    const wgpu::BindGroupLayoutDescriptor layoutDescriptor{
+        .label = "EFB Reinterpret Bind Group Layout",
+        .entryCount = 1,
+        .entries = &entry,
+    };
+    g_reinterpretLayout = webgpu::g_device.CreateBindGroupLayout(&layoutDescriptor);
+  }
+  std::string source{ReinterpretShaderHead};
+  source += toRgba6 ? ReinterpretToRgba6 : ReinterpretToRgb8;
+  wgpu::ShaderSourceWGSL wgsl{};
+  wgsl.code = source.c_str();
+  const wgpu::ShaderModuleDescriptor moduleDescriptor{
+      .nextInChain = &wgsl,
+      .label = "EFB Reinterpret Module",
+  };
+  const auto module = webgpu::g_device.CreateShaderModule(&moduleDescriptor);
+  // Groups 0 and 1 as the GX draws have them, so the pass's bindings stay valid around this draw.
+  const std::array layouts{g_staticBindGroupLayout, g_uniformBindGroupLayout, g_reinterpretLayout};
+  const wgpu::PipelineLayoutDescriptor layoutDescriptor{
+      .label = "EFB Reinterpret Pipeline Layout",
+      .bindGroupLayoutCount = layouts.size(),
+      .bindGroupLayouts = layouts.data(),
+  };
+  const auto pipelineLayout = webgpu::g_device.CreatePipelineLayout(&layoutDescriptor);
+  const wgpu::ColorTargetState colorTarget{.format = webgpu::g_graphicsConfig.surfaceConfiguration.format};
+  const wgpu::FragmentState fragmentState{
+      .module = module,
+      .entryPoint = "fs_main",
+      .targetCount = 1,
+      .targets = &colorTarget,
+  };
+  const wgpu::DepthStencilState depthStencil{
+      .format = webgpu::g_graphicsConfig.depthFormat,
+      .depthWriteEnabled = false,
+      .depthCompare = wgpu::CompareFunction::Always,
+  };
+  const wgpu::RenderPipelineDescriptor pipelineDescriptor{
+      .label = toRgba6 ? "EFB Reinterpret RGB8 to RGBA6" : "EFB Reinterpret RGBA6 to RGB8",
+      .layout = pipelineLayout,
+      .vertex = wgpu::VertexState{.module = module, .entryPoint = "vs_main"},
+      .primitive = wgpu::PrimitiveState{.topology = wgpu::PrimitiveTopology::TriangleList},
+      .depthStencil = &depthStencil,
+      .multisample = wgpu::MultisampleState{.count = msaaSamples},
+      .fragment = &fragmentState,
+  };
+  pipeline = webgpu::g_device.CreateRenderPipeline(&pipelineDescriptor);
+  return pipeline.Get();
+}
+
+void reinterpret_efb(GXPixelFmt from, GXPixelFmt to) noexcept {
+  const bool toRgba6 = from == GX_PF_RGB8_Z24 && to == GX_PF_RGBA6_Z24;
+  const bool toRgb8 = from == GX_PF_RGBA6_Z24 && to == GX_PF_RGB8_Z24;
+  static const bool enabled = [] {
+    const char* value = std::getenv("BASARA_EFB_REINTERPRET");
+    return value == nullptr || value[0] != '0';
+  }();
+  if ((!toRgba6 && !toRgb8) || !enabled || !has_current_render_pass()) {
+    return;
+  }
+  ensure_staging_space({0, 2 * staging_uniform_bytes(48) + staging_uniform_bytes(16), 0, 0});
+  if (!has_current_render_pass()) {
+    return;
+  }
+  const auto size = g_renderPasses[g_currentRenderPass].targetSize;
+  const auto msaaSamples = g_renderPasses[g_currentRenderPass].msaaSamples;
+  // One copy of the EFB colour, reused: each reinterpretation copies, then draws from it, in order.
+  static TextureHandle scratch;
+  static wgpu::BindGroup bindGroup;
+  if (!scratch || scratch->size.width != size.width || scratch->size.height != size.height) {
+    scratch = new_render_texture(size.width, size.height, GX_TF_RGBA8, "EFB Reinterpret Copy");
+    bindGroup = nullptr;
+  }
+  const auto pipeline = reinterpret_pipeline(toRgba6, msaaSamples);
+  if (!bindGroup) {
+    const wgpu::BindGroupEntry entry{.binding = 0, .textureView = scratch->sampleTextureView};
+    const wgpu::BindGroupDescriptor descriptor{
+        .label = "EFB Reinterpret Bind Group",
+        .layout = g_reinterpretLayout,
+        .entryCount = 1,
+        .entries = &entry,
+    };
+    bindGroup = webgpu::g_device.CreateBindGroup(&descriptor);
+  }
+  const Range uniformRange = push_uniform(std::array<float, 4>{});
+  resolve_pass(scratch,
+               ClipRect{.x = 0, .y = 0, .width = static_cast<int32_t>(size.width),
+                        .height = static_cast<int32_t>(size.height)},
+               false, false, false, {}, 0.f, GX_TF_RGBA8);
+  push_draw_command(ShaderDrawCommand{
+      .type = ShaderType::Reinterpret,
+      .reinterpret = {.pipeline = pipeline, .bindGroup = bindGroup.Get(), .uniformRange = uniformRange},
+  });
   push_command(CommandType::SetViewport, Command::Data{.setViewport = g_cachedViewport});
   push_command(CommandType::SetScissor, Command::Data{.setScissor = g_cachedScissor});
 }
@@ -2076,6 +2233,22 @@ static void render_pass_impl(const wgpu::RenderPassEncoder& pass, const std::vec
           encodeState.boundDstAlpha = UINT32_MAX;
         }
         break;
+      case ShaderType::Reinterpret: {
+        const auto& data = draw.reinterpret;
+        const auto& size = renderPasses[idx].targetSize;
+        wgpuRenderPassEncoderSetPipeline(pass.Get(), data.pipeline);
+        encodeState.currentPipeline = UINTPTR_MAX;
+        const std::array offsets{data.uniformRange.offset};
+        pass.SetBindGroup(1, g_uniformBindGroup, offsets.size(), offsets.data());
+        encodeState.uniformOffset = UINT32_MAX;
+        wgpuRenderPassEncoderSetBindGroup(pass.Get(), 2, data.bindGroup, 0, nullptr);
+        pass.SetViewport(0.f, 0.f, static_cast<float>(size.width), static_cast<float>(size.height), 0.f, 1.f);
+        pass.SetScissorRect(0, 0, size.width, size.height);
+        pass.Draw(3);
+        // The GX draws after it expect their own texture group, or the empty one, in slot 2.
+        pass.SetBindGroup(2, gx::g_emptyTextureBindGroup);
+        encodeState.boundTextureBindGroup = gx::g_emptyTextureBindGroup.Get();
+      } break;
       }
     } break;
     case CommandType::DebugMarker: {

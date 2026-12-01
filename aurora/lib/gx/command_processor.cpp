@@ -1213,7 +1213,12 @@ static void handle_bp(u32 value, bool bigEndian) {
 
   // PE control (0x43) - pixel format, z format, zcomp location
   case 0x43: {
-    g_gxState.pixelFmt = decode_pixel_fmt(value, g_gxState.bpRegCache[0x42]);
+    const GXPixelFmt pixelFmt = decode_pixel_fmt(value, g_gxState.bpRegCache[0x42]);
+    // Utage's cutscene depth of field writes its mask into blue's low bits, read back as RGBA6 alpha.
+    if (pixelFmt != g_gxState.pixelFmt) {
+      gfx::reinterpret_efb(g_gxState.pixelFmt, pixelFmt);
+    }
+    g_gxState.pixelFmt = pixelFmt;
     g_gxState.zFmt = static_cast<GXZFmt16>(bp_get(value, 3, 3));
     g_gxState.zCompLocBeforeTex = bp_get(value, 1, 6) != 0;
     mark_pipeline_state_dirty();
