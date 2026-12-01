@@ -159,6 +159,20 @@ public class SDLControllerManager
     // per device id (Android gives a reconnected device a new id).
     private static final android.util.SparseBooleanArray sKeyboardPads = new android.util.SparseBooleanArray();
 
+    // SB3Utage: SDL drops a joystick whose name has one of its words for keyboards, touchpads and laptops
+    // ("PG-90215 Keyboard", " Laptop ", "Mouse ", " LED "; SDL_gamepad_blacklist_words, matched with
+    // capitals as written) before it reaches the game. Android names some whole pads that way: "Gamepad
+    // Keyboard" (1949:0402, 13 axes, on an Infinix X6525) was seen in Gamepad Buttons but never in the
+    // game, and so was every keyboard-mode pad called "... Keyboard". The devices that get here already
+    // passed isDeviceSDLJoystick, so the words are written in small letters for SDL. The GUID comes from
+    // the descriptor, not the name, so gamecontrollerdb.txt still matches.
+    static String sdlName(String name) {
+        if (name == null) return null;
+        String out = name.replace(" Keyboard", " keyboard").replace(" Laptop ", " laptop ").replace(" LED ", " led ");
+        if (out.startsWith("Mouse ")) out = "mouse " + out.substring(6);
+        return out;
+    }
+
     public static boolean isKeyboardOnlyPad(InputDevice device) {
         final int id = device.getId();
         synchronized (sKeyboardPads) {
@@ -262,7 +276,7 @@ class SDLJoystickHandler {
                     InputDevice joystickDevice = InputDevice.getDevice(device_id);
                     joystick = new SDLJoystick();
                     joystick.device_id = device_id;
-                    joystick.name = joystickDevice.getName();
+                    joystick.name = SDLControllerManager.sdlName(joystickDevice.getName());
                     joystick.desc = getJoystickDescriptor(joystickDevice);
                     joystick.axes = new ArrayList<InputDevice.MotionRange>();
                     joystick.hats = new ArrayList<InputDevice.MotionRange>();

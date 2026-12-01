@@ -33,11 +33,11 @@ final class ReleaseNotes {
     }
 
     private static final Entry[] ALL = {
-        new Entry("1.0.7.2", "Gamepads named Consumer Control work again", "2026-12-01",
+        new Entry("1.0.7.2", "Gamepads named Keyboard or Consumer Control work", "2026-12-01",
                 new String[] {
                 },
                 new String[] {
-                    "A gamepad that Android names \"... Consumer Control\" (on an OPPO A16) was not read at all in 1.0.7.1: it works again. Only the media-key part of a pad or earphones, which has no sticks, is still left out.",
+                    "Gamepads that Android names \"... Keyboard\" or \"... Consumer Control\" (an Infinix X6525's, an OPPO A16's) showed up in Gamepad Buttons but not in the game: they work now. Only the media-key part of a pad or earphones, which has no sticks, is still left out.",
                     "Send Log to Telegram now attaches a run that ended with the game not responding (ANR): before, only the newest run went, without the one that closed.",
                 },
                 new String[] {

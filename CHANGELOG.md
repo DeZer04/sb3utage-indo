@@ -2,22 +2,22 @@
 
 The app shows these under **What's New** (in Indonesian or English, as the app is set). Earlier versions: the [Releases](../../releases) page and What's New in the app.
 
-## 1.0.7.2 — Gamepad bernama Consumer Control berfungsi lagi (2026-12-01)
+## 1.0.7.2 — Gamepad bernama Keyboard atau Consumer Control kini berfungsi (2026-12-01)
 
 ### Bahasa Indonesia
 
 #### Diperbaiki
-- Gamepad yang dinamai Android "... Consumer Control" (di OPPO A16) sama sekali tidak terbaca di 1.0.7.1: kini berfungsi lagi. Hanya bagian tombol media dari pad atau earphone, yang tidak punya stik, yang tetap diabaikan.
+- Gamepad yang dinamai Android "... Keyboard" atau "... Consumer Control" (di Infinix X6525, OPPO A16) terbaca di Tombol Gamepad tapi tidak di dalam game: kini berfungsi. Hanya bagian tombol media dari pad atau earphone, yang tidak punya stik, yang tetap diabaikan.
 - Kirim Log ke Telegram kini ikut melampirkan sesi yang berakhir karena game tidak merespons (ANR): sebelumnya hanya sesi terbaru yang terkirim, tanpa sesi yang tertutup.
 
 #### Masalah yang diketahui
 - Ulti Oda Nobunaga bisa berkedip di GPU PowerVR (OPPO A54). Masih diselidiki.
 - Masalah lain sama seperti 1.0.7.1.
 
-### English — Gamepads named Consumer Control work again
+### English — Gamepads named Keyboard or Consumer Control work
 
 #### Fixed
-- A gamepad that Android names "... Consumer Control" (on an OPPO A16) was not read at all in 1.0.7.1: it works again. Only the media-key part of a pad or earphones, which has no sticks, is still left out.
+- Gamepads that Android names "... Keyboard" or "... Consumer Control" (an Infinix X6525's, an OPPO A16's) showed up in Gamepad Buttons but not in the game: they work now. Only the media-key part of a pad or earphones, which has no sticks, is still left out.
 - Send Log to Telegram now attaches a run that ended with the game not responding (ANR): before, only the newest run went, without the one that closed.
 
 #### Known issues
