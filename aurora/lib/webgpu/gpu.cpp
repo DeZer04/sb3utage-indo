@@ -367,11 +367,13 @@ static void choose_gpu_compat() {
   // menu (a Poco's Adreno 710 spent 16-20 ms on it). AURORA_GX_FAST_TEV / AURORA_GX_FAST_UV =0 turn either
   // off (gfx flags nofasttev / nofastuv do the same).
   {
-    // PowerVR Rogue (GE8320/GE8322, DDK 1.13 on Vulkan 1.1) keeps the integer forms of 1.0.6: an OPPO A16's
-    // compiler crashed or failed on the float ones six starts in a row (1.0.7) and played without a problem
-    // with AURORA_GX_FAST_TEV=0 and AURORA_GX_FAST_UV=0 (2026-11-30), as on 1.0.7-dev19. =1 turns them on.
-    const auto choose = [powervrRogue](const char* env, std::string_view off) {
-      bool want = !gfx_flag(off) && !powervrRogue;
+    // PowerVR keeps the integer forms of 1.0.6: the driver's shader compiler (libufwriter.so) crashed on the
+    // float ones on an OPPO A16 (Rogue GE8320, Vulkan 1.1.131) six starts in a row and on an ADVAN S50
+    // (B-Series BXM-8-256, Vulkan 1.1.170) after 12 minutes of play (1.0.7, 2026-11-29 and 12-01), each
+    // time in a different TEV program. The A16 played without a problem with AURORA_GX_FAST_TEV=0 and
+    // AURORA_GX_FAST_UV=0 (2026-11-30). =1 turns them on (Testing Options).
+    const auto choose = [powervr](const char* env, std::string_view off) {
+      bool want = !gfx_flag(off) && !powervr;
       if (const char* v = std::getenv(env); v != nullptr && v[0] != '\0') {
         want = v[0] == '1';
       }
