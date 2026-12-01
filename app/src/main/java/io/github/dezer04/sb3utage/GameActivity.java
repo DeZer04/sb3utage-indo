@@ -295,6 +295,13 @@ public final class GameActivity extends SDLActivity
             // clones, cheap Bluetooth pads) get their buttons and sticks named.
             Os.setenv("SDL_GAMECONTROLLERCONFIG_FILE",
                     new java.io.File(AppFiles.runtimeDir(this), "gamecontrollerdb.txt").getAbsolutePath(), true);
+            // SDL's own USB drivers (HIDAPI) off, but the Wii Remote and GameCube adapter ones (wii_remote_input.cpp):
+            // a HIDAPI driver that knows a pad's USB ids (Xbox-mode pads, USB-C clip-ons) takes it and SDL then
+            // drops the Android device, while without USB permission HIDAPI never opens it either, so the game
+            // saw no gamepad (RE4Wii-Android #19/#22, on the same SDL 3.4.4). Android reads those pads itself.
+            Os.setenv("SDL_JOYSTICK_HIDAPI", "0", true);
+            Os.setenv("SDL_JOYSTICK_HIDAPI_WII", "1", true);
+            Os.setenv("SDL_JOYSTICK_HIDAPI_GAMECUBE", "1", true);
             // Disable Fog keys the shaders, so the renderer needs it before the cached ones load
             // (gfx/pipeline_cache.cpp); nativeSetDisableFog only comes once the game runs.
             Os.setenv("AURORA_DISABLE_FOG", settings.disableFog() ? "1" : "0", true);

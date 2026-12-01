@@ -137,10 +137,13 @@ public class SDLControllerManager
         // alone no longer counts. The media-key part of a pad or of earphones ("GamePadPlus V3 Consumer
         // Control", "Glass5+ Consumer Control" in Infinix logs) has menu arrows and a select key, which SDL made
         // a gamepad: it sat in player 1's port, so the real pad worked in Gamepad Buttons but not in the game.
-        // Inside the phone it is things like a fingerprint sensor's swipe keys. Their keys still reach the game
-        // as keyboard keys.
+        // Such a part has no sticks. Some pads are one device under that name, sticks and all ("Gamepad
+        // Consumer Control", 1949:0402, eight axes, on an OPPO A16): 1.0.7.1 left those out and the game never
+        // saw them. Inside the phone it is things like a fingerprint sensor's swipe keys. Their keys still
+        // reach the game as keyboard keys.
         final String name = device.getName();
-        if (name != null && (name.endsWith("Consumer Control") || name.endsWith("System Control"))) {
+        if (name != null && (name.endsWith("Consumer Control") || name.endsWith("System Control"))
+                && (sources & InputDevice.SOURCE_CLASS_JOYSTICK) == 0) {
             return false;
         }
         return ((sources & InputDevice.SOURCE_CLASS_JOYSTICK) != 0 ||
@@ -155,6 +158,31 @@ public class SDLControllerManager
     // generic BUTTON_1/2. hasKeys asks the system, and this runs for every key press, so the answer is kept
     // per device id (Android gives a reconnected device a new id).
     private static final android.util.SparseBooleanArray sKeyboardPads = new android.util.SparseBooleanArray();
+
+    // SB3Utage: SDL drops a joystick whose name has one of its words for keyboards, mice, touchpads and laptops
+    // (SDL_gamepad_blacklist_words) before it reaches the game. Linux splits a pad's HID collections into
+    // devices with a suffix (" Keyboard", " Consumer Control"...) and Android merges them back under the first
+    // name it saw: "Gamepad Keyboard" (1949:0402, 13 axes, an Infinix X6525) was seen in Gamepad Buttons but
+    // never in the game. As upstream SDL does since 3633ffa8 (issue #14294), a device that got here (a pad by
+    // its sources, isDeviceSDLJoystick) loses that suffix, and the words left anywhere else in its name go
+    // in small letters. The GUID comes from the descriptor, not the name, so gamecontrollerdb.txt still matches.
+    private static final String[] HID_COLLECTION_SUFFIXES = {
+        " Consumer Control", " System Control", " Keyboard", " Mouse",
+    };
+
+    static String sdlName(String name) {
+        if (name == null) return null;
+        String out = name;
+        for (String suffix : HID_COLLECTION_SUFFIXES) {
+            if (out.endsWith(suffix) && out.length() > suffix.length()) {
+                out = out.substring(0, out.length() - suffix.length());
+                break;
+            }
+        }
+        out = out.replace(" Keyboard", " keyboard").replace(" Laptop ", " laptop ").replace(" LED ", " led ");
+        if (out.startsWith("Mouse ")) out = "mouse " + out.substring(6);
+        return out;
+    }
 
     public static boolean isKeyboardOnlyPad(InputDevice device) {
         final int id = device.getId();
@@ -259,7 +287,7 @@ class SDLJoystickHandler {
                     InputDevice joystickDevice = InputDevice.getDevice(device_id);
                     joystick = new SDLJoystick();
                     joystick.device_id = device_id;
-                    joystick.name = joystickDevice.getName();
+                    joystick.name = SDLControllerManager.sdlName(joystickDevice.getName());
                     joystick.desc = getJoystickDescriptor(joystickDevice);
                     joystick.axes = new ArrayList<InputDevice.MotionRange>();
                     joystick.hats = new ArrayList<InputDevice.MotionRange>();

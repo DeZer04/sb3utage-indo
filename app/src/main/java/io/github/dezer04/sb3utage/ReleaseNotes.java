@@ -33,6 +33,20 @@ final class ReleaseNotes {
     }
 
     private static final Entry[] ALL = {
+        new Entry("1.0.7.2", "Gamepads named Keyboard or Consumer Control work", "2026-12-01",
+                new String[] {
+                },
+                new String[] {
+                    "Gamepads that Android names \"... Keyboard\" or \"... Consumer Control\" (an Infinix X6525's, an OPPO A16's) showed up in Gamepad Buttons but not in the game: they work now. Only the media-key part of a pad or earphones, which has no sticks, is still left out.",
+                    "Gamepads in Xbox mode and USB clip-on pads (such as GameSir X2/X3) are read through Android instead of SDL's own USB driver, which could leave them out of the game.",
+                    "Send Log to Telegram now attaches a run that ended with the game not responding (ANR): before, only the newest run went, without the one that closed.",
+                },
+                new String[] {
+                    "On PowerVR GPUs the game is back to the shader math of 1.0.6 (the lighter one of 1.0.7 crashed some PowerVR drivers): some screens can be a little slower there than in 1.0.7.",
+                    "Oda Nobunaga's ultimate can flicker on PowerVR GPUs (an OPPO A54). Still being looked into.",
+                    "A PS3 controller over Bluetooth can't connect to Android itself: use it with a cable, or another gamepad.",
+                    "Busy battles may still drop below 30 FPS on slower phones.",
+                }),
         new Entry("1.0.7.1", "PowerVR phones, gamepads and the status bar", "2026-12-01",
                 new String[] {
                 },
