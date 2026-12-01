@@ -71,6 +71,7 @@ public class SDLControllerManager
      * This method is called by SDL using JNI.
      */
     static void pollInputDevices() {
+        sJoysticksUp = true;  // SB3Utage: SDL's joystick list is up, the stand-in gamepad can be added
         mJoystickHandler.pollInputDevices();
     }
 
@@ -203,6 +204,81 @@ public class SDLControllerManager
         }
         if (pad) Log.i(TAG, "Input device " + device.getName() + " is a keyboard-mode gamepad: read as a joystick");
         return pad;
+    }
+
+    // SB3Utage: the stand-in gamepad. Android can hand over gamepad buttons and sticks from a device SDL
+    // never made a joystick: events with no device behind them (a phone's game mode or a key-mapping app
+    // passing a pad on) or from one isDeviceSDLJoystick turns down. Gamepad Buttons reads Android's key
+    // events itself, so such a pad worked there and did nothing in the game. As NFS MW Android's loose
+    // controller and RE4Wii-Android's virtual pad do, GameActivity feeds those events to one joystick of our
+    // own, added through SDL's own JNI calls: the game then maps it like any Android pad (SDL's Android
+    // layout, L2/R2 as triggers, the Gamepad Buttons map). Everything below runs on the UI thread.
+    public static final int LOOSE_ID = 0x7FFFFF00;  // far above Android's device ids
+    // SDL turns a press on a pad the game has not opened yet into a keyboard key (Return, Escape, the
+    // arrows), and its release, once the game has opened the pad, goes to the pad: the key stayed held.
+    // Presses this soon after the stand-in was added are dropped (the game opens it within a few frames).
+    private static final long LOOSE_SETTLE_MS = 500;
+    private static volatile boolean sJoysticksUp;  // pollInputDevices ran: SDL's joystick list exists
+    private static boolean sLooseAdded;
+    private static long sLooseAddedAt;
+    private static int sLooseFeeder;  // the device that fed the stand-in last
+
+    /** Whether the stand-in can be fed: before SDL's joysticks are up (the splash) its events are dropped. */
+    public static boolean looseAvailable() {
+        return sJoysticksUp;
+    }
+
+    /** The stand-in for an event from `deviceId`, added on the first one; true when this call added it. */
+    public static boolean feedLooseGamepad(int deviceId) {
+        sLooseFeeder = deviceId;
+        if (sLooseAdded) return false;
+        sLooseAdded = true;
+        sLooseAddedAt = android.os.SystemClock.uptimeMillis();
+        // "Gamepad" has none of SDL's words for keyboards and mice. Buttons 0..19: the face buttons in the
+        // low 16 bits make SDL's Android mapping a gamepad, and 20 keep L2/R2 (15/16). Six axes: the sticks
+        // on 0-3, the triggers on 4/5. The hat becomes the D-pad.
+        nativeAddJoystick(LOOSE_ID, "Gamepad", "sb3utage-loose-gamepad", 0, 0, 0xFFFFF, 6, 0x3F, 1, false, false);
+        return true;
+    }
+
+    public static void loosePadDown(int keycode) {
+        if (sLooseAdded && android.os.SystemClock.uptimeMillis() - sLooseAddedAt >= LOOSE_SETTLE_MS) {
+            onNativePadDown(LOOSE_ID, keycode);
+        }
+    }
+
+    public static void loosePadUp(int keycode) {
+        if (sLooseAdded) onNativePadUp(LOOSE_ID, keycode);
+    }
+
+    /** Sticks in -1..1, triggers in 0..1 (stretched to -1..1, as SDL's own handler does a range). */
+    public static void looseAxes(float leftX, float leftY, float rightX, float rightY, float leftTrigger,
+                                 float rightTrigger) {
+        if (!sLooseAdded) return;
+        onNativeJoy(LOOSE_ID, 0, clampAxis(leftX));
+        onNativeJoy(LOOSE_ID, 1, clampAxis(leftY));
+        onNativeJoy(LOOSE_ID, 2, clampAxis(rightX));
+        onNativeJoy(LOOSE_ID, 3, clampAxis(rightY));
+        onNativeJoy(LOOSE_ID, 4, clampAxis(leftTrigger * 2f - 1f));
+        onNativeJoy(LOOSE_ID, 5, clampAxis(rightTrigger * 2f - 1f));
+    }
+
+    /** The hat (the D-pad on most pads), x and y in -1, 0, 1. */
+    public static void looseHat(int x, int y) {
+        if (sLooseAdded) onNativeHat(LOOSE_ID, 0, Math.max(-1, Math.min(1, x)), Math.max(-1, Math.min(1, y)));
+    }
+
+    /** A device was removed: the stand-in goes with it when that device fed it last. */
+    public static void looseDeviceRemoved(int deviceId) {
+        if (sLooseAdded && deviceId == sLooseFeeder) {
+            sLooseAdded = false;
+            nativeRemoveJoystick(LOOSE_ID);
+        }
+    }
+
+    // SDL scales by 32767 into a 16-bit value: past 1 it would wrap round to the other side.
+    private static float clampAxis(float value) {
+        return Math.max(-1f, Math.min(1f, value));
     }
 
 }

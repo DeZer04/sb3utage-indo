@@ -9,6 +9,7 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 #### Diperbaiki
 - Gamepad yang dinamai Android "... Keyboard" atau "... Consumer Control" (di Infinix X6525, OPPO A16) terbaca di Tombol Gamepad tapi tidak di dalam game: kini berfungsi. Hanya bagian tombol media dari pad atau earphone, yang tidak punya stik, yang tetap diabaikan.
 - Gamepad mode Xbox dan gamepad USB jepit (seperti GameSir X2/X3) kini dibaca lewat Android, bukan driver USB bawaan SDL yang bisa membuatnya tidak terbaca di game.
+- Gamepad yang diteruskan Android dengan cara yang tidak diterima SDL (beberapa pad Bluetooth, pad yang diteruskan mode game HP) kini memainkan pemain 1 lewat gamepad pengganti, jadi tombolnya sampai ke game.
 - Kirim Log ke Telegram kini ikut melampirkan sesi yang berakhir karena game tidak merespons (ANR): sebelumnya hanya sesi terbaru yang terkirim, tanpa sesi yang tertutup.
 
 #### Masalah yang diketahui
@@ -20,6 +21,7 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 #### Fixed
 - Gamepads that Android names "... Keyboard" or "... Consumer Control" (an Infinix X6525's, an OPPO A16's) showed up in Gamepad Buttons but not in the game: they work now. Only the media-key part of a pad or earphones, which has no sticks, is still left out.
 - Gamepads in Xbox mode and USB clip-on pads (such as GameSir X2/X3) are read through Android instead of SDL's own USB driver, which could leave them out of the game.
+- Gamepads Android hands over in a way SDL does not take (some Bluetooth pads, pads passed on by a phone's game mode) play player 1 through a stand-in gamepad, so their buttons reach the game.
 - Send Log to Telegram now attaches a run that ended with the game not responding (ANR): before, only the newest run went, without the one that closed.
 
 #### Known issues
