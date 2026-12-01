@@ -1,6 +1,7 @@
 package io.github.dezer04.sb3utage;
 
 import android.app.Activity;
+import android.app.Application;
 import android.content.ClipData;
 import android.content.ActivityNotFoundException;
 import android.content.ClipboardManager;
@@ -384,27 +385,73 @@ final class LogShare {
         return text.toString();
     }
 
+    /**
+     * Telegram lets no other app put a file into one chat by itself (its direct share needs a secret only
+     * Telegram holds, LaunchActivity's directShareHash), and a player who never wrote to deoexp didn't find
+     * the chat in its share list. So two steps: the developer's chat opens first with the phone's details
+     * typed in (tg://resolve with text, which finds the chat for anyone), and once the player sent that and
+     * came back, the zip goes to Telegram's share list, where deoexp is now at the top.
+     */
     private static void toTelegram(Activity activity, File zip, String caption) {
+        final Uri chat = Uri.parse("tg://resolve?domain=deoexp&text=" + Uri.encode(caption));
+        // startActivity reaches an app by its package without a <queries> entry; a missing one throws.
+        for (String app : TELEGRAM_APPS) {
+            try {
+                activity.startActivity(new Intent(Intent.ACTION_VIEW, chat).setPackage(app));
+            } catch (ActivityNotFoundException ignored) {
+                continue;
+            }
+            Toast.makeText(activity, Tr.t("Press Send in the chat with deoexp, then come back to SB3Utage for "
+                    + "the log file."), Toast.LENGTH_LONG).show();
+            shareWhenBack(activity, () -> {
+                shareZip(activity, zip, app);
+                Toast.makeText(activity, Tr.t("Choose deoexp at the top of the list, then send."),
+                        Toast.LENGTH_LONG).show();
+            });
+            return;
+        }
+        Toast.makeText(activity, Tr.t("Telegram isn't installed: send the log to t.me/deoexp from another app."),
+                Toast.LENGTH_LONG).show();
+        shareZip(activity, zip, null);
+    }
+
+    /** The zip to Telegram (`app`), or to Android's share sheet when `app` is null. */
+    private static void shareZip(Activity activity, File zip, String app) {
         final Uri uri = Uri.parse("content://" + LogShareProvider.authority() + "/" + zip.getName());
         final Intent send = new Intent(Intent.ACTION_SEND)
                 .setType("application/zip")
                 .putExtra(Intent.EXTRA_STREAM, uri)
-                .putExtra(Intent.EXTRA_TEXT, caption)
+                .putExtra(Intent.EXTRA_TEXT, "SB3Utage log")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         send.setClipData(ClipData.newRawUri(zip.getName(), uri));
-        // startActivity reaches an app by its package without a <queries> entry; a missing one throws.
-        for (String app : TELEGRAM_APPS) {
+        if (app != null) {
             try {
                 activity.startActivity(new Intent(send).setPackage(app));
-                Toast.makeText(activity, Tr.t("In Telegram, choose deoexp (search for it if it isn't listed), "
-                        + "then send."), Toast.LENGTH_LONG).show();
                 return;
             } catch (ActivityNotFoundException ignored) {
             }
         }
-        Toast.makeText(activity, Tr.t("Telegram isn't installed: send the log to t.me/deoexp from another app."),
-                Toast.LENGTH_LONG).show();
         activity.startActivity(Intent.createChooser(send, Tr.t("Share Log")));
+    }
+
+    /** Runs `then` once, the next time `activity` comes back to the screen. */
+    private static void shareWhenBack(Activity activity, Runnable then) {
+        final Application application = activity.getApplication();
+        application.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
+            @Override public void onActivityResumed(Activity resumed) {
+                if (resumed != activity) return;
+                application.unregisterActivityLifecycleCallbacks(this);
+                then.run();
+            }
+            @Override public void onActivityDestroyed(Activity destroyed) {
+                if (destroyed == activity) application.unregisterActivityLifecycleCallbacks(this);
+            }
+            @Override public void onActivityCreated(Activity a, android.os.Bundle state) {}
+            @Override public void onActivityStarted(Activity a) {}
+            @Override public void onActivityPaused(Activity a) {}
+            @Override public void onActivityStopped(Activity a) {}
+            @Override public void onActivitySaveInstanceState(Activity a, android.os.Bundle state) {}
+        });
     }
 
     /**

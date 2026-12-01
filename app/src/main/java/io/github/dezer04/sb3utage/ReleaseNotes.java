@@ -44,6 +44,7 @@ final class ReleaseNotes {
                     "A failed patch install or removal no longer leaves the patch page's buttons unresponsive.",
                     "An RVZ game file that is cut short (an unfinished download) is named incomplete when you choose it, not halfway through installing a patch.",
                     "Share Log lists every controller the phone sees, for gamepad reports.",
+                    "Send Log to Telegram opens the chat with deoexp right away with the phone's details typed in, then hands over the log file, with deoexp at the top of Telegram's list: before, a player who had never written there couldn't find the chat.",
                 },
                 new String[] {
                     "On PowerVR GPUs the game is back to the shader math of 1.0.6 (the lighter one of 1.0.7 crashed some PowerVR drivers): some screens can be a little slower there than in 1.0.7.",

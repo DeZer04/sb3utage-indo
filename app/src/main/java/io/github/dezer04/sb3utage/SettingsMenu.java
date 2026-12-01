@@ -329,7 +329,7 @@ final class SettingsMenu {
                         : Tr.t("Needs \"All files access\" for this app, to read the logs."),
                 files ? Tr.t("Share") : null, () -> LogShare.show(activity));
         actionRow(Tr.t("Send Log to Telegram"), Tr.t("The newest game run, the app's error log and this phone's "
-                        + "details as one zip, opened in Telegram: choose deoexp and send."), Tr.t("Send"),
+                        + "details: the chat with deoexp opens with the details, then the log file follows."), Tr.t("Send"),
                 () -> LogShare.sendToTelegram(activity, null));
         actionRow(Tr.t("Support on Telegram"), Tr.t("Questions, bugs and help: t.me/deoexp"), Tr.t("Open"),
                 () -> LogShare.openTelegram(activity));

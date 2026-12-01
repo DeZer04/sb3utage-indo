@@ -14,6 +14,7 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 - Pemasangan atau penghapusan patch yang gagal tidak lagi membuat tombol di halaman patch tidak merespons.
 - File game RVZ yang terpotong (unduhan belum selesai) kini langsung disebut tidak lengkap saat dipilih, bukan di tengah pemasangan patch.
 - Bagikan Log kini mencantumkan setiap kontroler yang terdeteksi HP, untuk laporan gamepad.
+- Kirim Log ke Telegram kini langsung membuka chat deoexp dengan detail HP sudah terisi, lalu menyerahkan file log dengan deoexp di urutan teratas daftar Telegram: sebelumnya pemain yang belum pernah chat ke sana tidak bisa menemukannya.
 
 #### Masalah yang diketahui
 - Di GPU PowerVR game kembali memakai perhitungan shader 1.0.6 (versi ringan dari 1.0.7 membuat beberapa driver PowerVR crash): beberapa layar bisa sedikit lebih lambat di sana dibanding 1.0.7.
@@ -36,6 +37,7 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 - A failed patch install or removal no longer leaves the patch page's buttons unresponsive.
 - An RVZ game file that is cut short (an unfinished download) is named incomplete when you choose it, not halfway through installing a patch.
 - Share Log lists every controller the phone sees, for gamepad reports.
+- Send Log to Telegram opens the chat with deoexp right away with the phone's details typed in, then hands over the log file, with deoexp at the top of Telegram's list: before, a player who had never written there couldn't find the chat.
 
 #### Known issues
 - On PowerVR GPUs the game is back to the shader math of 1.0.6 (the lighter one of 1.0.7 crashed some PowerVR drivers): some screens can be a little slower there than in 1.0.7.
