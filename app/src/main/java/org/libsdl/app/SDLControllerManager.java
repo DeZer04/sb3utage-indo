@@ -133,8 +133,11 @@ public class SDLControllerManager
         }
         */
 
+        // SB3Utage: a D-pad source counts only on an external device. Inside the phone it is something like a
+        // fingerprint sensor's swipe keys, and one SDL took for a gamepad would sit in player 1's port ahead
+        // of the real pad (built-in devices come first). Built-in handheld controls are gamepads anyway.
         return ((sources & InputDevice.SOURCE_CLASS_JOYSTICK) != 0 ||
-                ((sources & InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD) ||
+                ((sources & InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD && device.isExternal()) ||
                 ((sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD) ||
                 isKeyboardOnlyPad(device)
         );
@@ -515,6 +518,16 @@ class SDLJoystickHandler {
         for (int i = 0; i < keys.length; ++i) {
             if (has_keys[i]) {
                 button_mask |= masks[i];
+            }
+        }
+        // SB3Utage: SDL counts the buttons up to the highest one hasKeys reported and drops a press past it,
+        // so L2/R2 (15/16) or BUTTON_5..12 did nothing on a pad that under-reports them. Every pad gets at
+        // least 20 buttons, and 32 when it has a generic BUTTON_n; bits 16 and up are not in the GUID, so
+        // gamecontrollerdb.txt and SDL's own mapping still match it.
+        if (button_mask != 0xFFFFFFFF) {
+            button_mask |= (1 << 16) | (1 << 17) | (1 << 18) | (1 << 19);
+            if ((button_mask & 0xFFF00000) != 0) {
+                button_mask |= (1 << 31);
             }
         }
         return button_mask;
