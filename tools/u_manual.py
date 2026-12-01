@@ -4396,6 +4396,81 @@ struct ShownFps {
     ('src/android/android_bridge.cpp',
      '// GameActivity.nativeApplyLiveSettings: settings the in-game menu changes while playing. Upscaler\n// 0 off, 1 FSR Light, 2 FSR Full, 3 SGSR; frameskip 0 off, 1 auto, 2 30 FPS lock.\nJNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeApplyLiveSettings(\n',
      '// GameActivity.nativeApplyLiveSettings: settings the in-game menu changes while playing. Upscaler\n// 0 off, 1 FSR Light, 2 FSR Full, 3 SGSR; frameskip 0 off, 1 auto, 2 30 FPS lock, 10-59 an FPS Limit.\nJNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeApplyLiveSettings(\n'),
+    # Battle cutscene subtitles: the game's own demo captions (uIdCaption) without its language check, so a
+    # translation patch's caption tracks show. Research: D:/basara_scratch/battle_subs/report.md.
+    ('src/hle/basara_frameskip.cpp',
+     'PPC_NATIVE_OVERRIDE_VOID(8071AFC4, UtageRenderEnd_HLE, (CpuContext* ctx), (ctx));\n',
+     r'''PPC_NATIVE_OVERRIDE_VOID(8071AFC4, UtageRenderEnd_HLE, (CpuContext* ctx), (ctx));
+
+// Demo captions (subtitles for the in-battle cutscenes). The 412 voiced demos (rom/demo/evm, evp, evs) each carry
+// an IdCaption unit (uIdCaption, DTI 0x0E286DCF; mMsgId at +0x124, -1 = none, keyed on the demo's 30 fps SDL
+// timeline) and the caption message set msg\caption\jpn\caption. Its move (0x802A39F8, vt+0x20) shows string mMsgId
+// at the bottom centre through uIdBase::setMessage (0x80341380: x 320, y 418) and hides it once the key moves on,
+// but only when the language (sId 0x808F3498 +0x20, read by 0x800EA490) is above 1: the PAL SB3's German, French,
+// Spanish and Italian subtitles for its English voices. Utage is always Japanese (0), so no caption ever showed and
+// every demo on the disc keeps mMsgId -1. This is the same function without that check: a translation patch's
+// caption tracks (mMsgId keys + the caption set) show, and the plain disc still shows nothing. Dolphin and a real Wii
+// get the same from the patch's Riivolution memory patch (0x802A3A18: 408100C0 -> 60000000).
+// BASARA_CAPTIONS=0 keeps the game's check (no captions).
+// The caption's line on the 448-line screen (the game: 418). BASARA_CAPTION_Y moves it, for testing bigger text.
+static uint32_t CaptionY() {
+    static const uint32_t s_y = [] {
+        const char* env = std::getenv("BASARA_CAPTION_Y");
+        const int y = env != nullptr ? std::atoi(env) : 0;
+        return y > 0 && y < 448 ? static_cast<uint32_t>(y) : 0x1A2u;
+    }();
+    return s_y;
+}
+
+extern "C" void UtageCaptionMove_HLE(CpuContext* ctx) {
+    static const bool s_gameCheck = [] {
+        const char* env = std::getenv("BASARA_CAPTIONS");
+        return env != nullptr && *env == '0';
+    }();
+    const uint32_t self = static_cast<uint32_t>(ctx->gpr[3]);
+    if (s_gameCheck) {
+        const uint32_t id = Memory::Read32(0x808F3498u);
+        if (id == 0 || Memory::Read32(id + 0x20u) <= 1u) return;  // as the game: nothing at all this frame
+    }
+    const uint32_t sp = static_cast<uint32_t>(ctx->gpr[1]);
+    const uint32_t lr = ctx->lr;
+    const uint32_t frame = sp - 0x20u;  // a guest frame: setMessage reads its 9th and 10th arguments at +8 and +0xC
+    ctx->gpr[1] = frame;
+    Memory::Write32(frame, sp);
+    auto setMessage = [&](int32_t msg, uint32_t x, uint32_t y, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+        Memory::Write32(frame + 8u, 0);
+        Memory::Write32(frame + 0xCu, 0);
+        ctx->gpr[3] = self;
+        ctx->gpr[4] = static_cast<uint32_t>(msg);
+        ctx->gpr[5] = x;
+        ctx->gpr[6] = y;
+        ctx->gpr[7] = a;
+        ctx->gpr[8] = b;
+        ctx->gpr[9] = c;
+        ctx->gpr[10] = d;
+        InvokeIndirectCpu(0x80341380u, ctx);
+    };
+    const uint32_t flags = Memory::Read32(self + 0x18u);
+    const uint32_t state = (flags >> 8) & 0xFFu;
+    if (state == 0) {
+        const int32_t msg = static_cast<int32_t>(Memory::Read32(self + 0x124u));  // mMsgId
+        if (msg > -1) {
+            Memory::Write32(self + 0x128u, static_cast<uint32_t>(msg));  // the one shown
+            Memory::Write32(self + 0x18u, (flags & ~0xFF00u) | 0x100u);
+            setMessage(msg, 0x140u, CaptionY(), 0x25u, 0x78u, 1u, 4u);
+            RT_LOGF(RT_TAG_VI, "caption: %d shown\n", msg);  // one line a cue: which subtitles a log saw
+        }
+    } else if (state == 1 && Memory::Read32(self + 0x128u) != Memory::Read32(self + 0x124u)) {
+        setMessage(-1, 0u, 0u, 0x64u, 0x5Au, 0u, 1u);  // hide; the next frame shows the new key, if any
+        Memory::Write32(self + 0x18u, Memory::Read32(self + 0x18u) & 0xFFFF00FFu);
+    }
+    ctx->gpr[3] = self;
+    InvokeIndirectCpu(0x80340CDCu, ctx);  // uIdBase::move
+    ctx->gpr[1] = sp;
+    ctx->lr = lr;
+}
+PPC_NATIVE_OVERRIDE_VOID(802A39F8, UtageCaptionMove_HLE, (CpuContext* ctx), (ctx));
+'''),
 ]
 
 
