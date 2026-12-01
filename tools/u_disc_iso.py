@@ -6,6 +6,9 @@ the Wii: the image the disc patches (tools/u_make_disc_patch.py) rebuild and are
       SOURCE: the original disc S3HJ08 (Dolphin RVZ or plain ISO). DIR: an unpacked translation package
       (S3HJ08/nativeWii/... as the launcher installs it, e.g. node + docs/patcher/patcher-core.js); its files
       replace the disc's nativeWii/... files, exactly what Riivolution loads. No overlay: the original game.
+      The package's Riivolution <memory> patches that are on by default (e.g. "Subtitle cutscene", the caption
+      gate 0x802A3A18) are written into main.dol, each checked against its `original` bytes first: a disc image
+      has no Riivolution to apply them.
   python3.14 -I tools/u_disc_iso.py check IMAGE SOURCE [--overlay DIR]
       decrypts the image back: every hash level, the H3 table, the TMD hash and fakesign, then every file
       against SOURCE (+ overlay), boot/bi2/apploader/main.dol against SOURCE. SOURCE may also be a folder of
@@ -378,6 +381,58 @@ def overlay_map(overlay, files):
     return out
 
 
+def memory_patches(overlay):
+    """[(address, value bytes, original bytes, option name)] of the package's Riivolution XML (overlay/riivolution/
+    *.xml): the <memory> entries of the patches its options turn on by default (the first choice of an option with
+    default="1"). A disc image has no Riivolution, so these go into main.dol (dol_apply)."""
+    if not overlay:
+        return []
+    import xml.etree.ElementTree as ET
+    d = os.path.join(overlay, 'riivolution')
+    out = []
+    for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        if not f.lower().endswith('.xml'):
+            continue
+        root = ET.parse(os.path.join(d, f)).getroot()
+        on = {}
+        for opt in root.iter('option'):
+            choices = opt.findall('choice')
+            if opt.get('default', '0') not in ('0', '') and choices:
+                pick = choices[int(opt.get('default')) - 1]
+                for pr in pick.findall('patch'):
+                    on[pr.get('id')] = opt.get('name')
+        for patch in root.findall('patch'):
+            if patch.get('id') not in on:
+                continue
+            for m in patch.findall('memory'):
+                if m.get('valuefile') or m.get('target'):
+                    raise SystemExit('%s: <memory> form not supported for a disc image' % f)
+                out.append((int(m.get('offset'), 16), bytes.fromhex(m.get('value')),
+                            bytes.fromhex(m.get('original')) if m.get('original') else None, on[patch.get('id')]))
+    return out
+
+
+def dol_apply(dol, patches):
+    """main.dol with memory patches written at the file offsets of their addresses (text/data sections)."""
+    if not patches:
+        return dol
+    dol = bytearray(dol)
+    offs, addrs, sizes = (struct.unpack_from('>18I', dol, x) for x in (0, 0x48, 0x90))
+    for addr, value, original, name in patches:
+        for o, a, n in zip(offs, addrs, sizes):
+            if n and a <= addr and addr + len(value) <= a + n:
+                fo = o + addr - a
+                break
+        else:
+            raise SystemExit('memory patch 0x%08X (%s): not inside a main.dol section' % (addr, name))
+        if original is not None and bytes(dol[fo:fo + len(original)]) != original:
+            raise SystemExit('memory patch 0x%08X (%s): main.dol has %s, the patch expects %s' % (
+                addr, name, bytes(dol[fo:fo + len(original)]).hex(), original.hex()))
+        dol[fo:fo + len(value)] = value
+        say('main.dol: %s 0x%08X (file 0x%X) %s -> %s' % (name, addr, fo, (original or b'').hex(), value.hex()))
+    return bytes(dol)
+
+
 def layout(P, over):
     """segments [(offset, size, reader(a, k))], logical end, new FST: the files in original disc order"""
     segs = [(0, 0x440, P.boot), (0x440, 0x2000, P.bi2), (0x2440, len(P.apploader), P.apploader),
@@ -468,6 +523,7 @@ def build(source, out, overlay=None):
     P = Partition(d)
     over = overlay_map(overlay, P.files)
     say('source %s: %d files, %d replaced by %s' % (source, len(P.files), len(over), overlay or '-'))
+    P.dol = dol_apply(P.dol, memory_patches(overlay))
     segs, end, _ = layout(P, over)
     L = Logical(segs)
     nclu = (end + CD - 1) // CD
@@ -554,6 +610,7 @@ def check(image, source, overlay=None):
     say('hash groups bad:', bad)
     S = Folder(source) if os.path.isdir(source) else Partition(open_disc(source))
     over = overlay_map(overlay, S.files)
+    S.dol = dol_apply(S.dol, memory_patches(overlay))
     I = Partition(img)
     diff = 0
     for name in ('boot', 'bi2', 'apploader', 'dol'):
