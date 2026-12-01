@@ -8,6 +8,7 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 
 #### Diperbaiki
 - Game bisa tertutup saat mulai atau saat loading di beberapa HP PowerVR (OPPO A16, ADVAN S50): driver GPU-nya crash saat membuat shader game. Semua GPU PowerVR kembali memakai perhitungan shader 1.0.6, dan HP yang drivernya pernah crash tidak lagi membuat shader di latar belakang.
+- Di HP PowerVR game bisa tertutup saat battle ketika Resolusi Dinamis naik ke 90-100% (memori GPU OPPO A54 habis): Resolusi Dinamis kini paling tinggi 80% di sana. Resolusi tetap yang kamu pilih tidak diubah.
 - Di Adreno 618 (Redmi Note 10 Pro) GPU bisa berhenti di resolusi penuh: Kurangi Efek kini menyala di adegan sangat berat yang pertama dan saat game dibuka lagi, dan pesannya menyarankan Jarak Kamera Bawaan dan Kunci 30 FPS sebelum driver lain.
 - Gamepad yang bisa diatur di Tombol Gamepad tapi tidak berfungsi di dalam game kini bisa dipakai: pad yang dianggap keyboard oleh Android, pad yang tombol wajahnya tidak dilaporkan Android, dan pad yang L2/R2-nya berupa tombol, bukan trigger. Mapping untuk banyak gamepad yang dikenal (SDL_GameControllerDB) kini disertakan.
 - Di beberapa HP status bar tetap tampil saat bermain: game tidak lagi memunculkannya saat mulai, menjaganya tetap tersembunyi, dan menyembunyikannya lagi dua detik setelah muncul karena diusap.
@@ -31,6 +32,7 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 
 #### Fixed
 - The game could close at the start or while loading on some PowerVR phones (an OPPO A16, an ADVAN S50): their GPU driver crashed while building the game's shaders. Every PowerVR GPU uses the shader math of 1.0.6 again, and a phone whose driver crashed no longer builds shaders in the background.
+- On PowerVR phones the game could close in a battle when Dynamic Resolution climbed to 90-100% (an OPPO A54's GPU ran out of memory): Dynamic Resolution now goes no higher than 80% there. A fixed resolution is left as you set it.
 - On an Adreno 618 (a Redmi Note 10 Pro) the GPU could stop at full resolution: Reduce Effects now turns on at the first very heavy scenes and at the next start, and the message suggests Camera Distance Default and the 30 FPS Lock before another driver.
 - Gamepads that could be set in Gamepad Buttons but did nothing in the game now work: pads Android lists as a keyboard, pads whose face buttons Android doesn't report, and pads whose L2/R2 are buttons instead of triggers. Mappings for many known gamepads (SDL_GameControllerDB) are included.
 - On some phones the status bar stayed on screen during play: the game no longer brings it back at the start, keeps it hidden, and hides it again two seconds after a swipe shows it.
