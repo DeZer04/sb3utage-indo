@@ -33,6 +33,19 @@ final class ReleaseNotes {
     }
 
     private static final Entry[] ALL = {
+        new Entry("1.0.7.3", "Patch install on 4 GB phones, PowerVR shader crash", "2026-12-01",
+                new String[] {
+                },
+                new String[] {
+                    "Installing a patch could stop with \"OutOfMemoryError\" at a movie file on phones with 4 GB of RAM (a TECNO KL4): big files are now rebuilt one at a time, and the app may use more memory.",
+                    "The game could close while building shaders on PowerVR phones with a newer driver (a Xiaomi with a BXM-8-256 GPU): every PowerVR driver now builds one shader at a time.",
+                },
+                new String[] {
+                    "Since 1.0.7.2 Reduce Effects no longer turns itself on: if battles run slower than in 1.0.7.1, turn it on in Settings.",
+                    "Oda Nobunaga's ultimate can flicker on PowerVR GPUs (an OPPO A54). Still being looked into.",
+                    "A PS3 controller over Bluetooth can't connect to Android itself: use it with a cable, or another gamepad.",
+                    "Busy battles may still drop below 30 FPS on slower phones.",
+                }),
         new Entry("1.0.7.2", "Gamepads named Keyboard or Consumer Control work", "2026-12-01",
                 new String[] {
                 },
