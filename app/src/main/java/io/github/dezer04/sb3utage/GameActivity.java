@@ -539,6 +539,11 @@ public final class GameActivity extends SDLActivity
                     if (changed.length > 5) settings.setVSync(changed[5] > 0.5f);
                 }
             }
+            // The renderer's GPU strain guard (1.0.7.1) turns Reduce Effects on for the rest of the session when a
+            // frame blocks long, and on slow phones that merely lagged (an OPPO A16) the effects were gone for good.
+            // The player's own choice is put back on every pass (an atomic store natively, logged only on a
+            // change): Reduce Effects stays on only when they set it, or the launcher did after a lost GPU.
+            if (nativeReady && !settings.reduceEffects()) nativeSetReduceEffects(false);
             if (nativeReady && now - lastBattery > 10000) {
                 lastBattery = now;
                 pushBattery();
