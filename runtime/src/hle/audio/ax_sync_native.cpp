@@ -18,6 +18,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -227,6 +228,23 @@ struct Snapshot {
 };
 
 std::atomic<uint64_t> g_compared{0};
+// BASARA_LOG_FPS: host time in the whole walk (no guest safe point inside it, so nothing else runs).
+std::atomic<uint64_t> g_syncNanos{0};
+// ... and of it, the four cache operations on the PB and ITD arrays (DC ranges notify GX's caches).
+std::atomic<uint64_t> g_syncCacheNanos{0};
+
+template <typename F>
+void TimedCacheOp(F&& op) {
+    static const bool s_stats = std::getenv("BASARA_LOG_FPS") != nullptr;
+    if (!s_stats) {
+        op();
+        return;
+    }
+    const auto start = std::chrono::steady_clock::now();
+    op();
+    g_syncCacheNanos.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - start).count()), std::memory_order_relaxed);
+}
 std::atomic<uint64_t> g_mismatched{0};
 
 template <typename Native>
@@ -332,11 +350,36 @@ uint32_t VoiceCycles(const Block& vpb) {
 
 }  // namespace
 
+// The "ax frame" line (vi.cpp): milliseconds in __AXSyncPBs since the last call.
+double UtageAXSyncPBs_TakeMs(double* cacheMs) {
+    *cacheMs = g_syncCacheNanos.exchange(0, std::memory_order_relaxed) / 1e6;
+    return g_syncNanos.exchange(0, std::memory_order_relaxed) / 1e6;
+}
+
+namespace {
+void SyncPBs(CpuContext* ctx);
+}
+
 extern "C" void UtageAXSyncPBs_HLE(CpuContext* ctx) {
+    static const bool s_stats = std::getenv("BASARA_LOG_FPS") != nullptr;
+    if (!s_stats) {
+        SyncPBs(ctx);
+        return;
+    }
+    const auto start = std::chrono::steady_clock::now();
+    SyncPBs(ctx);
+    g_syncNanos.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - start).count()), std::memory_order_relaxed);
+}
+
+namespace {
+void SyncPBs(CpuContext* ctx) {
     const uint32_t lessDspCycles = static_cast<uint32_t>(ctx->gpr[3]);
     Write32(kNumVoices, 0);
-    DCInvalidateRange_801a1600(Read32(kPbArrayPtr), Read32(kMaxVoices) * kPbSize);
-    DCInvalidateRange_801a1600(Read32(kItdArrayPtr), Read32(kMaxVoices) << 6);
+    TimedCacheOp([] {
+        DCInvalidateRange_801a1600(Read32(kPbArrayPtr), Read32(kMaxVoices) * kPbSize);
+        DCInvalidateRange_801a1600(Read32(kItdArrayPtr), Read32(kMaxVoices) << 6);
+    });
     uint32_t cycles = Read32(kCommandListCycles) + Read32(kMaxVoices) * 0x258u + lessDspCycles + 0x20u;
     for (uint32_t priority = 31; priority != 0; --priority) {
         for (uint32_t vpbAddr = Read32(kStackHeads + priority * 4u); vpbAddr != 0;) {
@@ -371,7 +414,10 @@ extern "C" void UtageAXSyncPBs_HLE(CpuContext* ctx) {
         Memory::Write16(Read32(kPbArrayPtr) + vpb.R32(0x18) * kPbSize + 0x10u, 0);
         vpbAddr = vpb.R32(0x00);
     }
-    DCFlushRange_801a162c(Read32(kPbArrayPtr), Read32(kMaxVoices) * kPbSize);
-    DCFlushRange_801a162c(Read32(kItdArrayPtr), Read32(kMaxVoices) << 6);
+    TimedCacheOp([] {
+        DCFlushRange_801a162c(Read32(kPbArrayPtr), Read32(kMaxVoices) * kPbSize);
+        DCFlushRange_801a162c(Read32(kItdArrayPtr), Read32(kMaxVoices) << 6);
+    });
 }
+}  // namespace
 PPC_NATIVE_OVERRIDE_VOID(8055CBE0, UtageAXSyncPBs_HLE, (CpuContext* ctx), (ctx));

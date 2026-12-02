@@ -40,6 +40,13 @@ std::atomic<uint32_t> g_mixes{0};
 std::atomic<int> g_mixCpu{-1};
 // BASARA_LOG_FPS: the guest's time in the DSP mail HLE (a command list's copy, scan and hand-over).
 std::atomic<uint64_t> g_mailNanos{0};
+// ... and of it: the join of the previous mix, the command list's copy, its scan and hand-over.
+std::atomic<uint64_t> g_mailPartNanos[3]{};
+
+uint64_t ElapsedNanos(std::chrono::steady_clock::time_point since) {
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - since).count());
+}
 // BASARA_LOG_FPS: mixed voice frames that came out as near-Nyquist noise, and the last such voice
 // (sample format << 48 | SRC ratio << 16 | rms).
 std::atomic<uint32_t> g_noisyVoiceFrames{0};
@@ -289,11 +296,24 @@ private:
             }
             break;
         case MailState::WaitingForCmdListAddress:
+        {
             // The previous mix owns m_cmdList, the mix buses and the PB chain
             // until it finishes. In practice this join is free
+            static const bool s_stats = std::getenv("BASARA_LOG_FPS") != nullptr;
+            auto t = std::chrono::steady_clock::now();
             JoinMix();
+            if (s_stats) {
+                g_mailPartNanos[0].fetch_add(ElapsedNanos(t), std::memory_order_relaxed);
+                t = std::chrono::steady_clock::now();
+            }
             CopyCmdList(mail, m_cmdListSize);
+            if (s_stats) {
+                g_mailPartNanos[1].fetch_add(ElapsedNanos(t), std::memory_order_relaxed);
+                t = std::chrono::steady_clock::now();
+            }
             DispatchCommandList();
+            if (s_stats) g_mailPartNanos[2].fetch_add(ElapsedNanos(t), std::memory_order_relaxed);
+        }
             m_cmdListSize = 0;
             //  yield mail and the deferred resume callback are still raised synchronously at mail time,
             PushMail(kDspYield);
@@ -1837,6 +1857,10 @@ void SendMailToDSP(uint32_t mail) {
 
 uint64_t TakeMailNanos() {
     return g_mailNanos.exchange(0, std::memory_order_relaxed);
+}
+
+void TakeMailPartNanos(uint64_t parts[3]) {
+    for (int i = 0; i < 3; ++i) parts[i] = g_mailPartNanos[i].exchange(0, std::memory_order_relaxed);
 }
 
 uint32_t CheckMailToDSP() {

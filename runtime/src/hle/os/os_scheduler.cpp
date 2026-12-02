@@ -177,6 +177,9 @@ extern "C" void func_805BB410(CpuContext* ctx);
 namespace {
 // Switches SelectThread made to another thread: preemption (below) tells its own by this.
 std::atomic<uint64_t> g_schedulerSwitches{0};
+// Host time the guest thread that hit a safe point spent away while a higher-priority one ran
+// (PreemptNow): the AX callback's time a frame left it out (audio.cpp, BASARA_LOG_FPS).
+std::atomic<uint64_t> g_preemptAwayNanos{0};
 
 // Utage: RunQueueBits from the RunQueue heads (see tools/u_manual.py).
 void ResyncRunQueueBits()
@@ -808,9 +811,14 @@ bool PreemptNow(PreemptSite site, std::chrono::steady_clock::time_point now)
     // above undoes what the scheduler wrote into them meanwhile (r3, the switch callback's).
     const int32_t level = OS__DisableInterrupts_801a65ac();
     cpu->gpr[3] = 0;
+    const auto beforeSwitch = std::chrono::steady_clock::now();
     SelectThread_801a9c08(cpu);
     const uint64_t switchesAfter = g_schedulerSwitches.load(std::memory_order_relaxed);
     const bool switched = switchesAfter != switchesNow;
+    if (switched) {
+        g_preemptAwayNanos.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - beforeSwitch).count()), std::memory_order_relaxed);
+    }
     *cpu = saved;
     MkwApplyHostNiMode(cpu->fpscr);
     OS__RestoreInterrupts_801a65d4(level);
@@ -831,6 +839,11 @@ bool PreemptNow(PreemptSite site, std::chrono::steady_clock::time_point now)
     return switched;
 }
 } // namespace
+
+uint64_t OS_HLE_PreemptAwayNanos()
+{
+    return g_preemptAwayNanos.load(std::memory_order_relaxed);
+}
 
 bool OsHleInternal::PreemptAtTimeBase(uint64_t timeBase)
 {

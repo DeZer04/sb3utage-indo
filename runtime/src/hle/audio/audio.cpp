@@ -674,6 +674,11 @@ void UtageStreamGuard()
 // next block, preserving the SoundThread/DSP interleave order real hardware provides.
 // BASARA_LOG_FPS: time in the speaker push and in the AI DMA callback (guest AX code), and blocks.
 std::atomic<uint64_t> g_tickPushNanos{0}, g_tickCallbackNanos{0};
+// ... and of the callback's time, what other guest threads ran in it (preemption at its safe points).
+std::atomic<uint64_t> g_tickCallbackAwayNanos{0};
+// Audio polls (from any pump) and the longest time between two: blocks pile up across such a gap.
+std::atomic<uint32_t> g_tickPolls{0};
+std::atomic<uint32_t> g_tickMaxGapMicros{0};
 std::atomic<uint32_t> g_tickBlocks{0};
 // Ticks that left a due block to a later pump because the AX mix was still running.
 std::atomic<uint32_t> g_tickMixDeferrals{0};
@@ -710,6 +715,17 @@ uint32_t Audio_HLE_TakeMixDeferrals()
     return g_tickMixDeferrals.exchange(0, std::memory_order_relaxed);
 }
 
+void Audio_HLE_TakePollStats(uint32_t* polls, double* maxGapMs)
+{
+    *polls = g_tickPolls.exchange(0, std::memory_order_relaxed);
+    *maxGapMs = g_tickMaxGapMicros.exchange(0, std::memory_order_relaxed) / 1000.0;
+}
+
+uint64_t Audio_HLE_TakeCallbackAwayNanos()
+{
+    return g_tickCallbackAwayNanos.exchange(0, std::memory_order_relaxed);
+}
+
 void Audio_HLE_TakeForcedJoins(uint32_t* joins, double* maxBacklogBlocks)
 {
     *joins = g_tickForcedJoins.exchange(0, std::memory_order_relaxed);
@@ -732,8 +748,14 @@ void Audio_HLE_TakeOutputStats(uint32_t* peak, uint32_t* clipped, double* diffRa
     *diffRatio = energy ? static_cast<double>(diff) / static_cast<double>(energy) : 0.0;
 }
 
+uint64_t OS_HLE_PreemptAwayNanos();  // os_scheduler.cpp
+
 void Audio_HLE_Tick(CpuContext* ctx, uint32_t deltaMicros)
 {
+    g_tickPolls.fetch_add(1, std::memory_order_relaxed);
+    if (deltaMicros > g_tickMaxGapMicros.load(std::memory_order_relaxed)) {
+        g_tickMaxGapMicros.store(deltaMicros, std::memory_order_relaxed);  // the guest thread only
+    }
     uint32_t startAddr = 0;
     uint32_t length = 0;
     uint32_t callback = 0;
@@ -864,10 +886,12 @@ void Audio_HLE_Tick(CpuContext* ctx, uint32_t deltaMicros)
                 }
             } else {
                 const auto callbackStart = std::chrono::steady_clock::now();
+                const uint64_t awayBefore = OS_HLE_PreemptAwayNanos();
                 Memory::TryWrite32(kAICallbackBusyAddr, 1);
                 InvokeIndirectCpu(callback, cpu);
                 Memory::TryWrite32(kAICallbackBusyAddr, 0);
                 AxDspHle::ServiceDeferredCallbacks();
+                g_tickCallbackAwayNanos.fetch_add(OS_HLE_PreemptAwayNanos() - awayBefore, std::memory_order_relaxed);
                 g_tickCallbackNanos.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                     std::chrono::steady_clock::now() - callbackStart).count()), std::memory_order_relaxed);
             }
