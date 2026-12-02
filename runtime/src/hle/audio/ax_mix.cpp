@@ -29,6 +29,7 @@
 #include <string>
 #include <thread>
 #if defined(__linux__)
+#include <pthread.h>
 #include <sched.h>
 #endif
 
@@ -1662,6 +1663,10 @@ private:
 
     void MixWorkerMain() {
         t_onMixWorker = true;
+#if defined(__linux__)
+        // Named, so the CPU placement can find it (cpu_boost.cpp, BASARA_MIX_WORKER_OFFCORE).
+        pthread_setname_np(pthread_self(), "AXMixWorker");
+#endif
         for (;;) {
             {
                 std::unique_lock<std::mutex> lock(m_mixMutex);

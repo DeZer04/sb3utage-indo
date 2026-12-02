@@ -4644,6 +4644,16 @@ PPC_NATIVE_OVERRIDE_VOID(802A39F8, UtageCaptionMove_HLE, (CpuContext* ctx), (ctx
     ('src/hle/vi.cpp',
      '                    "textures), end_frame %.2f ms, pace %.2f ms, worst frame %.1f ms, jitter %.2f ms, %d over 20 ms\\n",\n                    n * 1000.0 / window, times.gameMs / n, gxNanos / 1e6 / n, lockNanos / 1e6 / n, draws / n,\n                    copies / n, creates / n, times.endFrameMs / n, times.paceMs / n, times.worstMs,\n',
      '                    "textures), end_frame %.2f ms, pace %.2f ms, worst frame %.1f ms, jitter %.2f ms, %d over 20 ms\\n",\n                    n * 1000.0 / window, times.gameMs / n, gxNanos / 1e6 / n, decodeNanos / 1e6 / n,\n                    lockNanos / 1e6 / n, draws / n,\n                    copies / n, creates / n, times.endFrameMs / n, times.paceMs / n, times.worstMs,\n'),
+    # 1.0.8: the AX mix worker named AXMixWorker; BASARA_MIX_WORKER_OFFCORE=1 keeps it off the game thread's cores (experiment).
+    ('src/hle/audio/ax_mix.cpp',
+     '#if defined(__linux__)\n#include <sched.h>\n',
+     '#if defined(__linux__)\n#include <pthread.h>\n#include <sched.h>\n'),
+    ('src/hle/audio/ax_mix.cpp',
+     '        t_onMixWorker = true;\n        for (;;) {\n',
+     '        t_onMixWorker = true;\n#if defined(__linux__)\n        // Named, so the CPU placement can find it (cpu_boost.cpp, BASARA_MIX_WORKER_OFFCORE).\n        pthread_setname_np(pthread_self(), "AXMixWorker");\n#endif\n        for (;;) {\n'),
+    ('src/cpu_boost.cpp',
+     'bool IsHelperThread(const char* name) {\n    return std::strncmp(name, "FrameWorker", 11) == 0 || std::strncmp(name, "SDLAudio", 8) == 0;\n}\n',
+     'bool IsHelperThread(const char* name) {\n    // The AX mix worker, only as an experiment (BASARA_MIX_WORKER_OFFCORE=1): an OPPO A54 battle spent\n    // ~30 us an AX frame handing each mix to it on the game thread\'s own cluster; off those cores its\n    // wakeup cannot displace the game thread, but each mix runs on slower cores.\n    static const bool s_mixOffCore = [] {\n        const char* value = std::getenv("BASARA_MIX_WORKER_OFFCORE");\n        return value != nullptr && value[0] == \'1\';\n    }();\n    return std::strncmp(name, "FrameWorker", 11) == 0 || std::strncmp(name, "SDLAudio", 8) == 0 ||\n           (s_mixOffCore && std::strncmp(name, "AXMixWorker", 11) == 0);\n}\n'),
 ]
 
 
