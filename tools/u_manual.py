@@ -4519,6 +4519,13 @@ PPC_NATIVE_OVERRIDE_VOID(802A39F8, UtageCaptionMove_HLE, (CpuContext* ctx), (ctx
     ('src/hle/basara_axprofile.cpp',
      'extern "C" void BasaraAxProfile_HLE_80375ff4(CpuContext* ctx) {\n    const uint32_t flag = Memory::Read32(kProfileFlagAddr);\n',
      'extern "C" void BasaraAxProfile_HLE_80375ff4(CpuContext* ctx) {\n    static const bool s_stats = std::getenv("BASARA_LOG_FPS") != nullptr;\n    if (s_stats) NoteAxFrame();\n    const uint32_t flag = Memory::Read32(kProfileFlagAddr);\n'),
+    # 1.0.8: the hottest typed natives (leaf_natives.h) called without the registry and its guards; BASARA_LEAF_NATIVES=0 off.
+    ('include/abi_bridge.h',
+     "\n// The native call catalog names Mario Kart Wii's addresses. No Utage call site targets one (0 of\n",
+     '\n// Typed natives on the same terms, listed in leaf_natives.h (which ones and why); unlike the trait\n// above, BASARA_LEAF_NATIVES=0 sends them back through the registry at run time, for an A/B.\ntemplate <uint32_t Target>\nstruct KnownGuardFreeNativeCpuCall {\n    static constexpr bool kAvailable = false;\n};\n// -1 until the first such call reads BASARA_LEAF_NATIVES (leaf_natives.cpp), then 1 on, 0 off.\n#if defined(__ELF__)\n__attribute__((visibility("hidden")))\n#endif\ninline std::atomic<int8_t> g_guardFreeNatives{-1};\nMKW_PPC_COLD bool GuardFreeNativesInit() noexcept;\ninline bool GuardFreeNativesOn() noexcept {\n    const int8_t on = g_guardFreeNatives.load(std::memory_order_relaxed);\n    return on > 0 || (on < 0 && GuardFreeNativesInit());\n}\n#include "leaf_natives.h"\n\n// The native call catalog names Mario Kart Wii\'s addresses. No Utage call site targets one (0 of\n'),
+    ('include/abi_bridge.h',
+     '    }\n    if constexpr (KnownNativeCpuCall<Target>::kAvailable) {\n',
+     '    }\n    if constexpr (KnownGuardFreeNativeCpuCall<Target>::kAvailable) {\n        if (GuardFreeNativesOn()) {\n            KnownGuardFreeNativeCpuCall<Target>::Invoke(cpu);\n            return;\n        }\n    }\n    if constexpr (KnownNativeCpuCall<Target>::kAvailable) {\n'),
 ]
 
 

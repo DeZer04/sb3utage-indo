@@ -342,6 +342,24 @@ struct KnownLeafNativeCpuCall<0x8081D330u> {  // __cvt_sll_dbl, hle/c_string.cpp
     static constexpr void (*Entry)(CpuContext*) = &S3hCvtSllDbl_HLE_8081d330;
 };
 
+// Typed natives on the same terms, listed in leaf_natives.h (which ones and why); unlike the trait
+// above, BASARA_LEAF_NATIVES=0 sends them back through the registry at run time, for an A/B.
+template <uint32_t Target>
+struct KnownGuardFreeNativeCpuCall {
+    static constexpr bool kAvailable = false;
+};
+// -1 until the first such call reads BASARA_LEAF_NATIVES (leaf_natives.cpp), then 1 on, 0 off.
+#if defined(__ELF__)
+__attribute__((visibility("hidden")))
+#endif
+inline std::atomic<int8_t> g_guardFreeNatives{-1};
+MKW_PPC_COLD bool GuardFreeNativesInit() noexcept;
+inline bool GuardFreeNativesOn() noexcept {
+    const int8_t on = g_guardFreeNatives.load(std::memory_order_relaxed);
+    return on > 0 || (on < 0 && GuardFreeNativesInit());
+}
+#include "leaf_natives.h"
+
 // The native call catalog names Mario Kart Wii's addresses. No Utage call site targets one (0 of
 // 12,055 direct call sites, 2026-11-26), but a later build that did would silently run that GX
 // function instead of its own code, so Utage leaves the catalog out.
@@ -681,6 +699,12 @@ inline void InvokeDirectCpu(CpuContext* ctx) {
     if constexpr (KnownLeafNativeCpuCall<Target>::kAvailable) {
         KnownLeafNativeCpuCall<Target>::Entry(cpu);
         return;
+    }
+    if constexpr (KnownGuardFreeNativeCpuCall<Target>::kAvailable) {
+        if (GuardFreeNativesOn()) {
+            KnownGuardFreeNativeCpuCall<Target>::Invoke(cpu);
+            return;
+        }
     }
     if constexpr (KnownNativeCpuCall<Target>::kAvailable) {
         const auto invokeKnownNative = [&]() {
