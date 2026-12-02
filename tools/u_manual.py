@@ -4789,6 +4789,10 @@ void GxSaveStateResetCaches() {
 
 namespace {
 '''),
+    # save states: the state keeps the battle camera's own field of view (a load widened it twice at camera distance 1.50)
+    ('src/hle/basara_frameskip.cpp',
+     '        flags[3] = g_utageMovieWait ? 1 : 0;\n        return;\n',
+     "        flags[3] = g_utageMovieWait ? 1 : 0;\n        // The state keeps the battle camera's own field of view, not the one the camera distance widened: a\n        // load starts the widening over from what it finds (g_fovCamera 0), and widened it a second time\n        // (an OPPO A54 at distance 1.50 came back farther than 2x until the ultimate's camera reset it). The\n        // RAM is captured after this; UtageLockOnUpdate, later in this frame head, widens it again.\n        if (g_fovCamera != 0 && g_fovWritten != g_fovBase && ReadF32(g_fovCamera + 0x2Cu) == g_fovWritten) {\n            uint32_t bits;\n            std::memcpy(&bits, &g_fovBase, sizeof(bits));\n            if (Memory::TryWrite32(g_fovCamera + 0x2Cu, bits)) g_fovWritten = g_fovBase;\n        }\n        return;\n"),
 ]
 
 

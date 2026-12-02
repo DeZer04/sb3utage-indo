@@ -1135,6 +1135,15 @@ void UtageSaveStateMirrors(bool restore, float* fps, uint8_t* flags) {
         flags[1] = g_utageWait;
         flags[2] = g_utageWaitSeen ? 1 : 0;
         flags[3] = g_utageMovieWait ? 1 : 0;
+        // The state keeps the battle camera's own field of view, not the one the camera distance widened: a
+        // load starts the widening over from what it finds (g_fovCamera 0), and widened it a second time
+        // (an OPPO A54 at distance 1.50 came back farther than 2x until the ultimate's camera reset it). The
+        // RAM is captured after this; UtageLockOnUpdate, later in this frame head, widens it again.
+        if (g_fovCamera != 0 && g_fovWritten != g_fovBase && ReadF32(g_fovCamera + 0x2Cu) == g_fovWritten) {
+            uint32_t bits;
+            std::memcpy(&bits, &g_fovBase, sizeof(bits));
+            if (Memory::TryWrite32(g_fovCamera + 0x2Cu, bits)) g_fovWritten = g_fovBase;
+        }
         return;
     }
     g_utageFps = *fps;
