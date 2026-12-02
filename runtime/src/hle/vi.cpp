@@ -1236,6 +1236,8 @@ void VI_HLE_NoteSchedulerIdle(uint64_t nanos, int ender, uint32_t thread) {
 void OS_HLE_TakeIdleSteps(uint64_t* out);
 void Audio_HLE_TakeTickStats(uint64_t* pushNanos, uint64_t* callbackNanos, uint32_t* blocks);
 uint32_t Audio_HLE_TakeMixDeferrals();
+void Audio_HLE_TakeForcedJoins(uint32_t* joins, double* maxBacklogBlocks);
+void BasaraAxProfile_TakeStats(double ms[4], uint32_t* frames, uint64_t* voices);  // basara_axprofile.cpp
 void Audio_HLE_TakeOutputStats(uint32_t* peak, uint32_t* clipped, double* diffRatio);
 namespace AxDspHle {
 void TakeMixStats(uint64_t* mixNanos, uint64_t* waitNanos, uint32_t* mixes, int* lastCpu);
@@ -1545,14 +1547,28 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
                 uint64_t pushNanos = 0, callbackNanos = 0;
                 uint32_t blocks = 0;
                 Audio_HLE_TakeTickStats(&pushNanos, &callbackNanos, &blocks);
-                RT_LOGF(RT_TAG_VI, "audio blocks: %.1f a frame, speaker push %.2f ms, AI callback %.2f ms (%.3f ms each), %u mix overlaps\n",
+                uint32_t forcedJoins = 0;
+                double maxBacklog = 0.0;
+                Audio_HLE_TakeForcedJoins(&forcedJoins, &maxBacklog);
+                RT_LOGF(RT_TAG_VI, "audio blocks: %.1f a frame, speaker push %.2f ms, AI callback %.2f ms (%.3f ms each), %u mix overlaps, "
+                        "%u joined a running mix (backlog up to %.1f blocks)\n",
                         blocks / n, pushNanos / 1e6 / n, callbackNanos / 1e6 / n,
-                        blocks ? callbackNanos / 1e6 / blocks : 0.0, Audio_HLE_TakeMixDeferrals());
+                        blocks ? callbackNanos / 1e6 / blocks : 0.0, Audio_HLE_TakeMixDeferrals(), forcedJoins, maxBacklog);
                 // The same callback time a second: the game's AX callbacks (the AI DMA one and the DSP
                 // resume ones after it, where the AXFX reverb runs) follow the 3 ms audio blocks, not the
                 // frames, so their cost a frame grows as fps falls while their cost a second does not.
                 RT_LOGF(RT_TAG_VI, "axfx: %.2f ms a second in the game's AX callbacks, %.0f blocks a second\n",
                         callbackNanos / 1e6 / (window / 1000.0), blocks / (window / 1000.0));
+                {
+                    double phase[4] = {};
+                    uint32_t axFrames = 0;
+                    uint64_t axVoices = 0;
+                    BasaraAxProfile_TakeStats(phase, &axFrames, &axVoices);
+                    RT_LOGF(RT_TAG_VI, "ax frame (ms a frame): pb sync + mails %.2f, aux %.2f, sound callback %.2f, "
+                            "next command list %.2f; %.1f AX frames, %.0f voices\n",
+                            phase[0] / n, phase[1] / n, phase[2] / n, phase[3] / n, axFrames / n,
+                            axFrames ? static_cast<double>(axVoices) / axFrames : 0.0);
+                }
                 // The speaker: audio pushed against the window's length (less means the game runs
                 // slower than real time), and pushes that found the output already empty (crackle).
                 const AudioBackend::Stats out = AudioBackend::Instance().TakeStats();

@@ -1113,7 +1113,8 @@ private:
         } else {
             Resample(accel, pb, samples.data(), count, coeffs);
         }
-        static const bool s_stats = std::getenv("BASARA_LOG_FPS") != nullptr;
+        // Its own switch: under BASARA_LOG_FPS alone it ran on every voice of every measured run.
+        static const bool s_stats = std::getenv("BASARA_AUDIO_NOISE_DETECT") != nullptr;
         if ((s_prefix && *s_prefix) || s_stats) {
             // Near-Nyquist detector: first-difference energy against signal energy (about 4x for a
             // signal at 16 kHz, well under 1 for normal audio). A loud voice above 2.5 is noise, as
