@@ -2016,10 +2016,15 @@ static inline wgpu::PrimitiveState to_primitive_state(GXCullMode gx_cullMode) {
 wgpu::RenderPipeline build_pipeline(const PipelineConfig& config, ArrayRef<wgpu::VertexBufferLayout> vtxBuffers,
                                     wgpu::ShaderModule shader, const char* label) noexcept {
   ZoneScoped;
+  // PowerVR Rogue (webgpu::g_pvrEqualBlendFix): a blended draw's EQUAL depth test as LEQUAL.
+  const GXCompare depthFunc = webgpu::g_pvrEqualBlendFix && config.depthFunc == GX_EQUAL &&
+                                      config.blendMode != GX_BM_NONE
+                                  ? GX_LEQUAL
+                                  : config.depthFunc;
   const wgpu::DepthStencilState depthStencil{
       .format = g_graphicsConfig.depthFormat,
       .depthWriteEnabled = config.depthUpdate,
-      .depthCompare = config.depthCompare ? to_compare_function(config.depthFunc) : wgpu::CompareFunction::Always,
+      .depthCompare = config.depthCompare ? to_compare_function(depthFunc) : wgpu::CompareFunction::Always,
   };
   const auto blendState = to_blend_state(config.blendMode, config.blendFacSrc, config.blendFacDst, config.blendOp,
                                          config.pixelFmt, config.dstAlpha);
