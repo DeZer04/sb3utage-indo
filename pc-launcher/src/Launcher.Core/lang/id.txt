@@ -1,0 +1,178 @@
+# English<TAB>Indonesian for the PC launcher (Tr.cs), as the Android app's assets/lang/id.txt; most lines are its own.
+Stopping…	Menghentikan…
+Japan	Jepang
+Game	Game
+Translation Patch	Patch Terjemahan
+Game File	File Game
+Cancel	Batal
+Play	Main
+Check for Updates	Cek Update
+Not chosen yet	Belum dipilih
+No Patch	Tanpa Patch
+The original Japanese game.	Game asli berbahasa Jepang.
+In use	Dipakai
+In use · update 	Dipakai · update 
+ available	 tersedia
+Installed · update 	Terpasang · update 
+Installed	Terpasang
+Download	Unduh
+Checking the online list…	Mengecek daftar online…
+Not available yet	Belum tersedia
+Use the Original Game	Pakai Game Asli (Jepang)
+Update	Update
+Install	Pasang
+Choose your game file first: the patch is made from it.	Pilih file game dulu: patch dibuat dari file itu.
+Use This Patch	Pakai Patch Ini
+Remove	Hapus
+Remove 	Hapus 
+Choose a .patch file	Pilih file .patch
+Can't use this file	File ini tidak bisa dipakai
+Choose your game file first	Pilih file game dulu
+The patch is made from your own game file.	Patch dibuat dari file game milikmu.
+Starting…	Memulai…
+Checking the patch file…	Mengecek file patch…
+Downloading… %d of %d MB	Mengunduh… %d dari %d MB
+Checking your game file…	Mengecek file game-mu…
+Installing… %d of %d files	Memasang… %d dari %d file
+Patch file: %s	File patch: %s
+The patch couldn't be installed	Patch gagal dipasang
+\n\nWhat was done is kept: Install again carries on from there.	\n\nYang sudah selesai tetap disimpan: Pasang lagi untuk melanjutkan.
+Stopped. Install again to carry on.	Dihentikan. Pasang lagi untuk melanjutkan.
+ is installed and in use.	 terpasang dan dipakai.
+Looking at the game file…	Memeriksa file game…
+Couldn't check for updates	Tidak bisa cek update
+OK	OK
+That is %s, not Sengoku Basara 3 Utage (S3HJ08). This port runs only the Japanese disc.	Itu %s, bukan Sengoku Basara 3 Utage (S3HJ08). Port ini hanya menjalankan disc Jepang.
+Not a patch for SB3Utage.	Ini bukan patch untuk SB3Utage.
+The patch is damaged.	File patch rusak.
+The patch is incomplete. Download it again.	File patch tidak lengkap. Unduh ulang.
+This patch needs a newer SB3Utage.	Patch ini butuh SB3Utage versi yang lebih baru.
+This is an update from %1$s %2$s only. Install the whole patch instead.	Ini update khusus dari %1$s %2$s. Pasang patch lengkapnya saja.
+Your game's %s isn't the original disc's, so the patch can't be put on it. Use a dump of the original S3HJ08 disc (not one already patched).	File %s di game-mu bukan dari disc asli, jadi patch tidak bisa dipasang. Pakai dump disc asli S3HJ08 (bukan yang sudah di-patch).
+Couldn't write 	Gagal menulis 
+Choose your game file first.	Pilih file game dulu.
+The game file can't be opened: it was moved, renamed or deleted. Choose it again.	File game tidak bisa dibuka: sudah dipindah, diganti nama, atau dihapus. Pilih lagi.
+The whole game in Indonesian: menus, story, items and descriptions.	Seluruh game dalam Bahasa Indonesia: menu, cerita, item, dan deskripsi.
+Full Indo + Sin-Nohara Textures	Full Indo + Tekstur Sin-Nohara
+Full Patch Indo with Sin-Nohara's texture mod: their menus and titles where they made them, Full Patch Indo everywhere else.	Full Patch Indo dengan mod tekstur Sin-Nohara: menu dan judul buatannya tampil di tempat yang ia buat, sisanya dari Full Patch Indo.
+Descriptions Only	Deskripsi Only
+Only the descriptions are in Indonesian; the rest of the game stays Japanese.	Hanya deskripsi yang berbahasa Indonesia; bagian lain game tetap bahasa Jepang.
+Not enough space: the download needs %.0f MB, %.0f MB is free.	Ruang tidak cukup: unduhan butuh %.0f MB, yang kosong %.0f MB.
+The download stopped. Try again.	Unduhan terhenti. Coba lagi.
+The download answered 	Unduhan menjawab 
+The download is damaged. Try again.	Unduhan rusak. Coba lagi.
+Program	Program
+Data Folder	Folder Data
+Choose ISO / RVZ…	Pilih ISO / RVZ…
+Choose Extracted Folder…	Pilih Folder Hasil Extract…
+A folder Dolphin's Extract Entire Disc made (with files and sys in it).	Folder hasil Extract Entire Disc di Dolphin (berisi folder files dan sys).
+Open Logs Folder	Buka Folder Log
+Refresh	Muat Ulang
+SB3Utage %s is available	SB3Utage %s tersedia
+Launcher	Launcher
+SB3Utage.exe isn't in the launcher's folder	SB3Utage.exe tidak ada di folder launcher
+Settings (Config.toml), saves, logs and the installed patches. Click to open it.	Pengaturan (Config.toml), save, log, dan patch yang terpasang. Klik untuk membukanya.
+Choose your own ISO or RVZ of the game (Japan, S3HJ08), or a folder Dolphin extracted it to. The game reads it where it is.	Pilih ISO atau RVZ game milikmu (Jepang, S3HJ08), atau folder hasil extract Dolphin. Game membacanya langsung dari tempatnya.
+Extracted folder	Folder hasil extract
+The game can't be played.	Game tidak bisa dimainkan.
+Ready: played straight from the file, which must stay where it is.	Siap: dimainkan langsung dari file itu, jadi jangan dipindah.
+Ready.	Siap.
+It is beside the program, so the game uses it whatever is chosen here.	Letaknya di samping program, jadi game selalu memakainya apa pun yang dipilih di sini.
+On this PC: 	Ada di PC ini: 
+Not on this PC; the online list can't be reached	Tidak ada di PC ini; daftar online tidak bisa dijangkau
+Made from your own game file and kept in %s; your game file isn't changed.	Dibuat dari file game milikmu dan disimpan di %s; file game-mu tidak diubah.
+Not released yet. When you have its .patch file, put it in Downloads or %s, or choose it below.	Belum dirilis. Kalau sudah punya file .patch-nya, taruh di Downloads atau %s, atau pilih di bawah.
+Choose a .patch File…	Pilih File .patch…
+Playing…	Sedang Main…
+Close the game first	Tutup game dulu
+The game reads these files while it runs.	Game membaca file-file ini selama berjalan.
+Its files are deleted from %s. You can install it again later.	File-nya dihapus dari %s. Kamu bisa memasangnya lagi nanti.
+Couldn't remove the patch	Patch gagal dihapus
+SB3Utage patch	Patch SB3Utage
+All files	Semua file
+An update from version %s.	Update dari versi %s.
+Stopped	Dihentikan
+Choose your Sengoku Basara 3 Utage game file (.iso or .rvz)	Pilih file game Sengoku Basara 3 Utage (.iso atau .rvz)
+Wii disc image	Image disc Wii
+Choose the folder Dolphin extracted Sengoku Basara 3 Utage to	Pilih folder hasil extract Sengoku Basara 3 Utage dari Dolphin
+Can't use this game	Game ini tidak bisa dipakai
+The game can't start	Game tidak bisa dimulai
+The game closed right after starting	Game langsung tertutup setelah dimulai
+It ended with code 0x%s. Its log is in the Logs folder: send it with a report.	Berhenti dengan kode 0x%s. Log-nya ada di folder Logs: kirim bersama laporanmu.
+This PC has %s. Download the new version from its release page, then extract it over this folder (your settings and saves stay in the data folder).	PC ini memakai %s. Unduh versi baru dari halaman rilisnya, lalu extract menimpa folder ini (pengaturan dan save tetap aman di folder data).
+This folder doesn't say its version (build-fingerprint.json). Open the release page to compare.	Folder ini tidak mencantumkan versinya (build-fingerprint.json). Buka halaman rilis untuk membandingkan.
+Open the Release Page	Buka Halaman Rilis
+No update	Tidak ada update
+There is no Windows release yet.	Belum ada rilis untuk Windows.
+%s is the newest version.	%s adalah versi terbaru.
+Stop installing?	Hentikan pemasangan?
+What was done is kept: Install again carries on from there.	Yang sudah selesai tetap disimpan: Pasang lagi untuk melanjutkan.
+Stop and Close	Hentikan dan Tutup
+Something went wrong	Terjadi kesalahan
+Details	Detail
+Couldn't open the folder	Folder tidak bisa dibuka
+Couldn't open the page	Halaman tidak bisa dibuka
+The disc reader (basara_disc.dll) is missing or broken. Download the launcher again.	Pembaca disc (basara_disc.dll) hilang atau rusak. Unduh ulang launcher-nya.
+That folder isn't an extracted game: it needs the files and sys folders Dolphin's Extract Entire Disc makes.	Folder itu bukan game hasil extract: harus berisi folder files dan sys dari Extract Entire Disc di Dolphin.
+That folder has no sys/boot.bin, so the game can't be identified.	Folder itu tidak punya sys/boot.bin, jadi game-nya tidak bisa dikenali.
+This is the ISO patch for Dolphin and the Wii, not for this launcher. Install the translation from the patch list instead: the launcher downloads it by itself.	Ini patch ISO untuk Dolphin dan Wii, bukan untuk launcher ini. Pasang terjemahannya dari daftar patch saja: launcher mengunduhnya sendiri.
+Not enough space: the patch needs %.1f GB on this drive, %.1f GB is free.	Ruang tidak cukup: patch butuh %.1f GB di drive ini, yang kosong %.1f GB.
+SB3Utage.exe isn't in the launcher's folder. Put the launcher in the folder of the game's program (SB3Utage.exe) and start it from there.	SB3Utage.exe tidak ada di folder launcher. Taruh launcher di folder program game (SB3Utage.exe) lalu jalankan dari sana.
+The game didn't start.	Game tidak berjalan.
+The server answered 	Server menjawab 
+Copied by hand into the Riivolution folder.	Disalin manual ke folder Riivolution.
+Couldn't open the game file.	File game tidak bisa dibuka.
+Couldn't read all of that file. If it is still copying, wait for it to finish, then try again.	File itu tidak terbaca semuanya. Kalau masih disalin, tunggu sampai selesai lalu coba lagi.
+That disc image looks damaged. Make the ISO or RVZ again from your disc.	Image disc itu tampaknya rusak. Buat ulang ISO atau RVZ dari disc-mu, atau unduh/salin ulang file-nya.
+This app reads ISO and RVZ files. In Dolphin, convert the game to ISO or RVZ, then choose it again.	Launcher ini membaca file ISO dan RVZ. Di Dolphin, ubah game ke ISO atau RVZ, lalu pilih lagi.
+That disc image isn't a Wii game.	Image disc itu bukan game Wii.
+That file isn't a Wii disc image. Choose an ISO or RVZ of the game.	File itu bukan image disc Wii. Pilih ISO atau RVZ game-nya.
+Patch	Patch
+Settings	Pengaturan
+About	Tentang
+Language	Bahasa
+Auto	Otomatis
+Choose one and play: each patch keeps its own folder, so switching is instant. Patches are made from your own game file, which isn't changed.	Pilih satu lalu main: tiap patch punya foldernya sendiri, jadi ganti patch langsung jadi. Patch dibuat dari file game milikmu, yang tidak diubah.
+Show in Explorer	Tampilkan di Explorer
+Your own Sengoku Basara 3 Utage (Japan, S3HJ08): an ISO, an RVZ (Dolphin, Zstandard or no compression), or the folder Dolphin's Extract Entire Disc made. It is read where it is, never copied or changed.	Sengoku Basara 3 Utage milikmu sendiri (Jepang, S3HJ08): ISO, RVZ (Dolphin, Zstandard atau tanpa kompresi), atau folder hasil Extract Entire Disc di Dolphin. Dibaca langsung dari tempatnya, tidak pernah disalin atau diubah.
+Folders	Folder
+Patches	Patch
+Settings (Config.toml), saves and logs.	Pengaturan (Config.toml), save, dan log.
+Open Data Folder	Buka Folder Data
+Open Patch Folder	Buka Folder Patch
+Saved in the game's Config.toml and used at its next start. The game's own menu (F10) has the rest.	Disimpan di Config.toml game dan dipakai saat game dimulai berikutnya. Pengaturan lainnya ada di menu game sendiri (F10).
+The launcher's language. Auto follows Windows.	Bahasa launcher. Otomatis mengikuti Windows.
+Display Mode	Mode Tampilan
+A window, a borderless window over the whole screen, or exclusive full screen.	Jendela, jendela tanpa bingkai selebar layar, atau layar penuh eksklusif.
+Graphics API	API Grafis
+Automatic picks what suits this PC. Try the other one if the game shows wrong pictures or won't start.	Otomatis memilih yang cocok untuk PC ini. Coba yang lain kalau gambar game salah atau game tidak mau jalan.
+Resolution	Resolusi
+How sharp the game is drawn. Higher needs a stronger graphics card.	Seberapa tajam game digambar. Makin tinggi makin butuh kartu grafis yang kuat.
+Aspect Ratio	Rasio Layar
+Fill uses the whole window; 4:3 is how the Wii showed it.	Penuh memakai seluruh jendela; 4:3 seperti tampilan di Wii.
+Show FPS	Tampilkan FPS
+The frame rate in a corner of the game.	Frame rate di pojok layar game.
+VSync	VSync
+Waits for the display: no tearing, a little more delay.	Menunggu layar: gambar tidak sobek, sedikit lebih lambat merespons.
+Window	Jendela
+Borderless Full Screen	Layar Penuh Tanpa Bingkai
+Exclusive Full Screen	Layar Penuh Eksklusif
+Automatic	Otomatis
+Wii	Wii
+4:3 (original)	4:3 (asli)
+Fill the window	Penuh (isi jendela)
+SB3Utage plays your own Sengoku Basara 3 Utage on this PC, with the Indonesian translation if you want it. This launcher chooses the game file, installs and switches the translation patches as the Android app does, and starts the game.	SB3Utage memainkan Sengoku Basara 3 Utage milikmu di PC ini, dengan terjemahan Bahasa Indonesia bila kamu mau. Launcher ini memilih file game, memasang dan mengganti patch terjemahan seperti aplikasi Android, lalu menjalankan game.
+Sengoku Basara belongs to Capcom. Nothing of the game comes with SB3Utage: it needs your own disc image.	Sengoku Basara milik Capcom. SB3Utage tidak menyertakan isi game apa pun: kamu butuh image disc milikmu sendiri.
+Project Page	Halaman Proyek
+Releases	Rilis
+Couldn't save the setting	Pengaturan gagal disimpan
+Game ready	Game siap
+Game can't be played	Game tidak bisa dimainkan
+No game chosen	Game belum dipilih
+Original game (no patch)	Game asli (tanpa patch)
+The game is running.	Game sedang berjalan.
+Patches and the game file can be changed again once it is closed.	Patch dan file game bisa diubah lagi setelah game ditutup.
+Game tab: choose your ISO, RVZ or extracted folder.	Tab Game: pilih ISO, RVZ, atau folder hasil extract.
+Ready to play	Siap dimainkan
+With 	Dengan 
+Installing 	Memasang 
