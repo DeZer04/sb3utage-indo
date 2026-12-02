@@ -36,13 +36,21 @@ internal sealed class PatchList : ListBox
         BeginUpdate();
         try
         {
+            // A refill (the online list arriving, a patch chosen or installed, a new width) keeps the
+            // player's scroll position: the list jumped back to the top by itself (user, 2026-12-02).
+            var firstFill = Items.Count == 0;
+            var top = TopIndex;
             Items.Clear();
             foreach (var row in rows) Items.Add(row);
             var index = rows.ToList().FindIndex(r => r.Id == selectedId);
             SelectedIndex = index >= 0 ? index : rows.Count > 0 ? 0 : -1;
             chosenId = SelectedId;
-            // From the top (No Patch first) whenever the chosen row is still seen whole there.
-            if (SelectedIndex > 0 && IsHandleCreated)
+            if (!firstFill && rows.Count > 0)
+            {
+                TopIndex = Math.Min(top, rows.Count - 1);
+            }
+            // The first fill starts from the top (No Patch first) whenever the chosen row is still seen whole there.
+            else if (SelectedIndex > 0 && IsHandleCreated)
             {
                 var bottom = 0;
                 for (var i = 0; i <= SelectedIndex; ++i) bottom += GetItemHeight(i);
