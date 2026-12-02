@@ -15,7 +15,7 @@ internal static class Ui
     {
         var page = new TaskDialogPage
         {
-            Caption = "SB3Utage",
+            Caption = Header.AppName,
             Heading = title,
             Text = text,
             Icon = TaskDialogIcon.Information,
@@ -29,7 +29,7 @@ internal static class Ui
     {
         var page = new TaskDialogPage
         {
-            Caption = "SB3Utage",
+            Caption = Header.AppName,
             Heading = title,
             Text = text,
             Icon = TaskDialogIcon.Error,
@@ -49,7 +49,7 @@ internal static class Ui
         var cancel = new TaskDialogButton(Tr.T("Cancel"));
         var page = new TaskDialogPage
         {
-            Caption = "SB3Utage",
+            Caption = Header.AppName,
             Heading = title,
             Text = text,
             Icon = danger ? TaskDialogIcon.Warning : TaskDialogIcon.None,

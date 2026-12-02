@@ -129,7 +129,7 @@ internal sealed class MainForm : Form
 
     private void BuildWindow()
     {
-        base.Text = "SB3Utage";
+        base.Text = Header.AppName;
         Icon = Ui.AppIcon();
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96f, 96f);
@@ -482,10 +482,10 @@ internal sealed class MainForm : Form
             + (s == 1f ? " (" + Tr.T("Wii") + ")" : "")).ToArray());
         Fill(aspect, new[] { Tr.T("4:3 (original)"), "16:9", Tr.T("Fill the window") });
 
-        aboutTitle.Text = Tr.T("About");
+        aboutTitle.Text = Header.AppName;
         var installed = UpdateCheck.InstalledVersion(setup.Layout);
-        aboutVersion.Text = Tr.T("Launcher") + " " + Net.Version + (installed != null ? "   ·   SB3Utage " + installed : "");
-        aboutText.Text = Tr.T("SB3Utage plays your own Sengoku Basara 3 Utage on this PC, with the Indonesian translation if you want it. This launcher chooses the game file, installs and switches the translation patches as the Android app does, and starts the game.")
+        aboutVersion.Text = Tr.T("Version") + " " + Net.Version + (installed != null ? "   ·   SB3Utage " + installed : "");
+        aboutText.Text = Tr.T("SB3Utage Launcher sets up and starts SB3Utage, which plays your own Sengoku Basara 3 Utage on this PC, with the Indonesian translation if you want it. It chooses the game file, installs and switches the translation patches as the Android app does, and starts the game.")
                          + "\n\n" + Tr.T("Sengoku Basara belongs to Capcom. Nothing of the game comes with SB3Utage: it needs your own disc image.");
         updateButton.Text = newer != null ? Tr.F("SB3Utage %s is available", newer.Version) : Tr.T("Check for Updates");
         projectButton.Text = Tr.T("Project Page");
@@ -548,14 +548,12 @@ internal sealed class MainForm : Form
             ShowFps = showFps.Checked,
             VSync = vsync.Checked,
         };
-        try
+        // Off the window's thread: a first Config.toml is written by the game's program (--write-default-config).
+        Task.Run(() => setup.WriteDisplayOptions(o)).ContinueWith(t =>
         {
-            setup.WriteDisplayOptions(o);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            Ui.Error(this, Tr.T("Couldn't save the setting"), e.Message, setup.Layout.ConfigPath);
-        }
+            var e = t.Exception?.InnerException;
+            if (e != null) Ui.Error(this, Tr.T("Couldn't save the setting"), e.Message, setup.Layout.ConfigPath);
+        }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
     // --- reading the game and the patches ------------------------------------------------------------

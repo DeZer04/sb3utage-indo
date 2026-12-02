@@ -4,12 +4,13 @@ using System.Text;
 namespace SB3Utage.Launcher;
 
 /// <summary>
-/// Where the PC game keeps its things, worked out the way the runtime does (runtime/include/runtime_config.h):
-/// the program (SB3Utage.exe, or WiiCompiled.exe as a build names it) beside the launcher; its user data in
-/// &lt;root&gt;/UserData when a portable.txt is found from the program's folder up to 4 levels above it, else in
-/// Documents\SB3Utage (the pc/release build) or Documents\BasaraSaveData (builds before it). Config.toml,
-/// NAND, Cache and Logs live there; the launcher adds Riivolution\ (installed patches), Patch\ (downloads) and
-/// launcher.json, as SB3Utage/ on an Android phone.
+/// Where the PC game keeps its things: the program (SB3Utage.exe, or WiiCompiled.exe as a build names it) beside the
+/// launcher; its user data in &lt;root&gt;/UserData when a portable.txt is found from the program's folder up to 4
+/// levels above it, else in Documents\SB3Utage. The launcher hands that folder to the game (SB3UTAGE_DATA_DIR,
+/// runtime_config.h ForcedDataDirectory), so both always use the same one. A program from before that variable
+/// ignores it: for one, the folder is worked out as that runtime does (Documents\BasaraSaveData before pc/release).
+/// Config.toml, NAND, Cache and Logs live there; the launcher adds Riivolution\ (installed patches), Patch\
+/// (downloads) and launcher.json, as SB3Utage/ on an Android phone.
 /// </summary>
 public sealed class RuntimeLayout
 {
@@ -17,6 +18,8 @@ public sealed class RuntimeLayout
     public const string PortableMarker = "portable.txt";
     public const string ReleaseDataName = "SB3Utage";
     public const string OlderDataName = "BasaraSaveData";
+    /// <summary>The variable that names the data folder to the game (runtime 1995b51 and later).</summary>
+    public const string DataDirVariable = "SB3UTAGE_DATA_DIR";
     private const int PortableSearchDepth = 4;
 
     /// <summary>The game's program, or null when none is beside the launcher.</summary>
@@ -39,8 +42,13 @@ public sealed class RuntimeLayout
     public string TextureDir => Path.Combine(DataDir, "texture_replacements");
     /// <summary>True for Documents\SB3Utage, the release layout (pc/release), false for Documents\BasaraSaveData.</summary>
     public bool ReleaseLayout { get; }
+    /// <summary>
+    /// The program takes its data folder from SB3UTAGE_DATA_DIR and writes its first Config.toml on request
+    /// (--write-default-config); both came in the same runtime change.
+    /// </summary>
+    public bool LauncherAware { get; }
 
-    private RuntimeLayout(string? gameExe, string installDir, string? portableRoot, string dataDir, string reason, bool release)
+    private RuntimeLayout(string? gameExe, string installDir, string? portableRoot, string dataDir, string reason, bool release, bool aware)
     {
         GameExe = gameExe;
         InstallDir = installDir;
@@ -48,6 +56,7 @@ public sealed class RuntimeLayout
         DataDir = dataDir;
         DataDirReason = reason;
         ReleaseLayout = release;
+        LauncherAware = aware;
     }
 
     /// <summary>
@@ -61,21 +70,24 @@ public sealed class RuntimeLayout
         var programDir = gameExe != null ? Path.GetDirectoryName(gameExe)! : Path.GetFullPath(launcherDir);
         var installDir = InstallationDirectory(programDir);
         var portable = FindPortableRoot(installDir);
+        // A program that reads SB3UTAGE_DATA_DIR is told the folder; for an older one it is guessed from its data.
+        var aware = gameExe == null || ReadsDataDirVariable(gameExe);
+        var release = aware || !UsesOlderDataName(gameExe!);
         if (!string.IsNullOrEmpty(dataDir))
         {
             return new RuntimeLayout(gameExe, installDir, portable, Path.GetFullPath(dataDir), "--data-dir",
-                !Path.GetFileName(Path.TrimEndingDirectorySeparator(dataDir)).Equals(OlderDataName, StringComparison.OrdinalIgnoreCase));
+                !Path.GetFileName(Path.TrimEndingDirectorySeparator(dataDir)).Equals(OlderDataName, StringComparison.OrdinalIgnoreCase), aware);
         }
         if (portable != null)
         {
             return new RuntimeLayout(gameExe, installDir, portable, Path.Combine(portable, "UserData"),
-                "portable (" + Path.Combine(portable, PortableMarker) + ")", gameExe == null || !UsesOlderDataName(gameExe));
+                "portable (" + Path.Combine(portable, PortableMarker) + ")", release, aware);
         }
         var documents = DocumentsFolder();
-        var release = gameExe == null || !UsesOlderDataName(gameExe);
         var name = release ? ReleaseDataName : OlderDataName;
         return new RuntimeLayout(gameExe, installDir, null, Path.Combine(documents, name),
-            release ? "Documents (release build)" : "Documents (a build before pc/release: BasaraSaveData)", release);
+            aware ? "Documents" : release ? "Documents (an older build: release name)" : "Documents (an older build: BasaraSaveData)",
+            release, aware);
     }
 
     /// <summary>NSMBW's compat rule: a "compat" folder whose parent has dsp_coef.bin is not the installation.</summary>
@@ -122,9 +134,18 @@ public sealed class RuntimeLayout
     /// Whether the program keeps its settings in Documents\BasaraSaveData (builds before pc/release), told from its
     /// own read-only data: L"BasaraSaveData" is the folder name there, and nowhere in a release build.
     /// </summary>
-    public static bool UsesOlderDataName(string exe)
+    public static bool UsesOlderDataName(string exe) => ProgramHasText(exe, OlderDataName);
+
+    /// <summary>
+    /// Whether the program reads SB3UTAGE_DATA_DIR (and so also answers --write-default-config): its name, passed to
+    /// _wgetenv, is in its read-only data. Running an older program to ask would start the game instead.
+    /// </summary>
+    public static bool ReadsDataDirVariable(string exe) => ProgramHasText(exe, DataDirVariable);
+
+    /// <summary>A wide string (L"...", with its terminating zero) in the program's .rdata.</summary>
+    private static bool ProgramHasText(string exe, string text)
     {
-        var needle = Encoding.Unicode.GetBytes(OlderDataName + "\0");
+        var needle = Encoding.Unicode.GetBytes(text + "\0");
         try
         {
             using var stream = new FileStream(exe, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 16);
@@ -235,8 +256,40 @@ public sealed class RuntimeLayout
     public void PrepareConfig()
     {
         Directory.CreateDirectory(DataDir);
+        // The runtime only adopts for Documents when it finds the folder itself; told the folder, it doesn't.
         if (PortableRoot == null) AdoptEarlierUserData();
-        if (!File.Exists(ConfigPath)) ConfigToml.WriteAllText(ConfigPath, DefaultConfig(ReleaseLayout));
+        if (File.Exists(ConfigPath)) return;
+        // The program's own first Config.toml; the copy here only for a program from before --write-default-config.
+        if (!(LauncherAware && GameExe != null && WriteDefaultConfigWithProgram())) ConfigToml.WriteAllText(ConfigPath, DefaultConfig(ReleaseLayout));
+    }
+
+    /// <summary>`<program> --write-default-config <Config.toml>`: true when it wrote the file (exit 0).</summary>
+    private bool WriteDefaultConfigWithProgram()
+    {
+        try
+        {
+            var start = new System.Diagnostics.ProcessStartInfo(GameExe!)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WorkingDirectory = Path.GetDirectoryName(GameExe!)!,
+            };
+            start.ArgumentList.Add("--write-default-config");
+            start.ArgumentList.Add(ConfigPath);
+            start.Environment[DataDirVariable] = DataDir;
+            using var process = System.Diagnostics.Process.Start(start);
+            if (process == null) return false;
+            if (!process.WaitForExit(30000))
+            {
+                process.Kill(entireProcessTree: true);
+                return false;
+            }
+            return process.ExitCode == 0 && File.Exists(ConfigPath) && new FileInfo(ConfigPath).Length > 0;
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
+        {
+            return false;
+        }
     }
 
     private void AdoptEarlierUserData()
@@ -301,7 +354,10 @@ public sealed class RuntimeLayout
         }
     }
 
-    /// <summary>The runtime's first-start Config.toml (EnsureConfigFile; pc/release: Discord off by default).</summary>
+    /// <summary>
+    /// The runtime's first-start Config.toml (EnsureConfigFile; pc/release: Discord off by default), for a program
+    /// that can't write it on request.
+    /// </summary>
     public static string DefaultConfig(bool release) =>
         "# WiiCompiled user configuration\n"
         + "# paths.dvd_root is your Sengoku Basara 3 Utage (S3HJ08), extracted with\n"

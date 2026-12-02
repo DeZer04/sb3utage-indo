@@ -318,12 +318,17 @@ internal sealed class Chip : Control
 }
 
 /// <summary>
-/// The launcher's header (the Android title card): the game's logo on its red, the turning disc (from GameTDB once
-/// there is a game, cached; DiscArt.java), and the state of the game and the patch as chips.
+/// The launcher's header (the Android title card): the app's icon (the Android launcher icon, tools/make-icon.py)
+/// on the icon's own background colour, the name, the turning disc (from GameTDB once there is a game, cached;
+/// DiscArt.java), and the state of the game and the patch as chips.
 /// </summary>
 internal sealed class Header : Control
 {
-    private readonly Image? logo = LoadImage("logo.png");
+    /// <summary>The Android adaptive icon's background (res/values/colors.xml ic_launcher_background).</summary>
+    public static readonly Color IconBackground = Color.FromArgb(0x4A, 0x0E, 0x10);
+    public const string AppName = "SB3Utage Launcher";
+
+    private readonly Image? icon = LoadImage("icon.png");
     private Image? disc;
     private float angle;
     private readonly System.Windows.Forms.Timer spin = new() { Interval = 33 };
@@ -376,7 +381,7 @@ internal sealed class Header : Control
     {
         base.OnLayout(levent);
         var s = Theme.Scale(this);
-        var left = LogoBounds().Right + (int)(10 * s);
+        var left = IconBounds().Right + (int)(18 * s);
         GameChip.Location = new Point(left, Height - GameChip.Height - (int)(22 * s));
         PatchChip.Location = new Point(GameChip.Right + (int)(8 * s), GameChip.Top);
         if (PatchChip.Right > DiscBounds().Left - 8)
@@ -385,12 +390,11 @@ internal sealed class Header : Control
         }
     }
 
-    private Rectangle LogoBounds()
+    private Rectangle IconBounds()
     {
-        // The logo's lettering sits in the middle of its square picture (432 px): that part, scaled to the header.
-        var h = Height - (int)(16 * Theme.Scale(this));
-        var w = (int)(h * 312f / 180f);
-        return new Rectangle((int)(8 * Theme.Scale(this)), (Height - h) / 2, w, h);
+        var pad = (int)(14 * Theme.Scale(this));
+        var side = Height - 2 * pad;
+        return new Rectangle(pad, pad, side, side);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -403,29 +407,28 @@ internal sealed class Header : Control
         var bounds = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
         using (var path = Theme.Round(bounds, 14 * s))
         {
-            // The logo's own red, darker towards the disc.
-            using var brush = new LinearGradientBrush(new PointF(0, 0), new PointF(Width, Height), Color.FromArgb(0x86, 0x16, 0x19), Color.FromArgb(0x1E, 0x08, 0x0A));
+            // The icon's own background colour, so the icon sits on it as on a phone's home screen.
+            using var brush = new SolidBrush(IconBackground);
             g.FillPath(brush, path);
-            using var glow = new GraphicsPath();
-            glow.AddEllipse(-Width * 0.15f, -Height * 0.9f, Width * 0.8f, Height * 2.6f);
-            using var radial = new PathGradientBrush(glow) { CenterColor = Color.FromArgb(70, 0xD8, 0x2A, 0x2E), SurroundColors = new[] { Color.FromArgb(0, 0xD8, 0x2A, 0x2E) } };
-            var clip = g.Clip;
-            g.SetClip(path);
-            g.FillPath(radial, glow);
-            g.Clip = clip;
             using var edge = new Pen(Color.FromArgb(60, 255, 255, 255));
             g.DrawPath(edge, path);
         }
-        if (logo != null)
+        if (icon != null)
         {
-            g.DrawImage(logo, LogoBounds(), new Rectangle(60, 126, 312, 180), GraphicsUnit.Pixel);
+            var r0 = IconBounds();
+            using (var shadow = new SolidBrush(Color.FromArgb(70, 0, 0, 0)))
+            using (var shape = Theme.Round(new RectangleF(r0.X + 2 * s, r0.Y + 3 * s, r0.Width, r0.Height), r0.Width * 0.22f))
+            {
+                g.FillPath(shadow, shape);
+            }
+            g.DrawImage(icon, r0);
         }
-        var caption = LogoBounds().Right + (int)(10 * s);
+        var caption = IconBounds().Right + (int)(18 * s);
         using (var title = Theme.Display(17f))
         {
-            TextRenderer.DrawText(g, "SB3Utage", title, new Point(caption, (int)(20 * s)), Color.White, TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, AppName, title, new Point(caption, (int)(18 * s)), Color.White, TextFormatFlags.NoPadding);
             using var sub = Theme.Font(9.5f);
-            var titleHeight = TextRenderer.MeasureText(g, "SB3Utage", title, Size.Empty, TextFormatFlags.NoPadding).Height;
+            var titleHeight = TextRenderer.MeasureText(g, AppName, title, Size.Empty, TextFormatFlags.NoPadding).Height;
             TextRenderer.DrawText(g, Caption, sub, new Point(caption + (int)(2 * s), (int)(22 * s) + titleHeight), Color.FromArgb(0xE8, 0xC9, 0xCA), TextFormatFlags.NoPadding);
         }
         var r = DiscBounds();
@@ -461,7 +464,7 @@ internal sealed class Header : Control
         if (disposing)
         {
             spin.Dispose();
-            logo?.Dispose();
+            icon?.Dispose();
             disc?.Dispose();
         }
         base.Dispose(disposing);

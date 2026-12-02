@@ -69,7 +69,6 @@ A folder Dolphin's Extract Entire Disc made (with files and sys in it).	Folder h
 Open Logs Folder	Buka Folder Log
 Refresh	Muat Ulang
 SB3Utage %s is available	SB3Utage %s tersedia
-Launcher	Launcher
 SB3Utage.exe isn't in the launcher's folder	SB3Utage.exe tidak ada di folder launcher
 Settings (Config.toml), saves, logs and the installed patches. Click to open it.	Pengaturan (Config.toml), save, log, dan patch yang terpasang. Klik untuk membukanya.
 Choose your own ISO or RVZ of the game (Japan, S3HJ08), or a folder Dolphin extracted it to. The game reads it where it is.	Pilih ISO atau RVZ game milikmu (Jepang, S3HJ08), atau folder hasil extract Dolphin. Game membacanya langsung dari tempatnya.
@@ -161,7 +160,7 @@ Automatic	Otomatis
 Wii	Wii
 4:3 (original)	4:3 (asli)
 Fill the window	Penuh (isi jendela)
-SB3Utage plays your own Sengoku Basara 3 Utage on this PC, with the Indonesian translation if you want it. This launcher chooses the game file, installs and switches the translation patches as the Android app does, and starts the game.	SB3Utage memainkan Sengoku Basara 3 Utage milikmu di PC ini, dengan terjemahan Bahasa Indonesia bila kamu mau. Launcher ini memilih file game, memasang dan mengganti patch terjemahan seperti aplikasi Android, lalu menjalankan game.
+SB3Utage Launcher sets up and starts SB3Utage, which plays your own Sengoku Basara 3 Utage on this PC, with the Indonesian translation if you want it. It chooses the game file, installs and switches the translation patches as the Android app does, and starts the game.	SB3Utage Launcher menyiapkan dan menjalankan SB3Utage, yang memainkan Sengoku Basara 3 Utage milikmu di PC ini, dengan terjemahan Bahasa Indonesia bila kamu mau. Launcher ini memilih file game, memasang dan mengganti patch terjemahan seperti aplikasi Android, lalu menjalankan game.
 Sengoku Basara belongs to Capcom. Nothing of the game comes with SB3Utage: it needs your own disc image.	Sengoku Basara milik Capcom. SB3Utage tidak menyertakan isi game apa pun: kamu butuh image disc milikmu sendiri.
 Project Page	Halaman Proyek
 Releases	Rilis
@@ -176,3 +175,4 @@ Game tab: choose your ISO, RVZ or extracted folder.	Tab Game: pilih ISO, RVZ, at
 Ready to play	Siap dimainkan
 With 	Dengan 
 Installing 	Memasang 
+Version	Versi

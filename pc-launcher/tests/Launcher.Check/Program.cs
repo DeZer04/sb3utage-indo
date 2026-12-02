@@ -58,12 +58,15 @@ switch (args[0])
             var sw = Stopwatch.StartNew();
             var older = RuntimeLayout.UsesOlderDataName(args[1]);
             Console.WriteLine($"uses Documents\\BasaraSaveData: {older} ({sw.ElapsedMilliseconds} ms)");
+            sw.Restart();
+            Console.WriteLine($"reads SB3UTAGE_DATA_DIR: {RuntimeLayout.ReadsDataDirVariable(args[1])} ({sw.ElapsedMilliseconds} ms)");
             var layout = RuntimeLayout.Find(Path.GetDirectoryName(Path.GetFullPath(args[1]))!, args[1]);
             Console.WriteLine($"exe {layout.GameExe}\ninstall {layout.InstallDir}\nportable {layout.PortableRoot ?? "-"}\ndata {layout.DataDir} ({layout.DataDirReason})\nbeside game {layout.BesideGame() ?? "-"}");
             break;
         }
     case "launch":
-        Launch(args[1], args[2], args.Length > 3 && args[3] != "-" ? args[3] : null, args.Length > 4 ? int.Parse(args[4]) : 45);
+        Launch(args[1], args[2], args.Length > 3 && args[3] != "-" ? args[3] : null, args.Length > 4 ? int.Parse(args[4]) : 45,
+            args.Length > 5 ? args[5] : null);
         break;
     default:
         Console.WriteLine("unknown command " + args[0]);
@@ -72,9 +75,14 @@ switch (args[0])
 
 // --- launch: what Play does, from choosing the game to the running program ----------------------------
 
-void Launch(string exe, string game, string? patch, int seconds)
+void Launch(string exe, string game, string? patch, int seconds, string? dataDir)
 {
-    var layout = RuntimeLayout.Find(Path.GetDirectoryName(Path.GetFullPath(exe))!, exe);
+    var layout = RuntimeLayout.Find(Path.GetDirectoryName(Path.GetFullPath(exe))!, exe, dataDir);
+    Console.WriteLine($"program reads SB3UTAGE_DATA_DIR: {layout.LauncherAware}");
+    var fresh = !File.Exists(layout.ConfigPath);
+    layout.PrepareConfig();
+    if (fresh) Console.WriteLine("first Config.toml written; " + (Directory.Exists(layout.LogsDir) ? "a Logs folder is there already" : "no Logs folder yet (the program wrote it and stopped)")
+                                 + ", first line: " + File.ReadLines(layout.ConfigPath).First());
     Console.WriteLine($"data {layout.DataDir} ({layout.DataDirReason})");
     var settings = LauncherSettings.Load(layout.SettingsPath);
     var setup = new GameSetup(layout, settings);

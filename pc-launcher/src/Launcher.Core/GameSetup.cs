@@ -4,9 +4,9 @@ namespace SB3Utage.Launcher;
 
 /// <summary>
 /// What the launcher tells the game before it starts, through Config.toml and the environment, as the Android
-/// app's AppFiles.writeConfig and GameActivity do: the game file ([paths] dvd_root), the patch in use laid over
-/// it ([paths] overlay_roots: the player's other roots stay, after it), and a patch's own textures
-/// (BASARA_TEXTURE_PACKS, with [video] texture_replacements on while that patch is used).
+/// app's AppFiles.writeConfig and GameActivity do: the data folder (SB3UTAGE_DATA_DIR), the game file ([paths]
+/// dvd_root), the patch in use laid over it ([paths] overlay_roots: the player's other roots stay, after it), and a
+/// patch's own textures (BASARA_TEXTURE_PACKS, with [video] texture_replacements on while that patch is used).
 /// </summary>
 public sealed class GameSetup
 {
@@ -212,6 +212,8 @@ public sealed class GameSetup
         };
         start.Environment.Remove("BASARA_TEXTURE_PACKS");
         foreach (var (name, value) in environment) start.Environment[name] = value;
+        // The data folder the launcher set up (Config.toml, patches): the game uses it, whatever it would find itself.
+        start.Environment[RuntimeLayout.DataDirVariable] = Layout.DataDir;
         var process = new Process { StartInfo = start, EnableRaisingEvents = exited != null };
         if (exited != null) process.Exited += (_, _) => exited(process);
         if (!process.Start()) throw new PatchException(Tr.T("The game didn't start."));
