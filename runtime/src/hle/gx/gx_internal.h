@@ -445,6 +445,8 @@ struct GxHleCounters {
     uint64_t loadTexObjFast = 0;       // GX__LoadTexObj calls the fast path took (BASARA_GX_TEXOBJ_FAST)
     uint64_t dmaNotifies = 0;          // GxNotifyGuestRamDmaWrite: DC range operations, DVD reads, LC copies
     uint64_t dmaNotifiesFiltered = 0;  // ... skipped by the page filter (BASARA_GX_DC_FILTER)
+    uint64_t dcOps = 0;                // DC range operations (os_cache.cpp), timed under BASARA_LOG_FPS
+    uint64_t dcOpNanos = 0;
 };
 #if defined(__ELF__)
 __attribute__((visibility("hidden")))

@@ -4615,6 +4615,25 @@ PPC_NATIVE_OVERRIDE_VOID(802A39F8, UtageCaptionMove_HLE, (CpuContext* ctx), (ctx
     ('src/hle/audio/ax_sync_native.cpp',
      '#if 0  // u_remap: no Utage address\nPPC_NATIVE_OVERRIDE_VOID(8055CBE0, UtageAXSyncPBs_HLE, (CpuContext* ctx), (ctx));\n#endif\n',
      'PPC_NATIVE_OVERRIDE_VOID(8055CBE0, UtageAXSyncPBs_HLE, (CpuContext* ctx), (ctx));\n'),
+    # 1.0.8 diagnostics: DC range operations counted and timed in the gxhle line (BASARA_LOG_FPS).
+    ('src/hle/gx/gx_internal.h',
+     '    uint64_t dmaNotifiesFiltered = 0;  // ... skipped by the page filter (BASARA_GX_DC_FILTER)\n};\n',
+     '    uint64_t dmaNotifiesFiltered = 0;  // ... skipped by the page filter (BASARA_GX_DC_FILTER)\n    uint64_t dcOps = 0;                // DC range operations (os_cache.cpp), timed under BASARA_LOG_FPS\n    uint64_t dcOpNanos = 0;\n};\n'),
+    ('src/hle/os/os_cache.cpp',
+     '#include <cstdint>\n#include <cstring>\n',
+     '#include <cstdint>\n#include <cstdlib>\n#include <cstring>\n'),
+    ('src/hle/os/os_cache.cpp',
+     '\nvoid DcRangeOp(const char* label, uint32_t addr, uint32_t length)\n{\n',
+     '\nvoid DcRangeOpUntimed(const char* label, uint32_t addr, uint32_t length)\n{\n'),
+    ('src/hle/os/os_cache.cpp',
+     '    GxNotifyGuestRamDmaWrite(range.start, range.size);\n}\n',
+     '    GxNotifyGuestRamDmaWrite(range.start, range.size);\n}\n\n// The game makes about a thousand of these a battle frame (the gxhle line counts and times them).\nvoid DcRangeOp(const char* label, uint32_t addr, uint32_t length)\n{\n    static const bool s_stats = std::getenv("BASARA_LOG_FPS") != nullptr;\n    if (!s_stats) {\n        DcRangeOpUntimed(label, addr, length);\n        return;\n    }\n    const auto start = std::chrono::steady_clock::now();\n    DcRangeOpUntimed(label, addr, length);\n    ++g_gxHleCounters.dcOps;\n    g_gxHleCounters.dcOpNanos += static_cast<uint64_t>(\n        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());\n}\n'),
+    ('src/hle/gx/gx_stubs.cpp',
+     '                  "%.0f array packs (+%.0f xf, %.2f waits), %.0f GXLoadTexObj (%.0f fast, %.0f to aurora), %.0f fifo writes, "\n                  "%.0f DMA notifications (%.0f filtered)",\n                  c.dlCalls / n, c.dlCacheHits / n, (c.dlCalls - c.dlCacheHits - c.dlRegisterOnlyHits) / n,\n',
+     '                  "%.0f array packs (+%.0f xf, %.2f waits), %.0f GXLoadTexObj (%.0f fast, %.0f to aurora), %.0f fifo writes, "\n                  "%.0f DMA notifications (%.0f filtered), %.0f DC range ops in %.3f ms",\n                  c.dlCalls / n, c.dlCacheHits / n, (c.dlCalls - c.dlCacheHits - c.dlRegisterOnlyHits) / n,\n'),
+    ('src/hle/gx/gx_stubs.cpp',
+     '                  c.loadTexObjFast / n, c.loadTexObjHost / n, c.fifoWrites / n, c.dmaNotifies / n,\n                  c.dmaNotifiesFiltered / n);\n}\n',
+     '                  c.loadTexObjFast / n, c.loadTexObjHost / n, c.fifoWrites / n, c.dmaNotifies / n,\n                  c.dmaNotifiesFiltered / n, c.dcOps / n, c.dcOpNanos / 1e6 / n);\n}\n'),
 ]
 
 

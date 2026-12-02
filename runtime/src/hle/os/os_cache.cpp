@@ -1,6 +1,7 @@
 // Data/instruction/locked cache maintenance HLE.
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <chrono>
 #include <iostream>
@@ -58,7 +59,7 @@ bool ValidateCacheRange(const char* label, const CacheRange& range)
     return true;
 }
 
-void DcRangeOp(const char* label, uint32_t addr, uint32_t length)
+void DcRangeOpUntimed(const char* label, uint32_t addr, uint32_t length)
 {
     CacheRange range{};
     if (!NormalizeCacheRange(addr, length, range) || !ValidateCacheRange(label, range)) {
@@ -66,6 +67,21 @@ void DcRangeOp(const char* label, uint32_t addr, uint32_t length)
     }
 
     GxNotifyGuestRamDmaWrite(range.start, range.size);
+}
+
+// The game makes about a thousand of these a battle frame (the gxhle line counts and times them).
+void DcRangeOp(const char* label, uint32_t addr, uint32_t length)
+{
+    static const bool s_stats = std::getenv("BASARA_LOG_FPS") != nullptr;
+    if (!s_stats) {
+        DcRangeOpUntimed(label, addr, length);
+        return;
+    }
+    const auto start = std::chrono::steady_clock::now();
+    DcRangeOpUntimed(label, addr, length);
+    ++g_gxHleCounters.dcOps;
+    g_gxHleCounters.dcOpNanos += static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
 }
 } // namespace
 
