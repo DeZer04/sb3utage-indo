@@ -4610,6 +4610,11 @@ PPC_NATIVE_OVERRIDE_VOID(802A39F8, UtageCaptionMove_HLE, (CpuContext* ctx), (ctx
     ('src/hle/vi.cpp',
      '                    BasaraAxProfile_TakeStats(phase, &axFrames, &axVoices);\n                    RT_LOGF(RT_TAG_VI, "ax frame (ms a frame): pb sync + mails %.2f (DSP mail HLE %.2f), aux %.2f, "\n                            "sound callback %.2f, next command list %.2f; %.1f AX frames, %.0f voices\\n",\n                            phase[0] / n, AxDspHle::TakeMailNanos() / 1e6 / n, phase[1] / n, phase[2] / n,\n                            phase[3] / n, axFrames / n, axFrames ? static_cast<double>(axVoices) / axFrames : 0.0);\n                }\n',
      '                    BasaraAxProfile_TakeStats(phase, &axFrames, &axVoices);\n                    uint64_t mailParts[3] = {};\n                    AxDspHle::TakeMailPartNanos(mailParts);\n                    double syncCacheMs = 0.0;\n                    const double syncMs = UtageAXSyncPBs_TakeMs(&syncCacheMs);\n                    RT_LOGF(RT_TAG_VI, "ax frame (ms a frame): pb sync + mails %.2f (DSP mail HLE %.2f: join %.2f, copy %.2f, "\n                            "dispatch %.2f; __AXSyncPBs %.2f, its cache ops %.2f), aux %.2f, sound callback %.2f, next command list %.2f; "\n                            "%.1f AX frames, %.0f voices\\n",\n                            phase[0] / n, AxDspHle::TakeMailNanos() / 1e6 / n, mailParts[0] / 1e6 / n,\n                            mailParts[1] / 1e6 / n, mailParts[2] / 1e6 / n, syncMs / n, syncCacheMs / n, phase[1] / n,\n                            phase[2] / n, phase[3] / n, axFrames / n,\n                            axFrames ? static_cast<double>(axVoices) / axFrames : 0.0);\n                }\n'),
+    # ax_sync_native.cpp (1.0.8) names its address in Utage terms: u_remap, which reads every hook as a
+    # Basara address, found none for it and turned the override off; this turns it back on.
+    ('src/hle/audio/ax_sync_native.cpp',
+     '#if 0  // u_remap: no Utage address\nPPC_NATIVE_OVERRIDE_VOID(8055CBE0, UtageAXSyncPBs_HLE, (CpuContext* ctx), (ctx));\n#endif\n',
+     'PPC_NATIVE_OVERRIDE_VOID(8055CBE0, UtageAXSyncPBs_HLE, (CpuContext* ctx), (ctx));\n'),
 ]
 
 
