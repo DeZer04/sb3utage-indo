@@ -21,6 +21,7 @@ extern "C" void GxNotifyGuestRamDmaWrite(uint32_t addr, uint32_t size);
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <SDL3/SDL_events.h>
 #elif defined(__ANDROID__)
 #include <fcntl.h>
 #include <sys/mman.h>
@@ -919,7 +920,23 @@ static void ScanDirectory(const fs::path& root, const std::string& virtualPrefix
         return;
     }
 
+#if defined(_WIN32)
+    // An extracted game is ~19,600 files, each opened for its size: from a hard disk with the virus
+    // scanner looking at every open that took minutes, and the window, whose thread this is, showed
+    // "Not Responding" (PC launcher test, 2026-12-02). Its messages are handled every 50 ms meanwhile.
+    auto lastPump = std::chrono::steady_clock::now();
+    uint32_t sincePump = 0;
+#endif
     const auto registerEntry = [&](const fs::directory_entry& entry) {
+#if defined(_WIN32)
+        if ((++sincePump & 31u) == 0) {
+            const auto now = std::chrono::steady_clock::now();
+            if (now - lastPump > std::chrono::milliseconds(50)) {
+                lastPump = now;
+                SDL_PumpEvents();
+            }
+        }
+#endif
         std::error_code entryEc;
         if (!entry.is_regular_file(entryEc) || entryEc) {
             return;

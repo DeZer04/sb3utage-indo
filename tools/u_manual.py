@@ -4683,6 +4683,25 @@ PPC_NATIVE_OVERRIDE_VOID(802A39F8, UtageCaptionMove_HLE, (CpuContext* ctx), (ctx
     ('src/main.cpp',
      'int RuntimeMain(int argc, char** argv) {\n    // Must run before the transcript duplicates stdout/stderr: it decides what\n',
      'int RuntimeMain(int argc, char** argv) {\n    if (int exitCode = 0; WriteDefaultConfigRequested(argc, argv, exitCode)) {\n        return exitCode;\n    }\n    // Must run before the transcript duplicates stdout/stderr: it decides what\n'),
+    # PC: SB3:Utage as the program's name (window, overlay); the disc folder scan handles the window's messages.
+    ('src/product/base_product.cpp',
+     '        Kind::BaseGame,\n        "SB3 UTAGE:INDO",\n    };\n',
+     '        Kind::BaseGame,\n        "SB3:Utage",\n    };\n'),
+    ('src/settings_overlay.cpp',
+     '        // the game can start), else in the overlay\'s font.\n        constexpr const char* kTitle = "SB3 UTAGE:INDO";\n        constexpr const char* kCredit =\n',
+     '        // the game can start), else in the overlay\'s font.\n        constexpr const char* kTitle = "SB3:Utage";\n        constexpr const char* kCredit =\n'),
+    ('src/settings_overlay.cpp',
+     '\n    ImGui::TextUnformatted("SB3 UTAGE:INDO");\n    ImGui::Separator();\n',
+     '\n    ImGui::TextUnformatted("SB3:Utage");\n    ImGui::Separator();\n'),
+    ('src/hle/storage/dvd.cpp',
+     '#include <windows.h>\n#elif defined(__ANDROID__)\n',
+     '#include <windows.h>\n#include <SDL3/SDL_events.h>\n#elif defined(__ANDROID__)\n'),
+    ('src/hle/storage/dvd.cpp',
+     '\n    const auto registerEntry = [&](const fs::directory_entry& entry) {\n',
+     '\n#if defined(_WIN32)\n    // An extracted game is ~19,600 files, each opened for its size: from a hard disk with the virus\n    // scanner looking at every open that took minutes, and the window, whose thread this is, showed\n    // "Not Responding" (PC launcher test, 2026-12-02). Its messages are handled every 50 ms meanwhile.\n    auto lastPump = std::chrono::steady_clock::now();\n    uint32_t sincePump = 0;\n#endif\n    const auto registerEntry = [&](const fs::directory_entry& entry) {\n'),
+    ('src/hle/storage/dvd.cpp',
+     '    const auto registerEntry = [&](const fs::directory_entry& entry) {\n        std::error_code entryEc;\n',
+     '    const auto registerEntry = [&](const fs::directory_entry& entry) {\n#if defined(_WIN32)\n        if ((++sincePump & 31u) == 0) {\n            const auto now = std::chrono::steady_clock::now();\n            if (now - lastPump > std::chrono::milliseconds(50)) {\n                lastPump = now;\n                SDL_PumpEvents();\n            }\n        }\n#endif\n        std::error_code entryEc;\n'),
 ]
 
 
