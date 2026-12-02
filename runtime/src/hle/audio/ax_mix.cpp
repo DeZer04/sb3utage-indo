@@ -38,6 +38,8 @@ namespace {
 std::atomic<uint64_t> g_mixNanos{0}, g_mixWaitNanos{0};
 std::atomic<uint32_t> g_mixes{0};
 std::atomic<int> g_mixCpu{-1};
+// BASARA_LOG_FPS: the guest's time in the DSP mail HLE (a command list's copy, scan and hand-over).
+std::atomic<uint64_t> g_mailNanos{0};
 // BASARA_LOG_FPS: mixed voice frames that came out as near-Nyquist noise, and the last such voice
 // (sample format << 48 | SRC ratio << 16 | rms).
 std::atomic<uint32_t> g_noisyVoiceFrames{0};
@@ -1822,7 +1824,19 @@ uint32_t AddTask(uint32_t taskPtr) {
 }
 
 void SendMailToDSP(uint32_t mail) {
+    static const bool s_stats = std::getenv("BASARA_LOG_FPS") != nullptr;
+    if (!s_stats) {
+        Instance().SendMail(mail);
+        return;
+    }
+    const auto start = std::chrono::steady_clock::now();
     Instance().SendMail(mail);
+    g_mailNanos.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - start).count()), std::memory_order_relaxed);
+}
+
+uint64_t TakeMailNanos() {
+    return g_mailNanos.exchange(0, std::memory_order_relaxed);
 }
 
 uint32_t CheckMailToDSP() {

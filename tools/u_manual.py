@@ -4526,6 +4526,22 @@ PPC_NATIVE_OVERRIDE_VOID(802A39F8, UtageCaptionMove_HLE, (CpuContext* ctx), (ctx
     ('include/abi_bridge.h',
      '    }\n    if constexpr (KnownNativeCpuCall<Target>::kAvailable) {\n',
      '    }\n    if constexpr (KnownGuardFreeNativeCpuCall<Target>::kAvailable) {\n        if (GuardFreeNativesOn()) {\n            KnownGuardFreeNativeCpuCall<Target>::Invoke(cpu);\n            return;\n        }\n    }\n    if constexpr (KnownNativeCpuCall<Target>::kAvailable) {\n'),
+    # 1.0.8: the guest's time in the DSP mail HLE in the ax frame line (BASARA_LOG_FPS).
+    ('src/hle/audio/ax_mix.cpp',
+     'std::atomic<int> g_mixCpu{-1};\n// BASARA_LOG_FPS: mixed voice frames that came out as near-Nyquist noise, and the last such voice\n',
+     "std::atomic<int> g_mixCpu{-1};\n// BASARA_LOG_FPS: the guest's time in the DSP mail HLE (a command list's copy, scan and hand-over).\nstd::atomic<uint64_t> g_mailNanos{0};\n// BASARA_LOG_FPS: mixed voice frames that came out as near-Nyquist noise, and the last such voice\n"),
+    ('src/hle/audio/ax_mix.cpp',
+     'void SendMailToDSP(uint32_t mail) {\n    Instance().SendMail(mail);\n',
+     'void SendMailToDSP(uint32_t mail) {\n    static const bool s_stats = std::getenv("BASARA_LOG_FPS") != nullptr;\n    if (!s_stats) {\n        Instance().SendMail(mail);\n        return;\n    }\n    const auto start = std::chrono::steady_clock::now();\n    Instance().SendMail(mail);\n'),
+    ('src/hle/audio/ax_mix.cpp',
+     '    Instance().SendMail(mail);\n}\n',
+     '    Instance().SendMail(mail);\n    g_mailNanos.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(\n        std::chrono::steady_clock::now() - start).count()), std::memory_order_relaxed);\n}\n\nuint64_t TakeMailNanos() {\n    return g_mailNanos.exchange(0, std::memory_order_relaxed);\n}\n'),
+    ('src/hle/vi.cpp',
+     'void TakeMixStats(uint64_t* mixNanos, uint64_t* waitNanos, uint32_t* mixes, int* lastCpu);\n}\n',
+     'void TakeMixStats(uint64_t* mixNanos, uint64_t* waitNanos, uint32_t* mixes, int* lastCpu);\nuint64_t TakeMailNanos();\n}\n'),
+    ('src/hle/vi.cpp',
+     '                    BasaraAxProfile_TakeStats(phase, &axFrames, &axVoices);\n                    RT_LOGF(RT_TAG_VI, "ax frame (ms a frame): pb sync + mails %.2f, aux %.2f, sound callback %.2f, "\n                            "next command list %.2f; %.1f AX frames, %.0f voices\\n",\n                            phase[0] / n, phase[1] / n, phase[2] / n, phase[3] / n, axFrames / n,\n                            axFrames ? static_cast<double>(axVoices) / axFrames : 0.0);\n                }\n',
+     '                    BasaraAxProfile_TakeStats(phase, &axFrames, &axVoices);\n                    RT_LOGF(RT_TAG_VI, "ax frame (ms a frame): pb sync + mails %.2f (DSP mail HLE %.2f), aux %.2f, "\n                            "sound callback %.2f, next command list %.2f; %.1f AX frames, %.0f voices\\n",\n                            phase[0] / n, AxDspHle::TakeMailNanos() / 1e6 / n, phase[1] / n, phase[2] / n,\n                            phase[3] / n, axFrames / n, axFrames ? static_cast<double>(axVoices) / axFrames : 0.0);\n                }\n'),
 ]
 
 

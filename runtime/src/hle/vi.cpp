@@ -1241,6 +1241,7 @@ void BasaraAxProfile_TakeStats(double ms[4], uint32_t* frames, uint64_t* voices)
 void Audio_HLE_TakeOutputStats(uint32_t* peak, uint32_t* clipped, double* diffRatio);
 namespace AxDspHle {
 void TakeMixStats(uint64_t* mixNanos, uint64_t* waitNanos, uint32_t* mixes, int* lastCpu);
+uint64_t TakeMailNanos();
 }
 
 // dvd.cpp: time in the game's disc reads since start, and their count.
@@ -1564,10 +1565,10 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
                     uint32_t axFrames = 0;
                     uint64_t axVoices = 0;
                     BasaraAxProfile_TakeStats(phase, &axFrames, &axVoices);
-                    RT_LOGF(RT_TAG_VI, "ax frame (ms a frame): pb sync + mails %.2f, aux %.2f, sound callback %.2f, "
-                            "next command list %.2f; %.1f AX frames, %.0f voices\n",
-                            phase[0] / n, phase[1] / n, phase[2] / n, phase[3] / n, axFrames / n,
-                            axFrames ? static_cast<double>(axVoices) / axFrames : 0.0);
+                    RT_LOGF(RT_TAG_VI, "ax frame (ms a frame): pb sync + mails %.2f (DSP mail HLE %.2f), aux %.2f, "
+                            "sound callback %.2f, next command list %.2f; %.1f AX frames, %.0f voices\n",
+                            phase[0] / n, AxDspHle::TakeMailNanos() / 1e6 / n, phase[1] / n, phase[2] / n,
+                            phase[3] / n, axFrames / n, axFrames ? static_cast<double>(axVoices) / axFrames : 0.0);
                 }
                 // The speaker: audio pushed against the window's length (less means the game runs
                 // slower than real time), and pushes that found the output already empty (crackle).
