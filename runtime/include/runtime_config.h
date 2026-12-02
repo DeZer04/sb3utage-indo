@@ -366,7 +366,25 @@ inline void AdoptEarlierUserData(const std::filesystem::path& target) {
 }
 #endif
 
+// SB3UTAGE_DATA_DIR: the PC launcher (pc-launcher) names the folder it set up itself, ahead of
+// portable.txt and Documents, so the game and the launcher can never pick different ones.
+inline std::optional<std::filesystem::path> ForcedDataDirectory() {
+#ifdef _WIN32
+    if (const wchar_t* forced = _wgetenv(L"SB3UTAGE_DATA_DIR"); forced != nullptr && *forced != L'\0') {
+        return std::filesystem::path(forced);
+    }
+#elif !defined(__ANDROID__)
+    if (const char* forced = std::getenv("SB3UTAGE_DATA_DIR"); forced != nullptr && *forced != '\0') {
+        return std::filesystem::u8path(forced);
+    }
+#endif
+    return std::nullopt;
+}
+
 inline std::filesystem::path ApplicationDataDirectory() {
+    if (const auto forced = ForcedDataDirectory()) {
+        return *forced;
+    }
     if (const auto& portableRoot = PortableRootDirectory()) {
         return *portableRoot / kPortableUserDataDirectoryName;
     }
@@ -406,6 +424,8 @@ inline std::filesystem::path ApplicationDataDirectory() {
     return std::filesystem::current_path() / kApplicationDirectoryName;
 }
 
+inline bool WriteDefaultConfigFile(const std::filesystem::path& path);
+
 inline std::filesystem::path ResolveConfigPath() {
     return ApplicationDataDirectory() / kConfigFileName;
 }
@@ -418,9 +438,15 @@ inline void EnsureConfigFile() {
         return;
     }
 
+    WriteDefaultConfigFile(path);
+}
+
+// The Config.toml a new data folder starts with (EnsureConfigFile), also written on its own by
+// `WiiCompiled --write-default-config <path>` for the PC launcher.
+inline bool WriteDefaultConfigFile(const std::filesystem::path& path) {
     std::ofstream output(path);
     if (!output) {
-        return;
+        return false;
     }
     output << "# WiiCompiled user configuration\n"
               "# paths.dvd_root is your Sengoku Basara 3 Utage (S3HJ08), extracted with\n"
@@ -468,6 +494,7 @@ inline void EnsureConfigFile() {
               "# nand_root = \"D:\\\\WiiNand\"\n"
               "# retro_rewind_root = \"D:\\\\RetroRewind\\\\RetroRewind6\"\n"
               "# overlay_roots = [\"D:\\\\RetroRewind\"]\n";
+    return static_cast<bool>(output);
 }
 
 template <typename T>
