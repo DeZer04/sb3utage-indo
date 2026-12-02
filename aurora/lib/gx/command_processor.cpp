@@ -3188,8 +3188,8 @@ static u32 blended_2d_class() noexcept {
                                                                              : 8u;
 }
 
-// PowerVR (webgpu::g_skipAdditive2D) with Reduce Effects on: the 2D glows that add light flash yellow there in an
-// ultimate or Basara mode, so they are not drawn, but the HUD's. Reduce Effects off, they are drawn. Those sample the game's own pictures of its gauge (format GX_TF_RGBA8 |
+// PowerVR (webgpu::g_skipAdditive2D): the 2D glows that add light flash yellow there in an ultimate or Basara mode,
+// so they are not drawn, but the HUD's. Those sample the game's own pictures of its gauge (format GX_TF_RGBA8 |
 // _GX_TF_PC, 70), and an OPPO A54 drew them without a flash with every other glow skipped (1.0.7-dev20, a keep list
 // of "_70"): the full Sengoku Boost ring stays and the flicker is gone. A big one from those pictures is a burst, not
 // the gauge, and flashed orange or blue there (up to 3 x 4.5 the screen): only one at most 1.2 wide and high (the
@@ -3199,9 +3199,6 @@ static u32 blended_2d_class() noexcept {
 // kind drawn or skipped is logged once, 64 at most.
 static bool skip_additive_2d(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept {
   if (!webgpu::g_skipAdditive2D) LIKELY {
-    return false;
-  }
-  if (!webgpu::g_skipAdditive2DAlways && !g_reduceEffects.load(std::memory_order_relaxed)) {
     return false;
   }
   if (!(g_gxState.projType == GX_ORTHOGRAPHIC && g_gxState.blendMode == GX_BM_BLEND &&

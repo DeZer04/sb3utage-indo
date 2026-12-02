@@ -28,10 +28,8 @@ namespace aurora::webgpu {
 // stage (Mali on OpenGL ES), so a vertex shader that pulls its vertices fails to link.
 extern bool g_noVertexStorage;
 // Set in webgpu/gpu.cpp: the blended 2D draws that add light (the glows around a character in an ultimate
-// or Basara mode) may be left out. PowerVR, where they flash yellow (gx/command_processor.cpp): only while
-// Reduce Effects is on, unless g_skipAdditive2DAlways (gfx flag glowskip).
+// or Basara mode) are not drawn. PowerVR, where they flash yellow (gx/command_processor.cpp).
 extern bool g_skipAdditive2D;
-extern bool g_skipAdditive2DAlways;
 // Set in webgpu/gpu.cpp: PowerVR Rogue, blended draws with an EQUAL depth test take LEQUAL instead (gx.cpp).
 extern bool g_pvrEqualBlendFix;
 } // namespace aurora::webgpu

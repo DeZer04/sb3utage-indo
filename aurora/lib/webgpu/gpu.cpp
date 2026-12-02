@@ -147,9 +147,8 @@ bool g_indexPulling = false;
 bool g_vertexLoader = false;
 // The adapter has no storage buffers in the vertex stage (declared in gx/gx.hpp; see the compatibility limits).
 bool g_noVertexStorage = false;
-// PowerVR: the 2D additive glows are left out with Reduce Effects (declared in gx/gx.hpp; see choose_gpu_compat).
+// PowerVR: the 2D additive glows are not drawn (declared in gx/gx.hpp; see choose_gpu_compat).
 bool g_skipAdditive2D = false;
-bool g_skipAdditive2DAlways = false;
 // PowerVR Rogue: EQUAL depth tests on blended draws become LEQUAL (gx/gx.hpp; see choose_gpu_compat).
 bool g_pvrEqualBlendFix = false;
 // PowerVR: swapchain width rounded down to a multiple of 32 (see choose_gpu_compat).
@@ -360,15 +359,13 @@ static void choose_gpu_compat() {
   }
   // The glows drawn around a character in an ultimate or Basara mode (blended 2D draws that add light)
   // flash yellow on some frames on PowerVR: an OPPO A54 (GE8320), where the glow added red and green
-  // but no blue. Not drawing them (AURORA_DBG_SKIP_2D=add) ended it there with the HUD whole. From 1.0.7
-  // to 1.0.7.3 no PowerVR drew them; now they show, as the player wants the effect, and Reduce Effects
-  // (the switch the app points a PowerVR player to for flicker) leaves them out with the 3D glows.
-  // gfx flag glowskip leaves them out always (any GPU), noglowskip never.
-  g_skipAdditive2DAlways = !gfx_flag("noglowskip") && gfx_flag("glowskip");
-  g_skipAdditive2D = !gfx_flag("noglowskip") && (powervr || g_skipAdditive2DAlways);
+  // but no blue. Not drawing them (AURORA_DBG_SKIP_2D=add) ended it there with the HUD whole, so no
+  // PowerVR draws them: the flash around the character goes, the ultimate itself stays. 1.0.8-perf4
+  // drew them while Reduce Effects was off: the A54 flashed again, in an ultimate with and without
+  // Basara mode, and the user (2026-12-02) wants them off on PowerVR whatever the setting.
+  g_skipAdditive2D = !gfx_flag("noglowskip") && (powervr || gfx_flag("glowskip"));
   if (g_skipAdditive2D) {
-    Log.info("2D additive glows are left out {} (PowerVR yellow flash)",
-             g_skipAdditive2DAlways ? "always" : "while Reduce Effects is on");
+    Log.info("2D additive glows are not drawn (PowerVR yellow flash)");
   }
   // PowerVR Rogue's EQUAL depth test fails on blended draws: PPSSPP documents it for exactly the OPPO A54's
   // GE8320 driver (Vulkan 1.1.131, 1.13@5776728) and draws them with GREATER_OR_EQUAL. Oda Nobunaga's
