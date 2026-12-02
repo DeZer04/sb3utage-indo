@@ -133,6 +133,8 @@ void AuroraSetFill2D(bool on);
 void AuroraSetTexturePatches(bool enabled);
 // NSMBW: GX decoding time, renderer-lock wait and draw count since the last call (profiling).
 void AuroraTakeGxStats(uint64_t* processNanos, uint64_t* lockNanos, uint64_t* draws);
+// Of that GX time, the CPU vertex loader's decode and staging copy since the last call (sampled).
+uint64_t AuroraTakeGxDecodeNanos(void);
 // Time spent processing GX commands since start (Windows, BASARA_LOG_FPS or AuroraSetGxStatTiming; else 0).
 uint64_t AuroraGxProcessNanosTotal(void);
 // Draws since start, and GX timing on everywhere while the performance overlay shows.

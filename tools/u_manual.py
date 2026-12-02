@@ -4634,6 +4634,16 @@ PPC_NATIVE_OVERRIDE_VOID(802A39F8, UtageCaptionMove_HLE, (CpuContext* ctx), (ctx
     ('src/hle/gx/gx_stubs.cpp',
      '                  c.loadTexObjFast / n, c.loadTexObjHost / n, c.fifoWrites / n, c.dmaNotifies / n,\n                  c.dmaNotifiesFiltered / n);\n}\n',
      '                  c.loadTexObjFast / n, c.loadTexObjHost / n, c.fifoWrites / n, c.dmaNotifies / n,\n                  c.dmaNotifiesFiltered / n, c.dcOps / n, c.dcOpNanos / 1e6 / n);\n}\n'),
+    # 1.0.8 diagnostics: the GX thread's vertex decode time in the fps line (BASARA_LOG_FPS).
+    ('src/hle/vi.cpp',
+     '            AuroraTakeGxStats(&gxNanos, &lockNanos, &draws);\n            uint64_t copies = 0, creates = 0;\n',
+     '            AuroraTakeGxStats(&gxNanos, &lockNanos, &draws);\n            const uint64_t decodeNanos = AuroraTakeGxDecodeNanos();\n            uint64_t copies = 0, creates = 0;\n'),
+    ('src/hle/vi.cpp',
+     '            RT_LOGF(RT_TAG_VI,\n                    "fps %.1f: game %.2f ms (gx %.2f ms, lock wait %.2f ms, %.0f draws, %.1f copies, %.1f new copy "\n                    "textures), end_frame %.2f ms, pace %.2f ms, worst frame %.1f ms, jitter %.2f ms, %d over 20 ms\\n",\n',
+     '            RT_LOGF(RT_TAG_VI,\n                    "fps %.1f: game %.2f ms (gx %.2f ms, vertex decode %.2f ms, lock wait %.2f ms, %.0f draws, %.1f copies, %.1f new copy "\n                    "textures), end_frame %.2f ms, pace %.2f ms, worst frame %.1f ms, jitter %.2f ms, %d over 20 ms\\n",\n'),
+    ('src/hle/vi.cpp',
+     '                    "textures), end_frame %.2f ms, pace %.2f ms, worst frame %.1f ms, jitter %.2f ms, %d over 20 ms\\n",\n                    n * 1000.0 / window, times.gameMs / n, gxNanos / 1e6 / n, lockNanos / 1e6 / n, draws / n,\n                    copies / n, creates / n, times.endFrameMs / n, times.paceMs / n, times.worstMs,\n',
+     '                    "textures), end_frame %.2f ms, pace %.2f ms, worst frame %.1f ms, jitter %.2f ms, %d over 20 ms\\n",\n                    n * 1000.0 / window, times.gameMs / n, gxNanos / 1e6 / n, decodeNanos / 1e6 / n,\n                    lockNanos / 1e6 / n, draws / n,\n                    copies / n, creates / n, times.endFrameMs / n, times.paceMs / n, times.worstMs,\n'),
 ]
 
 

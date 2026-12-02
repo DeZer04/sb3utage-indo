@@ -617,6 +617,10 @@ static bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian);
 // decoded, for the runtime's BASARA_LOG_FPS breakdown.
 std::atomic<uint64_t> g_statProcessNanos{0}, g_statLockNanos{0};
 std::atomic<uint64_t> g_statProcessTotalNanos{0};  // never reset: slow-frame breakdowns take deltas
+// Of the GX time: the CPU vertex loader's decode and copy into staging (push_draw_vertices), sampled
+// like ProcessTimer: how much a decode spread over other cores could take off the GX thread.
+std::atomic<uint64_t> g_statDecodeNanos{0};
+thread_local uint32_t t_decodeCalls = 0;
 // Draws decoded, never reset: the performance overlay and AuroraTakeGxStats take deltas. Only the
 // decoding thread writes it, so a relaxed load and store count a draw (note_stat_draw): two
 // fetch_adds per draw were 5.1% of the GX thread in a busy battle (Poco X6). A draw decoded on
@@ -2488,10 +2492,15 @@ static gfx::Range push_draw_vertices(const CachedPipelineState& state, const uin
   if (scratch.size() < bytes) {
     scratch.resize(bytes);
   }
+  const bool timed = StatTiming() && ++t_decodeCalls % kStatSampleEvery == 0;
+  const uint64_t start = timed ? stat_now_ns() : 0;
   decode_vertices(state.decoder, vertices, vtxCount, scratch.data());
   gfx::Range range;
   u8* dst = gfx::map_verts_strided(bytes, stride, range);
   std::memcpy(dst, scratch.data(), bytes);
+  if (timed) {
+    g_statDecodeNanos.fetch_add((stat_now_ns() - start) * kStatSampleEvery, std::memory_order_relaxed);
+  }
   return range;
 }
 
@@ -3847,6 +3856,10 @@ extern "C" uint64_t AuroraGxDrawsTotal() {
 
 extern "C" void AuroraSetGxStatTiming(bool enabled) {
   aurora::gx::fifo::g_statTimingForced.store(enabled, std::memory_order_relaxed);
+}
+
+extern "C" uint64_t AuroraTakeGxDecodeNanos() {
+  return aurora::gx::fifo::g_statDecodeNanos.exchange(0, std::memory_order_relaxed);
 }
 
 extern "C" void AuroraTakeGxStats(uint64_t* processNanos, uint64_t* lockNanos, uint64_t* draws) {
