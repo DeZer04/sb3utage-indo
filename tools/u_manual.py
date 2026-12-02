@@ -4471,6 +4471,35 @@ extern "C" void UtageCaptionMove_HLE(CpuContext* ctx) {
 }
 PPC_NATIVE_OVERRIDE_VOID(802A39F8, UtageCaptionMove_HLE, (CpuContext* ctx), (ctx));
 '''),
+    # PC launcher (pc-launcher): SB3UTAGE_DATA_DIR names the data folder ahead of portable.txt and Documents;
+    # --write-default-config <path> writes the default Config.toml and exits.
+    ('include/runtime_config.h',
+     '\ninline std::filesystem::path ApplicationDataDirectory() {\n',
+     '\n// SB3UTAGE_DATA_DIR: the PC launcher (pc-launcher) names the folder it set up itself, ahead of\n// portable.txt and Documents, so the game and the launcher can never pick different ones.\ninline std::optional<std::filesystem::path> ForcedDataDirectory() {\n#ifdef _WIN32\n    if (const wchar_t* forced = _wgetenv(L"SB3UTAGE_DATA_DIR"); forced != nullptr && *forced != L\'\\0\') {\n        return std::filesystem::path(forced);\n    }\n#elif !defined(__ANDROID__)\n    if (const char* forced = std::getenv("SB3UTAGE_DATA_DIR"); forced != nullptr && *forced != \'\\0\') {\n        return std::filesystem::u8path(forced);\n    }\n#endif\n    return std::nullopt;\n}\n\ninline std::filesystem::path ApplicationDataDirectory() {\n'),
+    ('include/runtime_config.h',
+     'inline std::filesystem::path ApplicationDataDirectory() {\n    if (const auto& portableRoot = PortableRootDirectory()) {\n',
+     'inline std::filesystem::path ApplicationDataDirectory() {\n    if (const auto forced = ForcedDataDirectory()) {\n        return *forced;\n    }\n    if (const auto& portableRoot = PortableRootDirectory()) {\n'),
+    ('include/runtime_config.h',
+     '\ninline std::filesystem::path ResolveConfigPath() {\n',
+     '\ninline bool WriteDefaultConfigFile(const std::filesystem::path& path);\n\ninline std::filesystem::path ResolveConfigPath() {\n'),
+    ('include/runtime_config.h',
+     '\n    std::ofstream output(path);\n',
+     '\n    WriteDefaultConfigFile(path);\n}\n\n// The Config.toml a new data folder starts with (EnsureConfigFile), also written on its own by\n// `WiiCompiled --write-default-config <path>` for the PC launcher.\ninline bool WriteDefaultConfigFile(const std::filesystem::path& path) {\n    std::ofstream output(path);\n'),
+    ('include/runtime_config.h',
+     '    if (!output) {\n        return;\n    }\n',
+     '    if (!output) {\n        return false;\n    }\n'),
+    ('include/runtime_config.h',
+     '              "# overlay_roots = [\\"D:\\\\\\\\RetroRewind\\"]\\n";\n}\n',
+     '              "# overlay_roots = [\\"D:\\\\\\\\RetroRewind\\"]\\n";\n    return static_cast<bool>(output);\n}\n'),
+    ('src/main.cpp',
+     '#include <windows.h>\n#include <mmsystem.h>\n',
+     '#include <windows.h>\n#include <shellapi.h>\n#include <mmsystem.h>\n'),
+    ('src/main.cpp',
+     '// Runtime entry point: loads the configuration, brings up aurora and runs the game.\nint RuntimeMain(int argc, char** argv) {\n',
+     '// Runtime entry point: loads the configuration, brings up aurora and runs the game.\n// The PC launcher (pc-launcher): `--write-default-config <path>` writes the Config.toml a new data folder\n// starts with (RuntimeConfigFile::WriteDefaultConfigFile) and exits before anything else runs: no log\n// folder, no window, no game. Exit code 0 when the file was written.\nstatic bool WriteDefaultConfigRequested(int argc, char** argv, int& exitCode) {\n    if (argc != 3 || std::string_view(argv[1]) != "--write-default-config") {\n        return false;\n    }\n    std::filesystem::path path;\n#if defined(_WIN32)\n    // argv is in the ANSI code page: a user folder with other characters needs the wide command line.\n    int wideCount = 0;\n    if (LPWSTR* wide = CommandLineToArgvW(GetCommandLineW(), &wideCount)) {\n        if (wideCount == 3) {\n            path = std::filesystem::path(wide[2]);\n        }\n        LocalFree(wide);\n    }\n#endif\n    if (path.empty()) {\n        path = std::filesystem::u8path(argv[2]);\n    }\n    exitCode = RuntimeConfigFile::WriteDefaultConfigFile(path) ? 0 : 1;\n    return true;\n}\n\nint RuntimeMain(int argc, char** argv) {\n'),
+    ('src/main.cpp',
+     'int RuntimeMain(int argc, char** argv) {\n    // Must run before the transcript duplicates stdout/stderr: it decides what\n',
+     'int RuntimeMain(int argc, char** argv) {\n    if (int exitCode = 0; WriteDefaultConfigRequested(argc, argv, exitCode)) {\n        return exitCode;\n    }\n    // Must run before the transcript duplicates stdout/stderr: it decides what\n'),
 ]
 
 
