@@ -1,0 +1,11 @@
+<Project>
+  <PropertyGroup>
+    <!-- The PC launcher's version (shown in its window and sent as its User-Agent). -->
+    <Version>0.1.0</Version>
+    <Authors>DeZer04</Authors>
+    <Copyright>SB3Utage contributors, GPL-3.0</Copyright>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+</Project>

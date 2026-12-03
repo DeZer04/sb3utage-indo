@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- SB3UtageLauncher.exe, "SB3Utage Launcher": the PC launcher (game file, translation patches, Play). Built and published by
+       tools/b-pc-launcher.ps1, which first builds basara_disc.dll (pc-launcher/native) and passes it as NativeDll. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>12</LangVersion>
+    <RootNamespace>SB3Utage.Launcher</RootNamespace>
+    <AssemblyName>SB3UtageLauncher</AssemblyName>
+    <Product>SB3Utage Launcher</Product>
+    <AssemblyTitle>SB3Utage Launcher</AssemblyTitle>
+    <Description>SB3Utage Launcher: the game file, the translation patches and Play for SB3Utage.exe</Description>
+    <!-- app.ico and icon.png: the Android launcher icon (tools/make-icon.py). -->
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationVisualStyles>true</ApplicationVisualStyles>
+    <!-- Single-file publish: basara_disc.dll travels inside the exe and is unpacked by the host when first used. -->
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Launcher.Core\Launcher.Core.csproj" />
+    <EmbeddedResource Include="app.ico" LogicalName="app.ico" />
+    <EmbeddedResource Include="icon.png" LogicalName="icon.png" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(NativeDll)' != ''">
+    <None Include="$(NativeDll)" Link="basara_disc.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

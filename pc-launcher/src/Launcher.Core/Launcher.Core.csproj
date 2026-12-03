@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The launcher's logic without its window: patches (SB3UPAT1), the online list, the game file,
+       Config.toml, the runtime's folders. Shared by the launcher and its checks (tests/Launcher.Check). -->
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>SB3Utage.Launcher</RootNamespace>
+    <AssemblyName>SB3Utage.Launcher.Core</AssemblyName>
+    <LangVersion>12</LangVersion>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="lang\id.txt" LogicalName="lang.id.txt" />
+  </ItemGroup>
+</Project>
