@@ -28,7 +28,7 @@ The game's PowerPC code is recompiled to C++ ahead of time on a PC and built int
 - **Unduh** APK hanya dari halaman [Releases](../../releases) repository ini.
 - **Terjemahan Indonesia** teks game: di tab **Patch** layar awal aplikasi, pilih **Full Patch Indo**, **Full Indo + Tekstur Sin-Nohara** (Full Patch dengan mod tekstur buatan Sin-Nohara, sejak 1.0.4), atau **Deskripsi Only** lalu **Pasang**. Semuanya bisa diunduh langsung di aplikasi (daftar [`patches.json`](patches.json)); file `.patch` lain dipasang dari folder Download atau `SB3Utage/Patch`. Ganti ke Jepang asli kapan saja tanpa pasang ulang (Pengaturan > Sistem > Patch Terjemahan). Sejak 1.0.7, update patch cukup mengunduh file yang berubah.
 - **Pengaturan** ada di menu dalam game (tombol Back atau ikon roda gigi), dalam bahasa Inggris dan Indonesia.
-- **Pengguna GPU PowerVR** (misalnya OPPO A54, Helio P35 / PowerVR GE8320): sejak 1.0.7 ultimate dan Mode Basara tidak lagi berkilau kuning. Beberapa efek masih bisa berkedip oranye atau biru sesaat di battle: nyalakan Kurangi Efek di Pengaturan › Performa untuk menghilangkannya. Pakai preset Low atau render 0.5x–0.75x dengan Kunci 30 FPS, dan setelah update tunggu Shaders 100% sebelum main.
+- **Pengguna GPU PowerVR** (misalnya OPPO A54, Helio P35 / PowerVR GE8320): sejak 1.0.7 ultimate dan Mode Basara tidak lagi berkilau kuning. Beberapa efek masih bisa berkedip oranye atau biru sesaat di battle: nyalakan Kurangi Efek di Pengaturan › Performa untuk menghilangkannya. Pakai preset Low atau render 0.5x–0.75x dengan Batas FPS 30, dan setelah update tunggu Shaders 100% sebelum main.
 - **Dukung pengembangan:** [saweria.co/deozz](https://saweria.co/deozz) (DeZer04). Untuk pembuat tekstur: [saweria.co/SinNohara](https://saweria.co/SinNohara).
 - **Ada masalah?** Pengaturan > Sistem > **Kirim Log ke Telegram** (tombol yang sama juga ada di pesan error), lalu kirim ke [t.me/deoexp](https://t.me/deoexp). Atau **Bagikan Log**, lalu lampirkan zip-nya di [GitHub issue](../../issues) baru (lihat [Reporting a problem](#reporting-a-problem)).
 
@@ -36,13 +36,13 @@ The game's PowerPC code is recompiled to C++ ahead of time on a PC and built int
 
 ## Status
 
-**Current release: [1.0.7](../../releases)** (November 2026). The game plays on Android from boot through the menus, Story, Free Battle and Unification (Penyatuan Negeri), with sound, saving and loading. What changed in each version is on the [Releases](../../releases) page and in the app under **What's New**.
+**Current release: [1.0.8](../../releases)** (December 2026). The game plays on Android from boot through the menus, Story, Free Battle and Unification (Penyatuan Negeri), with sound, saving and loading. What changed in each version is on the [Releases](../../releases) page and in the app under **What's New**.
 
 Known limits:
 
-- The first start after installing or updating builds the game's shaders in the background (a few minutes, a counter in the corner shows how far); some effects can appear a moment late until it finishes.
-- Busy battles can drop below 30 FPS on slower phones: the game's own code is the limit there. The presets, 30 FPS Lock and GX Thread help.
-- **PowerVR GPUs** (for example the OPPO A54, Helio P35 with PowerVR GE8320): since 1.0.7 ultimates and Basara mode no longer flash yellow. Some effects can still flicker orange or blue for a moment in battle; Reduce Effects (Settings > Performance) removes them. These phones are CPU-bound: use the Low preset or a 0.5x-0.75x render resolution with the 30 FPS Lock, and after an update let Shaders reach 100% before playing (until then the game can stutter and a line of dialogue can repeat).
+- The first start after installing or updating builds the game's shaders in the background (a few minutes, a counter in the corner shows how far); some effects can appear a moment late until it finishes. PowerVR phones build them on a Preparing shaders screen before playing.
+- Busy battles can drop below 30 FPS on slower phones: the game's own code is the limit there. The presets, FPS Limit and GX Thread help. On Xiaomi phones (HyperOS) the system can hold the CPU at a low clock in battles.
+- **PowerVR GPUs** (for example the OPPO A54, Helio P35 with PowerVR GE8320): since 1.0.7 ultimates and Basara mode no longer flash yellow. Some effects can still flicker orange or blue for a moment in battle; Reduce Effects (Settings > Performance) removes them. These phones are CPU-bound: use the Low preset or a 0.5x-0.75x render resolution with FPS Limit 30, and after an update let Shaders reach 100% before playing (until then the game can stutter and a line of dialogue can repeat).
 - The Wii HOME Menu is not available (its button is hidden).
 
 ### Tested phones
@@ -64,16 +64,17 @@ Your phone is not here, or runs differently? Send a Share Log (see [Reporting a 
 
 | Area | What it has |
 |---|---|
-| **In-game menu** | Every setting is in the game's menu (Back, or the gear): Display, Graphics, Performance, Controls, Save Data, Textures and System. English and Indonesian. |
-| **Performance** | Presets (Extreme Low, Low, Default, Medium, High), **Game Speed** (110–200%), Frameskip (Off, 1-4), 30 FPS Lock, Cutscene 60 FPS, V-Sync, Dynamic Resolution, GX Thread, Thermal Control, Sustained Performance, Disable Fog, Reduce Effects (Experimental), Upload Memory. A device profile picks the settings on first start. |
-| **Shaders** | No waiting screen: shaders build in the background on the phone's small cores while you play, are kept on the phone (translated shaders and the driver's own cache) and load only when a scene needs them. |
+| **In-game menu** | Every setting is in the game's menu (Back, or the gear): a Quick tab with what you change most, then Display, Graphics, Performance, Controls, Save Data, Cheats, Texture Mods and Saves & System, rarely needed settings under Advanced. English and Indonesian. |
+| **Save states** | Save State (Experimental) in the game's menu: 5 slots, Save and Load side by side, a name per slot. |
+| **Performance** | Presets (Extreme Low, Low, Default, Medium, High), **Game Speed** (110–200%), Frameskip (Off, 1-4), FPS Limit (60, 50, 45, 40, 30, 20, 15), Cutscene 60 FPS, V-Sync, Dynamic Resolution, GX Thread, Thermal Control, Sustained Performance, Disable Fog, Reduce Effects (Experimental), Upload Memory. A device profile picks the settings on first start. |
+| **Shaders** | No waiting screen: shaders build in the background on the phone's small cores while you play, are kept on the phone (translated shaders and the driver's own cache) and load only when a scene needs them. PowerVR phones build them on a Preparing shaders screen first, one at a time. |
 | **Graphics** | Renderer (Auto, Vulkan, WebGPU 1.2, OpenGL ES (Experimental)), Render and Display Resolution, upscalers, Texture Detail, Graphics Compatibility for GPUs whose drivers break the models, custom GPU drivers. |
-| **Display** | Aspect Ratio (4:3, 16:9, Fill Screen with Widescreen 3D and Proportional HUD (Experimental)), Camera Distance for a wider battle view, Lock Target (Experimental), Performance Overlay (Bar or Minimal, chosen items, frame-time graph). |
-| **Controls** | On-screen Classic Controller with one icon per move, a layout editor and opacity, touch camera and its sensitivity, LOCK, zoom and Switch Character buttons, Button Symbols (Default, PlayStation 3, Xbox), Swap ○ and ×, Touch Skin (your own pictures); gamepads in the Classic Controller layout with remappable buttons. |
+| **Display** | Screen Orientation (landscape, portrait with the controls below the picture, auto-rotate), Aspect Ratio (4:3, 16:9, Fill Screen with Widescreen 3D and Proportional HUD (Experimental)), Screen Colours (brightness, contrast, saturation, gamma) and Smooth Edges (FXAA), Camera Distance for a wider battle view, Top-Down Camera (Experimental), Lock Target (Experimental), Performance Overlay (Bar or Minimal, chosen items, frame-time graph). |
+| **Controls** | On-screen Classic Controller with one icon per move, a layout editor and opacity (down to 0%: invisible but working), touch camera and its sensitivity, LOCK, zoom and Switch Character buttons, Button Symbols (Default, PlayStation 3, Xbox), Swap ○ and ×, Touch Skin (your own pictures); gamepads in the Classic Controller layout with remappable buttons. |
 | **Textures** | Texture mods (.png or .dds, Dolphin names) in their own folders, ticked and ordered in the Textures tab; Texture Size (Full, 2x, 1x) to shrink large mod textures on phones with little RAM; texture dumping (also per session), Save On-Screen Textures, Reload Textures, Import Mod (.zip), texture key reports, HD Textures. |
-| **Extras** | Built-in recorder (the game's picture and sound, without the touch buttons, to Movies/SB3Utage); cheats (Infinite HP, Infinite Basara, Infinite Sengoku Boost, Money, Unlock All). |
+| **Extras** | Built-in recorder (the game's picture and sound, without the touch buttons, to Movies/SB3Utage); subtitles under battle cutscenes with a translation patch that has them; cheats (Infinite HP, Infinite Basara, Infinite Sengoku Boost, Money, Unlock All), More Cheats (ready-made versions of popular Wii codes) and Gecko Codes (Experimental, codes that change the game's data). |
 | **Launcher** | Start screen with the game's disc, Play and Saweria support, and Patch, Game and About tabs; portrait or landscape. Translation patches download in the app, and a patch update fetches only the files that changed. |
-| **Tools** | Save backup and import, Share Log, Send Log to Telegram (also on error messages), Device Info, Testing Options (env.txt), Reset and Clear, What's New, Credits. |
+| **Tools** | Save backup and import, Start New Save, Share Log, Send Log to Telegram (also on error messages), Device Info, Testing Options (env.txt), Reset and Clear, What's New, Credits. |
 
 ## Getting started
 
@@ -81,7 +82,7 @@ Your phone is not here, or runs differently? Send a Share Log (see [Reporting a 
 
 1. Install the APK from this repository's [latest release](../../releases). Do not use APKs from anywhere else.
 2. Open the app and allow file access when asked (the logs, saves and texture mods live in `SB3Utage/` (an older `SB3UtageINDO/` moves there by itself) on the phone).
-3. Pick your own dump of the game (`.iso` or `.rvz`, Wii NTSC-J `S3HJ08`). Unpack it once (about 4 GB) or play it straight from the file; after that the app opens on its start screen: the game's disc, Play, and the Patch, Game and About tabs.
+3. Pick your own dump of the game (`.iso`, `.rvz`, `.wbfs` or `.nkit.iso`, Wii NTSC-J `S3HJ08`). Unpack it once (about 4 GB) or play it straight from the file; after that the app opens on its start screen: the game's disc, Play, and the Patch, Game and About tabs.
 4. The first start chooses settings for your phone and builds the shaders in the background. Change any setting from the game's menu (Back, or the gear).
 
 **Indonesian translation:** the game's own text (dialogue, menus) comes as a `.patch` file (only the differences from the original disc: about 265 MB for Full Patch Indo, 322 MB with Sin-Nohara's textures). In the **Patch** tab of the start screen choose **Full Patch Indo**, **Full Indo + Sin-Nohara Textures** or **Deskripsi Only** and **Install**: the patch is built from your own dump, whether the app reads the ISO/RVZ or unpacked it, into `SB3Utage/Riivolution/<patch>`; your game file is not changed. Each patch keeps its own folder, so switching between Indonesian and the original Japanese is instant, in the Patch tab or in Settings > System > **Translation Patch** (after Restart). When a newer version of an installed patch comes out, 1.0.7 and later download only the files that changed (about 89 MB from Full Patch Indo 1.3 to 1.3.2). A Riivolution package copied by hand into `SB3Utage/Riivolution` (its `riivolution` and `S3HJ08` folders) shows up there too.
