@@ -5045,6 +5045,14 @@ namespace {
     ('src/ppc_helpers.cpp',
      '{\n    return static_cast<uint32_t>(GetTimeBase() >> 32);\n}\n',
      '{\n    if (DetClock::Enabled()) {\n        return static_cast<uint32_t>(GetTimeBase() >> 32);\n    }\n    if (t_timeBaseStep == 2) {\n        t_timeBaseStep = 0;\n        return static_cast<uint32_t>(t_timeBaseRead >> 32);\n    }\n    t_timeBaseRead = GetTimeBase();\n    t_timeBaseStep = 1;\n    return static_cast<uint32_t>(t_timeBaseRead >> 32);\n}\n'),
+    # utage_topcam.cpp (1.0.8, a new file) names its two overrides in Utage terms: u_remap, which reads every hook as a
+    # Basara address, wrapped them in #if 0 and u_clean dropped them (the top-down camera was gone after u_port).
+    ('src/hle/utage_topcam.cpp',
+     '#if 0  // u_remap: no Utage address\nPPC_NATIVE_OVERRIDE_VOID(80150FAC, UtageTopCamGetView_HLE, (CpuContext* ctx), (ctx));\n#endif\n',
+     'PPC_NATIVE_OVERRIDE_VOID(80150FAC, UtageTopCamGetView_HLE, (CpuContext* ctx), (ctx));\n'),
+    ('src/hle/utage_topcam.cpp',
+     '#if 0  // u_remap: no Utage address\nPPC_NATIVE_OVERRIDE_VOID(80151060, UtageTopCamGetProjection_HLE, (CpuContext* ctx), (ctx));\n#endif\n',
+     'PPC_NATIVE_OVERRIDE_VOID(80151060, UtageTopCamGetProjection_HLE, (CpuContext* ctx), (ctx));\n'),
 ]
 
 
