@@ -328,6 +328,14 @@ public:
     void ReadRaw(u64 offset, u8* out, size_t size) override { ReadExact(read_, offset, out, size); }
 
     void SelectPartition(u64 partition, const u8* header) override {
+        // Discs whose partitions keep no hashes (disc header 0x60 not zero) or no encryption (0x61): a Wii NKit
+        // image (.nkit.iso, Nanook's NKit) drops both, so its partition data lies plain and in one piece; a
+        // development disc may only skip the encryption. Read as Dolphin does (DiscIO/VolumeWii.cpp,
+        // m_has_hashes / m_has_encryption). Junk NKit took out needs nothing: files are found through the FST.
+        u8 flags[2];
+        ReadExact(read_, 0x60, flags, sizeof(flags));
+        hashes_ = flags[0] == 0;
+        encrypted_ = flags[1] == 0;
         // The ticket's title key, under the Wii's retail common key; the disc's ID check has already
         // ruled out everything that isn't this retail game.
         static constexpr u8 kCommonKey[16] = {0xEB, 0xE4, 0x2A, 0x22, 0x5E, 0x85, 0x93, 0xE4,
@@ -342,6 +350,10 @@ public:
     }
 
     void ReadData(u64 offset, u8* out, size_t size) override {
+        if (!hashes_) {
+            ReadExact(read_, dataStart_ + offset, out, size);
+            return;
+        }
         while (size != 0) {
             const u64 block = offset / kBlockData;
             const u8* run = LoadRun(block / kRunBlocks);
@@ -373,7 +385,7 @@ private:
             std::fill(run.begin() + static_cast<std::ptrdiff_t>(blocks * kBlockTotal), run.end(), u8{0});
         }
         ReadExact(read_, dataStart_ + start, run.data(), static_cast<size_t>(blocks * kBlockTotal));
-        for (u64 b = 0; b < blocks; ++b) {
+        for (u64 b = 0; b < blocks && encrypted_; ++b) {
             u8* block = run.data() + b * kBlockTotal;
             // Each block's data is chained from an IV kept in its still-encrypted hash area.
             aes_->DecryptCbc(block + 0x3D0, block + kBlockHeader, block + kBlockHeader, kBlockData);
@@ -383,6 +395,8 @@ private:
 
     const ReadAt& read_;
     std::unique_ptr<Aes128> aes_;
+    bool hashes_ = true;     // the partition data is in 0x8000-byte blocks with their hash areas
+    bool encrypted_ = true;  // and those blocks' data is encrypted
     u64 dataStart_ = 0;
     u64 dataSize_ = 0;  // the partition's encrypted size, from its header (0: unknown)
     PieceCache runs_;
