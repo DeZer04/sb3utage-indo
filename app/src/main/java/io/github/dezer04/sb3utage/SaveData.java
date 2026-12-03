@@ -178,6 +178,47 @@ final class SaveData {
         run(activity, false, Uri.fromFile(copy), null, endGame, done);
     }
 
+    /**
+     * Settings > Save Data > Start New Save: the save in use is backed up as an import's is (Undo Last Import brings it
+     * back), then removed with its banner, and so is the automatic copy, which would otherwise come back at the next
+     * start (autoRestore). The game makes a new save when it starts. `endGame` runs first, as for an import.
+     */
+    static void startOver(Activity activity, Runnable endGame, Runnable done) {
+        if (endGame != null) endGame.run();
+        new Thread(() -> {
+            String error = null;
+            Throwable cause = null;
+            final File dir = saveDir(activity);
+            try {
+                Thread.sleep(600);  // let the ended game's process go before its files are removed
+                if (!new File(dir, SAVE).isFile()) throw new IOException(Tr.t("There is no save yet."));
+                backUpBeforeImport(activity, dir);
+                for (String path : new String[] {SAVE, BANNER}) {
+                    final File file = new File(dir, path);
+                    if (file.isFile() && !file.delete()) throw new IOException("cannot delete " + file);
+                }
+                final File copy = autoCopy();
+                if (copy != null && copy.isFile() && !copy.delete()) throw new IOException("cannot delete " + copy);
+            } catch (Exception e) {
+                Log.e(TAG, "new save failed", e);
+                error = e.getMessage() != null ? e.getMessage() : e.toString();
+                cause = e;
+            }
+            final String failure = error;
+            final Throwable why = cause;
+            activity.runOnUiThread(() -> {
+                if (done != null) done.run();
+                if (failure != null) {
+                    LogShare.errorSheet(activity, Tr.t("New save failed"), failure, dir.getPath(), why).show();
+                } else {
+                    new Sheet(activity, Tr.t("Ready for a new save"), Tr.t("Start the game: it begins from the start, "
+                            + "as on a new Wii. Undo Last Import brings the old save back."))
+                            .action(Tr.t("OK"), null, true, false, null).show();
+                }
+            });
+        }, "save-data").start();
+    }
+
     /** Export or import on a worker thread, then a sheet with the outcome. `shownPath`: where an export went. */
     private static void run(Activity activity, boolean export, Uri uri, String shownPath, Runnable endGame,
                             Runnable done) {

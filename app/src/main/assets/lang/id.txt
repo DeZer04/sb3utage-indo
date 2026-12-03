@@ -1125,3 +1125,11 @@ Done: applied to your save in a moment.	Selesai: diterapkan ke save-mu sebentar 
 Applied when the game runs with your save loaded.	Diterapkan saat game berjalan dengan save termuat.
 Top-Down Camera (Experimental)	Kamera Atas (Eksperimental)
 Battles seen from above, as in Diablo: your character in the middle, the view turning with the game's camera. Low, Medium and High set how steep and far. Cutscenes keep their own camera. Roofs, gates and walls between the camera and your character are cut away.	Battle dilihat dari atas, seperti Diablo: karaktermu di tengah, pandangan ikut berputar dengan kamera game. Low, Medium, dan Tinggi mengatur seberapa curam dan jauh. Cutscene tetap memakai kameranya sendiri. Atap, gerbang, dan tembok di antara kamera dan karaktermu dipotong agar tidak menghalangi.
+Start New Save	Mulai Save Baru
+The game starts again from the beginning, as on a new Wii. Your save is backed up first: Undo Last Import brings it back.	Game dimulai lagi dari awal, seperti di Wii baru. Save-mu dibackup dulu: Batalkan Impor Terakhir mengembalikannya.
+Start Over	Mulai dari Awal
+Start a new save?	Mulai save baru?
+Every general, level, weapon and unlock goes back to the start. Your save is backed up first, and Undo Last Import brings it back. A running game is closed without saving.	Semua jenderal, level, senjata, dan yang sudah terbuka kembali ke awal. Save-mu dibackup dulu, dan Batalkan Impor Terakhir mengembalikannya. Game yang sedang berjalan ditutup tanpa menyimpan.
+New save failed	Save baru gagal
+Ready for a new save	Siap untuk save baru
+Start the game: it begins from the start, as on a new Wii. Undo Last Import brings the old save back.	Mulai game: permainan dimulai dari awal, seperti di Wii baru. Batalkan Impor Terakhir mengembalikan save lama.

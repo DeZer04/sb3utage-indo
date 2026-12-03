@@ -53,6 +53,8 @@ public final class LauncherActivity extends Activity {
     static final String ACTION_UPDATE = "update";
     /** Replace the save with EXTRA_FILE (a backup), or undo the last import when there is none. */
     static final String ACTION_IMPORT_SAVE = "importSave";
+    /** Settings > Save Data > Start New Save: the save is backed up and removed (SaveData.startOver). */
+    static final String ACTION_NEW_SAVE = "newSave";
     /** Settings > Reset and Clear from inside the game: EXTRA_FILE holds the picks (DevTools.pack). */
     static final String ACTION_RESET = "reset";
     /** The first page's patch list: the running game is ended first. */
@@ -137,6 +139,7 @@ public final class LauncherActivity extends Activity {
         if (start != null && (start.getBooleanExtra(EXTRA_RESTART_GAME, false)
                 || ACTION_UPDATE.equals(start.getStringExtra(EXTRA_ACTION))
                 || ACTION_IMPORT_SAVE.equals(start.getStringExtra(EXTRA_ACTION))
+                || ACTION_NEW_SAVE.equals(start.getStringExtra(EXTRA_ACTION))
                 || ACTION_RESET.equals(start.getStringExtra(EXTRA_ACTION)))) {
             setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         }
@@ -204,6 +207,16 @@ public final class LauncherActivity extends Activity {
             refresh();
             if (path != null) SaveData.importFile(this, new File(path), this::endGame, done);
             else SaveData.undoLastImport(this, this::endGame, done);
+        } else if (ACTION_NEW_SAVE.equals(action)) {
+            // As an import: the game's process ends first, so it cannot write the save back.
+            warned = true;
+            final Runnable done = () -> {
+                launched = false;
+                refresh();  // Play, under the outcome
+            };
+            launched = true;  // no button while it works
+            refresh();
+            SaveData.startOver(this, this::endGame, done);
         } else if (ACTION_RESET.equals(action)) {
             // The game's process ends first: it holds these files open.
             warned = true;

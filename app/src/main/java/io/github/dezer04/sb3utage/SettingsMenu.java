@@ -1101,6 +1101,22 @@ final class SettingsMenu {
                                 + " " + android.text.format.DateFormat.getTimeFormat(activity)
                                         .format(new java.util.Date(last.lastModified())),
                 Tr.t("Undo"), last != null, this::confirmUndoImport);
+        actionRow(Tr.t("Start New Save"), Tr.t("The game starts again from the beginning, as on a new Wii. Your save "
+                        + "is backed up first: Undo Last Import brings it back."),
+                Tr.t("Start Over"), () -> {
+                    if (!SaveData.hasSave(activity)) {
+                        android.widget.Toast.makeText(activity, Tr.t("There is no save yet."),
+                                android.widget.Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    new Sheet(activity, Tr.t("Start a new save?"), Tr.t("Every general, level, weapon and unlock goes back "
+                            + "to the start. Your save is backed up first, and Undo Last Import brings it back. A "
+                            + "running game is closed without saving."))
+                            .action(Tr.t("Start Over"), null, true, false,
+                                    () -> ((GameActivity) activity).toLauncher(LauncherActivity.ACTION_NEW_SAVE, null))
+                            .action(Tr.t("Cancel"), null, false, false, null)
+                            .show();
+                });
     }
 
     /**
