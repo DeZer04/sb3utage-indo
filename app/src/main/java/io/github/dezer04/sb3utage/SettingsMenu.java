@@ -1445,7 +1445,7 @@ final class SettingsMenu {
         cameraDistanceRow();
         choiceRow(Tr.t("Top-Down Camera (Experimental)"), Tr.t("Battles seen from above, as in Diablo: your character "
                         + "in the middle, the view turning with the game's camera. Low, Medium and High set how steep and "
-                        + "far. Cutscenes keep their own camera. Roofs and gates can block the view."),
+                        + "far. Cutscenes keep their own camera. Roofs, gates and walls between the camera and your character are cut away."),
                 new String[] {Tr.t("Off"), Tr.t("Low"), Tr.t("Medium"), Tr.t("High")}, settings.topCamera(), true,
                 which -> settings.setTopCamera(which));
         toggleRow(Tr.t("Drag to Turn Camera"), Tr.t("Drag on the empty right side of the screen to turn the camera. The right stick is hidden while this is on."),

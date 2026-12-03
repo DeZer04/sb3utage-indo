@@ -11,7 +11,13 @@
 // The camera's fields stay the game's (its logic, collision, LAN and save states see the usual camera); the matrix
 // at +0xC0 is rebuilt from them at every update. Cutscene and scripted cameras (other cameras, modes 6/8/9) are left
 // alone, and the change in and out eases over 0.3 s. Not in a LAN session (Cheats::Available).
-// PC: BASARA_TOPCAM=1..3 (the levels below) or BASARA_TOPCAM=pitch,distance (degrees, battle units).
+// Roofs, gates and high walls between the eye and the player would hide the player from up there, so the camera cuts
+// them away as top-down games do: getProjection (vt+0x40, 0x80151060) is this file's too, and builds the projection
+// again (the game's perspective, 0x8066D188) with its near plane moved up to kCutHeight above the point looked at.
+// Nothing nearer to the eye than that is drawn or kept by the culling (sCamera multiplies both); the player, the
+// ground and the people on it stay. GX fog, given the game's own near and far, thins out with it.
+// PC: BASARA_TOPCAM=1..3 (the levels below) or BASARA_TOPCAM=pitch,distance (degrees, battle units);
+// BASARA_TOPCAM_CUT=height (battle units above the point looked at, 0 = no cutaway).
 #include "hle_stubs.h"
 #include "abi_bridge.h"
 #include "ppc_runtime.h"
@@ -39,9 +45,14 @@ constexpr uint32_t kGamePtr = 0x808F3498u;           // the game: player 1's bat
 constexpr uint32_t kCameraSystemPtr = 0x808F3FB0u;   // sCamera: viewport 0's camera at +0x34
 constexpr uint32_t kPlCameraVtable = 0x808AC8C8u;    // uPlCamera
 constexpr uint32_t kLookAt = 0x8066CE4Cu;            // MtMatrix::lookAt(out, eye, target, up), 16-byte vectors
+// The perspective (out, f1 near, f2 far, f3 fovY in radians, f4 aspect): GX's [-w, 0] depth, as C_MTXPerspective. The
+// camera passes +0x24, +0x20, +0x2C times the float at kDegToRad, and +0x28.
+constexpr uint32_t kPerspective = 0x8066D188u;
+constexpr uint32_t kDegToRad = 0x808F52A0u;
 constexpr uint32_t kModeFollow = 5u;
 constexpr float kBlendSeconds = 0.3f;
 constexpr float kPlayerHeight = 100.0f;  // the point looked at: the player's middle, not the feet
+constexpr float kCutHeight = 400.0f;     // the cutaway: nothing drawn this far above that point, toward the eye
 
 struct Level {
     float pitch;     // degrees above the horizon
@@ -56,6 +67,9 @@ bool g_fromEnv = false;
 float g_blend = 0.0f;  // 0 = the game's camera, 1 = top-down
 uint32_t g_blendCamera = 0;
 std::chrono::steady_clock::time_point g_lastCall{};
+// getView's cutaway for getProjection: the near plane for g_cutCamera, 0 for none.
+float g_cutNear = 0.0f;
+uint32_t g_cutCamera = 0;
 
 struct Vec {
     float x, y, z;
@@ -106,6 +120,23 @@ Level CurrentLevel() {
     ReadEnv();
     if (g_fromEnv) return g_envLevel;
     return kLevels[std::clamp(g_level.load(std::memory_order_relaxed), 0, 3)];
+}
+
+float CutHeight() {
+    static const float s_height = [] {
+        const char* env = std::getenv("BASARA_TOPCAM_CUT");
+        return env != nullptr && *env != '\0' ? std::max(0.0f, std::strtof(env, nullptr)) : kCutHeight;
+    }();
+    return s_height;
+}
+
+// The near plane of the cutaway at this blend (t, eased): it moves out with the eye, a step behind it.
+float CutNear(const Level& level, float t) {
+    const float height = CutHeight();
+    if (height <= 0.0f) return 0.0f;
+    const float sinPitch = std::sin(level.pitch * 0.01745329252f);
+    if (!(sinPitch > 0.1f)) return 0.0f;
+    return std::max(0.0f, level.distance - height / sinPitch) * t * t;
 }
 
 // Player 1's battle camera, shown in viewport 0: the only camera this changes.
@@ -186,17 +217,23 @@ extern "C" void UtageTopCamGetView_HLE(CpuContext* ctx) {
             WriteVec(frame + 0x20u, Lerp(ReadVec(camera + 0x50u), target, t), Memory::Read32(camera + 0x5Cu));
             WriteVec(frame + 0x30u, up, Memory::Read32(camera + 0x4Cu));
             lookAt(frame + 0x10u, frame + 0x20u, frame + 0x30u);
+            g_cutNear = CutNear(level, t);
+            g_cutCamera = camera;
             static bool s_logged = false;
             if (!s_logged && g_blend >= 1.0f) {
                 s_logged = true;
                 const Vec e = ReadVec(camera + 0x30u), g = ReadVec(camera + 0x50u);
                 const float dx = g.x - e.x, dy = g.y - e.y, dz = g.z - e.z;
-                RT_LOGF(RT_TAG_VI, "camera: top-down on (pitch %.0f, distance %.0f; the game's camera %.0f from its target)\n",
-                        level.pitch, level.distance, std::sqrt(dx * dx + dy * dy + dz * dz));
+                RT_LOGF(RT_TAG_VI, "camera: top-down on (pitch %.0f, distance %.0f, cutaway near %.0f; the game's camera "
+                        "%.0f from its target, near %.1f, far %.0f)\n", level.pitch, level.distance, g_cutNear,
+                        std::sqrt(dx * dx + dy * dy + dz * dz), ReadF32(camera + 0x24u), ReadF32(camera + 0x20u));
             }
+        } else if (camera == g_cutCamera) {
+            g_cutNear = 0.0f;
         }
     } else if (camera == g_blendCamera) {
         g_blend = 0.0f;  // a cutscene's camera took the screen: back to the game's at once
+        if (camera == g_cutCamera) g_cutNear = 0.0f;
     }
 
     for (uint32_t i = 0; i < 64u; i += 4u) Memory::Write32(out + i, Memory::Read32(camera + 0xC0u + i));
@@ -205,6 +242,39 @@ extern "C" void UtageTopCamGetView_HLE(CpuContext* ctx) {
     ctx->lr = lr;
 }
 PPC_NATIVE_OVERRIDE_VOID(80150FAC, UtageTopCamGetView_HLE, (CpuContext* ctx), (ctx));
+
+// MtCamera::getProjection (uBasaraCamera vt+0x40): r3 the Mtx44 out, r4 the camera. As the game, then the cutaway.
+extern "C" void UtageTopCamGetProjection_HLE(CpuContext* ctx) {
+    const uint32_t out = static_cast<uint32_t>(ctx->gpr[3]);
+    const uint32_t camera = static_cast<uint32_t>(ctx->gpr[4]);
+    const uint32_t sp = static_cast<uint32_t>(ctx->gpr[1]);
+    const uint32_t lr = ctx->lr;
+    const uint32_t frame = (sp - 0x20u) & ~0xFu;
+    ctx->gpr[1] = frame;
+    Memory::Write32(frame, sp);
+    const float nearGame = ReadF32(camera + 0x24u);
+    auto perspective = [&](float nearZ) {
+        ctx->gpr[3] = camera + 0x100u;
+        ctx->fpr[1].d = nearZ;
+        ctx->fpr[2].d = ReadF32(camera + 0x20u);
+        ctx->fpr[3].d = ReadF32(kDegToRad) * ReadF32(camera + 0x2Cu);
+        ctx->fpr[4].d = ReadF32(camera + 0x28u);
+        InvokeIndirectCpu(kPerspective, ctx);
+    };
+    uint64_t result = 0;
+    const uint32_t main = Memory::Read32(kMainPtr);
+    if (Memory::Read32(main + 0x60u) == 0 && Memory::Read8(main + 0x64u) != 0) {
+        perspective(nearGame);
+        result = ctx->gpr[3];
+    }
+    if (camera == g_cutCamera && g_cutNear > nearGame && g_cutNear < ReadF32(camera + 0x20u)) perspective(g_cutNear);
+
+    for (uint32_t i = 0; i < 64u; i += 4u) Memory::Write32(out + i, Memory::Read32(camera + 0x100u + i));
+    ctx->gpr[3] = result;
+    ctx->gpr[1] = sp;
+    ctx->lr = lr;
+}
+PPC_NATIVE_OVERRIDE_VOID(80151060, UtageTopCamGetProjection_HLE, (CpuContext* ctx), (ctx));
 
 void UtageSetTopCamera(int level) {
     g_level.store(std::clamp(level, 0, 3), std::memory_order_relaxed);
