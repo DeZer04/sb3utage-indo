@@ -328,6 +328,14 @@ public:
     void ReadRaw(u64 offset, u8* out, size_t size) override { ReadExact(read_, offset, out, size); }
 
     void SelectPartition(u64 partition, const u8* header) override {
+        // Discs whose partitions keep no hashes (disc header 0x60 not zero) or no encryption (0x61): a Wii NKit
+        // image (.nkit.iso, Nanook's NKit) drops both, so its partition data lies plain and in one piece; a
+        // development disc may only skip the encryption. Read as Dolphin does (DiscIO/VolumeWii.cpp,
+        // m_has_hashes / m_has_encryption). Junk NKit took out needs nothing: files are found through the FST.
+        u8 flags[2];
+        ReadExact(read_, 0x60, flags, sizeof(flags));
+        hashes_ = flags[0] == 0;
+        encrypted_ = flags[1] == 0;
         // The ticket's title key, under the Wii's retail common key; the disc's ID check has already
         // ruled out everything that isn't this retail game.
         static constexpr u8 kCommonKey[16] = {0xEB, 0xE4, 0x2A, 0x22, 0x5E, 0x85, 0x93, 0xE4,
@@ -342,6 +350,10 @@ public:
     }
 
     void ReadData(u64 offset, u8* out, size_t size) override {
+        if (!hashes_) {
+            ReadExact(read_, dataStart_ + offset, out, size);
+            return;
+        }
         while (size != 0) {
             const u64 block = offset / kBlockData;
             const u8* run = LoadRun(block / kRunBlocks);
@@ -373,7 +385,7 @@ private:
             std::fill(run.begin() + static_cast<std::ptrdiff_t>(blocks * kBlockTotal), run.end(), u8{0});
         }
         ReadExact(read_, dataStart_ + start, run.data(), static_cast<size_t>(blocks * kBlockTotal));
-        for (u64 b = 0; b < blocks; ++b) {
+        for (u64 b = 0; b < blocks && encrypted_; ++b) {
             u8* block = run.data() + b * kBlockTotal;
             // Each block's data is chained from an IV kept in its still-encrypted hash area.
             aes_->DecryptCbc(block + 0x3D0, block + kBlockHeader, block + kBlockHeader, kBlockData);
@@ -383,9 +395,87 @@ private:
 
     const ReadAt& read_;
     std::unique_ptr<Aes128> aes_;
+    bool hashes_ = true;     // the partition data is in 0x8000-byte blocks with their hash areas
+    bool encrypted_ = true;  // and those blocks' data is encrypted
     u64 dataStart_ = 0;
     u64 dataSize_ = 0;  // the partition's encrypted size, from its header (0: unknown)
     PieceCache runs_;
+};
+
+// --- WBFS (Wii Backup Manager, USB loaders) ------------------------------------------------------------
+
+// One disc in a WBFS container, read as the ISO it stands for. The container starts with a header ("WBFS",
+// its size in hard-disk sectors, the shifts of the hard-disk and WBFS sector sizes, then the disc table);
+// the first disc's info follows one hard-disk sector in: a copy of the disc's first 0x100 bytes, then one
+// big-endian 16-bit WBFS sector number for every WBFS-sector-sized piece of a dual-layer disc, 0 for a piece
+// the backup left out (nothing the game reads: padding and unused space). Dolphin's WbfsBlob.cpp reads it
+// the same way. The ISO reader on top decrypts the partition as for an ISO.
+class WbfsImage final : public Image {
+public:
+    WbfsImage(const ReadAt& read, size_t cached)
+        : file_(read),
+          isoRead_([this](uint64_t offset, void* out, size_t size) { return ReadDisc(offset, static_cast<u8*>(out), size); }),
+          iso_(isoRead_, cached) {
+        u8 head[13];
+        ReadExact(file_, 0, head, sizeof(head));
+        const u64 hdSectors = Be32(head + 4);
+        const unsigned hdShift = head[8];
+        const unsigned wbfsShift = head[9];
+        if (hdSectors == 0 || hdShift < 9 || hdShift > 16 || wbfsShift < 15 || wbfsShift > 30) Fail(kDamaged);
+        // The container's size, from its header: the first part of a split set (.wbfs with .wbf1, .wbf2 next
+        // to it, for FAT32 cards) and a copy cut short are both shorter.
+        const u64 fileSize = hdSectors << hdShift;
+        u8 last = 0;
+        tl_lastRead = fileSize - 1;
+        if (!file_(fileSize - 1, &last, 1)) {
+            Fail("That WBFS file is incomplete, or the first part of a split one (.wbf1 files next to it). Copy "
+                 "it again, or join it into one .wbfs (Wii Backup Manager), then choose it again.");
+        }
+        if (head[12] == 0) Fail("That WBFS file holds no game.");
+        sectorShift_ = wbfsShift;
+        constexpr u64 kDualLayerBytes = u64{143432} * 2 * kBlockTotal;
+        const u64 count = kDualLayerBytes >> wbfsShift;
+        std::vector<u8> raw(static_cast<size_t>(count * 2));
+        ReadExact(file_, (u64{1} << hdShift) + 0x100, raw.data(), raw.size());
+        table_.resize(static_cast<size_t>(count));
+        u64 highest = 0;
+        for (size_t i = 0; i < table_.size(); ++i) {
+            table_[i] = Be16(raw.data() + i * 2);
+            highest = std::max<u64>(highest, table_[i]);
+        }
+        if (table_.empty() || table_[0] == 0 || ((highest + 1) << wbfsShift) > fileSize) Fail(kDamaged);
+    }
+
+    void ReadRaw(u64 offset, u8* out, size_t size) override { iso_.ReadRaw(offset, out, size); }
+    void SelectPartition(u64 partition, const u8* header) override { iso_.SelectPartition(partition, header); }
+    void ReadData(u64 offset, u8* out, size_t size) override { iso_.ReadData(offset, out, size); }
+
+private:
+    // `size` bytes of the disc at `offset`: each WBFS sector from where the table puts it, zeros for one left out.
+    bool ReadDisc(u64 offset, u8* out, size_t size) const {
+        const u64 sectorSize = u64{1} << sectorShift_;
+        while (size != 0) {
+            const u64 index = offset >> sectorShift_;
+            const u64 inSector = offset & (sectorSize - 1);
+            const size_t take = static_cast<size_t>(std::min<u64>(size, sectorSize - inSector));
+            const u64 sector = index < table_.size() ? table_[static_cast<size_t>(index)] : 0;
+            if (sector == 0) {
+                std::memset(out, 0, take);
+            } else if (!file_((sector << sectorShift_) + inSector, out, take)) {
+                return false;
+            }
+            offset += take;
+            out += take;
+            size -= take;
+        }
+        return true;
+    }
+
+    const ReadAt& file_;
+    std::vector<u16> table_;
+    unsigned sectorShift_ = 21;
+    ReadAt isoRead_;  // the disc through table_, which iso_ reads (declared before it)
+    IsoImage iso_;
 };
 
 // The generator of the disc's padding, which RVZ stores as a seed instead of the data.
@@ -684,12 +774,13 @@ std::unique_ptr<Image> OpenImage(const ReadAt& read, u64 cacheBytes = 0) {
     u8 start[0x20];
     ReadExact(read, 0, start, sizeof(start));
     if (std::memcmp(start, "RVZ\x01", 4) == 0) return std::make_unique<RvzImage>(read, cacheBytes);
-    if (std::memcmp(start, "WIA\x01", 4) == 0 || std::memcmp(start, "WBFS", 4) == 0) {
-        Fail("This app reads ISO and RVZ files. In Dolphin, convert the game to ISO or RVZ, then choose it again.");
+    if (std::memcmp(start, "WBFS", 4) == 0) return std::make_unique<WbfsImage>(read, static_cast<size_t>(cacheBytes >> 18));
+    if (std::memcmp(start, "WIA\x01", 4) == 0) {
+        Fail("This app reads ISO, RVZ and WBFS files. In Dolphin, convert the game to ISO or RVZ, then choose it again.");
     }
     if (Be32(start + 0x18) == kWiiMagic) return std::make_unique<IsoImage>(read, static_cast<size_t>(cacheBytes >> 18));
     if (Be32(start + 0x1C) == kGameCubeMagic) Fail("That disc image isn't a Wii game.");
-    Fail("That file isn't a Wii disc image. Choose an ISO or RVZ of the game.");
+    Fail("That file isn't a Wii disc image. Choose an ISO, RVZ or WBFS of the game.");
 }
 
 // The offset of the first game partition's header.

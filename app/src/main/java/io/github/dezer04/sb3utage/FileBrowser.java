@@ -224,7 +224,7 @@ final class FileBrowser {
 
     static boolean isGameFile(File file) {
         final String name = file.getName().toLowerCase(Locale.ROOT);
-        return name.endsWith(".iso") || name.endsWith(".rvz");
+        return name.endsWith(".iso") || name.endsWith(".rvz") || name.endsWith(".wbfs");
     }
 
     /** A table row: [DIR] (amber) or nothing, the name, the size on the right. */
