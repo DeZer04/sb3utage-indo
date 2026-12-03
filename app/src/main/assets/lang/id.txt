@@ -975,3 +975,30 @@ State loaded from slot	State dimuat dari slot
 Can't save right now (loading, a movie or the game is saving). Try again in a moment.	Belum bisa menyimpan sekarang (loading, video, atau game sedang menyimpan). Coba lagi sebentar lagi.
 Can't load here right now. Try again in a battle, a menu or the title screen.	Belum bisa memuat di sini sekarang. Coba lagi saat pertempuran, di menu, atau di layar judul.
 Save state failed:	Save state gagal:
+Gecko Codes (Experimental)	Kode Gecko (Eksperimental)
+Gecko Codes	Kode Gecko
+Wii cheat codes for S3HJ08, as Dolphin runs them. Only codes that change the game's data work: codes that change the game's code (04 lines into it, C2 ASM) can't run in this port.	Kode cheat Wii untuk S3HJ08, seperti yang dijalankan Dolphin. Hanya kode yang mengubah data game yang jalan: kode yang mengubah kode game (baris 04 ke kodenya, ASM C2) tidak bisa jalan di port ini.
+(no name)	(tanpa nama)
+Add Codes	Tambah Kode
+Paste a code list: each code's name on a line, then its lines (XXXXXXXX YYYYYYYY). A Dolphin S3HJ08.ini works too.	Tempel daftar kode: nama tiap kode di satu baris, lalu baris-barisnya (XXXXXXXX YYYYYYYY). S3HJ08.ini dari Dolphin juga bisa.
+Paste	Tempel
+Import File	Impor File
+A Dolphin S3HJ08.ini, a .txt code list or a .gct file.	S3HJ08.ini dari Dolphin, daftar kode .txt, atau file .gct.
+Needs "All files access" for this app.	Perlu "Akses semua file" untuk aplikasi ini.
+Remove Codes	Hapus Kode
+Changes the game's data: can run here.	Mengubah data game: bisa jalan di sini.
+Can't run in this port: 	Tidak bisa jalan di port ini: 
+Turned off while running: 	Dimatikan saat berjalan: 
+Invalid: 	Tidak valid: 
+Add Gecko Codes	Tambah Kode Gecko
+Codes for S3HJ08 (Sengoku Basara 3 Utage, Japan). Long-press the box to paste.	Kode untuk S3HJ08 (Sengoku Basara 3 Utage, Jepang). Tekan lama kotaknya untuk menempel.
+Code	Kode
+Choose a Gecko code file	Pilih file kode Gecko
+No folders, .ini, .txt or .gct files here.	Tidak ada folder, file .ini, .txt, atau .gct di sini.
+Could not read that file.	File itu tidak bisa dibaca.
+No Gecko codes found there.	Tidak ada kode Gecko di situ.
+%d codes added; %d of them can run here.	%d kode ditambahkan; %d di antaranya bisa jalan di sini.
+Tap a code to remove it.	Ketuk kode untuk menghapusnya.
+ lines	 baris
+Remove All	Hapus Semua
+Every code in the list.	Semua kode di daftar.

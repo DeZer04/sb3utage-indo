@@ -5028,6 +5028,13 @@ namespace {
     ('src/hle/storage/dvd.cpp',
      '    const auto registerEntry = [&](const fs::directory_entry& entry) {\n        std::error_code entryEc;\n',
      '    const auto registerEntry = [&](const fs::directory_entry& entry) {\n#if defined(_WIN32)\n        if ((++sincePump & 31u) == 0) {\n            const auto now = std::chrono::steady_clock::now();\n            if (now - lastPump > std::chrono::milliseconds(50)) {\n                lastPump = now;\n                SDL_PumpEvents();\n            }\n        }\n#endif\n        std::error_code entryEc;\n'),
+    # 1.0.8: Gecko codes (gecko.cpp) run once a frame after the built-in cheats, at the frame head only.
+    ('src/hle/basara_frameskip.cpp',
+     '#include "cheats.h"\n#include "host_suspend.h"\n',
+     '#include "cheats.h"\n#include "gecko.h"\n#include "host_suspend.h"\n'),
+    ('src/hle/basara_frameskip.cpp',
+     '    Cheats::Apply();  // Settings > Cheats\n    const uint32_t main = Memory::Read32(kUtageMainPtr);\n',
+     '    Cheats::Apply();  // Settings > Cheats\n    if (ctx->lr == 0x800CC6D4u) Gecko::RunFrame();  // Settings > Cheats > Gecko Codes, once a frame\n    const uint32_t main = Memory::Read32(kUtageMainPtr);\n'),
 ]
 
 

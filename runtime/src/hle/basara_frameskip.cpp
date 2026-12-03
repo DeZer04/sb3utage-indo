@@ -9,6 +9,7 @@
 #include "runtime_log.h"
 #include "thermal.h"
 #include "cheats.h"
+#include "gecko.h"
 #include "host_suspend.h"
 
 #include <algorithm>
@@ -278,6 +279,7 @@ extern "C" void UtageFpsApply_HLE(CpuContext* ctx) {
     UtageRefreshViews();
     UtageLockOnUpdate();
     Cheats::Apply();  // Settings > Cheats
+    if (ctx->lr == 0x800CC6D4u) Gecko::RunFrame();  // Settings > Cheats > Gecko Codes, once a frame
     const uint32_t main = Memory::Read32(kUtageMainPtr);
     if (main == 0) return;
     const uint32_t manager = static_cast<uint32_t>(ctx->gpr[3]);

@@ -37,6 +37,14 @@ public final class GameActivity extends SDLActivity
     static native void nativeApplyCheats(int money, int amount, int onceSeq, boolean infiniteHp,
             boolean infiniteBasara, boolean unlockAll, boolean infiniteBoost);
 
+    /**
+     * Settings > Cheats > Gecko Codes (runtime/src/gecko.cpp): the codes as a Dolphin game INI, run when `on`.
+     * Returns each code's state, one "state TAB detail" line per code (GeckoCodes.applyStates).
+     */
+    static native String nativeSetGeckoCodes(boolean on, String ini);
+    /** The codes' states now: O for a code the game turned off while it ran. */
+    static native String nativeGeckoStates();
+
     /** Settings > Display > Camera Distance (1 = the game's camera). */
     static native void nativeSetCameraDistance(float distance);
     /** Settings > Performance > Game Speed, in percent (100-200). */
@@ -1195,6 +1203,11 @@ public final class GameActivity extends SDLActivity
         nativeApplyCheats(settings.cheatMoney(), settings.cheatMoneyAmount(), settings.cheatMoneySeq(),
                 settings.cheatInfiniteHp(), settings.cheatInfiniteBasara(), settings.cheatUnlockAll(),
                 settings.cheatInfiniteBoost());
+        try {
+            nativeSetGeckoCodes(settings.cheatGecko(), settings.geckoIni());
+        } catch (UnsatisfiedLinkError e) {
+            Log.e(TAG, "Gecko bridge missing from libmain.so", e);
+        }
         try {
             nativeSetCameraDistance(settings.cameraDistanceFactor());
         } catch (UnsatisfiedLinkError e) {

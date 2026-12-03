@@ -1077,6 +1077,138 @@ final class SettingsMenu {
         toggleRow(Tr.t("Unlock All"), Tr.t("Opens every general, extra costume, Japan game destination and the "
                         + "whole gallery. What the game saves stays open after you turn this off."),
                 settings.cheatUnlockAll(), on -> settings.setCheatUnlockAll(on));
+        geckoRows();
+    }
+
+    /** Gecko Codes (GeckoCodes, runtime/src/gecko.cpp): the switch, each code with what it can do, Add and Remove. */
+    private void geckoRows() {
+        group(Tr.t("Gecko Codes (Experimental)"));
+        final boolean on = settings.cheatGecko();
+        toggleRow(Tr.t("Gecko Codes"), Tr.t("Wii cheat codes for S3HJ08, as Dolphin runs them. Only codes that change "
+                        + "the game's data work: codes that change the game's code (04 lines into it, C2 ASM) can't run "
+                        + "in this port."),
+                on, v -> settings.setCheatGecko(v));
+        final java.util.List<GeckoCodes.Code> codes = GeckoCodes.parseIni(settings.geckoIni());
+        GeckoCodes.checkAll(codes);
+        if (inGame) {
+            try {
+                GeckoCodes.applyStates(codes, GameActivity.nativeGeckoStates());
+            } catch (UnsatisfiedLinkError ignored) {
+                // a libmain without Gecko codes: the check here stands
+            }
+        }
+        for (GeckoCodes.Code code : codes) {
+            toggleRow(code.name.isEmpty() ? Tr.t("(no name)") : code.name, geckoState(code), code.enabled,
+                    on && code.state == 'R', v -> {
+                        code.enabled = v;
+                        settings.setGeckoIni(GeckoCodes.toIni(codes));
+                    });
+        }
+        explainedActionRow(Tr.t("Add Codes"), Tr.t("Paste a code list: each code's name on a line, then its lines "
+                + "(XXXXXXXX YYYYYYYY). A Dolphin S3HJ08.ini works too."), Tr.t("Paste"), this::pasteGecko);
+        final boolean files = AppFiles.hasFileAccess(activity);
+        valueRow(Tr.t("Import File"), files ? Tr.t("A Dolphin S3HJ08.ini, a .txt code list or a .gct file.")
+                        : Tr.t("Needs \"All files access\" for this app."),
+                null, Tr.t("Choose"), files, this::importGecko);
+        if (!codes.isEmpty()) {
+            actionRow(Tr.t("Remove Codes"), null, Tr.t("Remove"), () -> removeGecko(codes));
+        }
+    }
+
+    private static String geckoState(GeckoCodes.Code code) {
+        String state;
+        switch (code.state) {
+            case 'R': state = Tr.t("Changes the game's data: can run here."); break;
+            case 'A': state = Tr.t("Can't run in this port: ") + code.detail; break;
+            case 'O': state = Tr.t("Turned off while running: ") + code.detail; break;
+            default: state = Tr.t("Invalid: ") + code.detail; break;
+        }
+        return code.notes.isEmpty() ? state : code.notes.get(0).trim() + "\n" + state;
+    }
+
+    private void pasteGecko() {
+        final android.widget.EditText input = new android.widget.EditText(activity);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        input.setSingleLine(false);
+        input.setMinLines(4);
+        input.setMaxLines(8);
+        input.setGravity(Gravity.TOP | Gravity.START);
+        input.setTypeface(android.graphics.Typeface.MONOSPACE);
+        input.setTextColor(Color.WHITE);
+        input.setHintTextColor(Ui.SECONDARY);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        input.setHint("$Name\n04XXXXXX YYYYYYYY");
+        new Sheet(activity, Tr.t("Add Gecko Codes"), Tr.t("Codes for S3HJ08 (Sengoku Basara 3 Utage, Japan). "
+                + "Long-press the box to paste."))
+                .view(input)
+                .action(Tr.t("Add"), null, true, false,
+                        () -> addGecko(GeckoCodes.parseText(input.getText().toString(), Tr.t("Code"))))
+                .action(Tr.t("Cancel"), null, false, false, null)
+                .show();
+        input.requestFocus();
+    }
+
+    private void importGecko() {
+        FileBrowser.showFiles(activity, FileBrowser.downloads(), Tr.t("Choose a Gecko code file"),
+                Tr.t("A Dolphin S3HJ08.ini, a .txt code list or a .gct file."), file -> {
+                    final String name = file.getName().toLowerCase(java.util.Locale.ROOT);
+                    return name.endsWith(".ini") || name.endsWith(".txt") || name.endsWith(".gct");
+                }, Tr.t("No folders, .ini, .txt or .gct files here."), this::importGeckoFile);
+    }
+
+    private void importGeckoFile(java.io.File file) {
+        final byte[] bytes;
+        try {
+            if (file.length() > 1 << 20) throw new java.io.IOException("larger than 1 MiB");
+            bytes = java.nio.file.Files.readAllBytes(file.toPath());
+        } catch (java.io.IOException e) {
+            android.widget.Toast.makeText(activity, Tr.t("Could not read that file."), android.widget.Toast.LENGTH_LONG)
+                    .show();
+            return;
+        }
+        final String name = file.getName();
+        final String base = name.lastIndexOf('.') > 0 ? name.substring(0, name.lastIndexOf('.')) : name;
+        addGecko(name.toLowerCase(java.util.Locale.ROOT).endsWith(".gct") ? GeckoCodes.parseGct(bytes, base)
+                : GeckoCodes.parseText(new String(bytes, java.nio.charset.StandardCharsets.UTF_8), base));
+    }
+
+    private void addGecko(java.util.List<GeckoCodes.Code> added) {
+        if (added.isEmpty()) {
+            android.widget.Toast.makeText(activity, Tr.t("No Gecko codes found there."),
+                    android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        GeckoCodes.checkAll(added);
+        int ready = 0;
+        for (GeckoCodes.Code code : added) {
+            if (code.state == 'R') ++ready;
+        }
+        final java.util.List<GeckoCodes.Code> codes = GeckoCodes.parseIni(settings.geckoIni());
+        GeckoCodes.addAll(codes, added);
+        settings.setGeckoIni(GeckoCodes.toIni(codes));
+        android.widget.Toast.makeText(activity, String.format(java.util.Locale.ROOT,
+                Tr.t("%d codes added; %d of them can run here."), added.size(), ready),
+                android.widget.Toast.LENGTH_LONG).show();
+        changed();
+    }
+
+    private void removeGecko(java.util.List<GeckoCodes.Code> codes) {
+        final Sheet sheet = new Sheet(activity, Tr.t("Remove Codes"), Tr.t("Tap a code to remove it."));
+        for (GeckoCodes.Code code : codes) {
+            sheet.action(code.name.isEmpty() ? Tr.t("(no name)") : code.name,
+                    code.lines.size() + Tr.t(" lines"), false, false, () -> {
+                        codes.remove(code);
+                        settings.setGeckoIni(GeckoCodes.toIni(codes));
+                        changed();
+                    });
+        }
+        sheet.action(Tr.t("Remove All"), Tr.t("Every code in the list."), false, true, () -> {
+            settings.setGeckoIni("");
+            changed();
+        });
+        sheet.action(Tr.t("Cancel"), null, false, false, null);
+        sheet.show();
     }
 
     private void askMoneyAmount() {
