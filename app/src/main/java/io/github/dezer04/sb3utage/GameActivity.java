@@ -971,45 +971,47 @@ public final class GameActivity extends SDLActivity
                 + "loaded at the game's next frame, not during a loading screen or a movie. Your game save is "
                 + "backed up before every load (SB3Utage/States/nand_backup); loading an older state and then "
                 + "saving in the game replaces newer progress."), Ui.MUTED);
-        rows.heading(Tr.t("Save State") + " " + Tr.t("(Experimental)"));
+        // One row a slot, Save and Load side by side: all five on one screen.
+        rows.heading(Tr.t("Save State") + " / " + Tr.t("Load State") + " " + Tr.t("(Experimental)"));
         for (int i = 1; i <= STATE_SLOTS; ++i) {
             final int slot = i;
             final String info = stateSlotInfo(slot);
-            rows.valueRow(stateSlotTitle(slot), info != null ? info : Tr.t("Empty"), Tr.t("Save"), true, () -> {
-                // A name for the slot (kept when left as it is), then the save.
-                final android.widget.EditText name = stateNameInput(info != null ? stateSlotName(slot) : "");
-                final Runnable save = () -> {
-                    pendingStateName = name.getText().toString();
-                    pendingStateNameSlot = slot;
-                    startStateOp(1, slot, rows);
-                };
-                final Sheet sheet = new Sheet(this, info != null ? Tr.t("Overwrite slot") + " " + slot + "?"
-                        : Tr.t("Save to slot") + " " + slot, info)
-                        .view(name)
-                        .action(Tr.t("Save"), null, true, false, save)
-                        .action(Tr.t("Cancel"), null, false, false, null);
-                name.setOnEditorActionListener((v, actionId, event) -> {
-                    if (actionId != android.view.inputmethod.EditorInfo.IME_ACTION_DONE) return false;
-                    sheet.dismiss();
-                    save.run();
-                    return true;
-                });
-                sheet.show();
-            });
+            rows.valueRow2(stateSlotTitle(slot), info != null ? info : Tr.t("Empty"),
+                    Tr.t("Save"), true, () -> saveStateSlot(slot, info, rows),
+                    Tr.t("Load"), info != null, () -> loadStateSlot(slot, info, rows));
         }
-        rows.heading(Tr.t("Load State") + " " + Tr.t("(Experimental)"));
-        for (int i = 1; i <= STATE_SLOTS; ++i) {
-            final int slot = i;
-            final String info = stateSlotInfo(slot);
-            rows.valueRow(stateSlotTitle(slot), info != null ? info : Tr.t("Empty"), Tr.t("Load"), info != null,
-                    () -> new Sheet(this, Tr.t("Load slot") + " " + slot + "?", info)
-                            .paragraph(Tr.t("The game goes back to that moment. Progress since then is lost unless "
-                                    + "you save in the game first."))
-                            .action(Tr.t("Load"), null, true, false, () -> startStateOp(2, slot, rows))
-                            .action(Tr.t("Rename"), null, false, false, () -> renameStateSlot(slot, rows))
-                            .action(Tr.t("Cancel"), null, false, false, null)
-                            .show());
-        }
+    }
+
+    /** A name for the slot (kept when left as it is), then the save. */
+    private void saveStateSlot(int slot, String info, SettingsMenu rows) {
+        final android.widget.EditText name = stateNameInput(info != null ? stateSlotName(slot) : "");
+        final Runnable save = () -> {
+            pendingStateName = name.getText().toString();
+            pendingStateNameSlot = slot;
+            startStateOp(1, slot, rows);
+        };
+        final Sheet sheet = new Sheet(this, info != null ? Tr.t("Overwrite slot") + " " + slot + "?"
+                : Tr.t("Save to slot") + " " + slot, info)
+                .view(name)
+                .action(Tr.t("Save"), null, true, false, save)
+                .action(Tr.t("Cancel"), null, false, false, null);
+        name.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId != android.view.inputmethod.EditorInfo.IME_ACTION_DONE) return false;
+            sheet.dismiss();
+            save.run();
+            return true;
+        });
+        sheet.show();
+    }
+
+    private void loadStateSlot(int slot, String info, SettingsMenu rows) {
+        new Sheet(this, Tr.t("Load slot") + " " + slot + "?", info)
+                .paragraph(Tr.t("The game goes back to that moment. Progress since then is lost unless "
+                        + "you save in the game first."))
+                .action(Tr.t("Load"), null, true, false, () -> startStateOp(2, slot, rows))
+                .action(Tr.t("Rename"), null, false, false, () -> renameStateSlot(slot, rows))
+                .action(Tr.t("Cancel"), null, false, false, null)
+                .show();
     }
 
     private void renameStateSlot(int slot, SettingsMenu rows) {
