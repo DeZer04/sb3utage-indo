@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Collects the PGO counters the instrumented app (SB3 UTAGE PGO, scratchpad apk_pgo.ps1) wrote on a phone
 # and merges every phone's into the profile the release build uses.
-#   bash tools/u-pgo-collect.sh pull SERIAL NAME   every SB3UtageINDO/Logs/*/log/libmain.profraw on the phone
+#   bash tools/u-pgo-collect.sh pull SERIAL NAME   every SB3Utage/Logs/*/log/libmain.profraw on the phone
 #                                                  -> generated/b/pgo/raw/NAME_<run>.profraw (gzip over adb)
 #   bash tools/u-pgo-collect.sh merge [NAME=W ...] all raw profiles -> generated/b/pgo/libmain_<date>.profdata, a
 #                                                  phone's runs weighted W (a slow phone runs few frames:
@@ -18,7 +18,7 @@ mkdir -p "$RAW"
 case "${1:-}" in
 pull)
     serial=$2; name=$3
-    files=$("$ADB" -s "$serial" shell 'ls /sdcard/SB3UtageINDO/Logs/*/log/libmain.profraw 2>/dev/null' | tr -d '\r')
+    files=$("$ADB" -s "$serial" shell 'ls /sdcard/SB3Utage/Logs/*/log/libmain.profraw 2>/dev/null' | tr -d '\r')
     [ -n "$files" ] || { echo "no libmain.profraw on $serial"; exit 1; }
     for f in $files; do
         run=$(echo "$f" | sed -E 's|.*/Logs/([^/]+)/log/.*|\1|')
