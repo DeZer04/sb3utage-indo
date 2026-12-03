@@ -2630,6 +2630,16 @@ static Fill2DMap horplus_screen_plane(GXVtxFmt fmt, const u8* vertices, u16 vtxC
   if (off) {
     return {};
   }
+  // A blended effect that writes no depth (the colour wash of an ultimate or Basara mode, a glow) is never mapped:
+  // it stays on the game's own view, the same on every frame. Mapped to the edges, it reached the screen's sides on
+  // some frames and not on others as it moved (the sides flickered on an OPPO A54 and a Poco, 1.0.7-dev18.4 to
+  // dev18.10), and the player chose no wash at the sides over that.
+  // The tests below run cheapest first, each before the work it saves: almost every 3D draw of 3-8 vertices (grass,
+  // sprites, sparks, shadows) is one of these and is left as it is. Run last, after every vertex and a convex hull,
+  // they cost a Poco's GX thread about 30 % of its time in a crowded battle (1.0.8-topcam2 profile, 2026-12-03).
+  if (g_gxState.blendMode == GX_BM_BLEND && !g_gxState.depthUpdate) {
+    return {};
+  }
   const auto& attr = g_gxState.vtxFmts[fmt].attrs[GX_VA_POS];
   u32 compSize;
   switch (attr.type) {
@@ -2700,18 +2710,20 @@ static Fill2DMap horplus_screen_plane(GXVtxFmt fmt, const u8* vertices, u16 vtxC
     maxY = std::max(maxY, y);
     minW = std::min(minW, w);
     maxW = std::max(maxW, w);
+    // Facing the screen: its nearest and farthest points within 5% of each other. Two points already further apart
+    // decide it (more points only widen the range), so the rest are not read.
+    if (maxW > minW * 1.05f) {
+      return {};  // not facing the screen (a floor, a wall)
+    }
   }
   const float width = maxX - minX;
-  // A blended effect that writes no depth (the colour wash of an ultimate or Basara mode, a glow) is never mapped:
-  // it stays on the game's own view, the same on every frame. Mapped to the edges, it reached the screen's sides on
-  // some frames and not on others as it moved (the sides flickered on an OPPO A54 and a Poco, 1.0.7-dev18.4 to
-  // dev18.10), and the player chose no wash at the sides over that.
-  if (g_gxState.blendMode == GX_BM_BLEND && !g_gxState.depthUpdate) {
-    return {};
+  if (width > 4.5f) {
+    return {};  // a strip that decodes far outside the screen
   }
-  // Facing the screen: its nearest and farthest points within 5% of each other.
-  if (maxW > minW * 1.05f || width > 4.5f) {
-    return {};  // not facing the screen (a floor, a wall), or a strip that decodes far outside it
+  // Across most of the game's own view, or nothing to map: decided before the hull, which only rules more out.
+  const float wide = std::clamp((width - 1.6f) / 0.35f, 0.0f, 1.0f);
+  if (wide <= 0.0f) LIKELY {
+    return {};
   }
   // It fills its own box (its convex hull at least 60% of it): a wash or a backdrop. The title screen's brush
   // strokes are long diagonal strips whose box spans the view; mapped, they were stretched out past the panels
@@ -2742,10 +2754,6 @@ static Fill2DMap horplus_screen_plane(GXVtxFmt fmt, const u8* vertices, u16 vtxC
     if (!(box > 1e-6f) || std::fabs(area) * 0.5f < box * 0.6f) {
       return {};
     }
-  }
-  const float wide = std::clamp((width - 1.6f) / 0.35f, 0.0f, 1.0f);
-  if (wide <= 0.0f) LIKELY {
-    return {};
   }
   const float s = g_perspWiden;
   const float left = fill2d_screen_x(minX, s);
