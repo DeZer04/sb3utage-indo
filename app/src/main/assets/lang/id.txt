@@ -1080,3 +1080,46 @@ Cheats change your save: back it up first (Saves & System). Off in LAN play.	Che
 Save State (Experimental) in the game's menu: keep the whole game at this moment in one of 5 slots, each with a name if you like, and load it back later. Your normal save stays as it is; don't rely on states alone for your progress.	Save State (Eksperimental) di menu game: simpan seluruh game saat ini ke salah satu dari 5 slot, masing-masing bisa diberi nama, dan muat lagi nanti. Save biasa tetap seperti semula; jangan hanya mengandalkan save state untuk progresmu.
 The settings are arranged anew: a Quick tab first with what you change most, sections in every tab, rarely needed settings under Advanced, and short descriptions with ⓘ for the whole text. Graphics Presets (Lightest to Ultra, ★ for this phone) no longer lock any setting.	Pengaturan disusun ulang: tab Cepat di depan berisi yang paling sering diubah, bagian-bagian di setiap tab, pengaturan yang jarang dipakai di Lanjutan, dan deskripsi singkat dengan ⓘ untuk teks lengkapnya. Preset Grafis (Paling Ringan sampai Ultra, ★ untuk HP ini) tidak lagi mengunci pengaturan apa pun.
 Oda Nobunaga's ultimate no longer flickers on PowerVR GPUs (an OPPO A54, an OPPO A16): its dark streaks, drawn as lines, now go the same way as everything else there.	Ulti Oda Nobunaga tidak lagi berkedip di GPU PowerVR (OPPO A54, OPPO A16): garis-garis gelapnya kini digambar lewat jalur yang sama dengan yang lain di sana.
+More Cheats	Cheat Tambahan
+In place of the Gecko codes that change the game's code, which cannot run in this port.	Pengganti kode Gecko yang mengubah kode game, yang tidak bisa jalan di port ini.
+Infinite HP for Player 2	HP Tak Terbatas untuk Pemain 2
+Player 2 loses no HP in battle either (two-player mode).	Pemain 2 juga tidak kehilangan HP di battle (mode dua pemain).
+Koban MAX	Koban MAX
+The koban count jumps to 99,999 as soon as you pick one up.	Jumlah koban langsung jadi 99.999 begitu kamu mengambil satu.
+Combo MAX	Combo MAX
+The combo count jumps to 99,999 on a hit.	Jumlah combo langsung jadi 99.999 saat memukul.
+Kokudaka from Kills	Kokudaka dari Kalahkan Musuh
+The kokudaka you earn by defeating enemies, multiplied, or straight to the most (99,999).	Kokudaka yang didapat dari mengalahkan musuh, dikalikan, atau langsung paling banyak (99.999).
+MAX	MAX
+Kill Count MAX (Experimental)	Jumlah KO MAX (Eksperimental)
+Your kill count jumps to 9,999 on a kill.	Jumlah KO-mu langsung jadi 9.999 saat mengalahkan musuh.
+Boost / Drive Never Ends (Experimental)	Boost / Drive Tidak Habis (Eksperimental)
+A Sengoku Boost or Sengoku Drive keeps running once it starts.	Sengoku Boost atau Sengoku Drive terus berjalan setelah dimulai.
+Boost / Drive Gauge Kept (Experimental)	Gauge Boost / Drive Tetap (Eksperimental)
+Using a Sengoku Boost or Sengoku Drive does not empty its gauge.	Memakai Sengoku Boost atau Sengoku Drive tidak mengosongkan gauge-nya.
+Sengoku Drive Stocks MAX (Experimental)	Stok Sengoku Drive MAX (Eksperimental)
+The Sengoku Drive gauge fills all three stocks as soon as it passes one.	Gauge Sengoku Drive langsung mengisi tiga stok begitu melewati satu stok.
+Player (Experimental)	Pemain (Eksperimental)
+Attack 9999	Serangan 9999
+Your character's attack in battle.	Serangan karaktermu di battle.
+Defense 9999	Pertahanan 9999
+Your character's defense in battle.	Pertahanan karaktermu di battle.
+High Jump	Lompat Tinggi
+Jump power 50: much higher jumps.	Daya lompat 50: lompatan jauh lebih tinggi.
+Big Character	Karakter Besar
+Your character drawn about 1.6 times as big.	Karaktermu digambar sekitar 1,6 kali lebih besar.
+Fast Dash	Lari Cepat
+Your character runs faster.	Karaktermu berlari lebih cepat.
+99 Hatena Boxes	99 Kotak Hatena
+99 hatena boxes and samurai statues in battle.	99 kotak hatena dan patung samurai di battle.
+Save Data Cheats	Cheat Data Save
+Lottery: 999 Draws	Undian: 999 Kali
+Keeps 999 BASARA lottery draws left.	Sisa undian BASARA tetap 999 kali.
+Max All Levels	Semua Level MAX
+With your save loaded: every general to level 200 and EXP MAX. The save keeps it.	Dengan save termuat: semua jenderal jadi level 200 dan EXP MAX. Tersimpan di save.
+Max All Weapons	Semua Senjata MAX
+With your save loaded: every weapon owned, level MAX, 6 gear slots and resource bonuses MAX. The save keeps it.	Dengan save termuat: semua senjata dimiliki, level MAX, 6 slot perlengkapan, dan bonus sumber daya MAX. Tersimpan di save.
+Apply	Terapkan
+Not possible yet: shop items and rebuying, lottery always Daikichi, local resource limits, Basara difficulty, no hit. Each needs the game's own code changed.	Belum bisa: barang toko dan beli ulang, undian selalu Daikichi, batas sumber daya lokal, tingkat kesulitan Basara, tanpa terkena serangan. Semuanya butuh perubahan pada kode game.
+Done: applied to your save in a moment.	Selesai: diterapkan ke save-mu sebentar lagi.
+Applied when the game runs with your save loaded.	Diterapkan saat game berjalan dengan save termuat.

@@ -42,6 +42,8 @@ public final class GameActivity extends SDLActivity
      * Returns each code's state, one "state TAB detail" line per code (GeckoCodes.applyStates).
      */
     static native String nativeSetGeckoCodes(boolean on, String ini);
+    /** Settings > Cheats > More Cheats (runtime/src/cheats_extra.cpp), in AppSettings.EXTRA_CHEAT_KEYS order. */
+    static native void nativeApplyExtraCheats(int[] values);
     /** The codes' states now: O for a code the game turned off while it ran. */
     static native String nativeGeckoStates();
 
@@ -1308,8 +1310,9 @@ public final class GameActivity extends SDLActivity
                 settings.cheatInfiniteBoost());
         try {
             nativeSetGeckoCodes(settings.cheatGecko(), settings.geckoIni());
+            nativeApplyExtraCheats(settings.extraCheats());
         } catch (UnsatisfiedLinkError e) {
-            Log.e(TAG, "Gecko bridge missing from libmain.so", e);
+            Log.e(TAG, "Gecko or More Cheats bridge missing from libmain.so", e);
         }
         try {
             nativeSetCameraDistance(settings.cameraDistanceFactor());

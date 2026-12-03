@@ -54,6 +54,25 @@ final class AppSettings {
     void setCheatInfiniteBoost(boolean on) { prefs.edit().putBoolean("cheat_infinite_boost", on).commit(); }
     boolean cheatUnlockAll() { return BuildConfig.CHEATS && prefs.getBoolean("cheat_unlock_all", false); }
     void setCheatUnlockAll(boolean on) { prefs.edit().putBoolean("cheat_unlock_all", on).commit(); }
+    /**
+     * More Cheats (runtime cheats_extra.h, same order): built-in cheats in place of the community Gecko codes that
+     * change the game's code. The two *_seq keys are bumped by a button: the game applies them once.
+     */
+    static final String[] EXTRA_CHEAT_KEYS = {"cheat_hp_p2", "cheat_koban_max", "cheat_combo_max", "cheat_kokudaka",
+        "cheat_kills_max", "cheat_boost_never_ends", "cheat_gauge_kept", "cheat_drive_stocks", "cheat_attack_max",
+        "cheat_defense_max", "cheat_high_jump", "cheat_big_chars", "cheat_fast_dash", "cheat_hatena99",
+        "cheat_lottery999", "cheat_max_levels_seq", "cheat_max_weapons_seq"};
+    static final int XC_HP_P2 = 0, XC_KOBAN = 1, XC_COMBO = 2, XC_KOKUDAKA = 3, XC_KILLS = 4, XC_BOOST_NEVER_ENDS = 5,
+            XC_GAUGE_KEPT = 6, XC_DRIVE_STOCKS = 7, XC_ATTACK = 8, XC_DEFENSE = 9, XC_HIGH_JUMP = 10, XC_BIG = 11,
+            XC_FAST_DASH = 12, XC_HATENA = 13, XC_LOTTERY = 14, XC_MAX_LEVELS = 15, XC_MAX_WEAPONS = 16;
+    int extraCheat(int i) { return BuildConfig.CHEATS ? prefs.getInt(EXTRA_CHEAT_KEYS[i], 0) : 0; }
+    void setExtraCheat(int i, int value) { prefs.edit().putInt(EXTRA_CHEAT_KEYS[i], value).commit(); }
+    int[] extraCheats() {
+        final int[] values = new int[EXTRA_CHEAT_KEYS.length];
+        for (int i = 0; i < values.length; ++i) values[i] = extraCheat(i);
+        return values;
+    }
+
     /** Gecko Codes (runtime/src/gecko.cpp): the master switch, and the codes as a Dolphin game INI (GeckoCodes). */
     boolean cheatGecko() { return BuildConfig.CHEATS && prefs.getBoolean("cheat_gecko", false); }
     void setCheatGecko(boolean on) { prefs.edit().putBoolean("cheat_gecko", on).commit(); }

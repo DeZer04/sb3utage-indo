@@ -1205,7 +1205,56 @@ final class SettingsMenu {
         toggleRow(Tr.t("Unlock All"), Tr.t("Opens every general, extra costume, Japan game destination and the "
                         + "whole gallery. What the game saves stays open after you turn this off."),
                 settings.cheatUnlockAll(), on -> settings.setCheatUnlockAll(on));
+        moreCheatRows();
         geckoRows();
+    }
+
+    private void extraToggle(int which, String title, String about) {
+        toggleRow(title, about, settings.extraCheat(which) != 0, on -> settings.setExtraCheat(which, on ? 1 : 0));
+    }
+
+    /** More Cheats (runtime cheats_extra.cpp): in place of the community Gecko codes that change the game's code. */
+    private void moreCheatRows() {
+        group(Tr.t("More Cheats"));
+        note(Tr.t("In place of the Gecko codes that change the game's code, which cannot run in this port."), Ui.MUTED);
+        extraToggle(AppSettings.XC_HP_P2, Tr.t("Infinite HP for Player 2"),
+                Tr.t("Player 2 loses no HP in battle either (two-player mode)."));
+        extraToggle(AppSettings.XC_KOBAN, Tr.t("Koban MAX"), Tr.t("The koban count jumps to 99,999 as soon as you pick one up."));
+        extraToggle(AppSettings.XC_COMBO, Tr.t("Combo MAX"), Tr.t("The combo count jumps to 99,999 on a hit."));
+        choiceRow(Tr.t("Kokudaka from Kills"), Tr.t("The kokudaka you earn by defeating enemies, multiplied, or straight to "
+                        + "the most (99,999)."),
+                new String[] {Tr.t("Off"), "x2", "x5", "x10", Tr.t("MAX")}, settings.extraCheat(AppSettings.XC_KOKUDAKA),
+                true, which -> settings.setExtraCheat(AppSettings.XC_KOKUDAKA, which));
+        extraToggle(AppSettings.XC_KILLS, Tr.t("Kill Count MAX (Experimental)"),
+                Tr.t("Your kill count jumps to 9,999 on a kill."));
+        extraToggle(AppSettings.XC_BOOST_NEVER_ENDS, Tr.t("Boost / Drive Never Ends (Experimental)"),
+                Tr.t("A Sengoku Boost or Sengoku Drive keeps running once it starts."));
+        extraToggle(AppSettings.XC_GAUGE_KEPT, Tr.t("Boost / Drive Gauge Kept (Experimental)"),
+                Tr.t("Using a Sengoku Boost or Sengoku Drive does not empty its gauge."));
+        extraToggle(AppSettings.XC_DRIVE_STOCKS, Tr.t("Sengoku Drive Stocks MAX (Experimental)"),
+                Tr.t("The Sengoku Drive gauge fills all three stocks as soon as it passes one."));
+        group(Tr.t("Player (Experimental)"));
+        extraToggle(AppSettings.XC_ATTACK, Tr.t("Attack 9999"), Tr.t("Your character's attack in battle."));
+        extraToggle(AppSettings.XC_DEFENSE, Tr.t("Defense 9999"), Tr.t("Your character's defense in battle."));
+        extraToggle(AppSettings.XC_HIGH_JUMP, Tr.t("High Jump"), Tr.t("Jump power 50: much higher jumps."));
+        extraToggle(AppSettings.XC_BIG, Tr.t("Big Character"), Tr.t("Your character drawn about 1.6 times as big."));
+        extraToggle(AppSettings.XC_FAST_DASH, Tr.t("Fast Dash"), Tr.t("Your character runs faster."));
+        extraToggle(AppSettings.XC_HATENA, Tr.t("99 Hatena Boxes"), Tr.t("99 hatena boxes and samurai statues in battle."));
+        group(Tr.t("Save Data Cheats"));
+        extraToggle(AppSettings.XC_LOTTERY, Tr.t("Lottery: 999 Draws"), Tr.t("Keeps 999 BASARA lottery draws left."));
+        actionRow(Tr.t("Max All Levels"), Tr.t("With your save loaded: every general to level 200 and EXP MAX. The save "
+                        + "keeps it."), Tr.t("Apply"), () -> bumpExtra(AppSettings.XC_MAX_LEVELS));
+        actionRow(Tr.t("Max All Weapons"), Tr.t("With your save loaded: every weapon owned, level MAX, 6 gear slots and "
+                        + "resource bonuses MAX. The save keeps it."), Tr.t("Apply"),
+                () -> bumpExtra(AppSettings.XC_MAX_WEAPONS));
+        note(Tr.t("Not possible yet: shop items and rebuying, lottery always Daikichi, local resource limits, Basara "
+                + "difficulty, no hit. Each needs the game's own code changed."), Ui.MUTED);
+    }
+
+    private void bumpExtra(int which) {
+        settings.setExtraCheat(which, settings.extraCheat(which) + 1);
+        android.widget.Toast.makeText(activity, inGame ? Tr.t("Done: applied to your save in a moment.")
+                : Tr.t("Applied when the game runs with your save loaded."), android.widget.Toast.LENGTH_SHORT).show();
     }
 
     /** Gecko Codes (GeckoCodes, runtime/src/gecko.cpp): the switch, each code with what it can do, Add and Remove. */

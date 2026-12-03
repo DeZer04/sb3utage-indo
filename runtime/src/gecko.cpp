@@ -2,6 +2,7 @@
 
 #ifndef GECKO_HOST_TEST
 #include "cheats.h"
+#include "cheats_extra.h"
 #include "memory.h"
 #include "runtime_log.h"
 #else
@@ -840,6 +841,7 @@ std::string States() {
 }
 
 void RunFrame() {
+    CheatsExtra::Apply();  // the built-in cheats for codes that cannot run as Gecko codes (cheats_extra.h)
     if (!Cheats::Available()) return;
     // The PC build: a Dolphin INI named by BASARA_GECKO_INI, all its enabled codes on (the launcher sets none).
     static bool s_envRead = false;
