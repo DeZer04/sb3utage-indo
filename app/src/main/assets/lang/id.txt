@@ -524,7 +524,7 @@ Custom	Custom
 Extreme Low	Extreme Low
 Low	Low
 Medium	Medium
-High	High
+High	Tinggi
 Render	Render
 screen resolution	resolusi layar
 30 FPS Lock, Dynamic Resolution	30 FPS Lock, Resolusi Dinamis
@@ -936,7 +936,7 @@ At most this many frames a second, evenly paced by the game itself, while the ga
 The game itself draws its 3D cutscenes at 30 FPS: on the Wii those close-ups (detailed faces, more lights and characters) were too heavy for 60, so Capcom timed every animation, camera cut and voice to steady 1/30 s steps. On: they are drawn at up to 60 FPS in half steps, at the same speed and with the voices still in time. Only while the FPS Limit is off; movies stay at 30. From the next start of the game.	Game aslinya menggambar cutscene 3D di 30 FPS: di Wii, adegan close-up itu (wajah detail, lebih banyak cahaya dan karakter) terlalu berat untuk 60, jadi Capcom menyusun semua animasi, perpindahan kamera, dan suara dalam langkah tetap 1/30 detik. Nyala: cutscene digambar sampai 60 FPS dengan setengah langkah, kecepatannya sama dan suara tetap pas. Hanya saat Batas FPS mati; video tetap 30. Berlaku mulai game dibuka lagi.
 FPS Limit 30, fewer effects	Batas FPS 30, efek dikurangi
 FPS Limit 30, Dynamic Resolution	Batas FPS 30, Resolusi Dinamis
-The touch controls play player 1 and a Bluetooth gamepad plays player 2, for the game's two-player mode. Its split screen is heavier: an FPS Limit of 30 helps. Off: a gamepad plays player 1 with the touch controls.	Kontrol sentuh memainkan pemain 1 dan gamepad Bluetooth memainkan pemain 2, untuk mode dua pemain di game. Layar terbaginya lebih berat: Batas FPS 30 membantu. Mati: gamepad memainkan pemain 1 bersama kontrol sentuh.
+The touch controls play player 1 and a Bluetooth gamepad plays player 2, for the game's two-player mode. Its split screen is heavier: an FPS Limit of 30 helps. Off: a gamepad plays player 1 with the touch controls.	Kontrol sentuh memainkan pemain 1 dan gamepad Bluetooth memainkan pemain 2, untuk mode dua pemain. Layar terbaginya lebih berat: Batas FPS 30 membantu. Mati: gamepad memainkan pemain 1 bersama kontrol sentuh.
 The GPU stopped responding and the game closed. FPS Limit is now 30: the GPU draws half as many frames and rests between them.	GPU berhenti merespons dan game tertutup. Batas FPS kini 30: GPU menggambar separuh frame dan beristirahat di antaranya.
 Gamepads named Keyboard or Consumer Control work	Gamepad bernama Keyboard atau Consumer Control kini berfungsi
 Gamepads that Android names "... Keyboard" or "... Consumer Control" (an Infinix X6525's, an OPPO A16's) showed up in Gamepad Buttons but not in the game: they work now. Only the media-key part of a pad or earphones, which has no sticks, is still left out.	Gamepad yang dinamai Android "... Keyboard" atau "... Consumer Control" (di Infinix X6525, OPPO A16) terbaca di Tombol Gamepad tapi tidak di dalam game: kini berfungsi. Hanya bagian tombol media dari pad atau earphone, yang tidak punya stik, yang tetap diabaikan.
@@ -1017,3 +1017,66 @@ Name (optional)	Nama (opsional)
 Save to slot	Simpan ke slot
 Rename	Ganti Nama
 Rename slot	Ganti nama slot
+Quick	Cepat
+Texture Mods	Mod Tekstur
+Saves & System	Save & Sistem
+Screen Shape	Bentuk Layar
+Wider View (Hor+)	Pandangan Lebar (Hor+)
+Unstretched HUD (Experimental)	HUD Tidak Ditarik (Eksperimental)
+Show FPS & Stats	Tampilkan FPS & Info
+Turn Show FPS & Stats on to choose.	Nyalakan Tampilkan FPS & Info untuk memilih.
+Advanced	Lanjutan
+Tap to show the settings for testers and mod makers.	Ketuk untuk menampilkan pengaturan bagi penguji dan pembuat mod.
+Upscaler Is On	Upscaler Menyala
+Screen Colours and Smooth Edges work with the Upscaler off (Graphics > Upscaler).	Warna Layar dan Haluskan Tepi bekerja saat Upscaler mati (Grafis > Upscaler).
+Turn Off	Matikan
+Smooth Edges (FXAA)	Haluskan Tepi (FXAA)
+3D Resolution	Resolusi 3D
+Output Resolution	Resolusi Output
+Quality	Kualitas
+Keeps the ground, walls and characters sharp at low 3D Resolution and when seen at an angle. Sharpest costs a little more on a small phone GPU.	Menjaga tanah, dinding, dan karakter tetap tajam di Resolusi 3D rendah dan saat dilihat miring. Paling Tajam sedikit lebih berat di GPU HP kecil.
+Effects	Efek
+HD Textures & Size	Tekstur HD & Ukuran
+Upload Memory (Vulkan)	Memori Unggah (Vulkan)
+Turn Use Texture Mods on to choose.	Nyalakan Pakai Mod Tekstur untuk memilih.
+Live	Nyala
+Use Texture Mods	Pakai Mod Tekstur
+⟳ Restart	⟳ Mulai Ulang
+FPS & Speed	FPS & Kecepatan
+Stability	Kestabilan
+Lowers the 3D resolution while the GPU holds the game back (never below 240 lines) and raises it again when there is room. 3D Resolution stays the highest it goes.	Menurunkan resolusi 3D saat GPU menahan game (tidak pernah di bawah 240 baris) dan menaikkannya lagi saat longgar. Resolusi 3D tetap jadi batas tertingginya.
+Heat Control	Kontrol Suhu
+On-Screen Info	Info di Layar
+Frameskip (Skip Drawing)	Frameskip (Lewati Gambar)
+GX Thread (Graphics on Another Core)	GX Thread (Grafis di Core Lain)
+Lightest	Paling Ringan
+Light	Ringan
+Balanced	Seimbang
+Ultra	Ultra
+Graphics in one tap, every one at full game speed. ★ suits this phone. Change any setting afterwards: the preset then shows Custom.	Grafis dalam satu ketukan, semuanya dengan kecepatan game penuh. ★ cocok untuk HP ini. Ubah pengaturan apa pun setelahnya: preset jadi Kustom.
+Custom: your own settings; the ones from before a preset come back.	Kustom: pengaturanmu sendiri; pengaturan dari sebelum preset kembali.
+Graphics Preset	Preset Grafis
+Settings Before the Preset	Pengaturan Sebelum Preset
+Puts back the settings you had before choosing a preset.	Mengembalikan pengaturan yang kamu pakai sebelum memilih preset.
+Restore	Pulihkan
+Camera	Kamera
+Drag to Turn Camera	Geser Layar untuk Kamera
+Drag Camera Sensitivity	Sensitivitas Geser Kamera
+Gamepad Plays Player 2	Gamepad Jadi Pemain 2
+Buzz on Touch	Getar Tombol Sentuh
+A short buzz when a touch button is pressed.	Getar singkat saat tombol sentuh ditekan.
+Game Rumble	Getaran Game
+The game's own rumble (hits, BASARA arts) on a gamepad that can rumble. Gamepad + Phone also buzzes the phone in short pulses, for playing on touch.	Getaran game sendiri (pukulan, jurus BASARA) di gamepad yang bisa bergetar. Gamepad + HP juga menggetarkan HP dengan denyut singkat, untuk bermain dengan kontrol sentuh.
+Gamepad + Phone	Gamepad + HP
+Edit	Atur
+Move and resize the controls while playing: Edit.	Pindahkan dan ubah ukuran kontrol saat bermain: Atur.
+Arranged by you. Edit changes it, Reset puts back the default.	Diatur olehmu. Atur untuk mengubah, Reset untuk mengembalikan bawaan.
+Button Skin	Skin Tombol
+Game & Language	Game & Bahasa
+Recording	Rekam
+Updates	Update
+Help & Logs	Bantuan & Log
+Cheats change your save: back it up first (Saves & System). Off in LAN play.	Cheat mengubah save: backup dulu (Save & Sistem). Mati saat main LAN.
+Save State (Experimental) in the game's menu: keep the whole game at this moment in one of 5 slots, each with a name if you like, and load it back later. Your normal save stays as it is; don't rely on states alone for your progress.	Save State (Eksperimental) di menu game: simpan seluruh game saat ini ke salah satu dari 5 slot, masing-masing bisa diberi nama, dan muat lagi nanti. Save biasa tetap seperti semula; jangan hanya mengandalkan save state untuk progresmu.
+The settings are arranged anew: a Quick tab first with what you change most, sections in every tab, rarely needed settings under Advanced, and short descriptions with ⓘ for the whole text. Graphics Presets (Lightest to Ultra, ★ for this phone) no longer lock any setting.	Pengaturan disusun ulang: tab Cepat di depan berisi yang paling sering diubah, bagian-bagian di setiap tab, pengaturan yang jarang dipakai di Lanjutan, dan deskripsi singkat dengan ⓘ untuk teks lengkapnya. Preset Grafis (Paling Ringan sampai Ultra, ★ untuk HP ini) tidak lagi mengunci pengaturan apa pun.
+Oda Nobunaga's ultimate no longer flickers on PowerVR GPUs (an OPPO A54, an OPPO A16): its dark streaks, drawn as lines, now go the same way as everything else there.	Ulti Oda Nobunaga tidak lagi berkedip di GPU PowerVR (OPPO A54, OPPO A16): garis-garis gelapnya kini digambar lewat jalur yang sama dengan yang lain di sana.

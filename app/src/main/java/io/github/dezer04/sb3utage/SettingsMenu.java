@@ -23,25 +23,28 @@ final class SettingsMenu {
     private static final String TAG = "Basara";
 
     static final int DISPLAY = 0, GRAPHICS = 1, PERFORMANCE = 2, CONTROLS = 3, SAVE_DATA = 4, CHEATS = 5,
-            TEXTURES = 6, SYSTEM = 7, STATES = 8;
+            TEXTURES = 6, SYSTEM = 7, STATES = 8, QUICK = 9;
     private static final String[] NAMES = {"Display", "Graphics", "Performance", "Controls", "Save Data",
-        "Cheats", "Textures", "System", "Save State"};
+        "Cheats", "Texture Mods", "Saves & System", "Save State", "Quick"};
     private static final int[] ICONS = {R.drawable.ic_display, R.drawable.ic_graphics, R.drawable.ic_performance,
         R.drawable.ic_controls, R.drawable.ic_save, R.drawable.ic_cheats, R.drawable.ic_textures,
-        R.drawable.ic_system, R.drawable.ic_save};
+        R.drawable.ic_system, R.drawable.ic_save, R.drawable.ic_quick};
 
     static String name(int section) { return Tr.t(NAMES[section]); }
     static int icon(int section) { return ICONS[section]; }
     /** Sections a player should know are risky (warning colour on their tab). */
     static boolean risky(int section) { return section == CHEATS || section == STATES; }
-    /** A tab shown greyed out that cannot be opened: Cheats in a build without them (-PbasaraCheats). */
+    /** A tab shown greyed out that cannot be opened (none since 1.0.8: Cheats is left out instead). */
     static boolean disabled(int section) { return section == CHEATS && !BuildConfig.CHEATS; }
 
     /**
-     * The game's menu holds every setting, System last; the tabs shrink their text to fit one row.
+     * The game's menu (1.0.8 layout, research_1208/settings): Quick first, the menu opens on it; Save Data sits
+     * in Saves & System; Cheats only in a build with them. The tabs shrink to fit (GameActivity.fitTabs).
      */
     static int[] gameSections() {
-        return new int[] {DISPLAY, GRAPHICS, PERFORMANCE, CONTROLS, SAVE_DATA, STATES, CHEATS, TEXTURES, SYSTEM};
+        return BuildConfig.CHEATS
+                ? new int[] {QUICK, DISPLAY, GRAPHICS, PERFORMANCE, CONTROLS, STATES, CHEATS, TEXTURES, SYSTEM}
+                : new int[] {QUICK, DISPLAY, GRAPHICS, PERFORMANCE, CONTROLS, STATES, TEXTURES, SYSTEM};
     }
 
     /** The game's own rows for System (game file, updates). */
@@ -95,6 +98,7 @@ final class SettingsMenu {
         settings = new AppSettings(activity);  // the other process may have written it
         rows.removeAllViews();
         switch (index) {
+            case QUICK: showQuick(); break;
             case DISPLAY: showDisplay(); break;
             case GRAPHICS: showGraphics(); break;
             case PERFORMANCE: showPerformance(); break;
@@ -125,7 +129,51 @@ final class SettingsMenu {
 
     // --- sections --------------------------------------------------------------------------------
 
+    /**
+     * Quick (1.0.8): what players change most, each built by the same method as in its own tab, so both stay
+     * the same: the preset, the 3D resolution, the FPS Limit, Reduce Effects, the camera, the touch layout and
+     * the FPS display.
+     */
+    private void showQuick() {
+        presetRow();
+        resolutionRow();
+        fpsLimitRow();
+        reduceEffectsRow();
+        cameraDistanceRow();
+        touchLayoutRow();
+        overlayToggleRow();
+    }
+
     private void showDisplay() {
+        group(Tr.t("Screen Shape"));
+        choiceRow(Tr.t("Screen Orientation"), Tr.t("Portrait shows the picture at the top and the touch controls below "
+                        + "it: play without turning the phone, or stream it upright. Auto-rotate follows the phone's own "
+                        + "setting. Each orientation keeps its own touch layout."),
+                new String[] {Tr.t("Landscape"), Tr.t("Portrait"), Tr.t("Auto-rotate")}, settings.screenOrientation(),
+                true, which -> settings.setScreenOrientation(which));
+        choiceRow(Tr.t("Aspect Ratio"), Tr.t("The shape of the picture."),
+                new String[] {Tr.t("Original 4:3"), "16:9", Tr.t("Fill Screen")}, settings.aspectMode(), true,
+                which -> settings.setAspectMode(which));
+        final boolean fill = settings.aspectMode() == AppSettings.ASPECT_FILL;
+        restart(null);
+        toggleRow(Tr.t("Wider View (Hor+)"), fill
+                        ? Tr.t("Fill Screen shows more of the battlefield at the sides instead of stretching the 3D picture, "
+                                + "as Dolphin's widescreen does. From the next start of the game.")
+                        : Tr.t("Choose Fill Screen to use it."),
+                settings.realWidescreen(), fill, on -> settings.setRealWidescreen(on));
+        restart(null);
+        toggleRow(Tr.t("Unstretched HUD (Experimental)"), fill
+                        ? Tr.t("Fill Screen keeps the HUD, text, menus and movies in their own shape instead of stretching "
+                                + "them; bars, fades and screen effects still reach the edges. Off: everything 2D stretches "
+                                + "to the screen, as in Dolphin. From the next start of the game.")
+                        : Tr.t("Choose Fill Screen to use it."),
+                settings.proportionalHud(), fill, on -> settings.setProportionalHud(on));
+        group(Tr.t("Screen Colours"));
+        screenColourRows();
+    }
+
+    /** Language: in Saves & System since 1.0.8 (GameActivity.systemRows). */
+    void languageRow() {
         choiceRow(Tr.t("Language"), Tr.t("The menus' language. Auto follows the phone's region: Indonesian "
                         + "in Indonesia, English elsewhere."),
                 new String[] {Tr.t("Auto"), "English", "Bahasa Indonesia"}, settings.language(), true, which -> {
@@ -136,38 +184,18 @@ final class SettingsMenu {
                     changed();  // drawn again in the new language
                     if (languageChanged != null) languageChanged.run();  // the tabs, title and buttons too
                 });
-        choiceRow(Tr.t("Screen Orientation"), Tr.t("Portrait shows the picture at the top and the touch controls below "
-                        + "it: play without turning the phone, or stream it upright. Auto-rotate follows the phone's own "
-                        + "setting. Each orientation keeps its own touch layout."),
-                new String[] {Tr.t("Landscape"), Tr.t("Portrait"), Tr.t("Auto-rotate")}, settings.screenOrientation(),
-                true, which -> settings.setScreenOrientation(which));
-        choiceRow(Tr.t("Aspect Ratio"), Tr.t("The shape of the picture."),
-                new String[] {Tr.t("Original 4:3"), "16:9", Tr.t("Fill Screen")}, settings.aspectMode(), true,
-                which -> settings.setAspectMode(which));
-        final boolean fill = settings.aspectMode() == AppSettings.ASPECT_FILL;
-        toggleRow(Tr.t("Widescreen 3D (Hor+)"), fill
-                        ? Tr.t("Fill Screen shows more of the battlefield at the sides instead of stretching the 3D picture, "
-                                + "as Dolphin's widescreen does. From the next start of the game.")
-                        : Tr.t("Choose Fill Screen to use it."),
-                settings.realWidescreen(), fill, on -> settings.setRealWidescreen(on));
-        toggleRow(Tr.t("Proportional HUD (Experimental)"), fill
-                        ? Tr.t("Fill Screen keeps the HUD, text, menus and movies in their own shape instead of stretching "
-                                + "them; bars, fades and screen effects still reach the edges. Off: everything 2D stretches "
-                                + "to the screen, as in Dolphin. From the next start of the game.")
-                        : Tr.t("Choose Fill Screen to use it."),
-                settings.proportionalHud(), fill, on -> settings.setProportionalHud(on));
-        resolutionRow();
-        displayResolutionRow();
-        screenColourRows();
+    }
+
+    private void cameraDistanceRow() {
         final String[] cameraOptions = new String[AppSettings.CAMERA_DISTANCES.length];
         for (int i = 0; i < cameraOptions.length; ++i) cameraOptions[i] = AppSettings.cameraDistanceLabel(i);
         choiceRow(Tr.t("Camera Distance"), Tr.t("Zooms the battle camera out so more of the field is on screen. "
                         + "Cutscenes keep their framing. The zoom button right of + and L3 on a gamepad step through these too."),
                 cameraOptions, settings.cameraDistance(), true, which -> settings.setCameraDistance(which));
-        toggleRow(Tr.t("Lock Target (Experimental)"), Tr.t("Adds a LOCK button beside the right stick (R3 on a gamepad): "
-                        + "the camera turns toward an enemy general or named officer, never a plain soldier or your own side."),
-                settings.lockTarget(), on -> settings.setLockTarget(on));
-        heldToggle("show_fps", Tr.t("Performance Overlay"), Tr.t("A see-through bar at the top of the game with FPS and phone stats."),
+    }
+
+    private void overlayToggleRow() {
+        toggleRow(Tr.t("Show FPS & Stats"), Tr.t("A see-through bar at the top of the game with FPS and phone stats."),
                 settings.showFps(), on -> {
                     settings.setShowFps(on);
                     // Players read CPU 90%+ as a problem: the numbers are explained the first time.
@@ -176,10 +204,15 @@ final class SettingsMenu {
                         showOverlayHelp();
                     }
                 });
+    }
+
+    /** The FPS & stats overlay: on or off, its style and items, and what the numbers mean. */
+    private void overlayRows() {
+        overlayToggleRow();
         choiceRow(Tr.t("Overlay Style"), settings.showFps()
                         ? Tr.t("Bar: one see-through bar at the top centre. Minimal: no bar, the FPS large in the "
                                 + "top left with the other items under it.")
-                        : Tr.t("Turn Performance Overlay on to choose."),
+                        : Tr.t("Turn Show FPS & Stats on to choose."),
                 new String[] {Tr.t("Bar"), Tr.t("Minimal")}, settings.overlayStyle(), settings.showFps(),
                 which -> settings.setOverlayStyle(which));
         final String[] items = {Tr.t("FPS"), Tr.t("CPU %"), Tr.t("GPU %"), Tr.t("Battery"), Tr.t("Temperature °C"), Tr.t("Details (ms, draws, RAM)"),
@@ -191,7 +224,7 @@ final class SettingsMenu {
         multiRow(Tr.t("Overlay Items"), settings.showFps()
                         ? Tr.t("Tap to show or hide each one. FPS is the game's speed (game/drawn with Frameskip). "
                                 + "CPU 80-100% is normal: What the Numbers Mean, below.")
-                        : Tr.t("Turn Performance Overlay on to choose."),
+                        : Tr.t("Turn Show FPS & Stats on to choose."),
                 items, lit, settings.showFps(), which -> {
                     if (which == 6) settings.setFrameGraph(!settings.frameGraph());
                     else settings.setOverlayItems(settings.overlayItems() ^ (1 << which));
@@ -201,11 +234,39 @@ final class SettingsMenu {
     }
 
     /**
+     * A closed "Advanced ▸" heading over rows for testers and mod makers (`body`); tapped, it opens until the app
+     * closes. `key` tells the tabs' groups apart.
+     */
+    private void advancedGroup(String key, Runnable body) {
+        final boolean open = OPEN_ADVANCED.contains(key);
+        final TextView caption = Ui.caption(activity, Tr.t("Advanced") + (open ? "  ▾" : "  ▸"));
+        caption.setPadding(dp(4), rows.getChildCount() > 0 ? dp(14) : dp(2), 0, dp(6));
+        caption.setClickable(true);
+        caption.setOnClickListener(v -> {
+            if (!OPEN_ADVANCED.remove(key)) OPEN_ADVANCED.add(key);
+            show(section);
+        });
+        rows.addView(caption);
+        if (open) {
+            body.run();
+        } else {
+            note(Tr.t("Tap to show the settings for testers and mod makers."), Ui.MUTED);
+        }
+    }
+
+    private static final java.util.Set<String> OPEN_ADVANCED = new java.util.HashSet<>();
+
+    /**
      * Screen Colours (AetherSX2's Shade Boost: brightness, contrast, saturation, plus gamma) and FXAA, drawn on the
      * copy of the picture to the screen: right away, nearly free on the GPU. Not with an Upscaler, which draws it.
      */
     private void screenColourRows() {
         final boolean plain = settings.fsr() == 0;
+        if (!plain) {
+            // Most players have an Upscaler on (FSR Light by default), which draws the picture instead.
+            explainedActionRow(Tr.t("Upscaler Is On"), Tr.t("Screen Colours and Smooth Edges work with the Upscaler "
+                    + "off (Graphics > Upscaler)."), Tr.t("Turn Off"), () -> settings.setFsr(0));
+        }
         final String[] presets = {Tr.t("Natural"), Tr.t("Bright"), Tr.t("Vivid"), Tr.t("Film"), Tr.t("Dim"),
                 Tr.t("Custom")};
         choiceRow(Tr.t("Screen Colours"), plain
@@ -224,7 +285,7 @@ final class SettingsMenu {
             final int which = i;
             sliderRow(names[i], levels, Math.round(values[i] / 5f), plain, step -> settings.setColorLevel(which, step * 5));
         }
-        toggleRow(Tr.t("FXAA"), plain
+        toggleRow(Tr.t("Smooth Edges (FXAA)"), plain
                         ? Tr.t("Smooths jagged edges, as Dolphin's FXAA. Costs a little GPU: on weaker phones (PowerVR, "
                                 + "older Adreno and Mali) it can lower the FPS.")
                         : Tr.t("Set Upscaler to Off to use it."),
@@ -246,24 +307,22 @@ final class SettingsMenu {
         final String[] labels = new String[scales.length];
         final int selected = resolutionIndex(settings);
         for (int i = 0; i < scales.length; ++i) labels[i] = AppSettings.resolutionLabel(scales[i]);
-        sliderRow(Tr.t("Render Resolution"), labels, selected, true,
+        sliderRow(Tr.t("3D Resolution"), labels, selected, true,
                 which -> settings.setResolutionScale(scales[which]));
     }
 
-    /** Not held by the Low-End preset: the player may change it. */
+    // Presets no longer hold their settings (1.0.8): every row can be changed, and the preset then shows Custom
+    // (shownPreset). These stay for the rows that still name a key.
     private boolean free(String key) {
-        return !settings.lowEndHolds(key);
+        return true;
     }
 
-    /** `about`, plus why it cannot be changed while the Low-End preset holds it. */
     private String held(String key, String about) {
-        return free(key) ? about : about + "\n" + Tr.t("Set by the Preset: turn the preset off to change it.");
+        return about;
     }
 
-    /** A toggle the Low-End preset may hold: then it shows its value, dimmed, and cannot be tapped. */
     private void heldToggle(String key, String title, String about, boolean on, Toggle toggle) {
-        if (free(key)) toggleRow(title, about, on, toggle);
-        else card(title, held(key, about), Ui.toggle(activity, on), false, false);
+        toggleRow(title, about, on, toggle);
     }
 
     /** The real screen size (the app's own metrics leave out the system bars). */
@@ -299,7 +358,7 @@ final class SettingsMenu {
         final DisplayMetrics m = screenMetrics(activity);
         final int shortSide = Math.min(m.widthPixels, m.heightPixels);
         restart(null);
-        choiceRow(Tr.t("Display Resolution"), held("display_lines", Tr.t("The picture the game sends to the screen, which stretches it "
+        choiceRow(Tr.t("Output Resolution"), held("display_lines", Tr.t("The picture the game sends to the screen, which stretches it "
                         + "for free. Lower takes GPU work off every frame, menus too: steadier fps on a slow "
                         + "phone, blurrier picture. This screen: ") + Math.max(m.widthPixels, m.heightPixels)
                         + "×" + shortSide + Tr.t(" (a size at or above it changes nothing).")),
@@ -318,12 +377,30 @@ final class SettingsMenu {
     }
 
     private void showGraphics() {
+        group(Tr.t("Quality"));
+        presetRow();
+        presetRestoreRow();
+        resolutionRow();
+        displayResolutionRow();
         upscalerRow();
-        choiceRow(Tr.t("Texture Detail"), held("texture_filter", Tr.t("Keeps the ground, walls and characters sharp at low Render "
+        choiceRow(Tr.t("Texture Detail"), held("texture_filter", Tr.t("Keeps the ground, walls and characters sharp at low 3D "
                         + "Resolution and when seen at an angle. Sharpest costs a little more on a small phone GPU.")),
                 new String[] {Tr.t("Original"), Tr.t("Sharp"), Tr.t("Sharpest")}, settings.textureFilter(),
                 free("texture_filter"),
                 which -> settings.setTextureFilter(which));
+        group(Tr.t("Effects"));
+        reduceEffectsRow();
+        toggleRow(Tr.t("Disable Fog"), Tr.t("Removes the distance haze, so far scenery stays clear. "
+                        + "A small saving on slow GPUs."),
+                settings.disableFog(), on -> settings.setDisableFog(on));
+        group(Tr.t("HD Textures & Size"));
+        showHdTextures();
+        showTextureScale();
+        advancedGroup("graphics", this::graphicsAdvancedRows);
+    }
+
+    /** Graphics > Advanced: the renderer, GPU drivers, Graphics Compatibility and Upload Memory. */
+    private void graphicsAdvancedRows() {
         restart(null);
         choiceRow(Tr.t("Graphics Compatibility"), Tr.t("Fixes for phone GPUs whose drivers break the 3D models "
                         + "(scrambled textures, stretched characters). Auto uses them where needed."),
@@ -356,14 +433,25 @@ final class SettingsMenu {
                             () -> settings.setRenderer(before));
                 }, false);
         showGpuDrivers();
+        restart(null);
+        choiceRow(Tr.t("Upload Memory (Vulkan)"), Tr.t("Vulkan renderer: the memory the game writes its graphics data into. "
+                        + "Auto measures at start which one is faster on this phone. Standard suits most phones, "
+                        + "Cached helps some slow ones."),
+                new String[] {Tr.t("Auto"), Tr.t("Standard"), Tr.t("Cached")}, settings.uploadMemory(), true,
+                which -> settings.setUploadMemory(which));
     }
 
     /** System's report tools (launcher only): share a run's log, the device info, reset and clear. */
-    void reportRows(boolean gameRunning) {
+    /** Recording-Friendly Audio, beside Recording Quality (GameActivity.systemRows). */
+    void recordingAudioRow() {
+        restart(null);
         toggleRow(Tr.t("Recording-Friendly Audio"), Tr.t("For screen recordings: some phones play the game's sound "
                         + "on a fast path that recordings miss, so the video comes out silent. On keeps the sound on "
                         + "the regular path, with a little more delay. Applies when the game starts again."),
                 settings.recordingAudio(), on -> settings.setRecordingAudio(on));
+    }
+
+    void reportRows(boolean gameRunning) {
         final boolean files = AppFiles.hasFileAccess(activity);
         actionRow(Tr.t("Share Log"), files
                         ? Tr.t("Sends the log of the game runs you pick (the one that crashed first) with the device "
@@ -384,18 +472,12 @@ final class SettingsMenu {
 
     /** Everything about the game's textures: packs, dump, the key report and HD Textures. */
     private void showTextures() {
+        showCustomTextures();
         if (inGame && resumeGame != null && AppFiles.hasFileAccess(activity)) {
             group(Tr.t("Texture Creator"));
             showTextureCreator();
-            group(Tr.t("Custom Textures"));
         }
-        showCustomTextures();
-        group(Tr.t("Texture Size"));
-        showTextureScale();
-        group(Tr.t("Mod Tools"));
-        showTextureTools();
-        group(Tr.t("HD Textures"));
-        showHdTextures();
+        advancedGroup("textures", this::showTextureTools);
     }
 
     /**
@@ -410,7 +492,7 @@ final class SettingsMenu {
         explainedActionRow(Tr.t("Reload Textures"), settings.customTextures()
                         ? Tr.t("Reads the ticked mods again, ticks changed below too, so an edited PNG shows "
                                 + "without a restart.")
-                        : Tr.t("Turn Custom Textures on to choose."),
+                        : Tr.t("Turn Use Texture Mods on to choose."),
                 settings.customTextures() ? Tr.t("Reload") : null,
                 () -> TextureTools.reload(activity, settings, resumeGame));
     }
@@ -488,7 +570,7 @@ final class SettingsMenu {
         final String folder = folderName("Textures");
         final boolean files = AppFiles.hasFileAccess(activity);
         restart(null);
-        toggleRow(Tr.t("Custom Textures"), null, settings.customTextures(), files, on -> settings.setCustomTextures(on));
+        toggleRow(Tr.t("Use Texture Mods"), null, settings.customTextures(), files, on -> settings.setCustomTextures(on));
         if (!files) {
             note(Tr.t("Needs \"All files access\" for this app, to read ") + folder + ".", Ui.WARNING);
             return;
@@ -503,7 +585,7 @@ final class SettingsMenu {
         final java.util.Map<String, Integer> overridden = TexturePacks.overridden(packs);
         showTextureStatus(packs, overridden, enabled, folder);
 
-        group(Tr.t("Mods") + (inGame ? "  ⟳ Restart" : ""));
+        group(Tr.t("Mods") + (inGame ? "  " + Tr.t("⟳ Restart") : ""));
         if (packs.isEmpty()) {
             note(Tr.t("No mods yet. Put each mod in its own folder in ") + folder + Tr.t(" (how: README.txt there)."),
                     Ui.SECONDARY);
@@ -759,7 +841,7 @@ final class SettingsMenu {
                         ? Tr.t("Saves each texture the game uses to ") + folder + Tr.t("/dump, named the way its "
                                 + "replacement must be: edit one and put it in ") + folder + Tr.t(". Slows loading and fills "
                                 + "storage: turn it off when done.")
-                        : Tr.t("Turn Custom Textures on to choose."),
+                        : Tr.t("Turn Use Texture Mods on to choose."),
                 settings.dumpTextures(), settings.customTextures(), on -> settings.setDumpTextures(on));
         final boolean dumping = settings.customTextures() && settings.dumpTextures();
         restart(null);
@@ -771,7 +853,7 @@ final class SettingsMenu {
         toggleRow(Tr.t("Texture Creator Mode"), settings.customTextures()
                         ? Tr.t("While playing, a ticked mod is reloaded a moment after one of its files changes "
                                 + "(looked at every 2 s): save a PNG and see it in the game. Turn it off when done.")
-                        : Tr.t("Turn Custom Textures on to choose."),
+                        : Tr.t("Turn Use Texture Mods on to choose."),
                 settings.textureCreator(), settings.customTextures(), on -> {
                     settings.setTextureCreator(on);
                     if (inGame) TextureTools.setWatch(on);
@@ -842,27 +924,8 @@ final class SettingsMenu {
     }
 
     private void showPerformance() {
-        // Every phone; a low or mid-low one has it on from its first start.
-        lowEndRow();
-        choiceRow(Tr.t("Frameskip"), Tr.t("As in Dolphin: the game keeps moving every frame and only draws one frame in "
-                        + "2, 3, 4 or 5, so a phone whose GPU cannot keep up stays at full game speed with fewer "
-                        + "pictures. Movies are never skipped and cutscenes keep at least 30 pictures a second. "
-                        + "Off: every frame is drawn."),
-                new String[] {Tr.t("Off"), "1", "2", "3", "4"}, settings.renderFrameskip(), true,
-                which -> settings.setRenderFrameskip(which));
-        // FPS Limit (1.0.8) in place of the 30 FPS Lock: the game's own frame pacing (sMain's max fps) at any of
-        // these rates, the game and sound at full speed.
-        final String[] limits = new String[AppSettings.FPS_LIMITS.length];
-        int limitIndex = 0;
-        for (int i = 0; i < limits.length; ++i) {
-            limits[i] = AppSettings.FPS_LIMITS[i] == 60 ? Tr.t("Off") : String.valueOf(AppSettings.FPS_LIMITS[i]);
-            if (AppSettings.FPS_LIMITS[i] == settings.fpsLimit()) limitIndex = i;
-        }
-        choiceRow(Tr.t("FPS Limit"), Tr.t("At most this many frames a second, evenly paced by the game itself, while "
-                        + "the game and sound keep full speed: fewer frames, less work and heat. 50, 45 and 40 are "
-                        + "smoother than 30, but a 60 Hz screen cannot show them perfectly even (40 is even on a 90 or "
-                        + "120 Hz screen). 20 and 15 are for the weakest phones. Off: up to 60."),
-                limits, limitIndex, true, which -> settings.setFpsLimit(AppSettings.FPS_LIMITS[which]));
+        group(Tr.t("FPS & Speed"));
+        fpsLimitRow();
         toggleRow(Tr.t("Cutscene 60 FPS"), Tr.t("The game itself draws its 3D cutscenes at 30 FPS: on the Wii those "
                         + "close-ups (detailed faces, more lights and characters) were too heavy for 60, so Capcom timed "
                         + "every animation, camera cut and voice to steady 1/30 s steps. On: they are drawn at up to 60 FPS "
@@ -877,28 +940,20 @@ final class SettingsMenu {
                         + "speed and the music plays as usual. The phone has to hold the frame rate: on a slow "
                         + "one, high speeds look jumpy."),
                 speeds, settings.gameSpeedIndex(), true, which -> settings.setGameSpeedIndex(which));
-        heldToggle("vsync", Tr.t("V-Sync"), Tr.t("Frames go out in step with the display: smoother motion."), settings.vsync(),
-                on -> settings.setVSync(on));
-        heldToggle("dynamic_resolution", Tr.t("Dynamic Resolution"), Tr.t("Lowers the render resolution while the GPU holds the game back "
-                        + "(never below 480 lines) and raises it again when there is room. Render Resolution stays the "
+        group(Tr.t("Stability"));
+        toggleRow(Tr.t("Dynamic Resolution"), Tr.t("Lowers the 3D resolution while the GPU holds the game back "
+                        + "(never below 240 lines) and raises it again when there is room. 3D Resolution stays the "
                         + "highest it goes."),
                 settings.dynamicResolution(), on -> settings.setDynamicResolution(on));
-        toggleRow(Tr.t("Disable Fog"), Tr.t("Removes the distance haze, so far scenery stays clear. "
-                        + "A small saving on slow GPUs."),
-                settings.disableFog(), on -> settings.setDisableFog(on));
-        toggleRow(Tr.t("Reduce Effects (Experimental)"), Tr.t("Skips glow and spark effects, such as the flashes of "
-                        + "special attacks, so slow GPUs keep up in busy battles. Some effects disappear.")
-                        + (settings.powerVr() ? " " + Tr.t("On this PowerVR GPU it also removes effects that flicker "
-                                + "orange or blue for a moment.") : ""),
-                settings.reduceEffects(), on -> settings.setReduceEffects(on));
-        restart(null);
-        toggleRow(Tr.t("GX Thread"), Tr.t("Runs the graphics work on its own CPU core, so busy battles run faster on "
-                        + "slower phones."),
-                settings.gxThread(), true, on -> {
-                    settings.setGxThread(on);
-                    confirmRestart(Tr.t("GX Thread"), on ? "on" : "off", on ? "off" : "on",
-                            () -> settings.setGxThread(!on));
-                }, false);
+        toggleRow(Tr.t("V-Sync"), Tr.t("Frames go out in step with the display: smoother motion."), settings.vsync(),
+                on -> settings.setVSync(on));
+        final boolean thermal = AppSettings.thermalSupported(activity);
+        toggleRow(Tr.t("Heat Control"), thermal
+                        ? Tr.t("When the phone warms up, draws at 30 fps (the game itself keeps full speed) for at "
+                        + "least a minute, and lowers the resolution if the GPU is the one working hard. Back to "
+                        + "normal once it cools down.")
+                        : Tr.t("Not available: needs Android 12 or newer with a thermal sensor report."),
+                settings.thermalControl(), thermal, on -> settings.setThermalControl(on));
         final boolean sustained = AppSettings.sustainedSupported(activity);
         toggleRow(Tr.t("Sustained Performance"), sustained
                         ? Tr.t("Keeps the CPU and GPU at speeds the phone can hold for hours: a little slower at the "
@@ -906,46 +961,109 @@ final class SettingsMenu {
                         + "the fastest cores.")
                         : Tr.t("Not available: this phone does not offer it."),
                 settings.sustainedPerformance(), sustained, on -> settings.setSustainedPerformance(on));
-        final boolean thermal = AppSettings.thermalSupported(activity);
-        toggleRow(Tr.t("Thermal Control"), thermal
-                        ? Tr.t("When the phone warms up, draws at 30 fps (the game itself keeps full speed) for at "
-                        + "least a minute, and lowers the resolution if the GPU is the one working hard. Back to "
-                        + "normal once it cools down.")
-                        : Tr.t("Not available: needs Android 12 or newer with a thermal sensor report."),
-                settings.thermalControl(), thermal, on -> settings.setThermalControl(on));
-        restart(null);
-        choiceRow(Tr.t("Upload Memory"), Tr.t("Vulkan renderer: the memory the game writes its graphics data into. "
-                        + "Auto measures at start which one is faster on this phone. Standard suits most phones, "
-                        + "Cached helps some slow ones."),
-                new String[] {Tr.t("Auto"), Tr.t("Standard"), Tr.t("Cached")}, settings.uploadMemory(), true,
-                which -> settings.setUploadMemory(which));
+        group(Tr.t("On-Screen Info"));
+        overlayRows();
+        advancedGroup("performance", () -> {
+            choiceRow(Tr.t("Frameskip (Skip Drawing)"), Tr.t("As in Dolphin: the game keeps moving every frame and only "
+                            + "draws one frame in 2, 3, 4 or 5, so a phone whose GPU cannot keep up stays at full game speed "
+                            + "with fewer pictures. Movies are never skipped and cutscenes keep at least 30 pictures a "
+                            + "second. Off: every frame is drawn."),
+                    new String[] {Tr.t("Off"), "1", "2", "3", "4"}, settings.renderFrameskip(), true,
+                    which -> settings.setRenderFrameskip(which));
+            restart(null);
+            toggleRow(Tr.t("GX Thread (Graphics on Another Core)"), Tr.t("Runs the graphics work on its own CPU core, "
+                            + "so busy battles run faster on slower phones."),
+                    settings.gxThread(), true, on -> {
+                        settings.setGxThread(on);
+                        confirmRestart(Tr.t("GX Thread"), on ? "on" : "off", on ? "off" : "on",
+                                () -> settings.setGxThread(!on));
+                    }, false);
+        });
+    }
+
+    /** FPS Limit (1.0.8) in place of the 30 FPS Lock: the game's own frame pacing (sMain's max fps) at these rates. */
+    private void fpsLimitRow() {
+        final String[] limits = new String[AppSettings.FPS_LIMITS.length];
+        int limitIndex = 0;
+        for (int i = 0; i < limits.length; ++i) {
+            limits[i] = AppSettings.FPS_LIMITS[i] == 60 ? Tr.t("Off") : String.valueOf(AppSettings.FPS_LIMITS[i]);
+            if (AppSettings.FPS_LIMITS[i] == settings.fpsLimit()) limitIndex = i;
+        }
+        choiceRow(Tr.t("FPS Limit"), Tr.t("At most this many frames a second, evenly paced by the game itself, while "
+                        + "the game and sound keep full speed: fewer frames, less work and heat. 50, 45 and 40 are "
+                        + "smoother than 30, but a 60 Hz screen cannot show them perfectly even (40 is even on a 90 or "
+                        + "120 Hz screen). 20 and 15 are for the weakest phones. Off: up to 60."),
+                limits, limitIndex, true, which -> settings.setFpsLimit(AppSettings.FPS_LIMITS[which]));
+    }
+
+    private void reduceEffectsRow() {
+        toggleRow(Tr.t("Reduce Effects (Experimental)"), Tr.t("Skips glow and spark effects, such as the flashes of "
+                        + "special attacks, so slow GPUs keep up in busy battles. Some effects disappear.")
+                        + (settings.powerVr() ? " " + Tr.t("On this PowerVR GPU it also removes effects that flicker "
+                                + "orange or blue for a moment.") : ""),
+                settings.reduceEffects(), on -> settings.setReduceEffects(on));
+    }
+
+    /** Preset settings the shown preset ignores: the overlay, and keys no row sets any more. */
+    private static final java.util.Set<String> PRESET_IGNORED = new java.util.HashSet<>(java.util.Arrays.asList(
+            "show_fps", "overlay_items", "frame_graph", "fps_lock_30", "frameskip"));
+
+    /**
+     * The preset shown: the one applied while every setting it made still has its value, else Custom (a row the
+     * player changed since). Presets hold nothing since 1.0.8 (research_1208/settings).
+     */
+    private int shownPreset() {
+        final int level = settings.lowEndLevel();
+        if (level == AppSettings.PRESET_CUSTOM) return level;
+        final java.util.Map<String, ?> now = settings.all();
+        for (java.util.Map.Entry<String, Object> e : DeviceProfile.lowEndValues(settings.gpuName(), level).entrySet()) {
+            if (PRESET_IGNORED.contains(e.getKey())) continue;
+            final Object want = e.getValue(), have = now.get(e.getKey());
+            final boolean same = want instanceof Float && have instanceof Float
+                    ? Math.abs((Float) want - (Float) have) < 0.01f
+                    : want.equals(have);
+            if (!same) return AppSettings.PRESET_CUSTOM;
+        }
+        return level;
+    }
+
+    /** The ★ in the preset list: any PowerVR Lightest, a low-end phone Light, a 1.5x GPU High, else Balanced. */
+    private int recommendedPreset() {
+        final String gpu = settings.gpuName();
+        if (DeviceProfile.powerVr(gpu)) return AppSettings.PRESET_EXTREME_LOW;
+        if (DeviceProfile.lowEnd(activity, settings)) return AppSettings.PRESET_LOW;
+        if (DeviceProfile.scaleFor(gpu) >= 1.5f) return AppSettings.PRESET_MEDIUM;
+        return AppSettings.PRESET_MEDIUM - 1;
     }
 
     /**
-     * The Low-End preset on any phone (DeviceProfile.lowEndValues); a low or mid-low phone has it on
-     * from its first start (DeviceProfile.applyOnce). Off puts back the settings from before it.
+     * Graphics Preset (DeviceProfile.lowEndValues) on any phone; a low or mid-low one has one from its first start
+     * (DeviceProfile.applyOnce). Custom puts back the settings from before the presets.
      */
-    private void lowEndRow() {
+    private void presetRow() {
         final String gpu = settings.gpuName();
-        final String[] options = {Tr.t("Custom"), Tr.t("Extreme Low"), Tr.t("Low"), Tr.t("Default"), Tr.t("Medium"),
-            Tr.t("High")};
-        final StringBuilder about = new StringBuilder(Tr.t("Graphics in one tap. Every preset keeps the game at "
-                + "full speed (Frameskip Auto) and runs GX Thread."));
+        final String[] names = {Tr.t("Custom"), Tr.t("Lightest"), Tr.t("Light"), Tr.t("Balanced"), Tr.t("High"),
+            Tr.t("Ultra")};
+        final int star = recommendedPreset();
+        final String[] options = names.clone();
+        options[star] = options[star] + " ★";
+        final StringBuilder about = new StringBuilder(Tr.t("Graphics in one tap, every one at full game speed. ★ suits "
+                + "this phone. Change any setting afterwards: the preset then shows Custom."));
         final String[] notes = {null, Tr.t("FPS Limit 30, fewer effects"), Tr.t("FPS Limit 30, Dynamic Resolution"),
             Tr.t("FSR Light"), Tr.t("FSR Light"), Tr.t("FSR Full, HD Textures")};
         for (int level = AppSettings.PRESET_EXTREME_LOW; level <= AppSettings.PRESET_HIGH; ++level) {
             final java.util.Map<String, Object> v = DeviceProfile.lowEndValues(gpu, level);
             final int lines = (Integer) v.get("display_lines");
-            about.append("\n\u2022 ").append(options[level]).append(": ")
+            about.append("\n• ").append(names[level]).append(": ")
                     .append(lines == 0 ? Tr.t("screen resolution") : lines + "p").append(", ")
-                    .append(Tr.t("Render")).append(' ')
+                    .append(Tr.t("3D")).append(' ')
                     .append(AppSettings.resolutionLabel((Float) v.get("resolution_scale"))).append(", ")
                     .append(notes[level]);
         }
-        about.append("\n").append(Tr.t("Custom: your own settings; the ones from before a preset come back. "
-                + "Applies when the game starts again."));
-        choiceRow(Tr.t("Preset"), about.toString(), options, settings.lowEndLevel(), true, which -> {
-                    if (which == settings.lowEndLevel()) return;
+        about.append("\n").append(Tr.t("Custom: your own settings; the ones from before a preset come back."));
+        final int shown = shownPreset();
+        choiceRow(Tr.t("Graphics Preset"), about.toString(), options, shown, true, which -> {
+                    if (which == shown) return;
                     settings.undoLowEnd();  // a switch between presets keeps the backup from before any
                     if (which > AppSettings.PRESET_CUSTOM) {
                         settings.applyLowEnd(DeviceProfile.lowEndValues(gpu, which), which);
@@ -953,6 +1071,16 @@ final class SettingsMenu {
                     changed();
                 });
     }
+
+    /** While a preset's settings were changed by hand (shown as Custom), those from before the preset can come back. */
+    private void presetRestoreRow() {
+        if (!settings.lowEndApplied() || shownPreset() != AppSettings.PRESET_CUSTOM) return;
+        explainedActionRow(Tr.t("Settings Before the Preset"), Tr.t("Puts back the settings you had before choosing a "
+                + "preset."), Tr.t("Restore"), () -> settings.undoLowEnd());
+    }
+
+    /** Save Data: at the top of Saves & System since 1.0.8 (GameActivity.systemRows). */
+    void saveDataRows() { showSaveData(); }
 
     private void showSaveData() {
         final boolean has = SaveData.hasSave(activity);
@@ -1041,7 +1169,7 @@ final class SettingsMenu {
 
     /** Only opened in a build with cheats (BuildConfig.CHEATS); applied at once in the game. */
     private void showCheats() {
-        final TextView warning = Ui.text(activity, Tr.t("Cheats change your save: back it up first (Save Data). Off in LAN play."),
+        final TextView warning = Ui.text(activity, Tr.t("Cheats change your save: back it up first (Saves & System). Off in LAN play."),
                 12, Sheet.WARNING_TEXT);
         warning.setPadding(0, dp(2), 0, dp(4));
         rows.addView(warning, Ui.matchWidth(0));
@@ -1244,55 +1372,77 @@ final class SettingsMenu {
     }
 
     private void showControls() {
-        actionRow(Tr.t("Gamepad Buttons"), GamepadButtons.summary(settings), Tr.t("Change"),
-                () -> new GamepadButtons(activity, settings, this::changed).show());
+        group(Tr.t("Touch Controls"));
         toggleRow(Tr.t("Touch Controls"), Tr.t("The on-screen Classic Controller."), settings.touchControls(),
                 on -> settings.setTouchControls(on));
         // 0%: invisible but still working (for streaming the screen); the gear stays faint.
         final String[] opacities = {"0%", "20%", "40%", "60%", "80%", "100%"};
         final int opacity = Math.max(0, Math.min(5, Math.round(settings.touchOpacity() * 5f)));
-        sliderRow(Tr.t("Touch Control Opacity"), opacities, opacity,
+        sliderRow(Tr.t("Opacity"), opacities, opacity,
                 settings.touchControls(), which -> settings.setTouchOpacity(which / 5f));
-        final boolean defaultLayout = settings.touchLayout().isEmpty() && settings.touchLayoutPortrait().isEmpty();
-        actionRow(Tr.t("Touch Control Layout"), defaultLayout
-                        ? Tr.t("Move and resize the controls while playing: Back > Layout.")
-                        : Tr.t("Arranged by you. Change it while playing: Back > Layout."),
-                defaultLayout ? null : Tr.t("Reset"), () -> {
-                    settings.setTouchLayout("");
-                    settings.setTouchLayoutPortrait("");
-                });
+        touchLayoutRow();
         touchSkinRow();
-        toggleRow(Tr.t("Swap ○ and ×"), Tr.t("The touch × becomes OK in the menus and BASARA in battle, and ○ "
-                        + "becomes Back and Jump, as PlayStation players confirm with ×. Gamepads: Gamepad Buttons."),
-                settings.touchSwapCircleCross(), settings.touchControls(), on -> settings.setTouchSwapCircleCross(on));
         choiceRow(Tr.t("Button Symbols"), Tr.t("How the touch buttons look. Default shows what each button does; "
                         + "PlayStation 3 shows ○ × △ □ and L1-R2, Xbox shows A B X Y and LB-RT, each in its own colours."),
                 new String[] {Tr.t("Default"), "PlayStation 3", "Xbox"}, settings.touchSymbols(), settings.touchControls(),
                 which -> settings.setTouchSymbols(which));
+        toggleRow(Tr.t("Swap ○ and ×"), Tr.t("The touch × becomes OK in the menus and BASARA in battle, and ○ "
+                        + "becomes Back and Jump, as PlayStation players confirm with ×. Gamepads: Gamepad Buttons."),
+                settings.touchSwapCircleCross(), settings.touchControls(), on -> settings.setTouchSwapCircleCross(on));
         toggleRow(Tr.t("Fixed Left Stick"), Tr.t("On: the stick moves only when touched where it is drawn. "
                         + "Off: a thumb anywhere on the empty left side grabs it."),
                 settings.fixedStick(), on -> settings.setFixedStick(on));
-        toggleRow(Tr.t("Vibration"), Tr.t("The phone vibrates: a short buzz when a touch button is pressed, and the "
-                        + "game's rumble with Rumble on Controller and Phone. Off: the phone never vibrates."),
-                settings.haptics(),
-                on -> settings.setHaptics(on));
-        choiceRow(Tr.t("Rumble"), Tr.t("The game's own rumble (hits, BASARA arts) on a gamepad that can rumble. "
-                        + "Controller and Phone also buzzes the phone in short pulses, for playing on touch."),
-                new String[] {Tr.t("Off"), Tr.t("Controller"), Tr.t("Controller and Phone")}, settings.rumble(), true,
-                which -> settings.setRumble(which));
-        toggleRow(Tr.t("Two Players (Touch + Gamepad)"), Tr.t("The touch controls play player 1 and a Bluetooth "
-                        + "gamepad plays player 2, for the game's two-player mode. Its split screen is heavier: the "
-                        + "an FPS Limit of 30 helps. Off: a gamepad plays player 1 with the touch controls."),
-                settings.touchPlusPad(), on -> settings.setTouchPlusPad(on));
-        toggleRow(Tr.t("Touch camera"), Tr.t("Drag on the empty right side of the screen to turn the camera. The right stick is hidden while this is on."),
+        group(Tr.t("Camera"));
+        cameraDistanceRow();
+        toggleRow(Tr.t("Drag to Turn Camera"), Tr.t("Drag on the empty right side of the screen to turn the camera. The right stick is hidden while this is on."),
                 settings.touchCamera(), on -> settings.setTouchCamera(on));
         // How short a drag already turns the camera; the game turns it at one speed (TouchControlsView.camAxis).
         final String[] sensitivities = {"60%", "100%", "160%", "250%"};
-        sliderRow(Tr.t("Touch Camera Sensitivity"), sensitivities, settings.touchCameraSensitivity(),
+        sliderRow(Tr.t("Drag Camera Sensitivity"), sensitivities, settings.touchCameraSensitivity(),
                 settings.touchCamera(), which -> settings.setTouchCameraSensitivity(which));
         toggleRow(Tr.t("Invert Camera"), Tr.t("On: the scene follows the finger (drag right, the view turns left), and the "
                         + "right touch stick is reversed both ways. Off: the game's own directions."),
                 settings.invertCamera(), on -> settings.setInvertCamera(on));
+        toggleRow(Tr.t("Lock Target (Experimental)"), Tr.t("Adds a LOCK button beside the right stick (R3 on a gamepad): "
+                        + "the camera turns toward an enemy general or named officer, never a plain soldier or your own side."),
+                settings.lockTarget(), on -> settings.setLockTarget(on));
+        group(Tr.t("Gamepad"));
+        actionRow(Tr.t("Gamepad Buttons"), GamepadButtons.summary(settings), Tr.t("Change"),
+                () -> new GamepadButtons(activity, settings, this::changed).show());
+        toggleRow(Tr.t("Gamepad Plays Player 2"), Tr.t("The touch controls play player 1 and a Bluetooth gamepad plays "
+                        + "player 2, for the game's two-player mode. Its split screen is heavier: an FPS Limit of 30 "
+                        + "helps. Off: a gamepad plays player 1 with the touch controls."),
+                settings.touchPlusPad(), on -> settings.setTouchPlusPad(on));
+        group(Tr.t("Vibration"));
+        toggleRow(Tr.t("Buzz on Touch"), Tr.t("A short buzz when a touch button is pressed."), settings.haptics(),
+                on -> settings.setHaptics(on));
+        choiceRow(Tr.t("Game Rumble"), Tr.t("The game's own rumble (hits, BASARA arts) on a gamepad that can rumble. "
+                        + "Gamepad + Phone also buzzes the phone in short pulses, for playing on touch."),
+                new String[] {Tr.t("Off"), Tr.t("Gamepad"), Tr.t("Gamepad + Phone")}, settings.rumble(), true,
+                which -> settings.setRumble(which));
+    }
+
+    /** Touch Control Layout: Edit opens the layout editor (the game's menu), Reset puts back the default. */
+    private void touchLayoutRow() {
+        final boolean defaultLayout = settings.touchLayout().isEmpty() && settings.touchLayoutPortrait().isEmpty();
+        final LinearLayout control = new LinearLayout(activity);
+        final TextView edit = Ui.chip(activity, Tr.t("Edit"), false, layoutEditor != null, v -> {
+            if (layoutEditor != null) layoutEditor.run();
+        });
+        control.addView(edit, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+        final TextView reset = Ui.chip(activity, Tr.t("Reset"), false, !defaultLayout, v -> {
+            settings.setTouchLayout("");
+            settings.setTouchLayoutPortrait("");
+            changed();
+        });
+        final LinearLayout.LayoutParams resetParams = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.MATCH_PARENT, 1f);
+        resetParams.leftMargin = dp(6);
+        control.addView(reset, resetParams);
+        card(Tr.t("Touch Control Layout"), defaultLayout
+                        ? Tr.t("Move and resize the controls while playing: Edit.")
+                        : Tr.t("Arranged by you. Edit changes it, Reset puts back the default."),
+                control, false, true);
     }
 
     /** Touch Skin: the built-in icons or a skin folder (TouchSkins), applied to the controls at once. */
@@ -1301,7 +1451,7 @@ final class SettingsMenu {
         final boolean files = AppFiles.hasFileAccess(activity);
         final String current = settings.touchSkin();
         final boolean found = !current.isEmpty() && files && TouchSkins.names().contains(current);
-        valueRow(Tr.t("Touch Skin"), files
+        valueRow(Tr.t("Button Skin"), files
                         ? Tr.t("Your own pictures for the touch buttons and sticks, from ") + folder
                                 + Tr.t(" (how: README.txt there). Applies at once.")
                         : Tr.t("Needs \"All files access\" for this app, to read ") + folder + ".",
@@ -1414,7 +1564,7 @@ final class SettingsMenu {
         line.addView(name, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 0f));
         if (restartOnly) {
-            final TextView tag = Ui.text(activity, "⟳ Restart", 10, Ui.PENDING);
+            final TextView tag = Ui.text(activity, Tr.t("⟳ Restart"), 10, Ui.PENDING);
             tag.setSingleLine(true);
             tag.setBackground(Ui.box(activity, Ui.PENDING_BG, 0, Ui.RADIUS_PILL));
             tag.setPadding(dp(7), dp(1), dp(7), dp(1));
@@ -1425,11 +1575,23 @@ final class SettingsMenu {
         }
         box.addView(line);
         if (about != null && !about.isEmpty()) {
+            // Two lines at most (1.0.8): a longer text gets an ⓘ beside the name that shows all of it.
             final TextView detail = Ui.text(activity, about, 12, Ui.SECONDARY);
-            detail.setMaxLines(3);
+            detail.setMaxLines(2);
             detail.setEllipsize(android.text.TextUtils.TruncateAt.END);
             detail.setLineSpacing(0, 1.1f);
             box.addView(detail, Ui.matchWidth(dp(2)));
+            if (about.length() > 90 || about.indexOf('\n') >= 0) {
+                final TextView info = Ui.chip(activity, "ⓘ", false, true, v ->
+                        new Sheet(activity, title, null).paragraph(about)
+                                .action(Tr.t("OK"), null, true, false, null).show());
+                info.setPadding(0, 0, 0, 0);
+                info.setMinWidth(0);
+                info.setMinHeight(0);
+                final LinearLayout.LayoutParams infoParams = new LinearLayout.LayoutParams(dp(26), dp(22));
+                infoParams.leftMargin = dp(6);
+                line.addView(info, infoParams);
+            }
         }
         if (restartOnly && rowValue != null) {
             final String before = START_VALUES.computeIfAbsent(title, k -> rowValue);
@@ -1610,7 +1772,7 @@ final class SettingsMenu {
 
     /** A button filling the control's place (dimmed when `label` is null: nothing to do now). */
     void actionRow(String title, String about, String label, Runnable action) {
-        valueRow(title, null, label, action);
+        valueRow(title, about, null, label, label != null, action);
     }
 
     /** As actionRow, with `about` under the title: what a step needs (the GPU driver's .zip). */

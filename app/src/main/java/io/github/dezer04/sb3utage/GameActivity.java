@@ -542,7 +542,7 @@ public final class GameActivity extends SDLActivity
             boolean on = false;
             // Vibration off is the phone's own switch: no buzz from it at all, the game's rumble included (a
             // player turned Vibration off and the phone still shook with Rumble on Controller and Phone).
-            if (nativeReady && settings.rumble() == AppSettings.RUMBLE_PHONE && settings.haptics()) {
+            if (nativeReady && settings.rumble() == AppSettings.RUMBLE_PHONE) {  // Game Rumble, apart from Buzz on Touch (1.0.8)
                 try {
                     on = (nativeRumbleBits() & 1) != 0;
                 } catch (UnsatisfiedLinkError e) {
@@ -1088,6 +1088,10 @@ public final class GameActivity extends SDLActivity
 
     /** Settings > System in the game: the game file, updates and the report tools. */
     private void systemRows(SettingsMenu rows) {
+        rows.heading(Tr.t("Save Data"));
+        rows.saveDataRows();
+        rows.heading(Tr.t("Game & Language"));
+        rows.languageRow();
         rows.valueRow(Tr.t("Game File"), "S3HJ08", Tr.t("Change"), () ->
                 new Sheet(this, Tr.t("Choose another game file?"), Tr.t("The game closes without saving; it "
                         + "starts again from the new file."))
@@ -1115,6 +1119,7 @@ public final class GameActivity extends SDLActivity
                         .action(Tr.t("Open"), null, true, false, () -> toLauncher(LauncherActivity.ACTION_PATCHES, null))
                         .action(Tr.t("Cancel"), null, false, false, null)
                         .show());
+        rows.heading(Tr.t("Recording"));
         final String[] qualities = new String[GameRecorder.QUALITIES.length];
         for (int i = 0; i < qualities.length; ++i) {
             qualities[i] = GameRecorder.QUALITIES[i][0] + "p · " + GameRecorder.QUALITIES[i][1] + " FPS";
@@ -1123,6 +1128,8 @@ public final class GameActivity extends SDLActivity
                         + "picture and sound to Movies/SB3Utage, without the touch buttons. 60 FPS and 1080p "
                         + "make bigger files."),
                 qualities, settings.recordQuality(), true, which -> settings.setRecordQuality(which));
+        rows.recordingAudioRow();
+        rows.heading(Tr.t("Updates"));
         rows.valueRow(Tr.t("Check for Updates"), Updater.displayVersion(this), Tr.t("Check"),
                 () -> toLauncher(LauncherActivity.ACTION_UPDATE, null));
         rows.toggleRow(Tr.t("Auto Update"), BuildConfig.ONLINE_UPDATES ? Tr.t("Update on launch")
@@ -1130,7 +1137,9 @@ public final class GameActivity extends SDLActivity
                 settings.autoUpdate(), BuildConfig.ONLINE_UPDATES, on -> settings.setAutoUpdate(on));
         rows.actionRow(Tr.t("What's New"), Tr.t("What each version brought."), Tr.t("Open"),
                 () -> ReleaseNotes.showAll(this));
+        rows.heading(Tr.t("Help & Logs"));
         rows.reportRows(true);
+        rows.heading(Tr.t("About"));
         rows.actionRow(Tr.t("Support the Project"), "saweria.co/deozz", Tr.t("Open"),
                 () -> openUrl(LauncherActivity.SAWERIA_URL));
         rows.valueRow(Tr.t("Credits"), Tr.t("Port & translation: DeZer04"), Tr.t("Open"), () -> Credits.show(this));
@@ -1635,7 +1644,7 @@ public final class GameActivity extends SDLActivity
             dialog.setOnShowListener(d -> SystemBars.hide(w));
             dialog.setOnCancelListener(d -> resumeFromMenu());
             dialog.setOnDismissListener(d -> hideSystemBars());
-            select(SettingsMenu.DISPLAY);
+            select(SettingsMenu.QUICK);  // 1.0.8: the menu opens on Quick
         }
 
         void show() { dialog.show(); }
@@ -1723,7 +1732,7 @@ public final class GameActivity extends SDLActivity
          */
         private void fitTabs(int height) {
             final int gap = height >= sections.length * dp(46) ? dp(4) : dp(2);
-            final int fit = Math.max(dp(30), Math.min(dp(42), height / sections.length - gap));
+            final int fit = Math.max(dp(28), Math.min(dp(42), height / sections.length - gap));
             if (fit == tabHeight && gap == tabGap) return;
             tabHeight = fit;
             tabGap = gap;

@@ -91,6 +91,8 @@ final class AppSettings {
             "texture_scale", "real_widescreen"));
 
     boolean lowEndApplied() { return prefs.contains("low_end_backup"); }
+    /** Every preference as stored, for comparing with a preset (SettingsMenu.shownPreset). */
+    java.util.Map<String, ?> all() { return prefs.getAll(); }
 
     /**
      * The preset in use (PRESET_*). Up to 0.5.3 the level was low_end_level: 1 Low-End, now Low, and
