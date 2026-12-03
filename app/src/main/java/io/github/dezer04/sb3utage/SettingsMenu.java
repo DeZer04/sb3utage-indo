@@ -1869,9 +1869,8 @@ final class SettingsMenu {
         card(title, about, control, false, true);
     }
 
-    /** As valueRow, with two buttons beside the value (a save state slot's Save and Load). */
-    void valueRow2(String title, String value, String label1, boolean enabled1, Runnable action1, String label2,
-            boolean enabled2, Runnable action2) {
+    /** As valueRow, with several buttons beside the value (a save state slot's Save, Load and ✎). */
+    void valueRowButtons(String title, String value, String[] labels, boolean[] enabled, Runnable[] actions) {
         final LinearLayout control = new LinearLayout(activity);
         final TextView frame = Ui.text(activity, value, 13, Ui.SECONDARY);
         frame.setGravity(Gravity.CENTER);
@@ -1880,10 +1879,7 @@ final class SettingsMenu {
         frame.setPadding(dp(8), 0, dp(8), 0);
         frame.setBackground(Ui.box(activity, Ui.RAISED, 0, Ui.RADIUS_CONTROL));
         control.addView(frame, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
-        final String[] labels = {label1, label2};
-        final boolean[] enabled = {enabled1, enabled2};
-        final Runnable[] actions = {action1, action2};
-        for (int i = 0; i < 2; ++i) {
+        for (int i = 0; i < labels.length; ++i) {
             final Runnable action = actions[i];
             final TextView button = Ui.chip(activity, labels[i], false, enabled[i], v -> {
                 action.run();

@@ -971,37 +971,29 @@ public final class GameActivity extends SDLActivity
                 + "loaded at the game's next frame, not during a loading screen or a movie. Your game save is "
                 + "backed up before every load (SB3Utage/States/nand_backup); loading an older state and then "
                 + "saving in the game replaces newer progress."), Ui.MUTED);
-        // One row a slot, Save and Load side by side: all five on one screen.
+        // One row a slot, Save and Load side by side (all five on one screen), and ✎ for its name.
         rows.heading(Tr.t("Save State") + " / " + Tr.t("Load State") + " " + Tr.t("(Experimental)"));
         for (int i = 1; i <= STATE_SLOTS; ++i) {
             final int slot = i;
             final String info = stateSlotInfo(slot);
-            rows.valueRow2(stateSlotTitle(slot), info != null ? info : Tr.t("Empty"),
-                    Tr.t("Save"), true, () -> saveStateSlot(slot, info, rows),
-                    Tr.t("Load"), info != null, () -> loadStateSlot(slot, info, rows));
+            rows.valueRowButtons(stateSlotTitle(slot), info != null ? info : Tr.t("Empty"),
+                    new String[] {Tr.t("Save"), Tr.t("Load"), "✎"},
+                    new boolean[] {true, info != null, info != null},
+                    new Runnable[] {() -> saveStateSlot(slot, info, rows), () -> loadStateSlot(slot, info, rows),
+                            () -> renameStateSlot(slot, rows)});
         }
     }
 
-    /** A name for the slot (kept when left as it is), then the save. */
+    /** No name asked (✎ gives one): an empty slot saves at once, a used one asks first. The name stays. */
     private void saveStateSlot(int slot, String info, SettingsMenu rows) {
-        final android.widget.EditText name = stateNameInput(info != null ? stateSlotName(slot) : "");
-        final Runnable save = () -> {
-            pendingStateName = name.getText().toString();
-            pendingStateNameSlot = slot;
+        if (info == null) {
             startStateOp(1, slot, rows);
-        };
-        final Sheet sheet = new Sheet(this, info != null ? Tr.t("Overwrite slot") + " " + slot + "?"
-                : Tr.t("Save to slot") + " " + slot, info)
-                .view(name)
-                .action(Tr.t("Save"), null, true, false, save)
-                .action(Tr.t("Cancel"), null, false, false, null);
-        name.setOnEditorActionListener((v, actionId, event) -> {
-            if (actionId != android.view.inputmethod.EditorInfo.IME_ACTION_DONE) return false;
-            sheet.dismiss();
-            save.run();
-            return true;
-        });
-        sheet.show();
+            return;
+        }
+        new Sheet(this, Tr.t("Overwrite slot") + " " + slot + "?", info)
+                .action(Tr.t("Save"), null, true, false, () -> startStateOp(1, slot, rows))
+                .action(Tr.t("Cancel"), null, false, false, null)
+                .show();
     }
 
     private void loadStateSlot(int slot, String info, SettingsMenu rows) {
@@ -1009,7 +1001,6 @@ public final class GameActivity extends SDLActivity
                 .paragraph(Tr.t("The game goes back to that moment. Progress since then is lost unless "
                         + "you save in the game first."))
                 .action(Tr.t("Load"), null, true, false, () -> startStateOp(2, slot, rows))
-                .action(Tr.t("Rename"), null, false, false, () -> renameStateSlot(slot, rows))
                 .action(Tr.t("Cancel"), null, false, false, null)
                 .show();
     }
@@ -1034,9 +1025,6 @@ public final class GameActivity extends SDLActivity
         name.requestFocus();
     }
 
-    /** The name given for the save in progress: written to its slot when the game says it saved. */
-    private String pendingStateName;
-    private int pendingStateNameSlot;
 
     /** Asks the game for it, closes the menu (it is done at the game's next frame) and waits for the answer. */
     private void startStateOp(int op, int slot, SettingsMenu rows) {
@@ -1077,10 +1065,6 @@ public final class GameActivity extends SDLActivity
             switch (kind) {
                 case "saved":
                     text = Tr.t("State saved to slot") + " " + slot + " (" + detail + ")";
-                    if (pendingStateName != null && String.valueOf(pendingStateNameSlot).equals(slot)) {
-                        setStateSlotName(pendingStateNameSlot, pendingStateName);
-                    }
-                    pendingStateName = null;
                     break;
                 case "loaded": text = Tr.t("State loaded from slot") + " " + slot; break;
                 case "nosave": text = Tr.t("Can't save right now (loading, a movie or the game is saving). Try again in a moment."); break;
