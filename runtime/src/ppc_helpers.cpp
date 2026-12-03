@@ -417,6 +417,17 @@ extern "C" uint32_t PPC_Eciwx(uint32_t addr)
     throw std::runtime_error("eciwx attempted external control/MMIO read");
 }
 
+// The SDK reads the time base as upper, lower, upper (mftbu, mftb, mftbu) and tries again if the two uppers
+// differ. Each read was a host clock read, three for one value: the game reads the time base thousands of times
+// a frame, and the clock was 4.4 % of a Poco's game thread in a battle (1.0.8-topcam2 profile). That sequence
+// now reads the clock once: the first upper read takes the whole value, and the lower and the closing upper come
+// from it (one consistent value, so the loop ends at once). Any other order reads the clock afresh. Guest
+// threads switch only at safe points, never inside the sequence. Not with the deterministic clock (LAN).
+namespace {
+thread_local uint64_t t_timeBaseRead = 0;
+thread_local int t_timeBaseStep = 0;  // 1: an upper read took t_timeBaseRead, 2: then its lower read
+}
+
 extern "C" uint32_t PPC_Mftb()
 {
     // The SDK reads the upper word, the lower one and the upper again; only the lower read steps the
@@ -424,12 +435,26 @@ extern "C" uint32_t PPC_Mftb()
     if (DetClock::Enabled()) {
         return static_cast<uint32_t>(DetClock::ReadForGuest());
     }
+    if (t_timeBaseStep == 1) {
+        t_timeBaseStep = 2;
+        return static_cast<uint32_t>(t_timeBaseRead);
+    }
+    t_timeBaseStep = 0;
     return static_cast<uint32_t>(GetTimeBase());
 }
 
 extern "C" uint32_t PPC_Mftbu()
 {
-    return static_cast<uint32_t>(GetTimeBase() >> 32);
+    if (DetClock::Enabled()) {
+        return static_cast<uint32_t>(GetTimeBase() >> 32);
+    }
+    if (t_timeBaseStep == 2) {
+        t_timeBaseStep = 0;
+        return static_cast<uint32_t>(t_timeBaseRead >> 32);
+    }
+    t_timeBaseRead = GetTimeBase();
+    t_timeBaseStep = 1;
+    return static_cast<uint32_t>(t_timeBaseRead >> 32);
 }
 
 extern "C" uint32_t OSSystemCall()

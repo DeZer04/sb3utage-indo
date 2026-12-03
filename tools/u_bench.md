@@ -105,7 +105,7 @@ How to read the report:
 
 ## env.txt toggles
 
-`/sdcard/SB3UtageINDO/env.txt` holds one `NAME=value` per line. The game reads it at start. You can
+`/sdcard/SB3Utage/env.txt` holds one `NAME=value` per line. The game reads it at start. You can
 edit it with `adb push` or in the app (Developer tools > Edit env.txt). Every applied line is echoed
 in the log as `[runtime] env.txt: NAME=value`; the report prints them and flags runs whose env.txt
 differs. For an A/B on a toggle, change only that line between A and B and restart the game.

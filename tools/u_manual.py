@@ -5035,6 +5035,16 @@ namespace {
     ('src/hle/basara_frameskip.cpp',
      '    Cheats::Apply();  // Settings > Cheats\n    const uint32_t main = Memory::Read32(kUtageMainPtr);\n',
      '    Cheats::Apply();  // Settings > Cheats\n    if (ctx->lr == 0x800CC6D4u) Gecko::RunFrame();  // Settings > Cheats > Gecko Codes, once a frame\n    const uint32_t main = Memory::Read32(kUtageMainPtr);\n'),
+    # Time base: mftbu/mftb/mftbu reads the host clock once (Poco profile: clock 4.4 % of the game thread)
+    ('src/ppc_helpers.cpp',
+     '\nextern "C" uint32_t PPC_Mftb()\n',
+     '\n// The SDK reads the time base as upper, lower, upper (mftbu, mftb, mftbu) and tries again if the two uppers\n// differ. Each read was a host clock read, three for one value: the game reads the time base thousands of times\n// a frame, and the clock was 4.4 % of a Poco\'s game thread in a battle (1.0.8-topcam2 profile). That sequence\n// now reads the clock once: the first upper read takes the whole value, and the lower and the closing upper come\n// from it (one consistent value, so the loop ends at once). Any other order reads the clock afresh. Guest\n// threads switch only at safe points, never inside the sequence. Not with the deterministic clock (LAN).\nnamespace {\nthread_local uint64_t t_timeBaseRead = 0;\nthread_local int t_timeBaseStep = 0;  // 1: an upper read took t_timeBaseRead, 2: then its lower read\n}\n\nextern "C" uint32_t PPC_Mftb()\n'),
+    ('src/ppc_helpers.cpp',
+     '    }\n    return static_cast<uint32_t>(GetTimeBase());\n',
+     '    }\n    if (t_timeBaseStep == 1) {\n        t_timeBaseStep = 2;\n        return static_cast<uint32_t>(t_timeBaseRead);\n    }\n    t_timeBaseStep = 0;\n    return static_cast<uint32_t>(GetTimeBase());\n'),
+    ('src/ppc_helpers.cpp',
+     '{\n    return static_cast<uint32_t>(GetTimeBase() >> 32);\n}\n',
+     '{\n    if (DetClock::Enabled()) {\n        return static_cast<uint32_t>(GetTimeBase() >> 32);\n    }\n    if (t_timeBaseStep == 2) {\n        t_timeBaseStep = 0;\n        return static_cast<uint32_t>(t_timeBaseRead >> 32);\n    }\n    t_timeBaseRead = GetTimeBase();\n    t_timeBaseStep = 1;\n    return static_cast<uint32_t>(t_timeBaseRead >> 32);\n}\n'),
 ]
 
 

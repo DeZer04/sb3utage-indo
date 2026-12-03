@@ -18,7 +18,8 @@
 # (needs a debuggable/profileable build; costs a few % of CPU while it runs) into profile_flat.data.
 #
 # Environment: ADB (adb binary), APP (package), BUSY_DRAWS (8000), HEAVY_EVERY (10 samples),
-# PROFILE_SECS (20). Read-only on the phone except --profile's temporary file in /data/local/tmp.
+# PROFILE_SECS (20), PROFILE_CALLGRAPH (1: the profile also records call graphs from frame pointers, for
+# "who calls this"; the file grows ~5x). Read-only on the phone except --profile's temporary file in /data/local/tmp.
 # Analyse with: python -I tools/u_bench_report.py OUTDIR/<TAG>_<date-time> [more runs ...]
 set -u
 export MSYS_NO_PATHCONV=1   # every adb argument below is a device path; host paths go through cygpath -w
@@ -26,11 +27,13 @@ export MSYS_NO_PATHCONV=1   # every adb argument below is a device path; host pa
 ADB=${ADB:-/e/Installers/andr_1/platform-tools/adb.exe}
 APP=${APP:-io.github.dezer04.sb3utage}
 PROC="$APP:game"
-LOGROOT=/sdcard/SB3UtageINDO/Logs
-ENVFILE=/sdcard/SB3UtageINDO/env.txt
+# The app's folder on shared storage (SB3UtageINDO before the 1.0 rename).
+LOGROOT=${LOGROOT:-/sdcard/SB3Utage/Logs}
+ENVFILE=${ENVFILE:-/sdcard/SB3Utage/env.txt}
 BUSY_DRAWS=${BUSY_DRAWS:-8000}
 HEAVY_EVERY=${HEAVY_EVERY:-10}
 PROFILE_SECS=${PROFILE_SECS:-20}
+PROFILE_CG=""; [ "${PROFILE_CALLGRAPH:-0}" = 1 ] && PROFILE_CG="--call-graph fp"
 
 PROFILE=0
 POS=()
@@ -263,7 +266,7 @@ while [ $STOP -eq 0 ]; do
     if [ $busy_run -ge 3 ]; then
       profiles=1; dev=/data/local/tmp/ubench_${TAG}.data
       echo "busy battle ($dr draws): recording a ${PROFILE_SECS} s simpleperf profile" >&2
-      ( adbs shell "simpleperf record --app $APP -e cpu-cycles:u -f 2000 --duration $PROFILE_SECS -o $dev 2>&1 | tail -n 3" \
+      ( adbs shell "simpleperf record --app $APP -e cpu-cycles:u -f 2000 $PROFILE_CG --duration $PROFILE_SECS -o $dev 2>&1 | tail -n 3" \
           > "$RUNDIR/profile_rec.txt" 2>&1
         adbs pull "$dev" "$(win "$RUNDIR/profile_flat.data")" > /dev/null 2>&1
         adbs shell rm -f "$dev" > /dev/null 2>&1
