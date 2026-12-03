@@ -1,8 +1,6 @@
 #include "shader_info.hpp"
 #include "pipeline.hpp"
 
-#include <aurora/gfx.h>
-
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -10,7 +8,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #if !defined(_LIBCPP_VERSION)
 #include <execution>
@@ -601,22 +598,6 @@ static Mat4x4<float> effective_projection() noexcept {
   Mat4x4<float> proj = g_gxState.proj;
   for (size_t i = 0; i < 4; ++i) {
     proj.m2.m[i] = flip ? -proj.m2.m[i] : (proj.m2.m[i] + proj.m3.m[i]);
-  }
-  // PowerVR: a 2D draw's depth a hair inside the clip volume. The game's 2D passes sit exactly on its edge (GX z
-  // -1, depth 1.0 here) and a GPU whose vertex math lands a rounding step outside clips whole triangles: Oda
-  // Nobunaga's ultimate on an OPPO A54 (GE8320) flickered between the lit scene and a red background with black
-  // silhouettes, torn along the triangle edges of screen-space meshes. Dolphin keeps such geometry for the same
-  // reason (VertexShaderGen: clipDepth = z * (1.0 - 1e-7)). z' = z (1 - 2e) + e w maps [0, w] into [e w, (1 - e) w];
-  // an orthographic w is 1. AURORA_PVR_ORTHO_Z=0 / 1 turns it off / on anywhere.
-  static const bool orthoInset = [] {
-    const char* env = std::getenv("AURORA_PVR_ORTHO_Z");
-    return env != nullptr && *env != 0 ? *env == '1' : aurora_gpu_is_powervr();
-  }();
-  if (orthoInset && g_gxState.projType == GX_ORTHOGRAPHIC) {
-    constexpr float kInset = 1.0f / 1048576.0f;
-    for (size_t i = 0; i < 4; ++i) {
-      proj.m2.m[i] = proj.m2.m[i] * (1.0f - 2.0f * kInset) + proj.m3.m[i] * kInset;
-    }
   }
   return proj;
 }

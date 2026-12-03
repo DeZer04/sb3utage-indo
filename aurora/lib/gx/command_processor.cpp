@@ -3309,8 +3309,19 @@ static bool debug_skip_draw() noexcept {
     return mask;
   }();
   static const bool countClasses = std::getenv("AURORA_DBG_DRAWCOUNTS") != nullptr;
-  if (!logKinds && !skipInd && !skipOrtho && skipModes == 0 && skip2d == 0 && !countClasses) LIKELY {
+  // AURORA_DBG_SKIP_SUB=2d / 3d: only the subtract-mode draws in an orthographic / a perspective projection.
+  static const u32 skipSub = [] {
+    const char* v = std::getenv("AURORA_DBG_SKIP_SUB");
+    if (v == nullptr) return 0u;
+    const std::string_view s{v};
+    return (s.find("2d") != std::string_view::npos ? 1u : 0u) | (s.find("3d") != std::string_view::npos ? 2u : 0u);
+  }();
+  if (!logKinds && !skipInd && !skipOrtho && skipModes == 0 && skip2d == 0 && !countClasses && skipSub == 0) LIKELY {
     return false;
+  }
+  if (skipSub != 0 && g_gxState.blendMode == GX_BM_SUBTRACT &&
+      (skipSub & (g_gxState.projType == GX_ORTHOGRAPHIC ? 1u : 2u)) != 0) {
+    return true;
   }
   const u32 drawClass = blended_2d_class();
   if (countClasses && !logKinds) {

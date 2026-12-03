@@ -145,6 +145,7 @@ bool g_safeVertexFetch = false;
 uint64_t g_bufferTailSlack = 0;
 bool g_indexPulling = false;
 bool g_vertexLoader = false;
+bool g_nativeLines = false;
 // The adapter has no storage buffers in the vertex stage (declared in gx/gx.hpp; see the compatibility limits).
 bool g_noVertexStorage = false;
 // PowerVR: the 2D additive glows are not drawn (declared in gx/gx.hpp; see choose_gpu_compat).
@@ -349,6 +350,16 @@ static void choose_gpu_compat() {
     g_vertexLoader = !g_indexPulling && !gfx_flag("novtxload") && want;
   }
   Log.info("GX vertex loader: {}", g_vertexLoader ? "CPU decode, vertex inputs" : "vertex pulling");
+  // PowerVR: lines through the vertex loader too, as native 1 px line lists (gx apply_setting_keys), as on a GPU
+  // without vertex storage buffers. Expanded lines read their two vertices by instance from storage buffers, the
+  // vertex pulling the loader is there to avoid. Oda Nobunaga's ultimate draws its darkening streaks as subtract-mode
+  // line strips: on an OPPO A54 (GE8320) they came out as large black wedges that changed every frame, the
+  // ultimate's flicker, gone with only those draws left out (AURORA_DBG_SKIP_SUB=2d, 2026-12-03). gfx flags
+  // nativelines / nonativelines turn it on / off anywhere.
+  g_nativeLines = g_vertexLoader && !gfx_flag("nonativelines") && (powervr || gfx_flag("nativelines"));
+  if (g_nativeLines) {
+    Log.info("GX lines: native 1 px line lists through the vertex loader (PowerVR)");
+  }
   // Older PowerVR Rogue drivers corrupt the output, or show nothing, unless the swapchain width is a
   // multiple of 32 (PPSSPP #11743/#15773, ARMSX2 vk-powervr-old-swapchain-width); seen as a black
   // screen with sound on a GE8320 (driver 1.11@5425693) with a 1092-wide surface. Losing up to 31

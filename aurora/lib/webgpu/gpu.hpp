@@ -78,6 +78,8 @@ extern uint64_t g_bufferTailSlack;
 extern bool g_indexPulling;
 // GX vertices decoded on the CPU into vertex inputs instead of pulled from storage (gx/vertex_loader.hpp).
 extern bool g_vertexLoader;
+// PowerVR: GX lines through the vertex loader as native 1 px line lists (gpu.cpp, gx apply_setting_keys).
+extern bool g_nativeLines;
 // Shader diagnostics from AURORA_GFX_FLAGS (gx/shader.cpp apply_shader_debug).
 enum ShaderDebug : uint32_t {
   ShaderDebugNoTextures = 1u << 0,

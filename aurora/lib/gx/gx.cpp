@@ -2220,9 +2220,12 @@ void apply_setting_keys(PipelineConfig& config) noexcept {
   // without vertex storage buffers cannot link that ("vertex shader storage blocks (1) > maximum (0)",
   // Mali-G52 OpenGL ES r26p0, Redmi 10 2022, 2026-11-26): there they come through vertex inputs as
   // native 1 px line and point lists instead (build_pipeline, shader.cpp, command_processor).
-  config.shaderConfig.vtxInput = webgpu::g_vertexLoader &&
-                                 (config.shaderConfig.lineMode == 0 || webgpu::g_noVertexStorage) &&
-                                 native_vertex_layout(config.shaderConfig).valid;
+  // PowerVR (webgpu::g_nativeLines): lines that way too, as vertex pulling misreads there; points stay.
+  const bool line = config.shaderConfig.lineMode == 1 || config.shaderConfig.lineMode == 2;
+  config.shaderConfig.vtxInput =
+      webgpu::g_vertexLoader &&
+      (config.shaderConfig.lineMode == 0 || webgpu::g_noVertexStorage || (webgpu::g_nativeLines && line)) &&
+      native_vertex_layout(config.shaderConfig).valid;
   // Merged variants (0.6.0): the fog type and range adjust (fog_uniform) and, with vertex pulling,
   // the attributes' fraction bits (build_uniform's attr_frac) come per draw, so the key keeps only
   // whether there is fog. The 0.5.8 list of 7,683 pipelines had about 3,100 once these were left out.
