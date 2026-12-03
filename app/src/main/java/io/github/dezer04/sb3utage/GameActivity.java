@@ -98,7 +98,7 @@ public final class GameActivity extends SDLActivity
     static native void nativeSetBattery(int percent, float tempC);
     /** The Back menu: pause the game while it is open (true), carry on (false). */
     static native void nativeSetMenuPause(boolean paused);
-    /** Save states (experimental): op 1 save, 2 load, slot 1-3; false while another one runs. */
+    /** Save states (experimental): op 1 save, 2 load, slot 1-5; false while another one runs. */
     static native boolean nativeStateRequest(int op, int slot);
     /** "" while one runs, then "saved|slot|size|time", "loaded|slot|scene|time", "fail|slot|why"... once. */
     static native String nativeStateResult();
@@ -909,6 +909,58 @@ public final class GameActivity extends SDLActivity
         }
     }
 
+    /** Save state slots, as runtime/src/hle/savestate.cpp's kSlots. */
+    private static final int STATE_SLOTS = 5;
+    private static final int STATE_NAME_MAX = 40;
+
+    /** A slot's name, given when it was saved or renamed (States/slotN.name), or "". */
+    private String stateSlotName(int slot) {
+        final java.io.File file = new java.io.File(stateDir(), "slot" + slot + ".name");
+        if (!file.isFile()) return "";
+        try {
+            return new String(java.nio.file.Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8).trim();
+        } catch (java.io.IOException e) {
+            return "";
+        }
+    }
+
+    private void setStateSlotName(int slot, String name) {
+        final java.io.File file = new java.io.File(stateDir(), "slot" + slot + ".name");
+        final String clean = name.replace('\n', ' ').trim();
+        if (clean.isEmpty()) {
+            //noinspection ResultOfMethodCallIgnored
+            file.delete();
+            return;
+        }
+        try {
+            java.nio.file.Files.write(file.toPath(), clean.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.io.IOException e) {
+            Log.w(TAG, "save state name not written", e);
+        }
+    }
+
+    /** "Slot 2 · Before Sekigahara" or "Slot 2". */
+    private String stateSlotTitle(int slot) {
+        final String name = stateSlotName(slot);
+        return Tr.t("Slot") + " " + slot + (name.isEmpty() ? "" : " · " + name);
+    }
+
+    /** A one-line box for a slot's name, prefilled with `name`. */
+    private android.widget.EditText stateNameInput(String name) {
+        final android.widget.EditText input = new android.widget.EditText(this);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        input.setSingleLine(true);
+        input.setText(name);
+        input.setSelectAllOnFocus(true);
+        input.setHint(Tr.t("Name (optional)"));
+        input.setTextColor(android.graphics.Color.WHITE);
+        input.setHintTextColor(Ui.SECONDARY);
+        input.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16);
+        input.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(STATE_NAME_MAX)});
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        return input;
+    }
+
     /** Settings > Save State: save the game at this moment into a slot, or load one back. */
     private void stateRows(SettingsMenu rows) {
         rows.noteRow(Tr.t("(Experimental) A save state keeps the whole game at this moment. It is made or "
@@ -916,33 +968,69 @@ public final class GameActivity extends SDLActivity
                 + "backed up before every load (SB3Utage/States/nand_backup); loading an older state and then "
                 + "saving in the game replaces newer progress."), Ui.MUTED);
         rows.heading(Tr.t("Save State") + " " + Tr.t("(Experimental)"));
-        for (int i = 1; i <= 3; ++i) {
+        for (int i = 1; i <= STATE_SLOTS; ++i) {
             final int slot = i;
             final String info = stateSlotInfo(slot);
-            rows.valueRow(Tr.t("Slot") + " " + slot, info != null ? info : Tr.t("Empty"), Tr.t("Save"), true, () -> {
-                if (info == null) {
+            rows.valueRow(stateSlotTitle(slot), info != null ? info : Tr.t("Empty"), Tr.t("Save"), true, () -> {
+                // A name for the slot (kept when left as it is), then the save.
+                final android.widget.EditText name = stateNameInput(info != null ? stateSlotName(slot) : "");
+                final Runnable save = () -> {
+                    pendingStateName = name.getText().toString();
+                    pendingStateNameSlot = slot;
                     startStateOp(1, slot, rows);
-                    return;
-                }
-                new Sheet(this, Tr.t("Overwrite slot") + " " + slot + "?", info)
-                        .action(Tr.t("Save"), null, true, false, () -> startStateOp(1, slot, rows))
-                        .action(Tr.t("Cancel"), null, false, false, null)
-                        .show();
+                };
+                final Sheet sheet = new Sheet(this, info != null ? Tr.t("Overwrite slot") + " " + slot + "?"
+                        : Tr.t("Save to slot") + " " + slot, info)
+                        .view(name)
+                        .action(Tr.t("Save"), null, true, false, save)
+                        .action(Tr.t("Cancel"), null, false, false, null);
+                name.setOnEditorActionListener((v, actionId, event) -> {
+                    if (actionId != android.view.inputmethod.EditorInfo.IME_ACTION_DONE) return false;
+                    sheet.dismiss();
+                    save.run();
+                    return true;
+                });
+                sheet.show();
             });
         }
         rows.heading(Tr.t("Load State") + " " + Tr.t("(Experimental)"));
-        for (int i = 1; i <= 3; ++i) {
+        for (int i = 1; i <= STATE_SLOTS; ++i) {
             final int slot = i;
             final String info = stateSlotInfo(slot);
-            rows.valueRow(Tr.t("Slot") + " " + slot, info != null ? info : Tr.t("Empty"), Tr.t("Load"), info != null,
+            rows.valueRow(stateSlotTitle(slot), info != null ? info : Tr.t("Empty"), Tr.t("Load"), info != null,
                     () -> new Sheet(this, Tr.t("Load slot") + " " + slot + "?", info)
                             .paragraph(Tr.t("The game goes back to that moment. Progress since then is lost unless "
                                     + "you save in the game first."))
                             .action(Tr.t("Load"), null, true, false, () -> startStateOp(2, slot, rows))
+                            .action(Tr.t("Rename"), null, false, false, () -> renameStateSlot(slot, rows))
                             .action(Tr.t("Cancel"), null, false, false, null)
                             .show());
         }
     }
+
+    private void renameStateSlot(int slot, SettingsMenu rows) {
+        final android.widget.EditText name = stateNameInput(stateSlotName(slot));
+        final Runnable save = () -> {
+            setStateSlotName(slot, name.getText().toString());
+            rows.changed();
+        };
+        final Sheet sheet = new Sheet(this, Tr.t("Rename slot") + " " + slot, null)
+                .view(name)
+                .action(Tr.t("Save"), null, true, false, save)
+                .action(Tr.t("Cancel"), null, false, false, null);
+        name.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId != android.view.inputmethod.EditorInfo.IME_ACTION_DONE) return false;
+            sheet.dismiss();
+            save.run();
+            return true;
+        });
+        sheet.show();
+        name.requestFocus();
+    }
+
+    /** The name given for the save in progress: written to its slot when the game says it saved. */
+    private String pendingStateName;
+    private int pendingStateNameSlot;
 
     /** Asks the game for it, closes the menu (it is done at the game's next frame) and waits for the answer. */
     private void startStateOp(int op, int slot, SettingsMenu rows) {
@@ -981,7 +1069,13 @@ public final class GameActivity extends SDLActivity
             final String detail = part.length > 2 ? part[2] : "";
             String text;
             switch (kind) {
-                case "saved": text = Tr.t("State saved to slot") + " " + slot + " (" + detail + ")"; break;
+                case "saved":
+                    text = Tr.t("State saved to slot") + " " + slot + " (" + detail + ")";
+                    if (pendingStateName != null && String.valueOf(pendingStateNameSlot).equals(slot)) {
+                        setStateSlotName(pendingStateNameSlot, pendingStateName);
+                    }
+                    pendingStateName = null;
+                    break;
                 case "loaded": text = Tr.t("State loaded from slot") + " " + slot; break;
                 case "nosave": text = Tr.t("Can't save right now (loading, a movie or the game is saving). Try again in a moment."); break;
                 case "noload": text = Tr.t("Can't load here right now. Try again in a battle, a menu or the title screen."); break;

@@ -1013,3 +1013,7 @@ Battles need a little less CPU: the sound mix and some of the game's most-called
 The patch list keeps its place when it is filled again.	Daftar patch tetap di posisinya saat diisi ulang.
 Oda Nobunaga's ultimate can flicker on PowerVR GPUs (an OPPO A54, an OPPO A16). Still being looked into.	Ulti Oda Nobunaga bisa berkedip di GPU PowerVR (OPPO A54, OPPO A16). Masih diselidiki.
 A save state may not load after an update of the app.	Save state mungkin tidak bisa dimuat setelah aplikasi di-update.
+Name (optional)	Nama (opsional)
+Save to slot	Simpan ke slot
+Rename	Ganti Nama
+Rename slot	Ganti nama slot
