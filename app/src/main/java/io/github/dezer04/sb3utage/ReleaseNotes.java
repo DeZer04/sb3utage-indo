@@ -33,17 +33,26 @@ final class ReleaseNotes {
     }
 
     private static final Entry[] ALL = {
-        new Entry("1.0.7.3", "Patch install on 4 GB phones, PowerVR shader crash", "2026-12-01",
+        new Entry("1.0.8", "Save states, Gecko codes, WBFS and NKit, FPS Limit", "2026-12-03",
                 new String[] {
+                    "Save State (Experimental) in the game's menu: keep the whole game at this moment in a slot and load it back later. Your normal save stays as it is; don't rely on states alone for your progress.",
+                    "Gecko Codes (Experimental) in Settings > Cheats: paste or import Wii cheat codes (a Dolphin S3HJ08.ini, a .txt list or a .gct). Codes that change the game's data run; codes that change the game's code (ASM, C2) can't run in this port and are marked so.",
+                    "WBFS (.wbfs) and NKit (.nkit.iso) game files can be chosen, as well as ISO and RVZ.",
+                    "FPS Limit in place of the 30 FPS Lock: 60 (off), 50, 45, 40, 30, 20 or 15, evenly paced by the game itself.",
                 },
                 new String[] {
-                    "Installing a patch could stop with \"OutOfMemoryError\" at a movie file on phones with 4 GB of RAM (a TECNO KL4): big files are now rebuilt one at a time, and the app may use more memory.",
+                    "Cutscenes with depth of field no longer turn blue in places, and their bloom glow is whole again.",
+                    "PowerVR phones build the game's shaders on the Preparing shaders screen again before playing, not behind the game, where their driver could crash.",
                     "The game could close while building shaders on PowerVR phones with a newer driver (a Xiaomi with a BXM-8-256 GPU): every PowerVR driver now builds one shader at a time.",
                     "PowerVR phones with a newer driver (BXM-8-256 on Vulkan 1.3, such as an Infinix X6851 or a Xiaomi) run battles faster again with the lighter shader math of 1.0.7, and effects left out after the shader crashes of 1.0.7.1 and 1.0.7.2 come back.",
+                    "Battles need a little less CPU: the sound mix and some of the game's most-called functions run as native code.",
+                    "Installing a patch could stop with \"OutOfMemoryError\" at a movie file on phones with 4 GB of RAM (a TECNO KL4): big files are now rebuilt one at a time, and the app may use more memory.",
+                    "The patch list keeps its place when it is filled again.",
                 },
                 new String[] {
                     "Since 1.0.7.2 Reduce Effects no longer turns itself on: if battles run slower than in 1.0.7.1, turn it on in Settings.",
-                    "Oda Nobunaga's ultimate can flicker on PowerVR GPUs (an OPPO A54). Still being looked into.",
+                    "Oda Nobunaga's ultimate can flicker on PowerVR GPUs (an OPPO A54, an OPPO A16). Still being looked into.",
+                    "A save state may not load after an update of the app.",
                     "A PS3 controller over Bluetooth can't connect to Android itself: use it with a cable, or another gamepad.",
                     "Busy battles may still drop below 30 FPS on slower phones.",
                 }),

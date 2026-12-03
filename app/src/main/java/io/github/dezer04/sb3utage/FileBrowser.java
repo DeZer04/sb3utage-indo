@@ -133,7 +133,7 @@ final class FileBrowser {
     /** Opens on `start` (a folder), or the storage list when it is null. */
     static void show(Activity activity, File start, Listener listener) {
         new FileBrowser(activity, start, Tr.t("Choose your game file"), null,
-                FileBrowser::isGameFile, Tr.t("No folders or ISO / RVZ files here."), listener);
+                FileBrowser::isGameFile, Tr.t("No folders or ISO / RVZ / WBFS files here."), listener);
     }
 
     /** Choose a file that `accept` lists. */

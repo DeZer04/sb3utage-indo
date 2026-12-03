@@ -599,7 +599,7 @@ public final class LauncherActivity extends Activity {
         if (importing) {
             showState(Tr.t("Loading your game…"));
         } else if (!present) {
-            showState(Tr.t("Choose your own ISO or RVZ of the game (Japan, S3HJ08). Unpack it once (about 4 GB), "
+            showState(Tr.t("Choose your own ISO, RVZ or WBFS of the game (Japan, S3HJ08). Unpack it once (about 4 GB), "
                     + "or play it straight from the file."));
         } else if (problem != null) {
             showState(Tr.t("The game can't be played. ") + problem);

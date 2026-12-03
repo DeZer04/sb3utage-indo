@@ -127,7 +127,7 @@ Clear HD Texture Cache?	Hapus Cache Tekstur HD?
 The sharper textures are made again while you play.	Tekstur tajam akan dibuat lagi selama main.
 Choose your game file	Pilih file game
 Storage	Penyimpanan
-No folders or ISO / RVZ files here.	Tidak ada folder atau file ISO / RVZ di sini.
+No folders or ISO / RVZ / WBFS files here.	Tidak ada folder atau file ISO / RVZ / WBFS di sini.
 Phone storage	Memori HP
 SD card (	Kartu SD (
 English	English
@@ -480,7 +480,7 @@ Overlay Style	Gaya Overlay
 Bar: one see-through bar at the top centre. Minimal: no bar, the FPS large in the top left with the other items under it.	Bar: satu bar tembus pandang di tengah atas. Minimal: tanpa bar, FPS besar di kiri atas dengan item lain di bawahnya.
 Bar	Bar
 Minimal	Minimal
-Choose your own ISO or RVZ of the game (Japan, S3HJ08). Unpack it once (about 4 GB), or play it straight from the file.	Pilih ISO atau RVZ game milikmu (Jepang, S3HJ08). Ekstrak sekali (sekitar 4 GB), atau mainkan langsung dari file-nya.
+Choose your own ISO, RVZ or WBFS of the game (Japan, S3HJ08). Unpack it once (about 4 GB), or play it straight from the file.	Pilih ISO, RVZ, atau WBFS game milikmu (Jepang, S3HJ08). Ekstrak sekali (sekitar 4 GB), atau mainkan langsung dari file-nya.
 How to load the game	Cara memuat game
 Both play the same game, and your saves stay.	Keduanya memainkan game yang sama, dan save tetap aman.
 Extract	Ekstrak
@@ -1002,3 +1002,14 @@ Tap a code to remove it.	Ketuk kode untuk menghapusnya.
  lines	 baris
 Remove All	Hapus Semua
 Every code in the list.	Semua kode di daftar.
+Save states, Gecko codes, WBFS and NKit, FPS Limit	Save state, kode Gecko, WBFS dan NKit, Batas FPS
+Save State (Experimental) in the game's menu: keep the whole game at this moment in a slot and load it back later. Your normal save stays as it is; don't rely on states alone for your progress.	Save State (Eksperimental) di menu game: simpan seluruh game saat ini ke sebuah slot dan muat lagi nanti. Save biasa tetap seperti semula; jangan hanya mengandalkan save state untuk progresmu.
+Gecko Codes (Experimental) in Settings > Cheats: paste or import Wii cheat codes (a Dolphin S3HJ08.ini, a .txt list or a .gct). Codes that change the game's data run; codes that change the game's code (ASM, C2) can't run in this port and are marked so.	Kode Gecko (Eksperimental) di Pengaturan > Cheat: tempel atau impor kode cheat Wii (S3HJ08.ini dari Dolphin, daftar .txt, atau .gct). Kode yang mengubah data game bisa jalan; kode yang mengubah kode game (ASM, C2) tidak bisa jalan di port ini dan ditandai begitu.
+WBFS (.wbfs) and NKit (.nkit.iso) game files can be chosen, as well as ISO and RVZ.	File game WBFS (.wbfs) dan NKit (.nkit.iso) bisa dipilih, selain ISO dan RVZ.
+FPS Limit in place of the 30 FPS Lock: 60 (off), 50, 45, 40, 30, 20 or 15, evenly paced by the game itself.	Batas FPS menggantikan Kunci 30 FPS: 60 (mati), 50, 45, 40, 30, 20, atau 15, diatur merata oleh game sendiri.
+Cutscenes with depth of field no longer turn blue in places, and their bloom glow is whole again.	Cutscene dengan depth of field tidak lagi kebiruan di beberapa bagian, dan cahaya bloom-nya utuh lagi.
+PowerVR phones build the game's shaders on the Preparing shaders screen again before playing, not behind the game, where their driver could crash.	HP PowerVR kembali menyiapkan shader game di layar Preparing shaders sebelum bermain, bukan di belakang game, tempat driver-nya bisa crash.
+Battles need a little less CPU: the sound mix and some of the game's most-called functions run as native code.	Battle butuh CPU sedikit lebih ringan: mixing suara dan beberapa fungsi game yang paling sering dipanggil berjalan sebagai kode native.
+The patch list keeps its place when it is filled again.	Daftar patch tetap di posisinya saat diisi ulang.
+Oda Nobunaga's ultimate can flicker on PowerVR GPUs (an OPPO A54, an OPPO A16). Still being looked into.	Ulti Oda Nobunaga bisa berkedip di GPU PowerVR (OPPO A54, OPPO A16). Masih diselidiki.
+A save state may not load after an update of the app.	Save state mungkin tidak bisa dimuat setelah aplikasi di-update.
