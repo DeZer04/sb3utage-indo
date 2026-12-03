@@ -203,7 +203,15 @@ void UtageWaitForBootShaders() {
         // workers (small cores, lowest priority, only to fill the caches) while a draw that needs
         // one builds it first. A corner counter shows the progress and writes the stamp when
         // done. BASARA_SHADER_HOLD=1 waits here as before.
-        if (const char* hold = std::getenv("BASARA_SHADER_HOLD"); hold == nullptr || hold[0] != '1') {
+        // PowerVR waits here: its drivers' shader compilers crashed building behind the game, in a
+        // battle (OPPO A16, ADVAN S50, a Xiaomi with a BXM-8-256; 1.0.7 to 1.0.7.3), and a build there
+        // is slow enough to stall one. On the Preparing shaders screen they build one at a time before
+        // the game goes on; a crash leaves the pipeline it was on to the skip list (the crash guard)
+        // and the next start goes on from where this one stopped. The user, 2026-12-03: "kembalikan
+        // layar compiler shader untuk powervr". BASARA_SHADER_HOLD=0 builds behind the game there too.
+        const char* hold = std::getenv("BASARA_SHADER_HOLD");
+        const bool holdHere = hold != nullptr && hold[0] != '\0' ? hold[0] == '1' : aurora_gpu_is_powervr();
+        if (!holdHere) {
             // The stamp names only a build that completed: a swipe out of Recents mid-build left
             // the last stamp with a half-filled driver cache, and the next start took it for warm
             // (1.0.0). The background build writes it again when done.

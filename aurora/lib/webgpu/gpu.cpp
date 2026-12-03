@@ -1887,6 +1887,8 @@ extern "C" void aurora_set_color_adjust(int brightness, int contrast, int satura
            g_grade.contrast, g_grade.saturation, g_grade.gamma, fxaa ? "on" : "off");
 }
 
+extern "C" bool aurora_gpu_is_powervr() { return aurora::webgpu::g_powervrVulkan; }
+
 extern "C" bool aurora_serial_pipeline_builds() {
 #if defined(__ANDROID__) && defined(AURORA_VULKAN_BACKEND)
   return aurora::webgpu::vulkan_backend_active() && aurora_vk_no_background_pipeline_builds();

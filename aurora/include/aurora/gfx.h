@@ -129,6 +129,8 @@ const char* aurora_driver_cache_id();
 // at a time. False everywhere else, Rogue on the same drivers too (an OPPO A54 builds the prewarm fine;
 // it still gets one build at a time inside the Vulkan backend).
 bool aurora_serial_pipeline_builds();
+// A PowerVR GPU on the Vulkan renderer (the boot builds its shaders on the Preparing shaders screen there).
+bool aurora_gpu_is_powervr();
 // The same for Rogue on those drivers once its compiler has crashed on this phone (pipeline_cache.cpp's
 // crash guard, an OPPO A16): aurora_serial_pipeline_builds is true from then on. No effect elsewhere.
 void aurora_stop_background_pipeline_builds();
