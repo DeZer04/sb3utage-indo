@@ -1,0 +1,219 @@
+// Top-down battle camera (Settings > Controls > Camera > Top-Down Camera, Experimental): the view from above, as in
+// Diablo, keeping the game camera's heading so the stick still moves the character the way the screen shows.
+//
+// The battle camera (uPlCamera, a uBasaraCamera) builds its view matrix each frame in uBasaraCamera::update
+// (lookAt 0x8066CE4C at 0x80150F5C into camera +0xC0 from eye +0x30, target +0x50, up +0x40), and sCamera's update
+// takes it from getView (vt+0x3C, 0x80150FAC) for the viewport: drawing, culling and the HUD's world-to-screen
+// (enemy names, markers) all use that one. getView is this function: as the game (paused, sMain +0x60 == 0 with
+// +0x64 set, it builds the matrix again from the fields), and then, for player 1's battle camera in its follow mode
+// (+0x140 == 5) while viewport 0 shows it, the matrix again with the game's own lookAt from an eye above the
+// player: the player at the middle, the eye pulled back along the camera's heading and raised to the chosen pitch.
+// The camera's fields stay the game's (its logic, collision, LAN and save states see the usual camera); the matrix
+// at +0xC0 is rebuilt from them at every update. Cutscene and scripted cameras (other cameras, modes 6/8/9) are left
+// alone, and the change in and out eases over 0.3 s. Not in a LAN session (Cheats::Available).
+// PC: BASARA_TOPCAM=1..3 (the levels below) or BASARA_TOPCAM=pitch,distance (degrees, battle units).
+#include "hle_stubs.h"
+#include "abi_bridge.h"
+#include "ppc_runtime.h"
+#include "memory.h"
+#include "cheats.h"
+#include "runtime_log.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+#ifdef __ANDROID__
+#include <jni.h>
+#endif
+
+namespace {
+
+constexpr uint32_t kMainPtr = 0x808F3FD8u;           // sMain (getView's r13 - 0x6548)
+constexpr uint32_t kGamePtr = 0x808F3498u;           // the game: player 1's battle camera at +0x2DC
+constexpr uint32_t kCameraSystemPtr = 0x808F3FB0u;   // sCamera: viewport 0's camera at +0x34
+constexpr uint32_t kPlCameraVtable = 0x808AC8C8u;    // uPlCamera
+constexpr uint32_t kLookAt = 0x8066CE4Cu;            // MtMatrix::lookAt(out, eye, target, up), 16-byte vectors
+constexpr uint32_t kModeFollow = 5u;
+constexpr float kBlendSeconds = 0.3f;
+constexpr float kPlayerHeight = 100.0f;  // the point looked at: the player's middle, not the feet
+
+struct Level {
+    float pitch;     // degrees above the horizon
+    float distance;  // from the eye to the player, battle units (a character runs about 500 a second)
+};
+// Off, Low, Medium, High.
+constexpr Level kLevels[4] = {{0.0f, 0.0f}, {45.0f, 1400.0f}, {60.0f, 1800.0f}, {75.0f, 2300.0f}};
+
+std::atomic<int> g_level{0};
+Level g_envLevel{};
+bool g_fromEnv = false;
+float g_blend = 0.0f;  // 0 = the game's camera, 1 = top-down
+uint32_t g_blendCamera = 0;
+std::chrono::steady_clock::time_point g_lastCall{};
+
+struct Vec {
+    float x, y, z;
+};
+
+float ReadF32(uint32_t addr) {
+    const uint32_t bits = Memory::Read32(addr);
+    float value;
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+void WriteF32(uint32_t addr, float value) {
+    uint32_t bits;
+    std::memcpy(&bits, &value, sizeof(bits));
+    Memory::Write32(addr, bits);
+}
+
+Vec ReadVec(uint32_t addr) { return {ReadF32(addr), ReadF32(addr + 4u), ReadF32(addr + 8u)}; }
+
+void WriteVec(uint32_t addr, const Vec& v, uint32_t w) {
+    WriteF32(addr, v.x);
+    WriteF32(addr + 4u, v.y);
+    WriteF32(addr + 8u, v.z);
+    Memory::Write32(addr + 12u, w);
+}
+
+Vec Lerp(const Vec& a, const Vec& b, float t) { return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t}; }
+
+void ReadEnv() {
+    static bool s_read = false;
+    if (s_read) return;
+    s_read = true;
+    const char* env = std::getenv("BASARA_TOPCAM");
+    if (env == nullptr || *env == '\0') return;
+    float pitch = 0.0f, distance = 0.0f;
+    if (std::strchr(env, ',') != nullptr && std::sscanf(env, "%f,%f", &pitch, &distance) == 2 && pitch > 0.0f &&
+        pitch < 89.0f && distance > 100.0f) {
+        g_envLevel = {pitch, distance};
+        g_fromEnv = true;
+    } else {
+        const int level = std::atoi(env);
+        if (level >= 0 && level <= 3) g_level.store(level, std::memory_order_relaxed);
+    }
+}
+
+Level CurrentLevel() {
+    ReadEnv();
+    if (g_fromEnv) return g_envLevel;
+    return kLevels[std::clamp(g_level.load(std::memory_order_relaxed), 0, 3)];
+}
+
+// Player 1's battle camera, shown in viewport 0: the only camera this changes.
+bool PlayerCameraShown(uint32_t camera) {
+    uint32_t game = 0, mine = 0, vtable = 0, cameras = 0, shown = 0;
+    return Memory::TryRead32(kGamePtr, game) && game != 0 && Memory::TryRead32(game + 0x2DCu, mine) && mine == camera &&
+           Memory::TryRead32(camera, vtable) && vtable == kPlCameraVtable && Memory::TryRead32(kCameraSystemPtr, cameras) &&
+           cameras != 0 && Memory::TryRead32(cameras + 0x34u, shown) && shown == camera;
+}
+
+// The eye and target from above, from the game camera's fields; false when they make no heading.
+bool TopDownView(uint32_t camera, const Level& level, Vec& eye, Vec& target) {
+    const Vec gameEye = ReadVec(camera + 0x30u), gameTarget = ReadVec(camera + 0x50u);
+    float fx = gameTarget.x - gameEye.x, fz = gameTarget.z - gameEye.z;
+    const float length = std::sqrt(fx * fx + fz * fz);
+    if (!(length > 1.0f)) return false;
+    fx /= length;
+    fz /= length;
+    Vec player = gameTarget;
+    uint32_t unit = 0;
+    if (Memory::TryRead32(camera + 0x2E8u, unit) && unit >= 0x80000000u && unit < 0x98000000u) {
+        const Vec p = ReadVec(unit + 0x30u);
+        if (std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)) player = p;
+    }
+    constexpr float kDeg = 0.01745329252f;
+    const float back = level.distance * std::cos(level.pitch * kDeg), up = level.distance * std::sin(level.pitch * kDeg);
+    target = {player.x, player.y + kPlayerHeight, player.z};
+    eye = {target.x - fx * back, target.y + up, target.z - fz * back};
+    return true;
+}
+
+}  // namespace
+
+// MtCamera::getView (uBasaraCamera vt+0x3C): r3 the Mtx44 out, r4 the camera.
+extern "C" void UtageTopCamGetView_HLE(CpuContext* ctx) {
+    const uint32_t out = static_cast<uint32_t>(ctx->gpr[3]);
+    const uint32_t camera = static_cast<uint32_t>(ctx->gpr[4]);
+    const uint32_t sp = static_cast<uint32_t>(ctx->gpr[1]);
+    const uint32_t lr = ctx->lr;
+    const uint32_t frame = (sp - 0x60u) & ~0xFu;  // a guest frame: the three vectors at +0x10, +0x20, +0x30
+    ctx->gpr[1] = frame;
+    Memory::Write32(frame, sp);
+    auto lookAt = [&](uint32_t eye, uint32_t target, uint32_t up) {
+        ctx->gpr[3] = camera + 0xC0u;
+        ctx->gpr[4] = eye;
+        ctx->gpr[5] = target;
+        ctx->gpr[6] = up;
+        InvokeIndirectCpu(kLookAt, ctx);
+    };
+    uint64_t result = 0;
+    const uint32_t main = Memory::Read32(kMainPtr);
+    if (Memory::Read32(main + 0x60u) == 0 && Memory::Read8(main + 0x64u) != 0) {
+        lookAt(camera + 0x30u, camera + 0x50u, camera + 0x40u);
+        result = ctx->gpr[3];
+    }
+
+    const Level level = CurrentLevel();
+    const auto now = std::chrono::steady_clock::now();
+    const float dt = std::clamp(std::chrono::duration<float>(now - g_lastCall).count(), 0.0f, 0.1f);
+    g_lastCall = now;
+    if (PlayerCameraShown(camera)) {
+        uint32_t mode = 0;
+        const bool want = level.distance > 0.0f && Cheats::Available() && Memory::TryRead32(camera + 0x140u, mode) &&
+                          mode == kModeFollow;
+        if (camera != g_blendCamera) {
+            g_blendCamera = camera;
+            g_blend = 0.0f;
+        }
+        g_blend = want ? std::min(1.0f, g_blend + dt / kBlendSeconds) : std::max(0.0f, g_blend - dt / kBlendSeconds);
+        Vec eye, target;
+        if (g_blend > 0.0f && TopDownView(camera, level, eye, target)) {
+            const float t = g_blend * g_blend * (3.0f - 2.0f * g_blend);
+            const Vec gameUp = ReadVec(camera + 0x40u);
+            Vec up = Lerp(gameUp, {0.0f, 1.0f, 0.0f}, t);
+            const float length = std::sqrt(up.x * up.x + up.y * up.y + up.z * up.z);
+            if (length > 1e-3f) up = {up.x / length, up.y / length, up.z / length};
+            WriteVec(frame + 0x10u, Lerp(ReadVec(camera + 0x30u), eye, t), Memory::Read32(camera + 0x3Cu));
+            WriteVec(frame + 0x20u, Lerp(ReadVec(camera + 0x50u), target, t), Memory::Read32(camera + 0x5Cu));
+            WriteVec(frame + 0x30u, up, Memory::Read32(camera + 0x4Cu));
+            lookAt(frame + 0x10u, frame + 0x20u, frame + 0x30u);
+            static bool s_logged = false;
+            if (!s_logged && g_blend >= 1.0f) {
+                s_logged = true;
+                const Vec e = ReadVec(camera + 0x30u), g = ReadVec(camera + 0x50u);
+                const float dx = g.x - e.x, dy = g.y - e.y, dz = g.z - e.z;
+                RT_LOGF(RT_TAG_VI, "camera: top-down on (pitch %.0f, distance %.0f; the game's camera %.0f from its target)\n",
+                        level.pitch, level.distance, std::sqrt(dx * dx + dy * dy + dz * dz));
+            }
+        }
+    } else if (camera == g_blendCamera) {
+        g_blend = 0.0f;  // a cutscene's camera took the screen: back to the game's at once
+    }
+
+    for (uint32_t i = 0; i < 64u; i += 4u) Memory::Write32(out + i, Memory::Read32(camera + 0xC0u + i));
+    ctx->gpr[3] = result;
+    ctx->gpr[1] = sp;
+    ctx->lr = lr;
+}
+PPC_NATIVE_OVERRIDE_VOID(80150FAC, UtageTopCamGetView_HLE, (CpuContext* ctx), (ctx));
+
+void UtageSetTopCamera(int level) {
+    g_level.store(std::clamp(level, 0, 3), std::memory_order_relaxed);
+    RT_LOGF(RT_TAG_VI, "camera: top-down %d\n", level);
+}
+
+#ifdef __ANDROID__
+// GameActivity.nativeSetTopCamera: 0 off, 1 low, 2 medium, 3 high.
+extern "C" JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSetTopCamera(JNIEnv*, jclass, jint level) {
+    UtageSetTopCamera(level);
+}
+#endif

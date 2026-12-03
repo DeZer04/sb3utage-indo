@@ -256,6 +256,12 @@ final class AppSettings {
     boolean lockTarget() { return prefs.getBoolean("lock_target", false); }
     void setLockTarget(boolean on) { prefs.edit().putBoolean("lock_target", on).commit(); }
     float cameraDistanceFactor() { return CAMERA_DISTANCES[cameraDistance()]; }
+    /**
+     * Settings > Controls > Camera > Top-Down Camera (Experimental, runtime hle/utage_topcam.cpp): the battle camera
+     * from above, 0 off, 1 low, 2 medium, 3 high.
+     */
+    int topCamera() { return Math.max(0, Math.min(3, prefs.getInt("top_camera", 0))); }
+    void setTopCamera(int which) { prefs.edit().putInt("top_camera", which).commit(); }
     int aspectMode() { return prefs.getInt("aspect_mode", ASPECT_FILL); }
     void setAspectMode(int mode) { prefs.edit().putInt("aspect_mode", mode).commit(); }
 

@@ -49,6 +49,8 @@ public final class GameActivity extends SDLActivity
 
     /** Settings > Display > Camera Distance (1 = the game's camera). */
     static native void nativeSetCameraDistance(float distance);
+    /** Settings > Controls > Camera > Top-Down Camera: 0 off, 1 low, 2 medium, 3 high. */
+    static native void nativeSetTopCamera(int level);
     /** Settings > Performance > Game Speed, in percent (100-200). */
     static native void nativeSetGameSpeed(int percent);
     /** Settings > Controls > Rumble (AppSettings.RUMBLE_*). */
@@ -1318,6 +1320,11 @@ public final class GameActivity extends SDLActivity
             nativeSetCameraDistance(settings.cameraDistanceFactor());
         } catch (UnsatisfiedLinkError e) {
             Log.e(TAG, "camera distance bridge missing from libmain.so", e);
+        }
+        try {
+            nativeSetTopCamera(settings.topCamera());
+        } catch (UnsatisfiedLinkError e) {
+            Log.e(TAG, "top-down camera bridge missing from libmain.so", e);
         }
         try {
             nativeSetGameSpeed(settings.gameSpeed());

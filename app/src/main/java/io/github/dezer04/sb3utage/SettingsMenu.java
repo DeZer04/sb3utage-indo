@@ -1443,6 +1443,11 @@ final class SettingsMenu {
                 settings.fixedStick(), on -> settings.setFixedStick(on));
         group(Tr.t("Camera"));
         cameraDistanceRow();
+        choiceRow(Tr.t("Top-Down Camera (Experimental)"), Tr.t("Battles seen from above, as in Diablo: your character "
+                        + "in the middle, the view turning with the game's camera. Low, Medium and High set how steep and "
+                        + "far. Cutscenes keep their own camera. Roofs and gates can block the view."),
+                new String[] {Tr.t("Off"), Tr.t("Low"), Tr.t("Medium"), Tr.t("High")}, settings.topCamera(), true,
+                which -> settings.setTopCamera(which));
         toggleRow(Tr.t("Drag to Turn Camera"), Tr.t("Drag on the empty right side of the screen to turn the camera. The right stick is hidden while this is on."),
                 settings.touchCamera(), on -> settings.setTouchCamera(on));
         // How short a drag already turns the camera; the game turns it at one speed (TouchControlsView.camAxis).
