@@ -2,29 +2,77 @@
 
 The app shows these under **What's New** (in Indonesian or English, as the app is set). Earlier versions: the [Releases](../../releases) page and What's New in the app.
 
-## 1.0.7.3 — Pasang patch di HP RAM 4 GB, crash shader PowerVR (2026-12-01)
+## 1.0.8 — Save state, Kamera Atas, cheat, Batas FPS (2026-12-04)
 
 ### Bahasa Indonesia
 
+#### Baru
+- Save State (Eksperimental) di menu game: simpan seluruh game saat ini ke salah satu dari 5 slot dan muat lagi nanti. Simpan dan Muat ada berdampingan di tiap slot, dan ✎ memberi nama slot. Save biasa tetap seperti semula; jangan hanya mengandalkan save state untuk progresmu.
+- Kamera Atas (Eksperimental) di Pengaturan > Kontrol > Kamera: battle dilihat dari atas (Low, Medium, atau Tinggi), ikut berputar dengan kamera game. Atap, gerbang, dan dinding di antara kamera dan karaktermu dipotong.
+- Pengaturan disusun ulang: tab Cepat di depan berisi yang paling sering diubah, bagian-bagian di setiap tab, pengaturan yang jarang dipakai di Lanjutan, dan deskripsi singkat dengan ⓘ untuk teks lengkapnya. Preset Grafis (Paling Ringan sampai Ultra, ★ untuk HP ini) tidak lagi mengunci pengaturan apa pun.
+- Kode Gecko (Eksperimental) di Pengaturan > Cheat: tempel atau impor kode cheat Wii (S3HJ08.ini dari Dolphin, daftar .txt, atau .gct). Kode yang mengubah data game bisa jalan; kode yang mengubah kode game (ASM, C2) tidak bisa jalan di port ini dan ditandai begitu.
+- Cheat Tambahan di Pengaturan > Cheat: versi siap pakai dari cheat Wii populer yang tidak bisa dijalankan kode Gecko di sini, seperti HP pemain 2, koban, combo, dan kokudaka MAX, Boost dan Drive yang tidak pernah habis, serangan dan pertahanan 9999, lompat tinggi, dash cepat, Semua Level MAX, dan Semua Senjata MAX.
+- Mulai Save Baru di Pengaturan > Data Save: main dari awal seperti di Wii baru. Save-mu dibackup dulu, dan Batalkan Impor Terakhir mengembalikannya.
+- Subtitle di cutscene battle (kemunculan dan kekalahan jenderal, adegan misi dan cerita) dari sistem caption game sendiri. Subtitle muncul dengan patch terjemahan yang memilikinya, yang hadir lewat update patch.
+- Orientasi Layar di Pengaturan > Tampilan: potret, dengan gambar di atas dan kontrol sentuh di bawah, atau putar otomatis.
+- Warna Layar di Pengaturan > Tampilan: kecerahan, kontras, saturasi, dan gamma, dengan preset, serta Haluskan Tepi (FXAA).
+- Kontrol sentuh bisa sampai transparansi 0%: tidak terlihat tapi tetap berfungsi.
+- File game WBFS (.wbfs) dan NKit (.nkit.iso) bisa dipilih, selain ISO dan RVZ.
+- Batas FPS menggantikan Kunci 30 FPS: 60 (mati), 50, 45, 40, 30, 20, atau 15, diatur merata oleh game sendiri.
+
 #### Diperbaiki
-- Pemasangan patch bisa berhenti dengan "OutOfMemoryError" di file video pada HP RAM 4 GB (TECNO KL4): file besar kini dibangun satu per satu, dan aplikasi boleh memakai memori lebih banyak.
+- Cutscene dengan depth of field tidak lagi kebiruan di beberapa bagian, dan cahaya bloom-nya utuh lagi.
+- Ulti Oda Nobunaga tidak lagi berkedip di GPU PowerVR (OPPO A54, OPPO A16): garis-garis gelapnya kini digambar lewat jalur yang sama dengan yang lain di sana.
+- HP PowerVR kembali menyiapkan shader game di layar Preparing shaders sebelum bermain, bukan di belakang game, tempat driver-nya bisa crash.
 - Game bisa tertutup saat membuat shader di HP PowerVR dengan driver yang lebih baru (Xiaomi dengan GPU BXM-8-256): semua driver PowerVR kini membuat shader satu per satu.
 - HP PowerVR dengan driver yang lebih baru (BXM-8-256 di Vulkan 1.3, seperti Infinix X6851 atau Xiaomi) kembali lebih cepat saat battle karena perhitungan shader yang lebih ringan dari 1.0.7 dipakai lagi, dan efek yang hilang setelah crash shader di 1.0.7.1 dan 1.0.7.2 muncul kembali.
+- Battle butuh CPU lebih ringan: mixing suara dan beberapa fungsi game yang paling sering dipanggil berjalan sebagai kode native, jam game dibaca sekali, bukan tiga kali, dan pengecekan tepi layar Widescreen 3D kini sekitar setengahnya (di battle pada Poco X6 thread grafis turun dari 68% ke 50% sibuk).
+- Gamepad langsung dikenali saat tersambung, bukan lewat pengecekan tiap 3 detik yang bisa membuat game tidak merespons (OPPO A16).
+- Pemasangan patch bisa berhenti dengan "OutOfMemoryError" di file video pada HP RAM 4 GB (TECNO KL4): file besar kini dibangun satu per satu, dan aplikasi boleh memakai memori lebih banyak.
+- Daftar patch tetap di posisinya saat diisi ulang.
 
 #### Masalah yang diketahui
 - Sejak 1.0.7.2 Kurangi Efek tidak lagi menyala sendiri: kalau battle lebih lambat dibanding 1.0.7.1, nyalakan di Pengaturan.
-- Masalah lain sama seperti 1.0.7.2.
+- Save state mungkin tidak bisa dimuat setelah aplikasi di-update.
+- Cheat dan kode Gecko mengubah save-mu begitu game menyimpan: backup dulu (Pengaturan > Data Save).
+- Di HP Xiaomi (HyperOS) sistem bisa menahan CPU di clock rendah saat battle, jadi battle bisa lebih lambat dari kemampuan HP-nya.
+- Stik PS3 lewat Bluetooth memang tidak bisa tersambung ke Android: pakai dengan kabel, atau gamepad lain.
+- Battle yang ramai masih bisa turun di bawah 30 FPS di HP yang lebih lambat.
 
-### English — Patch install on 4 GB phones, PowerVR shader crash
+### English — Save states, Top-Down Camera, cheats, FPS Limit
+
+#### New
+- Save State (Experimental) in the game's menu: keep the whole game at this moment in one of 5 slots and load it back later. Save and Load sit side by side on each slot, and ✎ gives a slot a name. Your normal save stays as it is; don't rely on states alone for your progress.
+- Top-Down Camera (Experimental) in Settings > Controls > Camera: battles seen from above (Low, Medium or High), turning with the game's own camera. Roofs, gates and walls between the camera and your character are cut away.
+- The settings are arranged anew: a Quick tab first with what you change most, sections in every tab, rarely needed settings under Advanced, and short descriptions with ⓘ for the whole text. Graphics Presets (Lightest to Ultra, ★ for this phone) no longer lock any setting.
+- Gecko Codes (Experimental) in Settings > Cheats: paste or import Wii cheat codes (a Dolphin S3HJ08.ini, a .txt list or a .gct). Codes that change the game's data run; codes that change the game's code (ASM, C2) can't run in this port and are marked so.
+- More Cheats in Settings > Cheats: ready-made versions of popular Wii cheats that a Gecko code can't run here, such as player 2 HP, koban, combo and kokudaka MAX, Boost and Drive that never end, attack and defense 9999, high jump, fast dash, Max All Levels and Max All Weapons.
+- Start New Save in Settings > Save Data: play the game from the beginning as on a new Wii. Your save is backed up first, and Undo Last Import brings it back.
+- Subtitles under battle cutscenes (generals' entrances and defeats, mission and story scenes) from the game's own caption system. They show with a translation patch that has them, which comes as a patch update.
+- Screen Orientation in Settings > Display: portrait, with the picture at the top and the touch controls below, or auto-rotate.
+- Screen Colours in Settings > Display: brightness, contrast, saturation and gamma, with presets, and Smooth Edges (FXAA).
+- Touch controls go down to 0% opacity: invisible but still working.
+- WBFS (.wbfs) and NKit (.nkit.iso) game files can be chosen, as well as ISO and RVZ.
+- FPS Limit in place of the 30 FPS Lock: 60 (off), 50, 45, 40, 30, 20 or 15, evenly paced by the game itself.
 
 #### Fixed
-- Installing a patch could stop with "OutOfMemoryError" at a movie file on phones with 4 GB of RAM (a TECNO KL4): big files are now rebuilt one at a time, and the app may use more memory.
+- Cutscenes with depth of field no longer turn blue in places, and their bloom glow is whole again.
+- Oda Nobunaga's ultimate no longer flickers on PowerVR GPUs (an OPPO A54, an OPPO A16): its dark streaks, drawn as lines, now go the same way as everything else there.
+- PowerVR phones build the game's shaders on the Preparing shaders screen again before playing, not behind the game, where their driver could crash.
 - The game could close while building shaders on PowerVR phones with a newer driver (a Xiaomi with a BXM-8-256 GPU): every PowerVR driver now builds one shader at a time.
 - PowerVR phones with a newer driver (BXM-8-256 on Vulkan 1.3, such as an Infinix X6851 or a Xiaomi) run battles faster again with the lighter shader math of 1.0.7, and effects left out after the shader crashes of 1.0.7.1 and 1.0.7.2 come back.
+- Battles need less CPU: the sound mix and some of the game's most-called functions run as native code, the game's clock is read once instead of three times, and Widescreen 3D's check of the screen's edges costs about half as much (in a battle on a Poco X6 the graphics thread went from 68% to 50% busy).
+- Gamepads are noticed the moment they connect, instead of by a check every 3 seconds that could make the game stop responding (an OPPO A16).
+- Installing a patch could stop with "OutOfMemoryError" at a movie file on phones with 4 GB of RAM (a TECNO KL4): big files are now rebuilt one at a time, and the app may use more memory.
+- The patch list keeps its place when it is filled again.
 
 #### Known issues
 - Since 1.0.7.2 Reduce Effects no longer turns itself on: if battles run slower than in 1.0.7.1, turn it on in Settings.
-- The others as in 1.0.7.2.
+- A save state may not load after an update of the app.
+- Cheats and Gecko codes change your save as soon as the game saves: back it up first (Settings > Save Data).
+- On Xiaomi phones (HyperOS) the system may keep the CPU at a low clock in battles, so they can run slower than the phone could.
+- A PS3 controller over Bluetooth can't connect to Android itself: use it with a cable, or another gamepad.
+- Busy battles may still drop below 30 FPS on slower phones.
 
 ## 1.0.7.2 — Gamepad bernama Keyboard atau Consumer Control kini berfungsi (2026-12-01)
 

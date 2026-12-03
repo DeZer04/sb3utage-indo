@@ -33,11 +33,18 @@ final class ReleaseNotes {
     }
 
     private static final Entry[] ALL = {
-        new Entry("1.0.8", "Save states, Gecko codes, WBFS and NKit, FPS Limit", "2026-12-03",
+        new Entry("1.0.8", "Save states, Top-Down Camera, cheats, FPS Limit", "2026-12-04",
                 new String[] {
-                    "Save State (Experimental) in the game's menu: keep the whole game at this moment in one of 5 slots, each with a name if you like, and load it back later. Your normal save stays as it is; don't rely on states alone for your progress.",
+                    "Save State (Experimental) in the game's menu: keep the whole game at this moment in one of 5 slots and load it back later. Save and Load sit side by side on each slot, and ✎ gives a slot a name. Your normal save stays as it is; don't rely on states alone for your progress.",
+                    "Top-Down Camera (Experimental) in Settings > Controls > Camera: battles seen from above (Low, Medium or High), turning with the game's own camera. Roofs, gates and walls between the camera and your character are cut away.",
                     "The settings are arranged anew: a Quick tab first with what you change most, sections in every tab, rarely needed settings under Advanced, and short descriptions with ⓘ for the whole text. Graphics Presets (Lightest to Ultra, ★ for this phone) no longer lock any setting.",
                     "Gecko Codes (Experimental) in Settings > Cheats: paste or import Wii cheat codes (a Dolphin S3HJ08.ini, a .txt list or a .gct). Codes that change the game's data run; codes that change the game's code (ASM, C2) can't run in this port and are marked so.",
+                    "More Cheats in Settings > Cheats: ready-made versions of popular Wii cheats that a Gecko code can't run here, such as player 2 HP, koban, combo and kokudaka MAX, Boost and Drive that never end, attack and defense 9999, high jump, fast dash, Max All Levels and Max All Weapons.",
+                    "Start New Save in Settings > Save Data: play the game from the beginning as on a new Wii. Your save is backed up first, and Undo Last Import brings it back.",
+                    "Subtitles under battle cutscenes (generals' entrances and defeats, mission and story scenes) from the game's own caption system. They show with a translation patch that has them, which comes as a patch update.",
+                    "Screen Orientation in Settings > Display: portrait, with the picture at the top and the touch controls below, or auto-rotate.",
+                    "Screen Colours in Settings > Display: brightness, contrast, saturation and gamma, with presets, and Smooth Edges (FXAA).",
+                    "Touch controls go down to 0% opacity: invisible but still working.",
                     "WBFS (.wbfs) and NKit (.nkit.iso) game files can be chosen, as well as ISO and RVZ.",
                     "FPS Limit in place of the 30 FPS Lock: 60 (off), 50, 45, 40, 30, 20 or 15, evenly paced by the game itself.",
                 },
@@ -47,13 +54,16 @@ final class ReleaseNotes {
                     "PowerVR phones build the game's shaders on the Preparing shaders screen again before playing, not behind the game, where their driver could crash.",
                     "The game could close while building shaders on PowerVR phones with a newer driver (a Xiaomi with a BXM-8-256 GPU): every PowerVR driver now builds one shader at a time.",
                     "PowerVR phones with a newer driver (BXM-8-256 on Vulkan 1.3, such as an Infinix X6851 or a Xiaomi) run battles faster again with the lighter shader math of 1.0.7, and effects left out after the shader crashes of 1.0.7.1 and 1.0.7.2 come back.",
-                    "Battles need a little less CPU: the sound mix and some of the game's most-called functions run as native code.",
+                    "Battles need less CPU: the sound mix and some of the game's most-called functions run as native code, the game's clock is read once instead of three times, and Widescreen 3D's check of the screen's edges costs about half as much (in a battle on a Poco X6 the graphics thread went from 68% to 50% busy).",
+                    "Gamepads are noticed the moment they connect, instead of by a check every 3 seconds that could make the game stop responding (an OPPO A16).",
                     "Installing a patch could stop with \"OutOfMemoryError\" at a movie file on phones with 4 GB of RAM (a TECNO KL4): big files are now rebuilt one at a time, and the app may use more memory.",
                     "The patch list keeps its place when it is filled again.",
                 },
                 new String[] {
                     "Since 1.0.7.2 Reduce Effects no longer turns itself on: if battles run slower than in 1.0.7.1, turn it on in Settings.",
                     "A save state may not load after an update of the app.",
+                    "Cheats and Gecko codes change your save as soon as the game saves: back it up first (Settings > Save Data).",
+                    "On Xiaomi phones (HyperOS) the system may keep the CPU at a low clock in battles, so they can run slower than the phone could.",
                     "A PS3 controller over Bluetooth can't connect to Android itself: use it with a cable, or another gamepad.",
                     "Busy battles may still drop below 30 FPS on slower phones.",
                 }),
