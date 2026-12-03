@@ -38,6 +38,7 @@
 #include <io.h>
 #include <crtdbg.h>
 #include <windows.h>
+#include <shellapi.h>
 #include <mmsystem.h>
 #include <dbghelp.h>
 #else
@@ -1806,7 +1807,35 @@ static void TerminateHandler() {
 }
 
 // Runtime entry point: loads the configuration, brings up aurora and runs the game.
+// The PC launcher (pc-launcher): `--write-default-config <path>` writes the Config.toml a new data folder
+// starts with (RuntimeConfigFile::WriteDefaultConfigFile) and exits before anything else runs: no log
+// folder, no window, no game. Exit code 0 when the file was written.
+static bool WriteDefaultConfigRequested(int argc, char** argv, int& exitCode) {
+    if (argc != 3 || std::string_view(argv[1]) != "--write-default-config") {
+        return false;
+    }
+    std::filesystem::path path;
+#if defined(_WIN32)
+    // argv is in the ANSI code page: a user folder with other characters needs the wide command line.
+    int wideCount = 0;
+    if (LPWSTR* wide = CommandLineToArgvW(GetCommandLineW(), &wideCount)) {
+        if (wideCount == 3) {
+            path = std::filesystem::path(wide[2]);
+        }
+        LocalFree(wide);
+    }
+#endif
+    if (path.empty()) {
+        path = std::filesystem::u8path(argv[2]);
+    }
+    exitCode = RuntimeConfigFile::WriteDefaultConfigFile(path) ? 0 : 1;
+    return true;
+}
+
 int RuntimeMain(int argc, char** argv) {
+    if (int exitCode = 0; WriteDefaultConfigRequested(argc, argv, exitCode)) {
+        return exitCode;
+    }
     // Must run before the transcript duplicates stdout/stderr: it decides what
     // those descriptors are mirrored to now that the products are GUI-subsystem.
     AttachParentConsoleForDiagnostics();

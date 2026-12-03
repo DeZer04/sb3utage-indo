@@ -369,8 +369,34 @@ if(MKW_PLATFORM_WINDOWS)
     # The app icon: Explorer, the taskbar and, through SDL's
     # default of the executable's first icon, the game window.
     enable_language(RC)
+    # The icon is the Android app's (pc-launcher/tools/make-icon.py builds it from app/src/main/res);
+    # the version block names the program SB3:Utage in Explorer and the Task Manager (a file name
+    # can't hold the colon: the release ships it as SB3Utage.exe).
     file(TO_CMAKE_PATH "${MKW_RUNTIME_SOURCE_DIR}/assets/icon/basara.ico" MKW_APP_ICON)
-    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/app_icon.rc" "1 ICON \"${MKW_APP_ICON}\"\n")
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/app_icon.rc"
+        "1 ICON \"${MKW_APP_ICON}\"\n"
+        "1 VERSIONINFO\n"
+        "FILEVERSION 1,0,8,0\n"
+        "PRODUCTVERSION 1,0,8,0\n"
+        "BEGIN\n"
+        "  BLOCK \"StringFileInfo\"\n"
+        "  BEGIN\n"
+        "    BLOCK \"040904B0\"\n"
+        "    BEGIN\n"
+        "      VALUE \"CompanyName\", \"DeZer04\"\n"
+        "      VALUE \"FileDescription\", \"SB3:Utage\"\n"
+        "      VALUE \"ProductName\", \"SB3:Utage\"\n"
+        "      VALUE \"InternalName\", \"SB3Utage\"\n"
+        "      VALUE \"OriginalFilename\", \"SB3Utage.exe\"\n"
+        "      VALUE \"FileVersion\", \"1.0.8\"\n"
+        "      VALUE \"ProductVersion\", \"1.0.8\"\n"
+        "    END\n"
+        "  END\n"
+        "  BLOCK \"VarFileInfo\"\n"
+        "  BEGIN\n"
+        "    VALUE \"Translation\", 0x409, 1200\n"
+        "  END\n"
+        "END\n")
     target_sources(WiiCompiled PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/app_icon.rc")
 endif()
 if(TARGET mkw_base_sensitive)

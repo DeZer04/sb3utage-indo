@@ -5,7 +5,7 @@ namespace RuntimeProduct {
 const Descriptor& Active() noexcept {
     static constexpr Descriptor descriptor{
         Kind::BaseGame,
-        "SB3 UTAGE:INDO",
+        "SB3:Utage",
     };
     return descriptor;
 }

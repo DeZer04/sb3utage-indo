@@ -1236,9 +1236,16 @@ void VI_HLE_NoteSchedulerIdle(uint64_t nanos, int ender, uint32_t thread) {
 void OS_HLE_TakeIdleSteps(uint64_t* out);
 void Audio_HLE_TakeTickStats(uint64_t* pushNanos, uint64_t* callbackNanos, uint32_t* blocks);
 uint32_t Audio_HLE_TakeMixDeferrals();
+void Audio_HLE_TakeForcedJoins(uint32_t* joins, double* maxBacklogBlocks);
+void BasaraAxProfile_TakeStats(double ms[4], uint32_t* frames, uint64_t* voices);  // basara_axprofile.cpp
+double UtageAXSyncPBs_TakeMs(double* cacheMs);  // ax_sync_native.cpp
+uint64_t Audio_HLE_TakeCallbackAwayNanos();
+void Audio_HLE_TakePollStats(uint32_t* polls, double* maxGapMs);
 void Audio_HLE_TakeOutputStats(uint32_t* peak, uint32_t* clipped, double* diffRatio);
 namespace AxDspHle {
 void TakeMixStats(uint64_t* mixNanos, uint64_t* waitNanos, uint32_t* mixes, int* lastCpu);
+uint64_t TakeMailNanos();
+void TakeMailPartNanos(uint64_t parts[3]);
 }
 
 // dvd.cpp: time in the game's disc reads since start, and their count.
@@ -1475,12 +1482,14 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
             const double n = times.frames;
             uint64_t gxNanos = 0, lockNanos = 0, draws = 0;
             AuroraTakeGxStats(&gxNanos, &lockNanos, &draws);
+            const uint64_t decodeNanos = AuroraTakeGxDecodeNanos();
             uint64_t copies = 0, creates = 0;
             AuroraTakeCopyStats(&copies, &creates);
             RT_LOGF(RT_TAG_VI,
-                    "fps %.1f: game %.2f ms (gx %.2f ms, lock wait %.2f ms, %.0f draws, %.1f copies, %.1f new copy "
+                    "fps %.1f: game %.2f ms (gx %.2f ms, vertex decode %.2f ms, lock wait %.2f ms, %.0f draws, %.1f copies, %.1f new copy "
                     "textures), end_frame %.2f ms, pace %.2f ms, worst frame %.1f ms, jitter %.2f ms, %d over 20 ms\n",
-                    n * 1000.0 / window, times.gameMs / n, gxNanos / 1e6 / n, lockNanos / 1e6 / n, draws / n,
+                    n * 1000.0 / window, times.gameMs / n, gxNanos / 1e6 / n, decodeNanos / 1e6 / n,
+                    lockNanos / 1e6 / n, draws / n,
                     copies / n, creates / n, times.endFrameMs / n, times.paceMs / n, times.worstMs,
                     std::sqrt(std::max(0.0, times.sumSq / n - (window / n) * (window / n))), times.slow);
             const uint32_t waits = g_idleWaits.exchange(0, std::memory_order_relaxed);
@@ -1545,14 +1554,40 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
                 uint64_t pushNanos = 0, callbackNanos = 0;
                 uint32_t blocks = 0;
                 Audio_HLE_TakeTickStats(&pushNanos, &callbackNanos, &blocks);
-                RT_LOGF(RT_TAG_VI, "audio blocks: %.1f a frame, speaker push %.2f ms, AI callback %.2f ms (%.3f ms each), %u mix overlaps\n",
+                uint32_t forcedJoins = 0;
+                double maxBacklog = 0.0;
+                Audio_HLE_TakeForcedJoins(&forcedJoins, &maxBacklog);
+                uint32_t polls = 0;
+                double maxGapMs = 0.0;
+                Audio_HLE_TakePollStats(&polls, &maxGapMs);
+                RT_LOGF(RT_TAG_VI, "audio blocks: %.1f a frame, speaker push %.2f ms, AI callback %.2f ms (%.3f ms each, "
+                        "other threads in it %.2f ms), %u mix overlaps, %u joined a running mix (backlog up to %.1f blocks), "
+                        "%.1f polls a frame, longest gap %.1f ms\n",
                         blocks / n, pushNanos / 1e6 / n, callbackNanos / 1e6 / n,
-                        blocks ? callbackNanos / 1e6 / blocks : 0.0, Audio_HLE_TakeMixDeferrals());
+                        blocks ? callbackNanos / 1e6 / blocks : 0.0, Audio_HLE_TakeCallbackAwayNanos() / 1e6 / n,
+                        Audio_HLE_TakeMixDeferrals(), forcedJoins, maxBacklog, polls / n, maxGapMs);
                 // The same callback time a second: the game's AX callbacks (the AI DMA one and the DSP
                 // resume ones after it, where the AXFX reverb runs) follow the 3 ms audio blocks, not the
                 // frames, so their cost a frame grows as fps falls while their cost a second does not.
                 RT_LOGF(RT_TAG_VI, "axfx: %.2f ms a second in the game's AX callbacks, %.0f blocks a second\n",
                         callbackNanos / 1e6 / (window / 1000.0), blocks / (window / 1000.0));
+                {
+                    double phase[4] = {};
+                    uint32_t axFrames = 0;
+                    uint64_t axVoices = 0;
+                    BasaraAxProfile_TakeStats(phase, &axFrames, &axVoices);
+                    uint64_t mailParts[3] = {};
+                    AxDspHle::TakeMailPartNanos(mailParts);
+                    double syncCacheMs = 0.0;
+                    const double syncMs = UtageAXSyncPBs_TakeMs(&syncCacheMs);
+                    RT_LOGF(RT_TAG_VI, "ax frame (ms a frame): pb sync + mails %.2f (DSP mail HLE %.2f: join %.2f, copy %.2f, "
+                            "dispatch %.2f; __AXSyncPBs %.2f, its cache ops %.2f), aux %.2f, sound callback %.2f, next command list %.2f; "
+                            "%.1f AX frames, %.0f voices\n",
+                            phase[0] / n, AxDspHle::TakeMailNanos() / 1e6 / n, mailParts[0] / 1e6 / n,
+                            mailParts[1] / 1e6 / n, mailParts[2] / 1e6 / n, syncMs / n, syncCacheMs / n, phase[1] / n,
+                            phase[2] / n, phase[3] / n, axFrames / n,
+                            axFrames ? static_cast<double>(axVoices) / axFrames : 0.0);
+                }
                 // The speaker: audio pushed against the window's length (less means the game runs
                 // slower than real time), and pushes that found the output already empty (crackle).
                 const AudioBackend::Stats out = AudioBackend::Instance().TakeStats();

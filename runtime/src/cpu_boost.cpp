@@ -82,7 +82,15 @@ bool PinTo(const long long* freq, long long minKhz, int known) {
 // The GX thread is not one: it is in the hint session instead and the scheduler places it (except on
 // the Android 10 four-big-core phones of PinHelpers).
 bool IsHelperThread(const char* name) {
-    return std::strncmp(name, "FrameWorker", 11) == 0 || std::strncmp(name, "SDLAudio", 8) == 0;
+    // The AX mix worker, only as an experiment (BASARA_MIX_WORKER_OFFCORE=1): an OPPO A54 battle spent
+    // ~30 us an AX frame handing each mix to it on the game thread's own cluster; off those cores its
+    // wakeup cannot displace the game thread, but each mix runs on slower cores.
+    static const bool s_mixOffCore = [] {
+        const char* value = std::getenv("BASARA_MIX_WORKER_OFFCORE");
+        return value != nullptr && value[0] == '1';
+    }();
+    return std::strncmp(name, "FrameWorker", 11) == 0 || std::strncmp(name, "SDLAudio", 8) == 0 ||
+           (s_mixOffCore && std::strncmp(name, "AXMixWorker", 11) == 0);
 }
 
 bool ReadThreadName(int tid, char* name, size_t size) {

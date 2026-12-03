@@ -30,6 +30,8 @@ extern bool g_noVertexStorage;
 // Set in webgpu/gpu.cpp: the blended 2D draws that add light (the glows around a character in an ultimate
 // or Basara mode) are not drawn. PowerVR, where they flash yellow (gx/command_processor.cpp).
 extern bool g_skipAdditive2D;
+// Set in webgpu/gpu.cpp: PowerVR Rogue, blended draws with an EQUAL depth test take LEQUAL instead (gx.cpp).
+extern bool g_pvrEqualBlendFix;
 } // namespace aurora::webgpu
 
 struct GXLightObj_ {

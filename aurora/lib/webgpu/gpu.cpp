@@ -149,6 +149,8 @@ bool g_vertexLoader = false;
 bool g_noVertexStorage = false;
 // PowerVR: the 2D additive glows are not drawn (declared in gx/gx.hpp; see choose_gpu_compat).
 bool g_skipAdditive2D = false;
+// PowerVR Rogue: EQUAL depth tests on blended draws become LEQUAL (gx/gx.hpp; see choose_gpu_compat).
+bool g_pvrEqualBlendFix = false;
 // PowerVR: swapchain width rounded down to a multiple of 32 (see choose_gpu_compat).
 static bool g_alignSwapchainWidth32 = false;
 uint32_t g_shaderDebug = 0;
@@ -358,10 +360,22 @@ static void choose_gpu_compat() {
   // The glows drawn around a character in an ultimate or Basara mode (blended 2D draws that add light)
   // flash yellow on some frames on PowerVR: an OPPO A54 (GE8320), where the glow added red and green
   // but no blue. Not drawing them (AURORA_DBG_SKIP_2D=add) ended it there with the HUD whole, so no
-  // PowerVR draws them: the flash around the character goes, the ultimate itself stays.
+  // PowerVR draws them: the flash around the character goes, the ultimate itself stays. 1.0.8-perf4
+  // drew them while Reduce Effects was off: the A54 flashed again, in an ultimate with and without
+  // Basara mode, and the user (2026-12-02) wants them off on PowerVR whatever the setting.
   g_skipAdditive2D = !gfx_flag("noglowskip") && (powervr || gfx_flag("glowskip"));
   if (g_skipAdditive2D) {
     Log.info("2D additive glows are not drawn (PowerVR yellow flash)");
+  }
+  // PowerVR Rogue's EQUAL depth test fails on blended draws: PPSSPP documents it for exactly the OPPO A54's
+  // GE8320 driver (Vulkan 1.1.131, 1.13@5776728) and draws them with GREATER_OR_EQUAL. Oda Nobunaga's
+  // ultimate there flickered between the lit scene and a red background with black silhouettes, torn along
+  // a screen-space mesh's triangle edges (some triangles of a frame took effect, others not), and only in
+  // the ultimate, not in Basara mode. A blended EQUAL draw lands on depth the same geometry just wrote, so
+  // LEQUAL passes the same pixels on a correct GPU. gfx flags nopvreq / pvreq turn it off / on anywhere.
+  g_pvrEqualBlendFix = !gfx_flag("nopvreq") && (powervrRogue || gfx_flag("pvreq"));
+  if (g_pvrEqualBlendFix) {
+    Log.info("Blended draws with an EQUAL depth test use LEQUAL (PowerVR Rogue)");
   }
   // Fast TEV and texcoords (gx/shader.cpp): every GPU. The integer-exact TEV emulation is ~130 scalar
   // instructions a colour stage against ~10 in float, and an OPPO A54 (GE8320, Vulkan 1.1.131) spent

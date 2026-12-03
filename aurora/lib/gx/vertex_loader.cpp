@@ -1,11 +1,31 @@
 #include "vertex_loader.hpp"
 
+#include "../internal.hpp"
+
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstring>
 
 namespace aurora::gx {
+static Module Log("aurora::gx::vtxload");
+
+// Indexed elements that left their array (decoded as zeros), for the log: the OPPO A54's (PowerVR Rogue, the
+// one GPU family on this loader by default) Oda Nobunaga ultimate tears along a screen-space mesh's triangles,
+// some drawn and some not, as vertices collapsed to the origin would (1.0.8-perf4). The first 24 are named,
+// then every 4096th with the running total.
+static std::atomic<u32> g_outOfRange{0};
+
 namespace {
+[[gnu::noinline, gnu::cold]] void note_out_of_range(const VertexDecodeStep& step, u32 idx, u32 off, u32 bytes,
+                                                     const u8* base, u32 limit) noexcept {
+  const u32 n = g_outOfRange.fetch_add(1, std::memory_order_relaxed) + 1;
+  if (n <= 24 || n % 4096 == 0) {
+    Log.warn("vertex loader: attr {} index {} past its array (offset {} + {} bytes, array {} bytes{}, stride {}); "
+             "{} so far",
+             step.attr, idx, off, bytes, limit, base == nullptr ? ", no data" : "", step.arrayStride, n);
+  }
+}
 enum class Src : u8 { Direct, Index8, Index16 };
 
 constexpr bool valid_vec_type(u8 compType) noexcept { return compType <= GX_F32; }
@@ -78,6 +98,7 @@ inline const u8* element(const VertexDecodeStep& step, const u8* vtx, const u8* 
     const u32 idx = S == Src::Index8 ? vtx[0] : (static_cast<u32>(vtx[0]) << 8 | vtx[1]);
     const u32 off = idx * step.arrayStride + step.elemOffset;
     if (base == nullptr || off + bytes > limit) UNLIKELY {
+      note_out_of_range(step, idx, off, bytes, base, limit);
       return nullptr;
     }
     return base + off;

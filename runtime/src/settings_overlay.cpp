@@ -1946,7 +1946,7 @@ void DrawStartupScreen() {
     if (ImGui::Begin("Wiicompiled Startup", nullptr, kFlags)) {
         // The credits, in the game's own fonts when the game folder is readable (it always is once
         // the game can start), else in the overlay's font.
-        constexpr const char* kTitle = "SB3 UTAGE:INDO";
+        constexpr const char* kTitle = "SB3:Utage";
         constexpr const char* kCredit =
             "Unofficial port. Based on WiiCompiled and NSMB-Wii-Multiplayer-Recompilation by WitherBlitz (GPLv3).";
         // At the bottom of the screen.
@@ -2074,7 +2074,7 @@ void DrawTopBar() {
     ImGui::End();
     if (!ImGui::BeginMainMenuBar()) return;
 
-    ImGui::TextUnformatted("SB3 UTAGE:INDO");
+    ImGui::TextUnformatted("SB3:Utage");
     ImGui::Separator();
     const auto resolutionIt = std::find_if(kResolutions.begin(), kResolutions.end(), [](const ResolutionItem& item) {
         return std::fabs(item.scale - g_resolutionScale) < 0.001f;

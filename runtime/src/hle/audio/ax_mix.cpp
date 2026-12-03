@@ -29,6 +29,7 @@
 #include <string>
 #include <thread>
 #if defined(__linux__)
+#include <pthread.h>
 #include <sched.h>
 #endif
 
@@ -38,6 +39,15 @@ namespace {
 std::atomic<uint64_t> g_mixNanos{0}, g_mixWaitNanos{0};
 std::atomic<uint32_t> g_mixes{0};
 std::atomic<int> g_mixCpu{-1};
+// BASARA_LOG_FPS: the guest's time in the DSP mail HLE (a command list's copy, scan and hand-over).
+std::atomic<uint64_t> g_mailNanos{0};
+// ... and of it: the join of the previous mix, the command list's copy, its scan and hand-over.
+std::atomic<uint64_t> g_mailPartNanos[3]{};
+
+uint64_t ElapsedNanos(std::chrono::steady_clock::time_point since) {
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - since).count());
+}
 // BASARA_LOG_FPS: mixed voice frames that came out as near-Nyquist noise, and the last such voice
 // (sample format << 48 | SRC ratio << 16 | rms).
 std::atomic<uint32_t> g_noisyVoiceFrames{0};
@@ -334,11 +344,24 @@ private:
             }
             break;
         case MailState::WaitingForCmdListAddress:
+        {
             // The previous mix owns m_cmdList, the mix buses and the PB chain
             // until it finishes. In practice this join is free
+            static const bool s_stats = std::getenv("BASARA_LOG_FPS") != nullptr;
+            auto t = std::chrono::steady_clock::now();
             JoinMix();
+            if (s_stats) {
+                g_mailPartNanos[0].fetch_add(ElapsedNanos(t), std::memory_order_relaxed);
+                t = std::chrono::steady_clock::now();
+            }
             CopyCmdList(mail, m_cmdListSize);
+            if (s_stats) {
+                g_mailPartNanos[1].fetch_add(ElapsedNanos(t), std::memory_order_relaxed);
+                t = std::chrono::steady_clock::now();
+            }
             DispatchCommandList();
+            if (s_stats) g_mailPartNanos[2].fetch_add(ElapsedNanos(t), std::memory_order_relaxed);
+        }
             m_cmdListSize = 0;
             //  yield mail and the deferred resume callback are still raised synchronously at mail time,
             PushMail(kDspYield);
@@ -1160,7 +1183,8 @@ private:
         } else {
             Resample(accel, pb, samples.data(), count, coeffs);
         }
-        static const bool s_stats = std::getenv("BASARA_LOG_FPS") != nullptr;
+        // Its own switch: under BASARA_LOG_FPS alone it ran on every voice of every measured run.
+        static const bool s_stats = std::getenv("BASARA_AUDIO_NOISE_DETECT") != nullptr;
         if ((s_prefix && *s_prefix) || s_stats) {
             // Near-Nyquist detector: first-difference energy against signal energy (about 4x for a
             // signal at 16 kHz, well under 1 for normal audio). A loud voice above 2.5 is noise, as
@@ -1686,6 +1710,10 @@ private:
 
     void MixWorkerMain() {
         t_onMixWorker = true;
+#if defined(__linux__)
+        // Named, so the CPU placement can find it (cpu_boost.cpp, BASARA_MIX_WORKER_OFFCORE).
+        pthread_setname_np(pthread_self(), "AXMixWorker");
+#endif
         for (;;) {
             {
                 std::unique_lock<std::mutex> lock(m_mixMutex);
@@ -1872,7 +1900,23 @@ uint32_t AddTask(uint32_t taskPtr) {
 }
 
 void SendMailToDSP(uint32_t mail) {
+    static const bool s_stats = std::getenv("BASARA_LOG_FPS") != nullptr;
+    if (!s_stats) {
+        Instance().SendMail(mail);
+        return;
+    }
+    const auto start = std::chrono::steady_clock::now();
     Instance().SendMail(mail);
+    g_mailNanos.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - start).count()), std::memory_order_relaxed);
+}
+
+uint64_t TakeMailNanos() {
+    return g_mailNanos.exchange(0, std::memory_order_relaxed);
+}
+
+void TakeMailPartNanos(uint64_t parts[3]) {
+    for (int i = 0; i < 3; ++i) parts[i] = g_mailPartNanos[i].exchange(0, std::memory_order_relaxed);
 }
 
 uint32_t CheckMailToDSP() {
