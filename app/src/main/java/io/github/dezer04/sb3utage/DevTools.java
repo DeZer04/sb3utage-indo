@@ -387,6 +387,8 @@ final class DevTools {
                         ((GameActivity) activity).toLauncher(LauncherActivity.ACTION_RESET, pack(picked));
                         return;
                     }
+                    // The start screen with a game left in the background: it holds these files open.
+                    if (gameRunning && activity instanceof LauncherActivity) ((LauncherActivity) activity).endGame();
                     run(activity, picked.clone(), after);
                 })
                 .action(Tr.t("Cancel"), null, false, false, null)

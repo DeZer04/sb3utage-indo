@@ -552,6 +552,9 @@ public final class LauncherActivity extends Activity {
                 v -> LogShare.openTelegram(this)), matchWidth(dp(8)));
         page.addView(Ui.button(this, 0, Tr.t("What's New"), Ui.PLAIN, v -> ReleaseNotes.showAll(this)), matchWidth(dp(8)));
         page.addView(testingButton(), matchWidth(dp(8)));
+        // Also here, not only in the game's menu: a game that closes at every start never reaches that menu.
+        page.addView(Ui.button(this, 0, Tr.t("Reset and Clear"), Ui.PLAIN,
+                v -> DevTools.showReset(this, gameProcess() != 0, this::refresh)), matchWidth(dp(8)));
         page.addView(Ui.button(this, 0, Tr.t("Project Page") + "  ·  GPLv3", Ui.PLAIN, v -> {
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(PROJECT_URL)));
@@ -676,6 +679,9 @@ public final class LauncherActivity extends Activity {
         // The game died (maybe before its own log opened): say why and where the report is.
         final String crash = CrashReport.checkLastGameExit(this);
         if (crash != null) {
+            // Start Game Directly waits this once: straight back in, a game that closes at every start never lets
+            // the player read this or reach Reset and Clear (About).
+            directStart = false;
             LogShare.errorSheet(this, Tr.t("The game closed unexpectedly"), crash, null, null).show();
         }
         // A custom GPU driver that failed or crashed the last start is switched back to the system one.
