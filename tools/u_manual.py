@@ -5287,6 +5287,42 @@ inline std::string DiscordClientId(std::string fallback = "") {
         message.append("\n\nSee the WiiCompiled Logs folder for the full diagnostic.");
         // The console keeps the diagnostic; a Linux desktop also gets a dialog (SDL's, through X11,
 '''),
+    # PC release (pc_menu.cpp): the in-game menu with cheats, save states and pause for the Windows build. The F10
+    # bar's Menu item, its events (F9, F1-F5, F6, F12, a gamepad's Guide), its drawing, the game's controls off while
+    # it is open; the game held at its frame head while it is open, that time skipped as an Android pause is.
+    ('src/settings_overlay.cpp',
+     '#include "guest_profiler.h"\n',
+     '#include "guest_profiler.h"\n#include "pc_menu.h"\n'),
+    ('src/settings_overlay.cpp',
+     '                         g_exitPromptOpen || g_topBarVisible || StartupScreenVisible();\n',
+     '                         g_exitPromptOpen || g_topBarVisible || StartupScreenVisible() ||\n                         PcMenu::BlocksGameInput();\n'),
+    ('src/settings_overlay.cpp',
+     '        !g_topBarVisible && Clock::now() - g_lastMouseActivity >= kCursorAutoHideDelay;\n',
+     '        !g_topBarVisible && !PcMenu::WantsCursor() && Clock::now() - g_lastMouseActivity >= kCursorAutoHideDelay;\n'),
+    ('src/settings_overlay.cpp',
+     "        // F7 / F8: the battle camera closer / farther (cheats.cpp, steps of Android's Camera Distance).\n",
+     "        // PC: the menu (F9, a gamepad's Guide button), save state keys (F1-F5), pause (F6), screenshot (F12).\n        if (!g_rebind.active) PcMenu::HandleEvent(ev->sdl);\n        // F7 / F8: the battle camera closer / farther (cheats.cpp, steps of Android's Camera Distance).\n"),
+    ('src/settings_overlay.cpp',
+     '    DrawTopBar();\n    DrawExitPrompt();\n',
+     '    DrawTopBar();\n    PcMenu::Draw();  // PC: cheats, save states, pause (pc_menu.cpp)\n    DrawExitPrompt();\n'),
+    ('src/settings_overlay.cpp',
+     '    const ImGuiStyle& style = ImGui::GetStyle();\n    const float hideWidth = ImGui::CalcTextSize("Hide (F10)").x + style.FramePadding.x * 2.0f;\n',
+     '    // PC: cheats, save states and the game\'s settings (pc_menu.cpp), F9 as well.\n    if (ImGui::MenuItem("Menu (F9)")) {\n        SetTopBarVisible(false);\n        PcMenu::Open();\n    }\n\n    const ImGuiStyle& style = ImGui::GetStyle();\n    const float hideWidth = ImGui::CalcTextSize("Hide (F10)").x + style.FramePadding.x * 2.0f;\n'),
+    ('src/hle/basara_frameskip.cpp',
+     'void SaveState_FrameHead(CpuContext* ctx);  // savestate.cpp: a queued save or load, else nothing\nextern "C" void UtageFpsApply_HLE(CpuContext* ctx) {\n    if (ctx->lr == 0x800CC6D4u) SaveState_FrameHead(ctx);\n',
+     'namespace PcMenu {\nvoid FrameHead(CpuContext* ctx);  // pc_menu.cpp: the PC menu holds the game here while it is open\n}\nvoid SaveState_FrameHead(CpuContext* ctx);  // savestate.cpp: a queued save or load, else nothing\nextern "C" void UtageFpsApply_HLE(CpuContext* ctx) {\n    if (ctx->lr == 0x800CC6D4u) PcMenu::FrameHead(ctx);\n    if (ctx->lr == 0x800CC6D4u) SaveState_FrameHead(ctx);\n'),
+    ('src/host_suspend.h',
+     "// Total time the game has spent paused: subtracted from the guest's time base.\nuint64_t PausedNanoseconds();\n",
+     "// Total time the game has spent paused: subtracted from the guest's time base.\nuint64_t PausedNanoseconds();\n\n// The PC menu (pc_menu.cpp) holding the game at its frame head: that time is skipped as a pause's is (the\n// guest's time base, and the retrace clock at the next retrace). Any thread.\nvoid AddPausedNanoseconds(uint64_t ns);\n"),
+    ('src/host_suspend.cpp',
+     'std::atomic<uint64_t> g_pausedNs{0};\n',
+     "std::atomic<uint64_t> g_pausedNs{0};\nstd::atomic<uint64_t> g_retraceSkipNs{0};  // AddPausedNanoseconds' time, for the next retrace to skip\n"),
+    ('src/host_suspend.cpp',
+     '    if (g_state == State::Running && !g_pauseRequested.load(std::memory_order_acquire)) {\n        return 0;\n    }\n    // The guest code called from here can poll VI again: that nested retrace is left alone.\n',
+     "    if (g_state == State::Running && !g_pauseRequested.load(std::memory_order_acquire)) {\n        // The PC menu's hold (AddPausedNanoseconds) is skipped as a pause's time is.\n        return g_retraceSkipNs.load(std::memory_order_relaxed) != 0 ? g_retraceSkipNs.exchange(0) : 0;\n    }\n    // The guest code called from here can poll VI again: that nested retrace is left alone.\n"),
+    ('src/host_suspend.cpp',
+     'uint64_t PausedNanoseconds() {\n    return g_pausedNs.load(std::memory_order_acquire);\n}\n',
+     'uint64_t PausedNanoseconds() {\n    return g_pausedNs.load(std::memory_order_acquire);\n}\n\nvoid AddPausedNanoseconds(uint64_t ns) {\n    g_pausedNs.fetch_add(ns, std::memory_order_acq_rel);\n    g_retraceSkipNs.fetch_add(ns, std::memory_order_relaxed);\n}\n'),
 ]
 
 

@@ -21,6 +21,7 @@
 #include "memory.h"
 #include "system_stats.h"
 #include "guest_profiler.h"
+#include "pc_menu.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -2151,6 +2152,12 @@ void DrawTopBar() {
         ImGui::EndMenu();
     }
 
+    // PC: cheats, save states and the game's settings (pc_menu.cpp), F9 as well.
+    if (ImGui::MenuItem("Menu (F9)")) {
+        SetTopBarVisible(false);
+        PcMenu::Open();
+    }
+
     const ImGuiStyle& style = ImGui::GetStyle();
     const float hideWidth = ImGui::CalcTextSize("Hide (F10)").x + style.FramePadding.x * 2.0f;
     const float exitWidth = ImGui::CalcTextSize("X").x + style.FramePadding.x * 2.0f;
@@ -2185,7 +2192,7 @@ bool IsMouseActivity(const SDL_Event& event) {
 // the SDL cursor calls are safe here.
 void UpdateCursorAutoHide() {
     const bool shouldHide =
-        !g_topBarVisible && Clock::now() - g_lastMouseActivity >= kCursorAutoHideDelay;
+        !g_topBarVisible && !PcMenu::WantsCursor() && Clock::now() - g_lastMouseActivity >= kCursorAutoHideDelay;
     if (shouldHide == g_cursorHidden) {
         return;
     }
@@ -2214,7 +2221,8 @@ void PersistDisplayModeIfChanged() {
 
 void ApplyInputBlockState() {
     const bool blocked = controller_mapping_wizard::IsActive() || g_rebind.active ||
-                         g_exitPromptOpen || g_topBarVisible || StartupScreenVisible();
+                         g_exitPromptOpen || g_topBarVisible || StartupScreenVisible() ||
+                         PcMenu::BlocksGameInput();
     PADBlockInput(blocked);
     InputBindings::SetInputBlocked(blocked);
 }
@@ -2281,6 +2289,8 @@ void HandleEvents(const AuroraEvent* events) noexcept {
             g_displayMode = static_cast<int>(aurora_get_display_mode());
             RuntimeConfigFile::SetDisplayMode(std::string(kDisplayModeConfigNames[static_cast<size_t>(g_displayMode)]));
         }
+        // PC: the menu (F9, a gamepad's Guide button), save state keys (F1-F5), pause (F6), screenshot (F12).
+        if (!g_rebind.active) PcMenu::HandleEvent(ev->sdl);
         // F7 / F8: the battle camera closer / farther (cheats.cpp, steps of Android's Camera Distance).
         if (!g_rebind.active && (IsToggleKey(ev->sdl, SDL_SCANCODE_F7) || IsToggleKey(ev->sdl, SDL_SCANCODE_F8))) {
             static constexpr std::array<float, 3> kSteps{1.0f, 1.5f, 2.0f};
@@ -2490,6 +2500,7 @@ void Draw() noexcept {
     NetplayUi::Draw();
     DrawFpsOverlay();
     DrawTopBar();
+    PcMenu::Draw();  // PC: cheats, save states, pause (pc_menu.cpp)
     DrawExitPrompt();
     controller_mapping_wizard::Draw();
     ApplyInputBlockState();

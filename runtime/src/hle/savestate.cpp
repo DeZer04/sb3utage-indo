@@ -1494,6 +1494,32 @@ void SaveState_FrameHead(CpuContext* ctx) {
     SaveStateImpl::FrameHeadSlow(ctx);
 }
 
+// The PC menu (pc_menu.cpp): the app's requests and answers, as the JNI below gives them.
+// op 1 save, 2 load; false when another one is still running.
+bool SaveState_Request(int op, int slot) {
+    return SaveStateImpl::Request(op, slot);
+}
+
+// "" while one runs, else "<saved|loaded|fail|nosave|noload|busy>|slot|detail..." once.
+std::string SaveState_TakeResult() {
+    std::string s;
+    std::lock_guard<std::mutex> lock(SaveStateImpl::g_statusMutex);
+    s.swap(SaveStateImpl::g_status);
+    return s;
+}
+
+// A save, or a load whose file is read and unpacked, waits for the next frame head (the PC menu lets the game reach
+// it rather than holding it there).
+bool SaveState_NeedsFrameHead() {
+    const int op = SaveStateImpl::g_op.load(std::memory_order_relaxed);
+    return op == SaveStateImpl::kOpSave ||
+           (op == SaveStateImpl::kOpLoad && SaveStateImpl::g_loadReady.load(std::memory_order_acquire));
+}
+
+std::filesystem::path SaveState_Dir() {
+    return SaveStateImpl::StateDir();
+}
+
 #if defined(__ANDROID__)
 extern "C" {
 // GameActivity.nativeStateRequest(op, slot): op 1 save, 2 load. False when another one is still running.

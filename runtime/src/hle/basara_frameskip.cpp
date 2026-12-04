@@ -273,8 +273,12 @@ int BasaraFrameskip_Mode() {
     return g_utageThermalLock ? ThermalMode(Mode()) : Mode();
 }
 
+namespace PcMenu {
+void FrameHead(CpuContext* ctx);  // pc_menu.cpp: the PC menu holds the game here while it is open
+}
 void SaveState_FrameHead(CpuContext* ctx);  // savestate.cpp: a queued save or load, else nothing
 extern "C" void UtageFpsApply_HLE(CpuContext* ctx) {
+    if (ctx->lr == 0x800CC6D4u) PcMenu::FrameHead(ctx);
     if (ctx->lr == 0x800CC6D4u) SaveState_FrameHead(ctx);
     UtageRefreshViews();
     UtageLockOnUpdate();

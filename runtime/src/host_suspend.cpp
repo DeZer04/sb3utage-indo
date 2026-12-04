@@ -42,6 +42,7 @@ State g_state = State::Running;  // the game thread's
 bool g_backupWritten = false;    // the game thread's: a Quick Save of ours is on the NAND
 Clock::time_point g_saveDeadline;
 std::atomic<uint64_t> g_pausedNs{0};
+std::atomic<uint64_t> g_retraceSkipNs{0};  // AddPausedNanoseconds' time, for the next retrace to skip
 std::atomic<bool> g_paused{false};
 
 bool NandBusy() {
@@ -144,11 +145,17 @@ uint64_t PausedNanoseconds() {
     return g_pausedNs.load(std::memory_order_acquire);
 }
 
+void AddPausedNanoseconds(uint64_t ns) {
+    g_pausedNs.fetch_add(ns, std::memory_order_acq_rel);
+    g_retraceSkipNs.fetch_add(ns, std::memory_order_relaxed);
+}
+
 uint64_t OnRetrace() {
     TestSchedule();
     // The usual case, on every retrace check: running, and nobody asked for a pause.
     if (g_state == State::Running && !g_pauseRequested.load(std::memory_order_acquire)) {
-        return 0;
+        // The PC menu's hold (AddPausedNanoseconds) is skipped as a pause's time is.
+        return g_retraceSkipNs.load(std::memory_order_relaxed) != 0 ? g_retraceSkipNs.exchange(0) : 0;
     }
     // The guest code called from here can poll VI again: that nested retrace is left alone.
     static thread_local bool inside = false;

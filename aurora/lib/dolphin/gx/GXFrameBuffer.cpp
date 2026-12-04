@@ -573,6 +573,13 @@ void GXCopyDisp(void* dest, GXBool clear) {
   aurora::gx::set_display_copy_present_source();
 }
 
+// The last display copy as this frame's picture: a game held by the PC menu (runtime pc_menu.cpp) draws nothing new,
+// and a frame without a GXCopyDisp shows the cleared EFB (black). Nothing before the game's first display copy.
+extern "C" void AuroraPresentLastDisplayCopy() {
+  AURORA_GX_FORWARD(AuroraPresentLastDisplayCopy());
+  aurora::gx::set_display_copy_present_source();
+}
+
 std::atomic<bool> g_texturePatches{true};
 extern "C" void AuroraSetTexturePatches(bool enabled) { g_texturePatches.store(enabled, std::memory_order_relaxed); }
 
