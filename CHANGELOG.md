@@ -8,7 +8,8 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 
 #### Baru
 - Save State (Eksperimental) di menu game: simpan seluruh game saat ini ke salah satu dari 5 slot dan muat lagi nanti. Simpan dan Muat ada berdampingan di tiap slot, dan ✎ memberi nama slot. Save biasa tetap seperti semula; jangan hanya mengandalkan save state untuk progresmu.
-- Kamera Atas (Eksperimental) di Pengaturan > Kontrol > Kamera: battle dilihat dari atas (Low, Medium, atau Tinggi), ikut berputar dengan kamera game. Atap, gerbang, dan dinding di antara kamera dan karaktermu dipotong.
+- Kamera Atas (Eksperimental) di Pengaturan > Kontrol > Kamera: battle dilihat dari atas (Low, Medium, Tinggi, atau Sudut dan Jarak pilihanmu sendiri), ikut berputar dengan kamera game. Atap, gerbang, dan dinding di antara kamera dan karaktermu dipotong.
+- Langsung Masuk Game di Pengaturan > Save & Sistem: ikon aplikasi langsung membuka game. Versi aplikasi baru atau update patch-mu tetap ditawarkan dulu, masing-masing sekali.
 - Pengaturan disusun ulang: tab Cepat di depan berisi yang paling sering diubah, bagian-bagian di setiap tab, pengaturan yang jarang dipakai di Lanjutan, dan deskripsi singkat dengan ⓘ untuk teks lengkapnya. Preset Grafis (Paling Ringan sampai Ultra, ★ untuk HP ini) tidak lagi mengunci pengaturan apa pun.
 - Kode Gecko (Eksperimental) di Pengaturan > Cheat: tempel atau impor kode cheat Wii (S3HJ08.ini dari Dolphin, daftar .txt, atau .gct). Kode yang mengubah data game bisa jalan; kode yang mengubah kode game (ASM, C2) tidak bisa jalan di port ini dan ditandai begitu.
 - Cheat Tambahan di Pengaturan > Cheat: versi siap pakai dari cheat Wii populer yang tidak bisa dijalankan kode Gecko di sini, seperti HP pemain 2, koban, combo, dan kokudaka MAX, Boost dan Drive yang tidak pernah habis, serangan dan pertahanan 9999, lompat tinggi, dash cepat, Semua Level MAX, dan Semua Senjata MAX.
@@ -43,7 +44,8 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 
 #### New
 - Save State (Experimental) in the game's menu: keep the whole game at this moment in one of 5 slots and load it back later. Save and Load sit side by side on each slot, and ✎ gives a slot a name. Your normal save stays as it is; don't rely on states alone for your progress.
-- Top-Down Camera (Experimental) in Settings > Controls > Camera: battles seen from above (Low, Medium or High), turning with the game's own camera. Roofs, gates and walls between the camera and your character are cut away.
+- Top-Down Camera (Experimental) in Settings > Controls > Camera: battles seen from above (Low, Medium, High, or your own Angle and Distance), turning with the game's own camera. Roofs, gates and walls between the camera and your character are cut away.
+- Start Game Directly in Settings > Saves & System: the app icon opens the game straight away. A new app version or an update of your patch is still offered first, once each.
 - The settings are arranged anew: a Quick tab first with what you change most, sections in every tab, rarely needed settings under Advanced, and short descriptions with ⓘ for the whole text. Graphics Presets (Lightest to Ultra, ★ for this phone) no longer lock any setting.
 - Gecko Codes (Experimental) in Settings > Cheats: paste or import Wii cheat codes (a Dolphin S3HJ08.ini, a .txt list or a .gct). Codes that change the game's data run; codes that change the game's code (ASM, C2) can't run in this port and are marked so.
 - More Cheats in Settings > Cheats: ready-made versions of popular Wii cheats that a Gecko code can't run here, such as player 2 HP, koban, combo and kokudaka MAX, Boost and Drive that never end, attack and defense 9999, high jump, fast dash, Max All Levels and Max All Weapons.
