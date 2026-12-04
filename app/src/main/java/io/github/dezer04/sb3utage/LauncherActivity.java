@@ -676,9 +676,21 @@ public final class LauncherActivity extends Activity {
         // Here and not in onCreate: "All files access" may have been granted while away.
         AppFiles.hideFromGallery(this);
         DevTools.checkExpired(this);
+        // The game couldn't read its files: which one and what to do, in place of "closed unexpectedly".
+        final DamagedFile.Damage damage = DamagedFile.take(this);
         // The game died (maybe before its own log opened): say why and where the report is.
         final String crash = CrashReport.checkLastGameExit(this);
-        if (crash != null) {
+        if (damage != null) {
+            directStart = false;
+            final Sheet sheet = LogShare.errorSheet(this, Tr.t("A game file is damaged"), DamagedFile.body(damage),
+                    DamagedFile.detail(damage), null);
+            if (damage.source == DamagedFile.Source.PATCH) {
+                sheet.action(Tr.t("Manage Patches"), null, false, false, () -> showTab(TAB_PATCH));
+            } else {
+                sheet.action(Tr.t("Choose Game File"), null, false, false, this::pickDisc);
+            }
+            sheet.show();
+        } else if (crash != null) {
             // Start Game Directly waits this once: straight back in, a game that closes at every start never lets
             // the player read this or reach Reset and Clear (About).
             directStart = false;

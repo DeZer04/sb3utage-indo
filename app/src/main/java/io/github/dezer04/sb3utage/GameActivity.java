@@ -306,6 +306,11 @@ public final class GameActivity extends SDLActivity
             }
             // Written by the Vulkan renderer when the GPU stops responding (GpuDrivers.checkGpuLost).
             Os.setenv("AURORA_GPU_LOST_FILE", GpuDrivers.gpuLostFile(this).getAbsolutePath(), true);
+            // Written by the runtime when the game's files can't be read (DamagedFile). One from an earlier run was
+            // the launcher's to show before this start.
+            //noinspection ResultOfMethodCallIgnored
+            DamagedFile.note(this).delete();
+            Os.setenv("BASARA_DAMAGED_FILE_NOTE", DamagedFile.note(this).getAbsolutePath(), true);
             // The pipeline crash guard (gfx/pipeline_cache.cpp) tells a crash in the driver's shader
             // compiler from a swipe out of Recents mid-build by this.
             Os.setenv("AURORA_LAST_EXIT_CRASHED", CrashReport.lastGameExitCrashed(this) ? "1" : "0", true);

@@ -346,7 +346,8 @@ final class LogShare {
     static Sheet errorSheet(Activity activity, String title, String body, String detail, Throwable cause) {
         final String report = detail == null ? body : body + "\n\n" + detail;
         ErrorLog.write(activity, title, report, cause);
-        return new Sheet(activity, title, body)
+        // The disc reader's "looks damaged" line in plain words (DamagedFile); the log keeps the reader's own.
+        return new Sheet(activity, title, DamagedFile.explain(body))
                 .action(Tr.t("Send Log to Telegram"), Tr.t("The log and this phone's details, to the developer "
                         + "(t.me/deoexp)"), true, false, () -> sendToTelegram(activity, title + "\n" + report))
                 .action(Tr.t("OK"), null, false, false, null);
