@@ -383,6 +383,31 @@ final class AppFiles {
         return runs[runs.length - 1];
     }
 
+    /**
+     * The run of the game process `pid`, from the "[runtime] pid=" line at the top of its console.log, among
+     * the newest few; null when none has it (the game ended before the runtime opened its log).
+     */
+    static File runDirOfPid(int pid) {
+        final File root = logsRoot();
+        final File[] runs = root == null || pid <= 0 ? null : root.listFiles(AppFiles::isRunDir);
+        if (runs == null) return null;
+        java.util.Arrays.sort(runs);
+        final String want = "[runtime] pid=" + pid;
+        for (int i = runs.length - 1; i >= Math.max(0, runs.length - 6); --i) {
+            final byte[] head = new byte[1024];
+            int n = 0;
+            try (InputStream in = new FileInputStream(new File(new File(runs[i], "log"), "console.log"))) {
+                for (int got; n < head.length && (got = in.read(head, n, head.length - n)) > 0; ) n += got;
+            } catch (IOException e) {
+                continue;
+            }
+            for (String line : new String(head, 0, n, StandardCharsets.UTF_8).split("\n")) {
+                if (line.trim().equals(want)) return runs[i];
+            }
+        }
+        return null;
+    }
+
     static boolean isRunDir(File f) {
         return f.isDirectory() && f.getName().matches("\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2}(_\\d+)?");
     }

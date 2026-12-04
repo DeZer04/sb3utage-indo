@@ -109,23 +109,39 @@ final class CrashReport {
      * which Android reports as "signaled" like any other kill, so its pid is noted to tell them apart.
      */
     static void endedOnPurpose(Context context, int pid) {
+        // The last few: one pid was overwritten when the launcher ended a game and started the next, and that
+        // game ended too before the launcher looked; the first then read as "Game closed suddenly" (status 9, a
+        // Poco F4 on 1.0.8).
+        final List<String> pids = endedPids(context);
+        pids.add(String.valueOf(pid));
+        while (pids.size() > 8) pids.remove(0);
         try (OutputStream out = new FileOutputStream(new File(context.getFilesDir(), "ended_on_purpose"))) {
-            out.write(String.valueOf(pid).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            out.write(String.join("\n", pids).getBytes(StandardCharsets.UTF_8));
         } catch (IOException ignored) {
         }
     }
 
-    private static boolean wasEndedOnPurpose(Context context, int pid) {
+    private static List<String> endedPids(Context context) {
+        final List<String> pids = new java.util.ArrayList<>();
         final File file = new File(context.getFilesDir(), "ended_on_purpose");
         try (InputStream in = new java.io.FileInputStream(file)) {
-            final byte[] bytes = new byte[32];
-            final int n = in.read(bytes);
-            return n > 0 && new String(bytes, 0, n, java.nio.charset.StandardCharsets.UTF_8).trim()
-                    .equals(String.valueOf(pid));
-        } catch (IOException | RuntimeException e) {
-            return false;
+            final byte[] bytes = new byte[256];
+            int n = 0;
+            for (int got; n < bytes.length && (got = in.read(bytes, n, bytes.length - n)) > 0; ) n += got;
+            for (String pid : new String(bytes, 0, n, StandardCharsets.UTF_8).split("\\s+")) {
+                if (!pid.isEmpty()) pids.add(pid);
+            }
+        } catch (IOException ignored) {
         }
+        return pids;
     }
+
+    private static boolean wasEndedOnPurpose(Context context, int pid) {
+        return endedPids(context).contains(String.valueOf(pid));
+    }
+
+    /** The run of the game the last report was about (checkLastGameExit), for lastCrashInGpuDriver. */
+    private static volatile File lastExitRun;
 
     /**
      * Whether the last game run ended in a native crash (API 30+), for the renderer's pipeline crash guard
@@ -173,7 +189,13 @@ final class CrashReport {
             if (newest.getReason() == ApplicationExitInfo.REASON_SIGNALED
                     && wasEndedOnPurpose(context, newest.getPid())) return null;
 
-            final File dir = dir(context);
+            // The run of the process that ended, not just the newest: a game started since (the launcher ending
+            // one and starting the next) took the report, and its own run read as crashed.
+            final File run = AppFiles.runDirOfPid(newest.getPid());
+            lastExitRun = run;
+            final File dir = run != null ? new File(run, "crash") : dir(context);
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
             final StringBuilder text = new StringBuilder(header(context));
             text.append("game ended: ").append(stamp(newest.getTimestamp())).append('\n')
                     .append("reason: ").append(reasonName(newest.getReason()))
@@ -218,12 +240,12 @@ final class CrashReport {
             "libsrv_um", "libllvm-glnext", "libllvm-qcom", "libgsl", "libadreno", "libIMGegl", "libPVR", "libusc"};
 
     /**
-     * Whether the newest run's log puts its crash inside the phone's graphics driver: the runtime's "[runtime] host"
+     * Whether the crashed run's log (else the newest run's) puts its crash inside the phone's graphics driver: the runtime's "[runtime] host"
      * lines (the faulting pc and lr, then the host stack) at the end of console.log. The crash notice then offers
      * Clear Shader Cache.
      */
     static boolean lastCrashInGpuDriver() {
-        final File run = AppFiles.newestRunDir();
+        final File run = lastExitRun != null ? lastExitRun : AppFiles.newestRunDir();
         if (run == null) return false;
         final File log = new File(new File(run, "log"), "console.log");
         try (java.io.RandomAccessFile in = new java.io.RandomAccessFile(log, "r")) {
