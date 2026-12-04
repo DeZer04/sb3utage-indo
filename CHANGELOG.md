@@ -20,6 +20,8 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 - Warna Layar di Pengaturan > Tampilan: kecerahan, kontras, saturasi, dan gamma, dengan preset, serta Haluskan Tepi (FXAA).
 - Kontrol sentuh bisa sampai transparansi 0%: tidak terlihat tapi tetap berfungsi.
 - File game WBFS (.wbfs) dan NKit (.nkit.iso) bisa dipilih, selain ISO dan RVZ.
+- Tombol Pilih Ulang File Game di tab Game mengganti file game kapan saja.
+- Menghapus patch kini menampilkan progresnya.
 - Batas FPS menggantikan Kunci 30 FPS: 60 (mati), 50, 45, 40, 30, 20, atau 15, diatur merata oleh game sendiri.
 
 #### Diperbaiki
@@ -62,6 +64,8 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 - Screen Colours in Settings > Display: brightness, contrast, saturation and gamma, with presets, and Smooth Edges (FXAA).
 - Touch controls go down to 0% opacity: invisible but still working.
 - WBFS (.wbfs) and NKit (.nkit.iso) game files can be chosen, as well as ISO and RVZ.
+- Choose Another Game File on the Game tab changes the game file at any time.
+- Removing a patch shows its progress.
 - FPS Limit in place of the 30 FPS Lock: 60 (off), 50, 45, 40, 30, 20 or 15, evenly paced by the game itself.
 
 #### Fixed
