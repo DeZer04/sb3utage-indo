@@ -1089,8 +1089,8 @@ public final class GameActivity extends SDLActivity
             return;
         }
         if (rows.resumeGame != null) rows.resumeGame.run();
-        Toast.makeText(this, (op == 1 ? Tr.t("Saving state to slot") : Tr.t("Loading state from slot")) + " " + slot + "…",
-                Toast.LENGTH_SHORT).show();
+        // A load shows itself (the game is there at once): only a save, and a load that could not run, say so.
+        if (op == 1) Toast.makeText(this, Tr.t("Saving state to slot") + " " + slot + "…", Toast.LENGTH_SHORT).show();
         pollState(0);
     }
 
@@ -1114,7 +1114,7 @@ public final class GameActivity extends SDLActivity
                 case "saved":
                     text = Tr.t("State saved to slot") + " " + slot + " (" + detail + ")";
                     break;
-                case "loaded": text = Tr.t("State loaded from slot") + " " + slot; break;
+                case "loaded": return;
                 case "nosave": text = Tr.t("Can't save right now (loading, a movie or the game is saving). Try again in a moment."); break;
                 case "noload": text = Tr.t("Can't load here right now. Try again in a battle, a menu or the title screen."); break;
                 case "busy": text = Tr.t("Another save or load is still running."); break;
@@ -1512,8 +1512,7 @@ public final class GameActivity extends SDLActivity
                 Log.e(TAG, "camera distance bridge missing from libmain.so", e);
             }
         }
-        Toast.makeText(this, Tr.t("Camera Distance") + ": " + AppSettings.cameraDistanceLabel(next),
-                Toast.LENGTH_SHORT).show();
+        // No notice: the camera moving says it, and a toast over the battle at each press got in the way.
     }
 
     /**
