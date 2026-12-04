@@ -61,10 +61,10 @@ final class LogShare {
             this.start = start;
             this.end = end;
             this.reason = reason;
-            // CrashReport writes "ANR" in capitals: 1.0.7.1 never counted such a run as crashed, so Send Log
-            // left it out (an OPPO A16's ANR, 2026-12-01).
-            final String r = reason == null ? "" : reason.toLowerCase(Locale.ROOT);
-            this.crashed = r.contains("crash") || r.contains("anr");
+            // CrashReport writes a report only for an exit the crash notice announces ("Game closed suddenly")
+            // or a low-memory one. Counting only "crash" and "ANR" left out "signaled", a kill without a
+            // tombstone: a Poco F4's sudden close on 1.0.8 sent only the run started after it (2026-12-04).
+            this.crashed = reason != null && !"low memory".equals(reason);
         }
 
         boolean lowMemory() { return "low memory".equals(reason); }
