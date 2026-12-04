@@ -1120,7 +1120,6 @@ Not possible yet: shop items and rebuying, lottery always Daikichi, local resour
 Done: applied to your save in a moment.	Selesai: diterapkan ke save-mu sebentar lagi.
 Applied when the game runs with your save loaded.	Diterapkan saat game berjalan dengan save termuat.
 Top-Down Camera (Experimental)	Kamera Atas (Eksperimental)
-Battles seen from above, as in Diablo: your character in the middle, the view turning with the game's camera. Low, Medium and High set how steep and far. Cutscenes keep their own camera. Roofs, gates and walls between the camera and your character are cut away.	Battle dilihat dari atas, seperti Diablo: karaktermu di tengah, pandangan ikut berputar dengan kamera game. Low, Medium, dan Tinggi mengatur seberapa curam dan jauh. Cutscene tetap memakai kameranya sendiri. Atap, gerbang, dan tembok di antara kamera dan karaktermu dipotong agar tidak menghalangi.
 Start New Save	Mulai Save Baru
 The game starts again from the beginning, as on a new Wii. Your save is backed up first: Undo Last Import brings it back.	Game dimulai lagi dari awal, seperti di Wii baru. Save-mu dibackup dulu: Batalkan Impor Terakhir mengembalikannya.
 Start Over	Mulai dari Awal
@@ -1142,3 +1141,10 @@ Battles need less CPU: the sound mix and some of the game's most-called function
 Gamepads are noticed the moment they connect, instead of by a check every 3 seconds that could make the game stop responding (an OPPO A16).	Gamepad langsung dikenali saat tersambung, bukan lewat pengecekan tiap 3 detik yang bisa membuat game tidak merespons (OPPO A16).
 Cheats and Gecko codes change your save as soon as the game saves: back it up first (Settings > Save Data).	Cheat dan kode Gecko mengubah save-mu begitu game menyimpan: backup dulu (Pengaturan > Data Save).
 On Xiaomi phones (HyperOS) the system may keep the CPU at a low clock in battles, so they can run slower than the phone could.	Di HP Xiaomi (HyperOS) sistem bisa menahan CPU di clock rendah saat battle, jadi battle bisa lebih lambat dari kemampuan HP-nya.
+Start Game Directly	Langsung Masuk Game
+The app icon opens the game straight away, without the first page. A new app version or an update of your patch is still found first and offered once. The first page opens from Manage Patches.	Ikon aplikasi langsung membuka game tanpa halaman awal. Versi aplikasi baru atau update patch-mu tetap dicek dulu dan ditawarkan sekali. Halaman awal bisa dibuka dari Kelola Patch.
+Checking for patch updates…	Mengecek update patch…
+An update downloads only the files that changed. Update it now in the Patch tab, or play and update later from Manage Patches in the game's menu.	Update hanya mengunduh file yang berubah. Update sekarang di tab Patch, atau main dulu dan update nanti dari Kelola Patch di menu game.
+Battles seen from above, as in Diablo: your character in the middle, the view turning with the game's camera. Low, Medium and High set how steep and far; Angle and Distance below set your own. Cutscenes keep their own camera. Roofs, gates and walls between the camera and your character are cut away.	Battle dilihat dari atas, seperti Diablo: karaktermu di tengah, pandangan ikut berputar dengan kamera game. Low, Medium, dan Tinggi mengatur seberapa curam dan jauh; Sudut dan Jarak di bawah untuk atur sendiri. Cutscene tetap memakai kameranya sendiri. Atap, gerbang, dan tembok di antara kamera dan karaktermu dipotong agar tidak menghalangi.
+Angle	Sudut
+Distance	Jarak

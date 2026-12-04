@@ -186,6 +186,30 @@ final class SettingsMenu {
                 });
     }
 
+    /** Top-Down Camera: off, a level, or Custom; Angle and Distance set the view (a slider makes it Custom). */
+    private void topCameraRows() {
+        final int top = settings.topCamera();
+        choiceRow(Tr.t("Top-Down Camera (Experimental)"), Tr.t("Battles seen from above, as in Diablo: your character "
+                        + "in the middle, the view turning with the game's camera. Low, Medium and High set how steep and "
+                        + "far; Angle and Distance below set your own. Cutscenes keep their own camera. Roofs, gates and "
+                        + "walls between the camera and your character are cut away."),
+                new String[] {Tr.t("Off"), Tr.t("Low"), Tr.t("Medium"), Tr.t("High"), Tr.t("Custom")}, top, true,
+                which -> {
+                    if (which < AppSettings.TOP_CAMERA_CUSTOM) settings.setTopCamera(which);
+                    else settings.setTopCameraView(settings.topCameraAngle(), settings.topCameraDistance());
+                });
+        final int minAngle = AppSettings.TOP_CAMERA_MIN_ANGLE, angleStep = AppSettings.TOP_CAMERA_ANGLE_STEP;
+        final String[] angles = new String[(AppSettings.TOP_CAMERA_MAX_ANGLE - minAngle) / angleStep + 1];
+        for (int i = 0; i < angles.length; ++i) angles[i] = (minAngle + i * angleStep) + "°";
+        sliderRow(Tr.t("Angle"), angles, (settings.topCameraAngle() - minAngle) / angleStep, top != 0,
+                step -> settings.setTopCameraView(minAngle + step * angleStep, settings.topCameraDistance()));
+        final int minDistance = AppSettings.TOP_CAMERA_MIN_DISTANCE;
+        final String[] distances = new String[AppSettings.TOP_CAMERA_MAX_DISTANCE - minDistance + 1];
+        for (int i = 0; i < distances.length; ++i) distances[i] = (minDistance + i) + " m";
+        sliderRow(Tr.t("Distance"), distances, settings.topCameraDistance() - minDistance, top != 0,
+                step -> settings.setTopCameraView(settings.topCameraAngle(), minDistance + step));
+    }
+
     private void cameraDistanceRow() {
         final String[] cameraOptions = new String[AppSettings.CAMERA_DISTANCES.length];
         for (int i = 0; i < cameraOptions.length; ++i) cameraOptions[i] = AppSettings.cameraDistanceLabel(i);
@@ -1459,11 +1483,7 @@ final class SettingsMenu {
                 settings.fixedStick(), on -> settings.setFixedStick(on));
         group(Tr.t("Camera"));
         cameraDistanceRow();
-        choiceRow(Tr.t("Top-Down Camera (Experimental)"), Tr.t("Battles seen from above, as in Diablo: your character "
-                        + "in the middle, the view turning with the game's camera. Low, Medium and High set how steep and "
-                        + "far. Cutscenes keep their own camera. Roofs, gates and walls between the camera and your character are cut away."),
-                new String[] {Tr.t("Off"), Tr.t("Low"), Tr.t("Medium"), Tr.t("High")}, settings.topCamera(), true,
-                which -> settings.setTopCamera(which));
+        topCameraRows();
         toggleRow(Tr.t("Drag to Turn Camera"), Tr.t("Drag on the empty right side of the screen to turn the camera. The right stick is hidden while this is on."),
                 settings.touchCamera(), on -> settings.setTouchCamera(on));
         // How short a drag already turns the camera; the game turns it at one speed (TouchControlsView.camAxis).

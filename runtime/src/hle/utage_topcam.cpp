@@ -61,7 +61,10 @@ struct Level {
 // Off, Low, Medium, High.
 constexpr Level kLevels[4] = {{0.0f, 0.0f}, {45.0f, 1400.0f}, {60.0f, 1800.0f}, {75.0f, 2300.0f}};
 
-std::atomic<int> g_level{0};
+// The view the player chose (a level, or Custom's sliders): degrees above the horizon and battle units from the
+// player, 0 = off. Set from the UI thread; a frame that reads one new and one old value only blends a step.
+std::atomic<int> g_pitch{0};
+std::atomic<int> g_distance{0};
 Level g_envLevel{};
 bool g_fromEnv = false;
 float g_blend = 0.0f;  // 0 = the game's camera, 1 = top-down
@@ -112,14 +115,20 @@ void ReadEnv() {
         g_fromEnv = true;
     } else {
         const int level = std::atoi(env);
-        if (level >= 0 && level <= 3) g_level.store(level, std::memory_order_relaxed);
+        if (level >= 0 && level <= 3) {
+            g_envLevel = kLevels[level];
+            g_fromEnv = true;
+        }
     }
 }
 
 Level CurrentLevel() {
     ReadEnv();
     if (g_fromEnv) return g_envLevel;
-    return kLevels[std::clamp(g_level.load(std::memory_order_relaxed), 0, 3)];
+    const int pitch = g_pitch.load(std::memory_order_relaxed);
+    const int distance = g_distance.load(std::memory_order_relaxed);
+    if (pitch <= 0 || distance <= 0) return kLevels[0];
+    return {static_cast<float>(std::clamp(pitch, 10, 88)), static_cast<float>(std::clamp(distance, 200, 10000))};
 }
 
 float CutHeight() {
@@ -276,14 +285,31 @@ extern "C" void UtageTopCamGetProjection_HLE(CpuContext* ctx) {
 }
 PPC_NATIVE_OVERRIDE_VOID(80151060, UtageTopCamGetProjection_HLE, (CpuContext* ctx), (ctx));
 
+// Off (pitch or distance 0), or the view: degrees above the horizon, battle units from the player.
+void UtageSetTopCameraView(int pitch, int distance) {
+    if (pitch == g_pitch.load(std::memory_order_relaxed) && distance == g_distance.load(std::memory_order_relaxed)) return;
+    g_pitch.store(pitch, std::memory_order_relaxed);
+    g_distance.store(distance, std::memory_order_relaxed);
+    RT_LOGF(RT_TAG_VI, "camera: top-down %s (pitch %d, distance %d)\n", pitch > 0 && distance > 0 ? "set" : "off", pitch,
+            distance);
+}
+
 void UtageSetTopCamera(int level) {
-    g_level.store(std::clamp(level, 0, 3), std::memory_order_relaxed);
-    RT_LOGF(RT_TAG_VI, "camera: top-down %d\n", level);
+    const Level& view = kLevels[std::clamp(level, 0, 3)];
+    UtageSetTopCameraView(static_cast<int>(view.pitch), static_cast<int>(view.distance));
 }
 
 #ifdef __ANDROID__
-// GameActivity.nativeSetTopCamera: 0 off, 1 low, 2 medium, 3 high.
+// GameActivity.nativeSetTopCamera: 0 off, 1 low, 2 medium, 3 high (1.0.8 test builds; the app falls back to it).
 extern "C" JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSetTopCamera(JNIEnv*, jclass, jint level) {
     UtageSetTopCamera(level);
+}
+
+// GameActivity.nativeSetTopCameraView: Settings > Controls > Camera's angle (degrees) and distance (metres, 100 battle
+// units each); 0 for either is off.
+extern "C" JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSetTopCameraView(JNIEnv*, jclass,
+                                                                                                    jint pitch,
+                                                                                                    jint metres) {
+    UtageSetTopCameraView(pitch, metres * 100);
 }
 #endif

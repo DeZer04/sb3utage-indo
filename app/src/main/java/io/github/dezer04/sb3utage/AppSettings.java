@@ -258,10 +258,34 @@ final class AppSettings {
     float cameraDistanceFactor() { return CAMERA_DISTANCES[cameraDistance()]; }
     /**
      * Settings > Controls > Camera > Top-Down Camera (Experimental, runtime hle/utage_topcam.cpp): the battle camera
-     * from above, 0 off, 1 low, 2 medium, 3 high.
+     * from above, 0 off, 1 low, 2 medium, 3 high (TOP_CAMERA_LEVELS), TOP_CAMERA_CUSTOM after a slider. The view is
+     * topCameraAngle (degrees above the horizon) and topCameraDistance (metres from the player, 1 m = 100 battle units).
      */
-    int topCamera() { return Math.max(0, Math.min(3, prefs.getInt("top_camera", 0))); }
-    void setTopCamera(int which) { prefs.edit().putInt("top_camera", which).commit(); }
+    static final int[][] TOP_CAMERA_LEVELS = {{0, 0}, {45, 14}, {60, 18}, {75, 23}};
+    static final int TOP_CAMERA_CUSTOM = TOP_CAMERA_LEVELS.length;
+    static final int TOP_CAMERA_MIN_ANGLE = 30, TOP_CAMERA_MAX_ANGLE = 85, TOP_CAMERA_ANGLE_STEP = 5;
+    static final int TOP_CAMERA_MIN_DISTANCE = 6, TOP_CAMERA_MAX_DISTANCE = 30;
+    int topCamera() { return Math.max(0, Math.min(TOP_CAMERA_CUSTOM, prefs.getInt("top_camera", 0))); }
+    int topCameraAngle() {
+        return Math.max(TOP_CAMERA_MIN_ANGLE, Math.min(TOP_CAMERA_MAX_ANGLE, prefs.getInt("top_camera_angle", 60)));
+    }
+    int topCameraDistance() {
+        return Math.max(TOP_CAMERA_MIN_DISTANCE, Math.min(TOP_CAMERA_MAX_DISTANCE, prefs.getInt("top_camera_distance", 18)));
+    }
+    /** Off, or a level with its angle and distance. */
+    void setTopCamera(int which) {
+        final android.content.SharedPreferences.Editor edit = prefs.edit().putInt("top_camera", which);
+        if (which > 0 && which < TOP_CAMERA_LEVELS.length) {
+            edit.putInt("top_camera_angle", TOP_CAMERA_LEVELS[which][0])
+                    .putInt("top_camera_distance", TOP_CAMERA_LEVELS[which][1]);
+        }
+        edit.commit();
+    }
+    /** A slider moved: the view becomes Custom, and on if it was off. */
+    void setTopCameraView(int angle, int distance) {
+        prefs.edit().putInt("top_camera", TOP_CAMERA_CUSTOM).putInt("top_camera_angle", angle)
+                .putInt("top_camera_distance", distance).commit();
+    }
     int aspectMode() { return prefs.getInt("aspect_mode", ASPECT_FILL); }
     void setAspectMode(int mode) { prefs.edit().putInt("aspect_mode", mode).commit(); }
 
@@ -344,6 +368,12 @@ final class AppSettings {
     String offeredUpdate() { return prefs.getString("offered_update", ""); }
     void setOfferedUpdate(String version) { prefs.edit().putString("offered_update", version).apply(); }
     void setAutoUpdate(boolean on) { prefs.edit().putBoolean("auto_update", on).commit(); }
+    /** Start Game Directly: the app icon opens the game, past the first page (LauncherActivity), off by default. */
+    boolean directStart() { return prefs.getBoolean("direct_start", false); }
+    void setDirectStart(boolean on) { prefs.edit().putBoolean("direct_start", on).commit(); }
+    /** The patch update ("id version") a direct start last offered: each one is offered once, as offeredUpdate. */
+    String offeredPatchUpdate() { return prefs.getString("offered_patch_update", ""); }
+    void setOfferedPatchUpdate(String which) { prefs.edit().putString("offered_patch_update", which).apply(); }
 
     boolean showFps() { return prefs.getBoolean("show_fps", false); }
     void setShowFps(boolean show) { prefs.edit().putBoolean("show_fps", show).commit(); }

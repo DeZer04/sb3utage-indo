@@ -109,6 +109,11 @@ public final class LauncherActivity extends Activity {
     private boolean launched;    // the game was opened: this screen is on its way out
     private boolean importing;   // a game file is being unpacked
     private boolean playChosen;  // Play was tapped on the first page
+    private boolean directStart;  // the app icon with Start Game Directly on: Play is not waited for
+    // Start Game Directly's patch update check: asked (beside the app's), answered (or the wait ran out), next() is
+    // waiting for it, its offer was made; the answer: the patch in use with an update, or null.
+    private boolean patchAsked, patchAnswered, patchAwaited, patchOffered;
+    private PatchCatalog.Choice patchUpdate;
     private HomePage home;
     private LinearLayout card;             // the hero: title, credit, Play, state, language (arrange places it)
     private LinearLayout tabs;             // the tab bar and the open tab under it (arrange places it)
@@ -158,7 +163,12 @@ public final class LauncherActivity extends Activity {
             waitingFileAccess = savedInstanceState.getBoolean(STATE_WAITING_FILE_ACCESS, false);
             waitingPlayAccess = savedInstanceState.getBoolean(STATE_WAITING_PLAY_ACCESS, false);
         }
-        if (!handleIntent(getIntent())) main.post(this::next);
+        if (!handleIntent(getIntent())) {
+            // An ordinary start (the app icon), not one the game asked for: with Start Game Directly no wait for Play.
+            directStart = savedInstanceState == null && settings.directStart();
+            if (directStart && AppFiles.hasFileAccess(this)) askPatchUpdate();
+            main.post(this::next);
+        }
     }
 
     @Override
@@ -281,6 +291,20 @@ public final class LauncherActivity extends Activity {
             // The first start: the game file, once.
             pickDisc();
             return;
+        }
+        // Start Game Directly: Play is taken as tapped once the patch in use has been compared with the online list.
+        if (!playChosen && directStart) {
+            askPatchUpdate();
+            if (!patchAnswered) {
+                patchAwaited = true;
+                showState(Tr.t("Checking for patch updates…"));
+                return;
+            }
+            if (!patchOffered) {
+                patchOffered = true;
+                if (offerPatchUpdate()) return;
+            }
+            playChosen = true;
         }
         // The first page (the game and its patches) until the player taps Play.
         if (!playChosen) {
@@ -968,6 +992,63 @@ public final class LauncherActivity extends Activity {
                 }
             });
         }, "update-check").start();
+    }
+
+    /**
+     * Start Game Directly: whether the patch in use has an update, as the Patch tab shows it ("update ... available"),
+     * offered once a version. No answer within UPDATE_WAIT_MS (no network): the game starts, the next start asks again.
+     */
+    private void askPatchUpdate() {
+        if (patchAsked) return;
+        patchAsked = true;
+        new Thread(() -> {
+            PatchCatalog.Choice update = null;
+            try {
+                final java.util.List<PatchCatalog.Choice> choices = PatchCatalog.local();
+                PatchCatalog.merge(choices, PatchCatalog.fetchOnline());
+                final String id = settings.activePatch();
+                for (PatchCatalog.Choice c : choices) {
+                    if (c.id.equals(id) && c.installed != null && c.installable()) update = c;
+                }
+            } catch (IOException | RuntimeException e) {
+                android.util.Log.w("Basara", "patch update check", e);
+            }
+            final PatchCatalog.Choice found = update;
+            main.post(() -> patchAnswer(found));
+        }, "patch-update-check").start();
+        main.postDelayed(() -> patchAnswer(null), UPDATE_WAIT_MS);
+    }
+
+    /** The check's answer, or the wait running out (null): whichever comes first counts. */
+    private void patchAnswer(PatchCatalog.Choice update) {
+        if (patchAnswered || isFinishing()) return;
+        patchAnswered = true;
+        patchUpdate = update;
+        if (patchAwaited) {
+            patchAwaited = false;
+            next();
+        }
+    }
+
+    /** The update of the patch in use, once a version: true while its sheet decides what comes next. */
+    private boolean offerPatchUpdate() {
+        final PatchCatalog.Choice update = patchUpdate;
+        final String offer = update != null ? update.id + " " + update.newest() : null;
+        if (offer == null || offer.equals(settings.offeredPatchUpdate())) return false;
+        settings.setOfferedPatchUpdate(offer);
+        new Sheet(this, update.name + " " + update.newest() + Tr.t(" is available"),
+                Tr.t("An update downloads only the files that changed. Update it now in the Patch tab, or play and "
+                        + "update later from Manage Patches in the game's menu."))
+                .action(Tr.t("Update"), null, true, false, () -> {
+                    directStart = false;  // the first page stays, on the patch list
+                    refresh();
+                    home.reload();
+                    showTab(TAB_PATCH);
+                })
+                .action(Tr.t("Play"), null, false, false, this::next)
+                .onCancel(this::next)
+                .show();
+        return true;
     }
 
     /** An update this version must take: the game waits for it, and its sheet can't be put away. */

@@ -49,8 +49,10 @@ public final class GameActivity extends SDLActivity
 
     /** Settings > Display > Camera Distance (1 = the game's camera). */
     static native void nativeSetCameraDistance(float distance);
-    /** Settings > Controls > Camera > Top-Down Camera: 0 off, 1 low, 2 medium, 3 high. */
+    /** Settings > Controls > Camera > Top-Down Camera: 0 off, 1 low, 2 medium, 3 high (libmain before the sliders). */
     static native void nativeSetTopCamera(int level);
+    /** Top-Down Camera's view: degrees above the horizon and metres from the player; 0 is off. */
+    static native void nativeSetTopCameraView(int angle, int metres);
     /** Settings > Performance > Game Speed, in percent (100-200). */
     static native void nativeSetGameSpeed(int percent);
     /** Settings > Controls > Rumble (AppSettings.RUMBLE_*). */
@@ -1120,6 +1122,10 @@ public final class GameActivity extends SDLActivity
                 qualities, settings.recordQuality(), true, which -> settings.setRecordQuality(which));
         rows.recordingAudioRow();
         rows.heading(Tr.t("Updates"));
+        rows.toggleRow(Tr.t("Start Game Directly"), Tr.t("The app icon opens the game straight away, without the "
+                        + "first page. A new app version or an update of your patch is still found first and offered "
+                        + "once. The first page opens from Manage Patches."),
+                settings.directStart(), on -> settings.setDirectStart(on));
         rows.valueRow(Tr.t("Check for Updates"), Updater.displayVersion(this), Tr.t("Check"),
                 () -> toLauncher(LauncherActivity.ACTION_UPDATE, null));
         rows.toggleRow(Tr.t("Auto Update"), BuildConfig.ONLINE_UPDATES ? Tr.t("Update on launch")
@@ -1307,10 +1313,17 @@ public final class GameActivity extends SDLActivity
         } catch (UnsatisfiedLinkError e) {
             Log.e(TAG, "camera distance bridge missing from libmain.so", e);
         }
+        final boolean topOn = settings.topCamera() != 0;
         try {
-            nativeSetTopCamera(settings.topCamera());
+            nativeSetTopCameraView(topOn ? settings.topCameraAngle() : 0, topOn ? settings.topCameraDistance() : 0);
         } catch (UnsatisfiedLinkError e) {
-            Log.e(TAG, "top-down camera bridge missing from libmain.so", e);
+            // A libmain from before the sliders: the level nearest to the chosen view.
+            try {
+                final int level = !topOn ? 0 : settings.topCameraAngle() < 53 ? 1 : settings.topCameraAngle() < 68 ? 2 : 3;
+                nativeSetTopCamera(level);
+            } catch (UnsatisfiedLinkError e2) {
+                Log.e(TAG, "top-down camera bridge missing from libmain.so", e2);
+            }
         }
         try {
             nativeSetGameSpeed(settings.gameSpeed());
