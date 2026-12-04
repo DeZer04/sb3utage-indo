@@ -44,6 +44,7 @@ void Open() {}
 #include <SDL3/SDL_clipboard.h>
 #include <SDL3/SDL_dialog.h>
 #include <SDL3/SDL_gamepad.h>
+#include <SDL3/SDL_joystick.h>
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_misc.h>
 #include <SDL3/SDL_mouse.h>
@@ -1986,8 +1987,12 @@ void TogglePause() {
 //   move X Y                             the pointer only
 //   wheel DY                             the mouse wheel (negative: down)
 //   text WORDS                           typed text (a name box)
-//   pad guide                            a gamepad's Guide button
+//   pad guide                            a gamepad's Guide button (the event alone)
+//   vpad attach | vbtn NAME 1|0          an SDL virtual gamepad (seen as a real one by ImGui and the game), its
+//                                        buttons by SDL name (a, b, guide, dpdown, leftshoulder...) pressed or let go
 //   geckofile PATH                       a Gecko code file, as the Import File dialog hands one over
+SDL_Joystick* g_testPad = nullptr;  // the driver's virtual gamepad
+
 SDL_WindowID GameWindowId() {
     int count = 0;
     SDL_Window** windows = SDL_GetWindows(&count);
@@ -2086,6 +2091,25 @@ void PollTestDriver() {
             s_clickY = y;
         } else if (std::sscanf(line.c_str(), "move %f %f", &x, &y) == 2) {
             PushMouse(x, y, false);
+        } else if (line == "vpad attach") {
+            static SDL_Joystick* s_virtual = nullptr;
+            if (s_virtual == nullptr) {
+                SDL_VirtualJoystickDesc desc;
+                SDL_INIT_INTERFACE(&desc);
+                desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+                desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+                desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+                desc.name = "SB3Utage test pad";
+                s_virtual = SDL_OpenJoystick(SDL_AttachVirtualJoystick(&desc));
+                g_testPad = s_virtual;
+            }
+        } else if (line.rfind("vbtn ", 0) == 0 && g_testPad != nullptr) {
+            char name[32] = {};
+            int down = 0;
+            if (std::sscanf(line.c_str(), "vbtn %31s %d", name, &down) == 2) {
+                const SDL_GamepadButton button = SDL_GetGamepadButtonFromString(name);
+                if (button != SDL_GAMEPAD_BUTTON_INVALID) SDL_SetJoystickVirtualButton(g_testPad, button, down != 0);
+            }
         } else if (line == "pad guide") {
             SDL_Event e{};
             e.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
