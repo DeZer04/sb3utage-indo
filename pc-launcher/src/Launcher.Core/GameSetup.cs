@@ -147,6 +147,12 @@ public sealed class GameSetup
             RestoreOverrides(config);
         }
 
+        // Save states belong to the patch they were made with (the game's menu, F9 > Save States), "<id> <version>" or
+        // "none", as the Android app names it; the in-game menu speaks the launcher's language.
+        environment["BASARA_STATE_PATCH"] = active == null ? "none" : active.Id + " " + (active.Version.Length > 0 ? active.Version : "?");
+        environment["SB3UTAGE_LANG"] = Tr.Current == Tr.Language.Indonesian ? "id" : "en";
+        if (UpdateCheck.InstalledVersion(Layout) is { } version) environment["BASARA_APP_VERSION"] = version;
+
         if (config.ToString() != before) config.Save();
         Settings.Save();
         return environment;
