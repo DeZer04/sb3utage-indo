@@ -759,9 +759,55 @@ public final class GameActivity extends SDLActivity
         return super.dispatchKeyEvent(event);
     }
 
+    // A PlayStation pad's touchpad (DualShock 4, DualSense): Android reports its click as a mouse click at the
+    // pointer, from the pad's own input device (merged with it on a Poco X6, Android 16) or from a "... Touchpad" one
+    // beside it, so it was no gamepad button and could tap the touch controls. The click is that pad's START, as
+    // Options is (the player expected it there); the pointer's moves and taps stay out of the game.
+    private int touchpadStartPad = -1;  // the pad whose START the touchpad holds down, -1 none
+
+    /** The pad (SDL device id) whose touchpad sent `event`, or -1 when it came from no pad's touchpad. */
+    private static int padOfTouchpad(android.view.MotionEvent event) {
+        if (!event.isFromSource(android.view.InputDevice.SOURCE_MOUSE)
+                && !event.isFromSource(android.view.InputDevice.SOURCE_TOUCHPAD)) return -1;
+        final android.view.InputDevice device = event.getDevice();
+        if (device == null) return -1;
+        final int gamepad = android.view.InputDevice.SOURCE_GAMEPAD;
+        if ((device.getSources() & gamepad) == gamepad) return device.getId();
+        if (device.getVendorId() != 0x054c) return -1;  // Sony: its pad listed apart from the touchpad
+        for (int id : android.view.InputDevice.getDeviceIds()) {
+            final android.view.InputDevice pad = android.view.InputDevice.getDevice(id);
+            if (pad != null && (pad.getSources() & gamepad) == gamepad && pad.getVendorId() == device.getVendorId()
+                    && pad.getProductId() == device.getProductId()) return id;
+        }
+        return -1;
+    }
+
+    /** True when `event` was a pad touchpad's: its click pressed or let go of START, the rest is dropped. */
+    private boolean padTouchpad(android.view.MotionEvent event) {
+        final int pad = padOfTouchpad(event);
+        if (pad < 0) return false;
+        final boolean pressed = (event.getButtonState() & android.view.MotionEvent.BUTTON_PRIMARY) != 0
+                && event.getActionMasked() != android.view.MotionEvent.ACTION_CANCEL;
+        if (pressed && touchpadStartPad < 0) {
+            touchpadStartPad = pad;
+            SDLControllerManager.onNativePadDown(pad, android.view.KeyEvent.KEYCODE_BUTTON_START);
+        } else if (!pressed && touchpadStartPad >= 0) {
+            SDLControllerManager.onNativePadUp(touchpadStartPad, android.view.KeyEvent.KEYCODE_BUTTON_START);
+            touchpadStartPad = -1;
+        }
+        return true;
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        if (padTouchpad(event)) return true;
+        return super.dispatchTouchEvent(event);
+    }
+
     /** The sticks, triggers and hat of a pad SDL never made a joystick: to the stand-in gamepad (toLoosePad). */
     @Override
     public boolean dispatchGenericMotionEvent(android.view.MotionEvent event) {
+        if (padTouchpad(event)) return true;
         if (event.isFromSource(android.view.InputDevice.SOURCE_JOYSTICK)
                 && event.getActionMasked() == android.view.MotionEvent.ACTION_MOVE
                 && !SDLControllerManager.isDeviceSDLJoystick(event.getDeviceId())) {

@@ -58,6 +58,7 @@ final class ReleaseNotes {
                     "PowerVR phones with a newer driver (BXM-8-256 on Vulkan 1.3, such as an Infinix X6851 or a Xiaomi) run battles faster again with the lighter shader math of 1.0.7, and effects left out after the shader crashes of 1.0.7.1 and 1.0.7.2 come back.",
                     "Battles need less CPU: the sound mix and some of the game's most-called functions run as native code, the game's clock is read once instead of three times, and Widescreen 3D's check of the screen's edges costs about half as much (in a battle on a Poco X6 the graphics thread went from 68% to 50% busy).",
                     "The game could close at every start on some phones (a Xiaomi with a Mali-G52 GPU) once its saved shader cache was damaged: after one such close the cache is now dropped and built anew, and it is no longer saved while shaders are being built into it, nor kept when it did not fully fit on the phone's storage.",
+                    "The touchpad click of a PlayStation 4 or 5 controller is START, as Options is; before, Android passed it on as a tap on the screen.",
                     "Gamepads are noticed the moment they connect, instead of by a check every 3 seconds that could make the game stop responding (an OPPO A16).",
                     "Installing a patch could stop with \"OutOfMemoryError\" at a movie file on phones with 4 GB of RAM (a TECNO KL4): big files are now rebuilt one at a time, and the app may use more memory.",
                     "The patch list keeps its place when it is filled again.",
