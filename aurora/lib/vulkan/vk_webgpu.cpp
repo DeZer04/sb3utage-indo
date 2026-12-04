@@ -1696,7 +1696,7 @@ uint64_t PollCompleted(WGPUDeviceImpl* dev) {
       // Its submit has not returned yet (driverSubmittedSerial): unfinished, and not ours to read yet.
       if (dev->serialFences.front().first > dev->driverSubmittedSerial.load(std::memory_order_acquire)) {
         if (LogPowerOfTwo(dev->statFenceNotSubmitted)) {
-          Log("fences: a status check waited for a submit to reach the driver (%llu times)",
+          Log("fences: a status check skipped a fence whose submit had not reached the driver yet (%llu times)",
               static_cast<unsigned long long>(dev->statFenceNotSubmitted.load(std::memory_order_relaxed)));
         }
         break;
