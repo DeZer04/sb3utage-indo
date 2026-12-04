@@ -222,7 +222,10 @@ void LaunchConfigChecks()
     Check(roots.Count == 2 && roots[0] == Path.GetFullPath(setup.Patches.Root("full")), "switching: full replaces full-sn");
     Check(config.GetBool("video", "texture_replacements") == false && config.GetBool("video", "texture_dumps") == true,
         "the player's texture settings are back");
-    Check(env.Count == 0 && settings.Restore.Count == 0, "no texture environment, nothing left to restore");
+    Check(!env.ContainsKey("BASARA_TEXTURE_PACKS") && settings.Restore.Count == 0, "no texture environment, nothing left to restore");
+    Check(env.TryGetValue("BASARA_STATE_PATCH", out var statePatch) && statePatch.StartsWith("full ", StringComparison.Ordinal),
+        "save states belong to the patch in use (\"<id> <version>\")");
+    Check(env.TryGetValue("SB3UTAGE_LANG", out var lang) && (lang == "id" || lang == "en"), "the game's menu gets the launcher's language");
 
     setup.UsePatch("");
     setup.WriteLaunchConfig();
@@ -241,8 +244,9 @@ void LaunchConfigChecks()
     // a not-installed active patch plays the original game
     setup.Patches.Remove("full-sn");
     env = setup.WriteLaunchConfig();
-    Check(ConfigToml.Load(layout.ConfigPath).GetStringList("paths", "overlay_roots").SequenceEqual(new[] { @"D:\MyMod" }) && env.Count == 0,
-        "a removed patch is not laid over the game");
+    Check(ConfigToml.Load(layout.ConfigPath).GetStringList("paths", "overlay_roots").SequenceEqual(new[] { @"D:\MyMod" }) &&
+          !env.ContainsKey("BASARA_TEXTURE_PACKS") && env.GetValueOrDefault("BASARA_STATE_PATCH") == "none",
+        "a removed patch is not laid over the game (its save states are the original game's)");
     Check(!Directory.Exists(setup.Patches.Root("full-sn")), "Remove deletes the patch's folder");
 
     // display options: the defaults read from the first-start file, and only changed keys written
