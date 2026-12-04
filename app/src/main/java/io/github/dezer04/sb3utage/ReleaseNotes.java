@@ -60,6 +60,8 @@ final class ReleaseNotes {
                     "The game could close at every start on some phones (a Xiaomi with a Mali-G52 GPU) once its saved shader cache was damaged: after one such close the cache is now dropped and built anew, and it is no longer saved while shaders are being built into it, nor kept when it did not fully fit on the phone's storage.",
                     "The touchpad click of a PlayStation 4 or 5 controller is START, as Options is; before, Android passed it on as a tap on the screen.",
                     "Gamepads are noticed the moment they connect, instead of by a check every 3 seconds that could make the game stop responding (an OPPO A16).",
+                    "Loading a save state and the camera zoom (the zoom button, L3 on a gamepad) no longer put a notice over the game: both show at once on screen.",
+                    "After the app ended a game itself to start a new one, the first page could say the game had closed unexpectedly. Send Log now also picks a game the phone closed, and its report stays with that game's own log.",
                     "Installing a patch could stop with \"OutOfMemoryError\" at a movie file on phones with 4 GB of RAM (a TECNO KL4): big files are now rebuilt one at a time, and the app may use more memory.",
                     "The patch list keeps its place when it is filled again.",
                 },

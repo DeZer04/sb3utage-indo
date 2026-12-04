@@ -32,6 +32,8 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 - Game bisa tertutup di setiap awal main di beberapa HP (Xiaomi dengan GPU Mali-G52) kalau cache shader yang tersimpan rusak: kini setelah sekali tertutup seperti itu, cache dibuang dan dibuat ulang, dan cache tidak lagi disimpan saat shader sedang dibuat ke dalamnya, atau dipakai kalau tidak muat sepenuhnya di penyimpanan HP.
 - Klik touchpad stik PlayStation 4 atau 5 kini menjadi START, sama seperti Options; sebelumnya Android meneruskannya sebagai ketukan di layar.
 - Gamepad langsung dikenali saat tersambung, bukan lewat pengecekan tiap 3 detik yang bisa membuat game tidak merespons (OPPO A16).
+- Memuat save state dan zoom kamera (tombol zoom, L3 di gamepad) tidak lagi memunculkan notifikasi di atas game: hasilnya langsung terlihat di layar.
+- Setelah aplikasi sendiri menutup game untuk memulai yang baru, halaman awal bisa bilang game tertutup tiba-tiba. Kirim Log kini juga memilih game yang ditutup oleh HP, dan laporannya tetap bersama log game itu sendiri.
 - Pemasangan patch bisa berhenti dengan "OutOfMemoryError" di file video pada HP RAM 4 GB (TECNO KL4): file besar kini dibangun satu per satu, dan aplikasi boleh memakai memori lebih banyak.
 - Daftar patch tetap di posisinya saat diisi ulang.
 
@@ -71,6 +73,8 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 - The game could close at every start on some phones (a Xiaomi with a Mali-G52 GPU) once its saved shader cache was damaged: after one such close the cache is now dropped and built anew, and it is no longer saved while shaders are being built into it, nor kept when it did not fully fit on the phone's storage.
 - The touchpad click of a PlayStation 4 or 5 controller is START, as Options is; before, Android passed it on as a tap on the screen.
 - Gamepads are noticed the moment they connect, instead of by a check every 3 seconds that could make the game stop responding (an OPPO A16).
+- Loading a save state and the camera zoom (the zoom button, L3 on a gamepad) no longer put a notice over the game: both show at once on screen.
+- After the app ended a game itself to start a new one, the first page could say the game had closed unexpectedly. Send Log now also picks a game the phone closed, and its report stays with that game's own log.
 - Installing a patch could stop with "OutOfMemoryError" at a movie file on phones with 4 GB of RAM (a TECNO KL4): big files are now rebuilt one at a time, and the app may use more memory.
 - The patch list keeps its place when it is filled again.
 
