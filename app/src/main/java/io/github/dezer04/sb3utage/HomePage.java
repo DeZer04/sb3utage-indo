@@ -209,6 +209,10 @@ final class HomePage {
         final PatchCatalog.Choice active = activeChoice();
         gameRows.addView(infoRow(Tr.t("Patch"), active != null ? label(active.installed)
                 : Tr.t("None (original Japanese)"), null));
+        // Another copy of the game (a damaged or incomplete ISO/RVZ, a new download): before, only the game's own
+        // Settings > Game File could change it.
+        gameRows.addView(button(R.drawable.ic_folder, Tr.t("Choose Another Game File"), Ui.PLAIN, activity::pickDisc),
+                Ui.matchWidth(dp(10)));
     }
 
     /** A label and its value; `note` (or null) a smaller line under the value. */
@@ -560,9 +564,12 @@ final class HomePage {
                 if (error != null) {
                     // A damaged ISO or RVZ fails at the same file every time: "Install again" sent a player round
                     // eleven times (an Infinix X6895B, 1.0.7.2); DamagedFile's words say to get the file again.
-                    LogShare.errorSheet(activity, Tr.t("The patch couldn't be installed"), DamagedFile.imageDamaged(error)
+                    final boolean damaged = DamagedFile.imageDamaged(error);
+                    final Sheet failed = LogShare.errorSheet(activity, Tr.t("The patch couldn't be installed"), damaged
                             ? error : error + Tr.t("\n\nWhat was done is kept: Install again carries on from there."),
-                            null, why).show();
+                            null, why);
+                    if (damaged) failed.action(Tr.t("Choose Game File"), null, false, false, activity::pickDisc);
+                    failed.show();
                 } else if (cancel.get()) {
                     Toast.makeText(activity, Tr.t("Stopped. Install again to carry on."), Toast.LENGTH_LONG).show();
                 } else if (done != null) {

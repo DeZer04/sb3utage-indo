@@ -1224,7 +1224,15 @@ public final class LauncherActivity extends Activity {
      * The app's own file browser (FileBrowser), opening on Download. It needs "All files access";
      * without it the player can allow it, or use the system's picker instead.
      */
-    private void pickDisc() {
+    /** "Couldn't load the game"; for a damaged ISO or RVZ, with Choose Game File to pick another copy at once. */
+    private void showLoadFailure(String failure, Uri disc, Throwable why) {
+        final Sheet sheet = LogShare.errorSheet(this, Tr.t("Couldn't load the game"), failure
+                + Tr.t("\n\nNothing was changed."), String.valueOf(disc), why);
+        if (DamagedFile.imageDamaged(failure)) sheet.action(Tr.t("Choose Game File"), null, false, false, this::pickDisc);
+        sheet.show();
+    }
+
+    void pickDisc() {
         refresh();
         if (AppFiles.hasFileAccess(this)) {
             browseDisc();
@@ -1333,8 +1341,7 @@ public final class LauncherActivity extends Activity {
                 dialog.dismiss();
                 refresh();
                 if (failure != null) {
-                    LogShare.errorSheet(this, Tr.t("Couldn't load the game"), failure
-                            + Tr.t("\n\nNothing was changed."), String.valueOf(disc), why).show();
+                    showLoadFailure(failure, disc, why);
                 } else {
                     warned = false;
                     launched = false;
@@ -1416,8 +1423,7 @@ public final class LauncherActivity extends Activity {
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 refresh();
                 if (failure != null && !failure.equals(DiscImport.CANCELLED)) {
-                    LogShare.errorSheet(this, Tr.t("Couldn't load the game"), failure
-                            + Tr.t("\n\nNothing was changed."), String.valueOf(disc), why).show();
+                    showLoadFailure(failure, disc, why);
                 } else if (failure == null) {
                     // A new game file: its notices again, then the game.
                     warned = false;

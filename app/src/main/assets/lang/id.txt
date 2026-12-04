@@ -1171,3 +1171,4 @@ Removing 	Menghapus
 Keep the app open until it is done.	Biarkan aplikasi terbuka sampai selesai.
 Deleting… %d of %d files	Menghapus… %d dari %d file
  is removed.	 sudah dihapus.
+Choose Another Game File	Pilih Ulang File Game
