@@ -34,6 +34,7 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 - Gamepad langsung dikenali saat tersambung, bukan lewat pengecekan tiap 3 detik yang bisa membuat game tidak merespons (OPPO A16).
 - Memuat save state dan zoom kamera (tombol zoom, L3 di gamepad) tidak lagi memunculkan notifikasi di atas game: hasilnya langsung terlihat di layar.
 - Setelah aplikasi sendiri menutup game untuk memulai yang baru, halaman awal bisa bilang game tertutup tiba-tiba. Kirim Log kini juga memilih game yang ditutup oleh HP, dan laporannya tetap bersama log game itu sendiri.
+- File game (ISO atau RVZ) yang rusak atau belum selesai diunduh, atau file game hasil ekstrak maupun file patch yang hilang, tidak lagi membuat game macet: game berhenti dengan pesan yang menyebut file-nya dan apa yang harus dilakukan. Pesan "looks damaged" saat memilih file game atau memasang patch kini juga menjelaskan apa yang harus dilakukan, dalam bahasamu.
 - Pemasangan patch bisa berhenti dengan "OutOfMemoryError" di file video pada HP RAM 4 GB (TECNO KL4): file besar kini dibangun satu per satu, dan aplikasi boleh memakai memori lebih banyak.
 - Daftar patch tetap di posisinya saat diisi ulang.
 
@@ -75,6 +76,7 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 - Gamepads are noticed the moment they connect, instead of by a check every 3 seconds that could make the game stop responding (an OPPO A16).
 - Loading a save state and the camera zoom (the zoom button, L3 on a gamepad) no longer put a notice over the game: both show at once on screen.
 - After the app ended a game itself to start a new one, the first page could say the game had closed unexpectedly. Send Log now also picks a game the phone closed, and its report stays with that game's own log.
+- A damaged or not fully downloaded game file (ISO or RVZ), or a missing file of the unpacked game or of a patch, no longer freezes the game: it stops with a message that names the file and says what to do. The "looks damaged" message when you choose a game file or install a patch now says what to do too, in your language.
 - Installing a patch could stop with "OutOfMemoryError" at a movie file on phones with 4 GB of RAM (a TECNO KL4): big files are now rebuilt one at a time, and the app may use more memory.
 - The patch list keeps its place when it is filled again.
 

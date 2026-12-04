@@ -62,6 +62,7 @@ final class ReleaseNotes {
                     "Gamepads are noticed the moment they connect, instead of by a check every 3 seconds that could make the game stop responding (an OPPO A16).",
                     "Loading a save state and the camera zoom (the zoom button, L3 on a gamepad) no longer put a notice over the game: both show at once on screen.",
                     "After the app ended a game itself to start a new one, the first page could say the game had closed unexpectedly. Send Log now also picks a game the phone closed, and its report stays with that game's own log.",
+                    "A damaged or not fully downloaded game file (ISO or RVZ), or a missing file of the unpacked game or of a patch, no longer freezes the game: it stops with a message that names the file and says what to do. The \"looks damaged\" message when you choose a game file or install a patch now says what to do too, in your language.",
                     "Installing a patch could stop with \"OutOfMemoryError\" at a movie file on phones with 4 GB of RAM (a TECNO KL4): big files are now rebuilt one at a time, and the app may use more memory.",
                     "The patch list keeps its place when it is filled again.",
                 },
