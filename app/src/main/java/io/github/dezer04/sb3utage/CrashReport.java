@@ -211,6 +211,38 @@ final class CrashReport {
         }
     }
 
+    // The phones' graphics drivers (Mali, Adreno, PowerVR, the Vulkan loader). A crash inside one is usually the shader
+    // caches: a Mali-G52 read past the end of a damaged pipeline cache in libGLES_mali.so at every start (1.0.7.2), a
+    // PowerVR driver aborted in vulkan.mtk.so building a pipeline.
+    private static final String[] GPU_DRIVER_LIBS = {"libGLES_mali", "libmali", "vulkan.", "libvulkan", "libufwriter",
+            "libsrv_um", "libllvm-glnext", "libllvm-qcom", "libgsl", "libadreno", "libIMGegl", "libPVR", "libusc"};
+
+    /**
+     * Whether the newest run's log puts its crash inside the phone's graphics driver: the runtime's "[runtime] host"
+     * lines (the faulting pc and lr, then the host stack) at the end of console.log. The crash notice then offers
+     * Clear Shader Cache.
+     */
+    static boolean lastCrashInGpuDriver() {
+        final File run = AppFiles.newestRunDir();
+        if (run == null) return false;
+        final File log = new File(new File(run, "log"), "console.log");
+        try (java.io.RandomAccessFile in = new java.io.RandomAccessFile(log, "r")) {
+            final long tail = Math.min(in.length(), 64 * 1024);  // the crash is written last
+            final byte[] bytes = new byte[(int) tail];
+            in.seek(in.length() - tail);
+            in.readFully(bytes);
+            for (String line : new String(bytes, StandardCharsets.UTF_8).split("\n")) {
+                if (!line.startsWith("[runtime] host")) continue;
+                for (String lib : GPU_DRIVER_LIBS) {
+                    if (line.contains(lib)) return true;
+                }
+            }
+        } catch (IOException e) {
+            Log.w(TAG, "could not read the last run's log", e);
+        }
+        return false;
+    }
+
     /**
      * Swiped out of Recents or cleared with its clean-up button: HyperOS and MIUI end the process as
      * REASON_OTHER with "SwipeUpClean" (or "OneKeyClean"), where AOSP says USER_REQUESTED. Not a crash.

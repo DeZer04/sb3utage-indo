@@ -461,6 +461,15 @@ final class DevTools {
     }
 
     /** The Vulkan and Dawn pipeline caches, wherever the app keeps them (not inside the game data). */
+    /** Clear Shader Cache by itself (the crash notice's button), off the UI thread; the game is not running. */
+    static void clearShaderCacheNow(Activity activity) {
+        final Context app = activity.getApplicationContext();
+        new Thread(() -> {
+            clearShaderCache(app);
+            activity.runOnUiThread(() -> Toast.makeText(activity, Tr.t("Shader cache cleared."), Toast.LENGTH_SHORT).show());
+        }, "clear-shaders").start();
+    }
+
     private static void clearShaderCache(Context context) {
         final File game = AppFiles.gameDir(context);
         for (File root : new File[] {context.getFilesDir(), context.getCacheDir(), AppFiles.dataDir(context),

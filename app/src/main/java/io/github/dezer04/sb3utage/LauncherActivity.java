@@ -682,7 +682,13 @@ public final class LauncherActivity extends Activity {
             // Start Game Directly waits this once: straight back in, a game that closes at every start never lets
             // the player read this or reach Reset and Clear (About).
             directStart = false;
-            LogShare.errorSheet(this, Tr.t("The game closed unexpectedly"), crash, null, null).show();
+            final Sheet sheet = LogShare.errorSheet(this, Tr.t("The game closed unexpectedly"), crash, null, null);
+            if (CrashReport.lastCrashInGpuDriver()) {
+                sheet.action(Tr.t("Clear shader cache"), Tr.t("The game closed inside the phone's graphics driver, "
+                        + "often because of a damaged shader cache. Clearing it is safe: the first battles stutter a "
+                        + "little while it is built again."), false, false, () -> DevTools.clearShaderCacheNow(this));
+            }
+            sheet.show();
         }
         // A custom GPU driver that failed or crashed the last start is switched back to the system one.
         if (gameProcess() == 0) {
