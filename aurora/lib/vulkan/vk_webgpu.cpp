@@ -2763,7 +2763,18 @@ void SavePipelineCacheLocked(WGPUDeviceImpl* dev) {
     std::filesystem::create_directories(dev->pipelineCachePath.parent_path(), ec);
   }
   const auto tmp = dev->pipelineCachePath.string() + ".tmp";
-  std::ofstream(tmp, std::ios::binary).write(data.data(), static_cast<std::streamsize>(size));
+  {
+    std::ofstream out(tmp, std::ios::binary);
+    out.write(data.data(), static_cast<std::streamsize>(size));
+    out.close();
+    // A write cut short (the phone's storage full) must not become the cache: the driver trusts the sizes inside
+    // and reads past the end of a shorter file at the next start (a Mali-G52 crashed in libGLES_mali.so then).
+    if (!out || std::filesystem::file_size(tmp, ec) != size || ec) {
+      Log("pipeline cache: not saved, %zu bytes did not all reach %s", size, tmp.c_str());
+      std::filesystem::remove(tmp, ec);
+      return;
+    }
+  }
   std::filesystem::rename(tmp, dev->pipelineCachePath, ec);
 }
 
@@ -3500,13 +3511,42 @@ WGPUDeviceImpl* CreateDevice() {
     std::error_code ec;
     std::filesystem::remove(dev->pipelineCachePath.string() + ".tmp", ec);
   }
+  // The driver reading the saved cache can crash the start: a Mali-G52 (Helio G85, Android 15, 1.0.7.2) faulted in
+  // libGLES_mali.so's memcpy right past the end of its 80+ MB cache, at every start. A marker is left while the driver
+  // reads it; finding one, the last start died there, and this one begins with an empty cache instead.
+  const std::string loadingMarker = dev->pipelineCachePath.string() + ".loading";
+  {
+    std::error_code ec;
+    if (std::filesystem::exists(loadingMarker, ec)) {
+      std::filesystem::remove(dev->pipelineCachePath, ec);
+      std::filesystem::remove(loadingMarker, ec);
+      Log("pipeline cache: the last start ended while the driver read it; removed, this start builds a new one");
+    }
+  }
   std::vector<char> cacheData;
   if (std::ifstream in{dev->pipelineCachePath, std::ios::binary | std::ios::ate}) {
     cacheData.resize(static_cast<size_t>(in.tellg()));
     in.seekg(0);
     in.read(cacheData.data(), static_cast<std::streamsize>(cacheData.size()));
+    if (!in) cacheData.clear();
   }
-  // The driver validates the header (vendor, device, cache UUID) and ignores a stale cache.
+  // The header (VkPipelineCacheHeaderVersionOne: size, version, vendor, device, cache UUID) is checked here too, so
+  // a driver never parses a cache that another driver or GPU wrote; the driver validates the rest.
+  if (!cacheData.empty()) {
+    bool ours = cacheData.size() >= 16 + VK_UUID_SIZE;
+    if (ours) {
+      uint32_t header[4];  // length, version, vendor, device; little-endian as the host
+      std::memcpy(header, cacheData.data(), sizeof(header));
+      ours = header[0] >= 16 + VK_UUID_SIZE && header[1] == VK_PIPELINE_CACHE_HEADER_VERSION_ONE &&
+             header[2] == dev->props.vendorID && header[3] == dev->props.deviceID &&
+             std::memcmp(cacheData.data() + 16, dev->props.pipelineCacheUUID, VK_UUID_SIZE) == 0;
+    }
+    if (!ours) {
+      Log("pipeline cache: %zu bytes from another driver or GPU, not used", cacheData.size());
+      cacheData.clear();
+    }
+  }
+  if (!cacheData.empty()) std::ofstream(loadingMarker).put('1');
   const VkPipelineCacheCreateInfo cacheInfo{
       .sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO,
       .initialDataSize = cacheData.size(),
@@ -3515,6 +3555,10 @@ WGPUDeviceImpl* CreateDevice() {
   if (vkCreatePipelineCache(dev->device, &cacheInfo, nullptr, &dev->pipelineCache) != VK_SUCCESS) {
     const VkPipelineCacheCreateInfo emptyInfo{.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
     VK_CHECK(vkCreatePipelineCache(dev->device, &emptyInfo, nullptr, &dev->pipelineCache));
+  }
+  {
+    std::error_code ec;
+    std::filesystem::remove(loadingMarker, ec);
   }
   SpirvDiskOpen(dev);
 
