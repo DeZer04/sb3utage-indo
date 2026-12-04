@@ -241,16 +241,52 @@ final class GamePatch {
         return all;
     }
 
+    /** Files deleted so far of all of them, while a patch is removed. */
+    interface RemoveProgress {
+        void update(int done, int total);
+    }
+
     /** Patch `id`'s folder and everything in it. A hand-copied package (MANUAL) loses only its two folders. */
     static void remove(String id) {
+        remove(id, null);
+    }
+
+    /**
+     * remove(id), counting the files first so `progress` (may be null) can show how far it is: a full patch is
+     * thousands of files (4,700 in a Full Patch with subtitles), which took long enough on a phone's storage that
+     * the page seemed stuck.
+     */
+    static void remove(String id, RemoveProgress progress) {
         final File root = root(id);
         if (root == null) return;
-        if (MANUAL.equals(id)) {
-            AppFiles.deleteRecursively(new File(root, "riivolution"));
-            AppFiles.deleteRecursively(new File(root, "S3HJ08"));
-        } else {
-            AppFiles.deleteRecursively(root);
+        final File[] parts = MANUAL.equals(id)
+                ? new File[] {new File(root, "riivolution"), new File(root, "S3HJ08")}
+                : new File[] {root};
+        int total = 0;
+        for (File part : parts) total += countFiles(part);
+        final int[] done = {0};
+        for (File part : parts) delete(part, progress, done, total);
+        if (progress != null) progress.update(total, total);
+    }
+
+    private static int countFiles(File file) {
+        final File[] children = file.listFiles();
+        if (children == null) return file.isFile() ? 1 : 0;
+        int n = 0;
+        for (File child : children) n += countFiles(child);
+        return n;
+    }
+
+    private static void delete(File file, RemoveProgress progress, int[] done, int total) {
+        final File[] children = file.listFiles();
+        if (children != null) {
+            for (File child : children) delete(child, progress, done, total);
+        } else if (file.isFile()) {
+            ++done[0];
+            if (progress != null && done[0] % 50 == 0) progress.update(done[0], total);
         }
+        //noinspection ResultOfMethodCallIgnored
+        file.delete();
     }
 
     /**

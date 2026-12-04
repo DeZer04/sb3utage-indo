@@ -1167,3 +1167,7 @@ The game stopped because one of the game's files on this phone is missing or dam
 Full storage or a cleaner app can do this. Choose your game file (ISO or RVZ) again, and the app unpacks it anew.	Penyimpanan penuh atau aplikasi pembersih bisa menyebabkan ini. Pilih lagi file game milikmu (ISO atau RVZ), dan aplikasi akan mengekstraknya ulang.
 Your game file (ISO or RVZ) is damaged or not complete: part of it can't be read.	File game milikmu (ISO atau RVZ) rusak atau tidak lengkap: sebagian isinya tidak bisa dibaca.
 A damaged or not fully downloaded game file (ISO or RVZ), or a missing file of the unpacked game or of a patch, no longer freezes the game: it stops with a message that names the file and says what to do. The "looks damaged" message when you choose a game file or install a patch now says what to do too, in your language.	File game (ISO atau RVZ) yang rusak atau belum selesai diunduh, atau file game hasil ekstrak maupun file patch yang hilang, tidak lagi membuat game macet: game berhenti dengan pesan yang menyebut file-nya dan apa yang harus dilakukan. Pesan "looks damaged" saat memilih file game atau memasang patch kini juga menjelaskan apa yang harus dilakukan, dalam bahasamu.
+Removing 	Menghapus 
+Keep the app open until it is done.	Biarkan aplikasi terbuka sampai selesai.
+Deleting… %d of %d files	Menghapus… %d dari %d file
+ is removed.	 sudah dihapus.

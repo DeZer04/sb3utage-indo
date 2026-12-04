@@ -396,21 +396,39 @@ final class HomePage {
                 Tr.t("Its files are deleted from SB3Utage/Riivolution. You can install it again later."))
                 .action(Tr.t("Remove"), null, true, true, () -> {
                     activity.endGame();
+                    // Thousands of files: a sheet with the count, as installing has, instead of a page that sits
+                    // still until it is done.
+                    final ProgressBar bar = progressBar();
+                    final TextView label = Ui.text(activity, Tr.t("Starting…"), 14, Ui.SECONDARY);
+                    final LinearLayout box = new LinearLayout(activity);
+                    box.setOrientation(LinearLayout.VERTICAL);
+                    box.addView(bar, Ui.matchWidth(dp(4)));
+                    box.addView(label, Ui.matchWidth(dp(6)));
+                    final Sheet sheet = new Sheet(activity, Tr.t("Removing ") + c.name,
+                            Tr.t("Keep the app open until it is done.")).view(box).cancelable(false);
+                    sheet.show();
                     busy = true;
                     changed.run();
                     new Thread(() -> {
                         // Whatever happens, the page answers again: a stuck busy left every patch button dead.
                         try {
-                            GamePatch.remove(c.id);
+                            GamePatch.remove(c.id, (done, total) -> main.post(() -> {
+                                bar.setIndeterminate(false);
+                                bar.setProgress((int) (done * 1000L / Math.max(total, 1)));
+                                label.setText(String.format(Locale.ROOT, Tr.t("Deleting… %d of %d files"), done,
+                                        total));
+                            }));
                         } catch (RuntimeException e) {
                             ErrorLog.write(activity, "Could not remove the patch", c.id, e);
                         }
                         main.post(() -> {
+                            sheet.dismiss();
                             busy = false;
                             if (c.id.equals(settings.activePatch())) settings.setActivePatch("");
                             selected = null;
                             reload();
                             changed.run();
+                            Toast.makeText(activity, c.name + Tr.t(" is removed."), Toast.LENGTH_SHORT).show();
                         });
                     }, "patch-remove").start();
                 })
