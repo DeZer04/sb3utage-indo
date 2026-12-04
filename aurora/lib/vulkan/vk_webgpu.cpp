@@ -413,6 +413,7 @@ void LoadDeviceFunctions(VkDevice device, bool api13, bool hasSync2) {
 #include <zlib.h>
 #include <functional>
 #include <mutex>
+#include <shared_mutex>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -1014,6 +1015,10 @@ struct WGPUDeviceImpl : Object {
   // building (1.0.7.1), so Vulkan 1.3 drivers build one at a time too.
   bool serialPipelineBuilds = false;
   std::mutex pipelineBuildMutex;
+  // Every driver: builds into pipelineCache share this, a save of the cache (vkGetPipelineCacheData) takes it
+  // alone. Vulkan allows both at once, but a phone's driver that writes a damaged cache then crashes every
+  // later start reading it (a Mali-G52 in libGLES_mali.so, 1.0.7.2); PowerVR had its builds serialised already.
+  std::shared_mutex pipelineCacheUse;
   // No pipeline builds behind the game, and one that crashed the driver is never built again
   // (aurora_serial_pipeline_builds): PowerVR B-Series on a Vulkan 1.1/1.2 driver (on 1.3 only after its
   // compiler crashed, aurora_vk_stop_background_pipeline_builds). The ADVAN S50's
@@ -2749,6 +2754,8 @@ void SavePipelineCacheLocked(WGPUDeviceImpl* dev) {
   // save every 64 builds runs on whichever pipeline worker crossed the count, while the other builds.
   std::unique_lock serial(dev->pipelineBuildMutex, std::defer_lock);
   if (dev->serialPipelineBuilds) serial.lock();
+  // No build into the cache while the driver writes it out (pipelineCacheUse); the file is written after.
+  std::unique_lock use(dev->pipelineCacheUse);
   size_t size = 0;
   if (vkGetPipelineCacheData(dev->device, dev->pipelineCache, &size, nullptr) != VK_SUCCESS || size == 0) {
     return;
@@ -2757,6 +2764,7 @@ void SavePipelineCacheLocked(WGPUDeviceImpl* dev) {
   if (vkGetPipelineCacheData(dev->device, dev->pipelineCache, &size, data.data()) != VK_SUCCESS) {
     return;
   }
+  use.unlock();
   if (serial.owns_lock()) serial.unlock();
   std::error_code ec;
   if (dev->pipelineCachePath.has_parent_path()) {
@@ -4775,7 +4783,10 @@ WGPURenderPipeline wgpuDeviceCreateRenderPipeline(WGPUDevice dev, const WGPURend
     serial.lock();
     aurora_pipeline_driver_mark(true);
   }
-  const VkResult result = vkCreateGraphicsPipelines(dev->device, dev->pipelineCache, 1, &info, nullptr, &pipeline->pipeline);
+  const VkResult result = [&] {
+    std::shared_lock use(dev->pipelineCacheUse);
+    return vkCreateGraphicsPipelines(dev->device, dev->pipelineCache, 1, &info, nullptr, &pipeline->pipeline);
+  }();
   vkDestroyShaderModule(dev->device, vs, nullptr);
   if (fs != VK_NULL_HANDLE) {
     vkDestroyShaderModule(dev->device, fs, nullptr);
@@ -4842,7 +4853,10 @@ WGPUComputePipeline wgpuDeviceCreateComputePipeline(WGPUDevice dev, const WGPUCo
                 .pName = entry.c_str()},
       .layout = descriptor->layout->layout,
   };
-  const VkResult result = vkCreateComputePipelines(dev->device, dev->pipelineCache, 1, &info, nullptr, &pipeline->pipeline);
+  const VkResult result = [&] {
+    std::shared_lock use(dev->pipelineCacheUse);
+    return vkCreateComputePipelines(dev->device, dev->pipelineCache, 1, &info, nullptr, &pipeline->pipeline);
+  }();
   vkDestroyShaderModule(dev->device, module, nullptr);
   if (serial.owns_lock()) serial.unlock();
   if (result != VK_SUCCESS) {
