@@ -540,9 +540,11 @@ final class HomePage {
                 reload();
                 changed.run();
                 if (error != null) {
-                    LogShare.errorSheet(activity, Tr.t("The patch couldn't be installed"), error
-                            + Tr.t("\n\nWhat was done is kept: Install again carries on from there."), null, why)
-                            .show();
+                    // A damaged ISO or RVZ fails at the same file every time: "Install again" sent a player round
+                    // eleven times (an Infinix X6895B, 1.0.7.2); DamagedFile's words say to get the file again.
+                    LogShare.errorSheet(activity, Tr.t("The patch couldn't be installed"), DamagedFile.imageDamaged(error)
+                            ? error : error + Tr.t("\n\nWhat was done is kept: Install again carries on from there."),
+                            null, why).show();
                 } else if (cancel.get()) {
                     Toast.makeText(activity, Tr.t("Stopped. Install again to carry on."), Toast.LENGTH_LONG).show();
                 } else if (done != null) {

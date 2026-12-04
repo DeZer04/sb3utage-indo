@@ -133,6 +133,11 @@ final class DamagedFile {
         return damage.host + "\n" + damage.error;
     }
 
+    /** Whether `message` is the disc reader's: the ISO or RVZ itself is damaged. */
+    static boolean imageDamaged(String message) {
+        return message != null && message.contains(READER_DAMAGED);
+    }
+
     /** `message` with the disc reader's "looks damaged" line in plain words, in the player's language. */
     static String explain(String message) {
         if (message == null || !message.contains(READER_DAMAGED)) return message;
