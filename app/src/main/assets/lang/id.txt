@@ -1117,8 +1117,8 @@ Max All Weapons	Semua Senjata MAX
 With your save loaded: every weapon owned, level MAX, 6 gear slots and resource bonuses MAX. The save keeps it.	Dengan save termuat: semua senjata dimiliki, level MAX, 6 slot perlengkapan, dan bonus sumber daya MAX. Tersimpan di save.
 Apply	Terapkan
 Not possible yet: shop items and rebuying, lottery always Daikichi, local resource limits, Basara difficulty, no hit. Each needs the game's own code changed.	Belum bisa: barang toko dan beli ulang, undian selalu Daikichi, batas sumber daya lokal, tingkat kesulitan Basara, tanpa terkena serangan. Semuanya butuh perubahan pada kode game.
-Done: applied to your save in a moment.	Selesai: diterapkan ke save-mu sebentar lagi.
-Applied when the game runs with your save loaded.	Diterapkan saat game berjalan dengan save termuat.
+Done: applied to your save in a moment. It stays once the game saves.	Selesai: diterapkan ke save-mu sebentar lagi. Tetap ada setelah game menyimpan.
+Use this in the game, with your save loaded: Back › Settings › Cheats.	Pakai ini di dalam game, saat save sudah dimuat: Kembali › Pengaturan › Cheat.
 Top-Down Camera (Experimental)	Kamera Atas (Eksperimental)
 Start New Save	Mulai Save Baru
 The game starts again from the beginning, as on a new Wii. Your save is backed up first: Undo Last Import brings it back.	Game dimulai lagi dari awal, seperti di Wii baru. Save-mu dibackup dulu: Batalkan Impor Terakhir mengembalikannya.

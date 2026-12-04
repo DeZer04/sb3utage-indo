@@ -1291,10 +1291,16 @@ final class SettingsMenu {
                 + "difficulty, no hit. Each needs the game's own code changed."), Ui.MUTED);
     }
 
+    /** Max All Levels / Weapons: only from the game's menu, where the game takes the new number (cheats_extra.cpp). */
     private void bumpExtra(int which) {
+        if (!inGame) {
+            android.widget.Toast.makeText(activity, Tr.t("Use this in the game, with your save loaded: Back › Settings › "
+                    + "Cheats."), android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
         settings.setExtraCheat(which, settings.extraCheat(which) + 1);
-        android.widget.Toast.makeText(activity, inGame ? Tr.t("Done: applied to your save in a moment.")
-                : Tr.t("Applied when the game runs with your save loaded."), android.widget.Toast.LENGTH_SHORT).show();
+        android.widget.Toast.makeText(activity, Tr.t("Done: applied to your save in a moment. It stays once the game "
+                + "saves."), android.widget.Toast.LENGTH_LONG).show();
     }
 
     /** Gecko Codes (GeckoCodes, runtime/src/gecko.cpp): the switch, each code with what it can do, Add and Remove. */

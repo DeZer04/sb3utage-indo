@@ -28,6 +28,9 @@ namespace CheatsExtra {
 namespace {
 
 std::atomic<int32_t> g_values[kCount];
+// The Max All Levels / Max All Weapons numbers already done: the first numbers the app sends when the game starts
+// (-1 = none sent yet). A press while the game runs, even before the save is loaded, is done once it is.
+std::atomic<int32_t> g_levelsDone{-1}, g_weaponsDone{-1};
 
 int32_t V(Index i) { return g_values[i].load(std::memory_order_relaxed); }
 
@@ -232,6 +235,10 @@ void Set(const int32_t* values, size_t count) {
     for (size_t i = 0; i < kCount; ++i) {
         g_values[i].store(i < count ? values[i] : 0, std::memory_order_relaxed);
     }
+    int32_t none = -1;
+    g_levelsDone.compare_exchange_strong(none, V(kMaxLevelsSeq));
+    none = -1;
+    g_weaponsDone.compare_exchange_strong(none, V(kMaxWeaponsSeq));
 }
 
 void Apply() {
@@ -274,16 +281,15 @@ void Apply() {
             LogOnce(s_logged, "lottery draws kept at 999");
         }
     }
-    static int32_t s_levelsSeq = -1, s_weaponsSeq = -1;
     const int32_t levels = V(kMaxLevelsSeq), weapons = V(kMaxWeaponsSeq);
-    if (s_levelsSeq < 0) s_levelsSeq = levels;  // a request from before this run was done then
-    if (s_weaponsSeq < 0) s_weaponsSeq = weapons;
-    if (levels != s_levelsSeq) {
-        s_levelsSeq = levels;
+    const int32_t levelsDone = g_levelsDone.load(std::memory_order_relaxed);
+    const int32_t weaponsDone = g_weaponsDone.load(std::memory_order_relaxed);
+    if (levelsDone >= 0 && levels != levelsDone) {
+        g_levelsDone.store(levels, std::memory_order_relaxed);
         MaxLevels(root);
     }
-    if (weapons != s_weaponsSeq) {
-        s_weaponsSeq = weapons;
+    if (weaponsDone >= 0 && weapons != weaponsDone) {
+        g_weaponsDone.store(weapons, std::memory_order_relaxed);
         MaxWeapons(root);
     }
 }
