@@ -1,11 +1,16 @@
 // Instrumented (MKW_PGO=generate) builds only: the game process is killed rather than exited on
 // Android, so the profile runtime's atexit dump never runs. A background thread writes the
 // counters every BASARA_PGO_DUMP seconds (30 by default) to <log or data dir>/libmain.profraw;
-// the counters are cumulative, so the last write holds the whole session.
+// the counters are cumulative, so the last write holds the whole session. Each write goes to a fresh .tmp that is
+// renamed over libmain.profraw: written in place, the profile runtime merged every write into the file (the default
+// %m merge mode stays on after set_filename), so a 23-minute run held 47 snapshots summed and the boot and menus
+// weighed ~47x the last minute (InitializeDataSections, once a start, read 664 in libmain_20261204-1054). The file
+// on the phone is then always one whole write, safe to pull at any time (found in the B2H session, 0c84315).
 #if defined(MKW_PGO_GENERATE)
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <thread>
@@ -32,12 +37,14 @@ struct PgoDumper {
                 std::this_thread::sleep_for(std::chrono::seconds(1));
             }
             static std::string path = std::string(dir ? dir : "/data/local/tmp") + "/libmain.profraw";
-            __llvm_profile_set_filename(path.c_str());
+            static std::string temp = path + ".tmp";
+            __llvm_profile_set_filename(temp.c_str());
             int seconds = 30;
             if (const char* v = std::getenv("BASARA_PGO_DUMP")) seconds = std::max(5, std::atoi(v));
             for (;;) {
                 std::this_thread::sleep_for(std::chrono::seconds(seconds));
-                __llvm_profile_write_file();
+                std::remove(temp.c_str());
+                if (__llvm_profile_write_file() == 0) std::rename(temp.c_str(), path.c_str());
             }
         }).detach();
     }
