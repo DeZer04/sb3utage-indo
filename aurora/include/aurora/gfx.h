@@ -69,6 +69,11 @@ typedef struct {
 void aurora_get_frame_worker_totals(AuroraFrameWorkerTotals* totals);
 // One line: live host textures and the size of each texture cache.
 void aurora_texture_memory_report(char* buffer, size_t size);
+// The system's onTrimMemory level (Android ComponentCallbacks2): cached textures and idle pipelines are let go
+// of at the next frame when memory runs low (gfx/memory_guard.cpp).
+void aurora_on_trim_memory(int androidLevel);
+// Any thread: 1 memory low, 2 out of memory, 3 GPU work dropped too (cached textures uploaded again).
+void aurora_request_memory_trim(int level);
 
 // Interpolation health: the per-frame fields describe the last sealed frame, the counters
 // accumulate since it was configured. This answers "output FPS dropped but the game held 60".

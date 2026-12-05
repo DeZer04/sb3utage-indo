@@ -4,6 +4,7 @@
 #include <aurora/math.hpp>
 
 #include "wgpu.hpp"
+#include "../vulkan/vk_memory_stats.h"
 
 #include <array>
 #include <cstdint>
@@ -149,6 +150,10 @@ BlobCacheStats blob_cache_stats() noexcept;
 void serialize_pipeline_caches() noexcept;
 
 bool vulkan_backend_active() noexcept;
+// The Vulkan backend's memory by kind (false on Dawn), and its idle staging and command memory freed
+// (gfx/memory_guard.cpp; bytes freed).
+bool vulkan_memory_stats(AuroraVkMemoryStats& out) noexcept;
+uint64_t vulkan_trim_memory(int level) noexcept;
 void vulkan_flush_buffer_range(const wgpu::Buffer& buffer, uint64_t offset, uint64_t size) noexcept;
 uint64_t vulkan_submitted_serial() noexcept;
 uint64_t vulkan_poll_completed() noexcept;

@@ -13,6 +13,7 @@
 #include "tex_palette_conv.hpp"
 #include "texture_replacement.hpp"
 #include "texture.hpp"
+#include "memory_guard.hpp"
 #include "../window.hpp"
 
 #include <algorithm>
@@ -145,12 +146,17 @@ static StagingMapState s_mappingState;
 // Adapted from Dolphin VKStreamBuffer.cpp (GPL-2.0-or-later) and ARMSX2 VKStreamBuffer.cpp (GPL-3.0):
 // on the direct Vulkan backend, vertex/uniform/index/storage buffers are allocated as persistently
 // mapped host-visible ring buffers (3x capacity) and written directly by the CPU without staging copies.
-static constexpr StagingSizes StreamRingCapacity{
+// fix/pvr-memory: on a phone with 4 GB or less (gfx/memory_guard.hpp low_ram) the uniform window is 12 MiB, not
+// 24: the most any of 476 tester logs showed a frame use was 6.2 MiB (4 MiB on PowerVR GE8320), and the three
+// windows took 72 MiB of the shared RAM a GE8320 phone ran out of. A frame past a window splits its batch, as
+// before; twice the largest frame seen leaves room for an EFB pass's retained bytes (staging_has_space).
+static StagingSizes StreamRingCapacity{
     3 * VertexBufferSize,
     3 * UniformBufferSize,
     3 * IndexBufferSize,
     3 * StorageBufferSize,
 };
+static constexpr uint64_t LowRamUniformWindow = 12ull << 20;
 struct StreamInFlightBatch {
   uint64_t gpuSerial = UINT64_MAX;
   StagingSizes begin{};
@@ -316,7 +322,7 @@ static ClipRect g_suspendedEfbScissor;
 // Prefix referenced by a suspended EFB pass. Preserve its offsets across an
 // offscreen split, without rendering it before the bake it may sample finishes.
 static StagingSizes g_suspendedEfbBytes{};
-static constexpr StagingSizes PhysicalStagingCapacity{
+static StagingSizes PhysicalStagingCapacity{
     VertexBufferSize, UniformBufferSize, IndexBufferSize, StorageBufferSize};
 static StagingSizes g_stagingCapacity = PhysicalStagingCapacity;
 static uint64_t g_stagingEpoch = 0;
@@ -1133,6 +1139,11 @@ void initialize() {
     return v == nullptr || v[0] != '0';
   }();
   g_useStreamRing = webgpu::vulkan_backend_active() && allowStreamRing && !UseTextureBuffer;
+  if (g_useStreamRing && aurora::memory::low_ram()) {
+    PhysicalStagingCapacity[1] = LowRamUniformWindow;
+    StreamRingCapacity[1] = 3 * LowRamUniformWindow;
+    g_stagingCapacity = PhysicalStagingCapacity;
+  }
   const auto extraUsage = g_useStreamRing ? wgpu::BufferUsage::MapWrite : wgpu::BufferUsage::None;
   const auto bufSize = [&](size_t idx, uint64_t baseSize) {
     return g_useStreamRing ? StreamRingCapacity[idx] : baseSize;
@@ -1159,9 +1170,9 @@ void initialize() {
       g_useStreamRing = false;
       g_streamMapped = {};
     } else {
-      Log.info("Vulkan stream ring buffers active (vertex {} MiB, uniform {} MiB, index {} MiB, storage {} MiB)",
+      Log.info("Vulkan stream ring buffers active (vertex {} MiB, uniform {} MiB, index {} MiB, storage {} MiB{})",
                StreamRingCapacity[0] >> 20, StreamRingCapacity[1] >> 20, StreamRingCapacity[2] >> 20,
-               StreamRingCapacity[3] >> 20);
+               StreamRingCapacity[3] >> 20, aurora::memory::low_ram() ? "; low RAM" : "");
     }
   }
   g_streamBase = {};

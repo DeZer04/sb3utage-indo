@@ -3,6 +3,7 @@
 #ifdef AURORA_ENABLE_GX
 #include "gfx/common.hpp"
 #include "gfx/efb_ram_copy.hpp"
+#include "gfx/memory_guard.hpp"
 #include "gx/fifo.hpp"
 #include "gx/shader_info.hpp"
 #include "imgui.hpp"
@@ -1564,6 +1565,7 @@ wgpu::BindGroup encode_presentation_snapshot(wgpu::CommandEncoder& encoder,
 void shutdown() noexcept {
   stop_frame_worker();
 #ifdef AURORA_ENABLE_GX
+  memory::stop_monitor();
   stop_presenter();
   g_presentationImagePools = {};
   g_metalfxSlots = {};
@@ -2179,6 +2181,9 @@ bool begin_frame(bool pumpEvents = true) noexcept {
 void end_frame() {
 #ifdef AURORA_ENABLE_GX
   webgpu::fail_if_device_lost();
+  // Trims asked for (out of memory, onTrimMemory), the pipeline residency check, the memory log line: on the
+  // thread that owns the GX caches, before this frame is sealed (gfx/memory_guard.cpp).
+  memory::frame_maintenance();
 #endif
   if (!frame_worker_requested()) {
     end_frame_impl(true, true);
