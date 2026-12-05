@@ -5,9 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Patcher ISO SB3Utage</title>
 <meta name="description" content="Buat ISO Sengoku BASARA 3 Utage berbahasa Indonesia dari game milikmu (ISO atau RVZ), langsung di browser: untuk Dolphin (PC/Android) dan Wii.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@700;800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="../assets/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../assets/site.css">
+<script>try { const t = JSON.parse(localStorage.getItem('sb3ums.theme') || '""'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) { /* no storage */ }</script>
 <style>
 .intro .wrap { display: grid; gap: 14px; padding-block: 40px 22px; }
 .intro h1 { font-size: clamp(30px, 4.6vw, 44px); font-weight: 800; }
@@ -32,12 +33,15 @@
 .state.bad { color: var(--crimson); font-weight: 600; }
 .state.warn { color: var(--warn); font-weight: 600; }
 .dl { display: grid; gap: 8px; margin-top: 4px; }
-.dl a { display: flex; justify-content: space-between; gap: 10px; border: 1px solid var(--line); border-radius: 9px; padding: 9px 12px; text-decoration: none; color: var(--ink); background: var(--bg); }
+.dl a { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; border: 1px solid var(--line); border-radius: 9px; padding: 9px 12px; text-decoration: none; color: var(--ink); background: var(--bg); }
 .dl a.rec { border-color: var(--crimson); }
 .dl a span { color: var(--muted); font-size: 14px; white-space: nowrap; }
+.dl a span.tag { color: var(--crimson-ink); font-size: 11.5px; }
 .dl a b { font-weight: 600; }
 .tag { font-size: 11.5px; font-weight: 700; color: var(--crimson-ink); background: var(--crimson); border-radius: 5px; padding: 1px 6px; margin-left: 6px; }
-input[type=file] { font: 14px var(--body); max-width: 100%; }
+input[type=file] { font: 14px var(--body); max-width: 100%; min-height: 44px; color: var(--muted); }
+input[type=file]::file-selector-button { min-height: 44px; margin-right: 12px; padding: 8px 16px; border: 1.5px solid var(--crimson); border-radius: 10px; background: var(--paper); color: var(--crimson); font: 600 14px var(--body); cursor: pointer; }
+input[type=file]:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 .run { display: grid; gap: 12px; }
 progress { width: 100%; height: 14px; accent-color: var(--crimson); }
 .status { font-size: 14.5px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -48,18 +52,31 @@ progress { width: 100%; height: 14px; accent-color: var(--crimson); }
 .msg code { font-family: var(--mono); font-size: 13px; }
 .note { font-size: 14.5px; color: var(--muted); }
 details { border-top: 1px solid var(--line); padding-top: 12px; }
-summary { cursor: pointer; font-weight: 600; }
+summary { cursor: pointer; font-weight: 600; padding-block: 9px; }
 details li { margin: 6px 0; color: var(--muted); }
 </style>
 </head>
 <body>
+<!-- site header: the same on every sub-page -->
+<a class="skip" href="#isi">Lewati ke isi</a>
 <header class="top">
   <div class="wrap">
     <a class="mark" href="../">SB3<span>Utage</span></a>
-    <nav aria-label="Navigasi"><a href="../">Beranda</a><a href="../#unduh">Aplikasi Android</a><a href="https://github.com/DeZer04/sb3utage-indo/issues">Lapor masalah</a></nav>
+    <nav aria-label="Situs">
+      <a href="../">Beranda</a>
+      <a href="../#unduh">Unduh</a>
+      <a href="./" aria-current="page">Patcher ISO</a>
+      <a href="riivolution.html">Riivolution</a>
+      <a href="../modstudio/">Mod Studio</a>
+      <a href="https://t.me/deoexp">Lapor masalah</a>
+    </nav>
+    <div class="end">
+      <button class="theme-btn" type="button" data-theme-btn aria-label="Tema: ikuti sistem (klik untuk mengganti)"></button>
+    </div>
   </div>
 </header>
-<main>
+<!-- /site header -->
+<main id="isi">
   <section class="intro">
     <div class="wrap">
       <div class="eyebrow">Untuk Dolphin (PC &amp; Android) dan Wii</div>
@@ -141,13 +158,41 @@ details li { margin: 6px 0; color: var(--muted); }
     </div>
   </section>
 </main>
-<footer>
+<!-- site footer -->
+<footer class="site-foot">
   <div class="wrap">
-    <p>SB3Utage oleh DeZer04 · GNU GPL v3 · <a href="https://github.com/DeZer04/sb3utage-indo">Kode sumber</a> · Mesin patch yang sama dengan patcher Wii Basara 2 Heroes ID.</p>
-    <p>Dekompresi: <a href="https://github.com/101arrowz/fzstd">fzstd</a> dan <a href="https://github.com/101arrowz/fflate">fflate</a> oleh Arjun Barrett (MIT).</p>
-    <p>Fan project tidak resmi, tidak berafiliasi dengan Capcom. Gratis, bukan untuk dijual.</p>
+    <div class="cols">
+      <nav aria-label="SB3Utage"><h2>SB3Utage</h2><ul>
+        <li><a href="../#android">Unduh untuk Android</a></li>
+        <li><a href="../#pc">Unduh untuk PC</a></li>
+        <li><a href="https://github.com/DeZer04/sb3utage-indo/releases">Semua rilis</a></li>
+        <li><a href="https://github.com/DeZer04/sb3utage-indo">Kode sumber (GPL v3)</a></li>
+      </ul></nav>
+      <nav aria-label="Dolphin dan Wii"><h2>Dolphin &amp; Wii</h2><ul>
+        <li><a href="../patcher/">Patcher ISO</a></li>
+        <li><a href="../patcher/riivolution.html">Patcher Riivolution</a></li>
+        <li><a href="https://github.com/DeZer04/sengoku-basara-2-heroes-id/releases/tag/app-v1.1.1">Basara Indo Patcher (Android)</a></li>
+      </ul></nav>
+      <nav aria-label="Mod"><h2>Mod</h2><ul>
+        <li><a href="../modstudio/">Mod Studio (Beta)</a></li>
+        <li><a href="../modstudio/panduan.html">Panduan Mod Studio</a></li>
+        <li><a href="https://github.com/DeZer04/sb3utage-indo/blob/main/docs/sb3umod-spec.md">Format .sb3umod</a></li>
+      </ul></nav>
+      <nav aria-label="Bantuan"><h2>Bantuan</h2><ul>
+        <li><a href="https://t.me/deoexp">Telegram</a></li>
+        <li><a href="https://github.com/DeZer04/sb3utage-indo/issues">GitHub Issues</a></li>
+        <li><a href="https://saweria.co/deozz">Dukung di Saweria</a></li>
+      </ul></nav>
+    </div>
+    <div class="legal">
+      <p>SB3Utage oleh DeZer04. Perangkat lunak bebas di bawah GNU GPL v3, tanpa garansi apa pun.</p>
+      <p>Mesin patch yang sama dengan patcher Wii Basara 2 Heroes ID. Dekompresi: <a href="https://github.com/101arrowz/fzstd">fzstd</a> dan <a href="https://github.com/101arrowz/fflate">fflate</a> oleh Arjun Barrett (MIT).</p>
+      <p>Butuh game asli milik sendiri: aplikasi, patch, patcher, dan Mod Studio tidak berisi data game.</p>
+      <p>Fan project tidak resmi, tidak berafiliasi dengan Capcom. Sengoku BASARA adalah merek dagang milik Capcom.</p>
+    </div>
   </div>
 </footer>
+<!-- /site footer -->
 <script>
 const $ = id => document.getElementById(id);
 const REPO = 'DeZer04/sb3utage-indo';
@@ -492,5 +537,6 @@ $('verify-file').addEventListener('change', async e => {
   } catch (err) { setState(4, '✗ ' + err.message, 'bad'); }
 });
 </script>
+<script src="../assets/site.js"></script>
 </body>
 </html>
