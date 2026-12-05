@@ -152,6 +152,12 @@ void DamagedFileChecks()
     var folder = DamagedFile.Parse("file: files/x.arc\nhost: D:\\Game\\files\\x.arc\nsource: folder\nerror: missing\n", patchDir);
     Check(folder != null && folder.Where == DamagedFile.Source.GameFolder, "damaged note: an extracted game's file");
     Check(DamagedFile.Parse("", patchDir) == null, "damaged note: an empty note is none");
+    // As the PC build wrote it (2026-12-05, a patch file removed while the game ran): the host path mixes / and \.
+    var real = DamagedFile.Parse("file: /nativeWii/rom/jpn/select/story_00.arc\n" +
+                                 "host: F:/basara_work/pc_test_data/Riivolution/full/S3HJ08/nativeWii\\rom\\jpn\\select\\story_00.arc\n" +
+                                 "source: folder\nerror: host file is missing or cannot be opened\n",
+                                 @"F:\basara_work\pc_test_data\Riivolution");
+    Check(real != null && real.Where == DamagedFile.Source.Patch, "damaged note: the PC build's own note (a patch file, / and \\ mixed)");
     Tr.Init(Tr.Language.Indonesian);
     Check(image!.Body().Contains("Letaknya di 50% dari file.") && patch!.Body().Contains("tab Patch"), "damaged note: Indonesian advice");
     Tr.Init(Tr.Language.English);
