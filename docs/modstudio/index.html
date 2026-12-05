@@ -6,9 +6,7 @@
 <title>Mod Studio SB3Utage</title>
 <meta name="description" content="Buat mod Sengoku BASARA 3 Utage di browser: lihat karakter, peta, menu dan cutscene, ubah warna atau ganti tekstur, tukar senjata, lalu ekspor paket .sb3umod. Dibaca dari game milikmu sendiri.">
 <meta name="color-scheme" content="light dark">
-<link rel="icon" href="data:,">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@700;800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="icon" href="../assets/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../assets/site.css">
 <link rel="stylesheet" href="studio.css">
 <script>try { const t = localStorage.getItem('sb3ums.theme'); if (t === '"light"' || t === '"dark"') document.documentElement.dataset.theme = JSON.parse(t); } catch { /* no storage */ }</script>
@@ -19,7 +17,8 @@
 <div id="icons" hidden></div>
 
 <header class="appbar">
-  <a class="brand" href="../">SB3<span>Utage</span> <small>Mod Studio</small></a>
+  <a class="brand" href="../" title="Beranda SB3Utage">SB3<span>Utage</span> <small>Mod Studio</small></a>
+  <span class="beta-tag" title="Beta: belum semua fitur dicoba di dalam game">Beta</span>
   <nav class="appnav" id="appnav" aria-label="Bagian studio">
     <button class="nav" type="button" data-view="chars" id="navChars"><svg class="i" aria-hidden="true"><use href="#user"/></svg><span>Karakter</span></button>
     <button class="nav" type="button" data-view="map" id="mapBtn"><svg class="i" aria-hidden="true"><use href="#map"/></svg><span>Peta</span></button>
@@ -33,6 +32,17 @@
     <button class="chip" type="button" id="baseChip" aria-haspopup="dialog" title="Base: disc Jepang asli, atau Jepang + patch terjemahan"><svg class="i" aria-hidden="true"><use href="#languages"/></svg><span id="baseLabel">JP asli</span></button>
     <button class="iconbtn" type="button" id="themeBtn" aria-label="Tema"><svg class="i" aria-hidden="true"><use href="#monitor"/></svg></button>
     <button class="iconbtn" type="button" id="helpBtn" aria-label="Bantuan dan pintasan keyboard (?)"><svg class="i" aria-hidden="true"><use href="#circle-help"/></svg></button>
+    <details class="pop sitemenu" id="siteMenu">
+      <summary class="iconbtn" aria-label="Menu situs: beranda, panduan, patcher, lapor masalah" title="Menu situs"><svg class="i" aria-hidden="true"><use href="#menu"/></svg></summary>
+      <nav class="pop-body" aria-label="Situs SB3Utage">
+        <a href="panduan.html"><svg class="i" aria-hidden="true"><use href="#lightbulb"/></svg>Panduan Mod Studio</a>
+        <a href="../"><svg class="i" aria-hidden="true"><use href="#house"/></svg>Beranda SB3Utage</a>
+        <a href="../patcher/"><svg class="i" aria-hidden="true"><use href="#disc-3"/></svg>Patcher ISO (Dolphin &amp; Wii)</a>
+        <a href="../patcher/riivolution.html"><svg class="i" aria-hidden="true"><use href="#folder-open"/></svg>Patcher Riivolution</a>
+        <a href="https://t.me/deoexp"><svg class="i" aria-hidden="true"><use href="#external-link"/></svg>Lapor masalah (Telegram)</a>
+        <a href="https://github.com/DeZer04/sb3utage-indo/issues"><svg class="i" aria-hidden="true"><use href="#external-link"/></svg>GitHub Issues</a>
+      </nav>
+    </details>
   </div>
 </header>
 
@@ -45,6 +55,7 @@
       <p class="eyebrow">Beta · semua berjalan di browser-mu</p>
       <h1 id="startTitle">Mod Studio <em>Utage</em></h1>
       <p class="lead muted">Lihat karakter, peta, menu dan cutscene Sengoku BASARA 3 Utage, ubah warna atau ganti tekstur, tukar senjata, lalu ekspor paket <b>.sb3umod</b> untuk aplikasi SB3Utage atau Dolphin.</p>
+      <p class="small"><a href="panduan.html">Baru pertama kali? Baca panduannya</a> · butuh file game Jepang (S3HJ08) milikmu dan Chrome atau Edge.</p>
     </div>
     <div id="dropZone" class="drop" role="group" aria-labelledby="dropTitle">
       <svg class="i xl" aria-hidden="true"><use href="#folder-open"/></svg>
@@ -59,12 +70,26 @@
       <div id="startProgress" class="progress" hidden aria-live="polite"><div class="bar"></div><span id="startProgressText">Membaca…</span></div>
       <p id="startMsg" class="msg" role="status"></p>
     </div>
+    <section class="beta-note" aria-labelledby="betaTitle">
+      <h2 id="betaTitle"><svg class="i" aria-hidden="true"><use href="#info"/></svg>Masih Beta: yang sudah bisa dipakai</h2>
+      <ul>
+        <li>Paket <b>.sb3umod</b> bisa dipasang di aplikasi SB3Utage mulai versi <b>1.0.8.1</b> (segera hadir).</li>
+        <li>Sekarang sudah bisa: zip <b>Tes di Dolphin</b> (Riivolution) untuk Dolphin dan Wii, yang juga bisa disalin ke folder <span class="mono">SB3Utage/Riivolution</span> di HP.</li>
+        <li><b>Paket tekstur HD</b>: untuk folder <span class="mono">Load/Textures</span> di Dolphin, atau di SB3Utage lewat Pengaturan › Tekstur.</li>
+      </ul>
+    </section>
     <div class="cards">
       <section class="card"><h3><svg class="i" aria-hidden="true"><use href="#palette"/></svg>Warna &amp; tekstur</h3><p class="muted small">Ubah warna per bagian model, atau ekspor tekstur ke PNG, edit di aplikasi gambar, lalu impor lagi.</p></section>
       <section class="card"><h3><svg class="i" aria-hidden="true"><use href="#map"/></svg>Peta, menu, cutscene</h3><p class="muted small">Lihat tekstur di tempatnya di dalam game, klik untuk mengedit, hasilnya langsung terlihat.</p></section>
       <section class="card"><h3><svg class="i" aria-hidden="true"><use href="#package"/></svg>Ekspor mod</h3><p class="muted small">Paket <span class="mono">.sb3umod</span> untuk menu Mods aplikasi SB3Utage, zip untuk mencoba di Dolphin, atau paket tekstur HD.</p></section>
     </div>
     <p class="muted small"><svg class="i" aria-hidden="true"><use href="#shield-check"/></svg> File game tidak diunggah ke mana pun. Paket mod hanya berisi selisih dari disc asli, jadi aman dibagikan.</p>
+    <nav class="row start-links" aria-label="Halaman lain">
+      <a class="btn primary" href="panduan.html"><svg class="i" aria-hidden="true"><use href="#lightbulb"/></svg>Baca panduan</a>
+      <a class="btn quiet" href="../"><svg class="i" aria-hidden="true"><use href="#house"/></svg>Beranda</a>
+      <a class="btn quiet" href="../patcher/"><svg class="i" aria-hidden="true"><use href="#disc-3"/></svg>Patcher</a>
+      <a class="btn quiet" href="https://t.me/deoexp"><svg class="i" aria-hidden="true"><use href="#external-link"/></svg>Lapor masalah</a>
+    </nav>
   </div>
 </section>
 
@@ -331,11 +356,11 @@
     <section class="wstep" data-step="export" hidden>
       <h2>Ekspor</h2>
       <div class="cards export-cards">
-        <section class="card"><h3><svg class="i" aria-hidden="true"><use href="#package"/></svg>.sb3umod</h3><p class="muted small">Untuk menu Mods aplikasi SB3Utage (1.0.8.1 ke atas). Ini yang dibagikan.</p>
+        <section class="card"><h3><svg class="i" aria-hidden="true"><use href="#package"/></svg>.sb3umod</h3><p class="muted small">Untuk menu Mods aplikasi SB3Utage 1.0.8.1 ke atas (segera hadir). Ini yang dibagikan.</p>
           <button id="exportBtn" class="btn primary sm" type="button"><svg class="i" aria-hidden="true"><use href="#download"/></svg>Ekspor .sb3umod</button></section>
-        <section class="card"><h3><svg class="i" aria-hidden="true"><use href="#play"/></svg>Tes di Dolphin</h3><p class="muted small">Zip Riivolution: ekstrak ke folder Load/Riivolution Dolphin, lalu Start with Riivolution Patches.</p>
+        <section class="card"><h3><svg class="i" aria-hidden="true"><use href="#play"/></svg>Tes di Dolphin</h3><p class="muted small">Zip Riivolution: ekstrak ke folder Load/Riivolution Dolphin, lalu Start with Riivolution Patches. Bisa juga untuk Wii, atau disalin ke folder SB3Utage/Riivolution di HP.</p>
           <button id="riivBtn" class="btn quiet sm" type="button"><svg class="i" aria-hidden="true"><use href="#file-archive"/></svg>Zip Riivolution</button></section>
-        <section class="card"><h3><svg class="i" aria-hidden="true"><use href="#images"/></svg>Paket tekstur HD</h3><p class="muted small">Zip untuk Load/Textures Dolphin (Load Custom Textures). Nama mengikuti base yang dipilih di atas.</p>
+        <section class="card"><h3><svg class="i" aria-hidden="true"><use href="#images"/></svg>Paket tekstur HD</h3><p class="muted small">Zip untuk Load/Textures Dolphin (Load Custom Textures), atau di SB3Utage lewat Pengaturan › Tekstur. Nama mengikuti base yang dipilih di atas.</p>
           <button id="dolphinTexBtn" class="btn quiet sm" type="button"><svg class="i" aria-hidden="true"><use href="#download"/></svg>Zip tekstur Dolphin</button></section>
       </div>
       <pre id="modLog" class="log" aria-live="polite"></pre>
@@ -398,6 +423,7 @@
       <dt><kbd>Esc</kbd></dt><dd>Tutup panel atau dialog</dd>
     </dl>
     <p class="small muted">Tanda <span class="tip" aria-hidden="true"></span> menjelaskan istilah: arahkan kursor atau ketuk.</p>
+    <p class="small"><a href="panduan.html">Panduan lengkap Mod Studio</a> · <a href="https://t.me/deoexp">Lapor masalah</a></p>
   </div>
 </dialog>
 

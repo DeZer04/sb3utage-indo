@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Panduan Mod Studio SB3Utage</title>
+<meta name="description" content="Panduan singkat Mod Studio SB3Utage (Beta): buka game milikmu, ubah warna dan tekstur karakter, edit tekstur dari peta, menu, dan cutscene, lalu ekspor mod untuk SB3Utage, Dolphin, dan Wii.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="../assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../assets/site.css">
+<script>try { const t = JSON.parse(localStorage.getItem('sb3ums.theme') || '""'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) { /* no storage */ }</script>
+<style>
+/* The Mod Studio guide: short sections in the order a first mod is made, one column, phone first. */
+.intro { background: linear-gradient(180deg, var(--paper), var(--bg)); }
+.intro .wrap { display: grid; gap: var(--sp-4); padding-block: var(--sp-7) var(--sp-5); max-width: 880px; }
+.intro h1 { font-size: clamp(30px, 4.6vw, 46px); font-weight: 800; }
+.intro h1 em { font-style: normal; color: var(--crimson); }
+.toc { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: 0; padding: 0; list-style: none; }
+.toc a { display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 14px; border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--paper); color: var(--ink); text-decoration: none; font-size: var(--fs-sm); font-weight: 500; }
+.toc a:hover { border-color: var(--crimson); color: var(--crimson); }
+.guide { counter-reset: g; }
+.guide > .wrap { display: grid; gap: var(--sp-4); max-width: 880px; padding-block: var(--sp-6) var(--sp-7); }
+.part { padding: var(--sp-5); gap: var(--sp-3); }
+.part > h2 { font-size: var(--fs-xl); display: flex; align-items: baseline; gap: var(--sp-3); }
+.part > h2::before { counter-increment: g; content: counter(g); font: 800 15px/30px var(--display); color: var(--crimson); border: 1.5px solid var(--crimson); border-radius: 50%; width: 30px; height: 30px; text-align: center; flex: none; transform: translateY(-2px); }
+.part p, .part li { color: var(--muted); }
+.part ul, .part ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.part b, .part strong { color: var(--ink); }
+.part h3 { font-size: 17px; margin-top: var(--sp-2); }
+kbd { font: 13px var(--mono); border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; background: var(--surface-2); color: var(--ink); white-space: nowrap; }
+.ways td:first-child { font-weight: 600; color: var(--ink); white-space: nowrap; }
+.ways td { color: var(--muted); }
+.ways td:nth-child(2) { width: 26%; }
+.ways td b { color: var(--ink); }
+@media (max-width: 640px) {
+  .part { padding: var(--sp-4); }
+  /* the table as stacked rows on a phone */
+  .ways table, .ways tbody, .ways tr, .ways td { display: block; }
+  .ways thead { display: none; }
+  .ways tr { border-top: 1px solid var(--line); padding: var(--sp-3) var(--sp-4); }
+  .ways tr:first-child { border-top: 0; }
+  .ways td { border: 0; padding: 2px 0; white-space: normal !important; width: auto !important; }
+  .ways td[data-h]::before { content: attr(data-h) ": "; font-weight: 600; color: var(--ink); }
+  .ways td:first-child { font-size: 17px; font-family: var(--display); }
+}
+</style>
+</head>
+<body>
+<!-- site header: the same on every sub-page -->
+<a class="skip" href="#isi">Lewati ke isi</a>
+<header class="top">
+  <div class="wrap">
+    <a class="mark" href="../">SB3<span>Utage</span></a>
+    <nav aria-label="Situs">
+      <a href="../">Beranda</a>
+      <a href="../#unduh">Unduh</a>
+      <a href="./">Buka Mod Studio</a>
+      <a href="panduan.html" aria-current="page">Panduan</a>
+      <a href="../patcher/">Patcher</a>
+      <a href="https://t.me/deoexp">Lapor masalah</a>
+    </nav>
+    <div class="end">
+      <button class="theme-btn" type="button" data-theme-btn aria-label="Tema: ikuti sistem (klik untuk mengganti)"></button>
+    </div>
+  </div>
+</header>
+<!-- /site header -->
+
+<main id="isi">
+  <section class="intro">
+    <div class="wrap">
+      <p class="eyebrow">Panduan · Beta</p>
+      <h1>Panduan <em>Mod Studio</em></h1>
+      <p class="lead">Mod Studio membuat mod Sengoku BASARA 3 Utage di browser: ubah warna atau ganti tekstur karakter, tukar senjata, edit tekstur yang kamu lihat di peta, menu, dan cutscene, lalu ekspor modnya. Semuanya dibaca dari file game milikmu, langsung di perangkatmu.</p>
+      <div class="actions">
+        <a class="btn primary" href="./">Buka Mod Studio</a>
+        <a class="btn quiet" href="https://t.me/deoexp">Lapor masalah</a>
+      </div>
+      <ul class="toc" aria-label="Isi panduan">
+        <li><a href="#butuh">Yang dibutuhkan</a></li>
+        <li><a href="#buka">Buka game</a></li>
+        <li><a href="#karakter">Tekstur karakter</a></li>
+        <li><a href="#semua">Semua Tekstur</a></li>
+        <li><a href="#lihat">Peta, Menu, Cutscene</a></li>
+        <li><a href="#mod">Wizard Mod</a></li>
+        <li><a href="#ekspor">Ekspor &amp; pasang</a></li>
+        <li><a href="#batas">Batasan</a></li>
+        <li><a href="#kredit">Kredit &amp; lisensi</a></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="guide">
+    <div class="wrap">
+      <article class="tile part" id="butuh">
+        <h2>Yang kamu butuhkan</h2>
+        <ul>
+          <li>File game <b>Sengoku BASARA 3 Utage Jepang (<span class="mono">S3HJ08</span>)</b> milikmu sendiri: RVZ atau ISO hasil dump, atau folder hasil <i>Extract Entire Disc</i> di Dolphin. Mod Studio tidak menyertakan data game apa pun.</li>
+          <li><b>Chrome atau Edge</b> versi baru. Paling nyaman di PC dengan layar lebar; di HP bisa, tapi berat.</li>
+          <li>Opsional: file patch terjemahan (misalnya <span class="mono">SB3U-INDO-Full-v1.4.0.patch</span> dari <a href="https://github.com/DeZer04/sb3utage-indo/releases">halaman rilis</a>) kalau modmu untuk pemain yang memakai patch Indonesia.</li>
+        </ul>
+      </article>
+
+      <article class="tile part" id="buka">
+        <h2>Buka game</h2>
+        <ol>
+          <li>Buka <a href="./">Mod Studio</a>, lalu seret file RVZ/ISO ke kotak di tengah, atau tekan <b>Pilih file RVZ/ISO</b> atau <b>Pilih folder</b>.</li>
+          <li>Tunggu sampai daftar karakter muncul. Lain kali, tombol <b>Buka lagi</b> membuka file yang sama.</li>
+          <li>Main dengan patch Indonesia? Tekan tombol base di kanan atas (<b>JP asli</b>), pilih <b>JP + patch terjemahan</b>, lalu pilih file <span class="mono">.patch</span>-nya. Tekstur menu tampil dalam terjemahan, dan nama tekstur HD cocok dengan game berpatch.</li>
+        </ol>
+        <p>File game hanya dibaca di perangkatmu. Tidak ada yang diunggah ke mana pun.</p>
+      </article>
+
+      <article class="tile part" id="karakter">
+        <h2>Ubah tekstur atau warna karakter</h2>
+        <ol>
+          <li>Bagian <b>Karakter</b>: pilih karakter, lalu modelnya (kostum). Seret untuk memutar, roda mouse atau cubit untuk zoom.</li>
+          <li>Panel <b>Tekstur</b>: pilih satu tekstur. <b>Ekspor PNG</b>, edit di aplikasi gambar, lalu <b>Impor PNG</b>. <b>Kembalikan</b> membatalkan.</li>
+          <li><b>Ubah warna</b>: pilih bagiannya (seluruh tekstur, material yang dipilih, pulau UV, atau warna mirip), klik bagian itu di model, geser Hue, Saturasi, dan Kecerahan, lalu <b>Terapkan</b>.</li>
+          <li>Butuh lebih tajam? Di <b>Ukuran &amp; tekstur baru</b>, perbesar teksturnya, atau pisahkan satu bagian model ke tekstur sendiri supaya bisa dicat terpisah.</li>
+        </ol>
+        <p>Panel <b>Senjata</b> memasang model senjata dari set lain ke slot senjata karakter yang sama. Setiap perubahan langsung masuk ke mod: <kbd>Ctrl</kbd>+<kbd>Z</kbd> mengurungkan, <kbd>Ctrl</kbd>+<kbd>Y</kbd> mengulangi, dan daftar lengkapnya ada di <b>Perubahan</b> (kanan bawah).</p>
+      </article>
+
+      <article class="tile part" id="semua">
+        <h2>Semua Tekstur</h2>
+        <p>Semua tekstur di disc: menu, stage, efek, musuh, cutscene, dan karakter. Cari nama tekstur, atau saring per kategori, folder, dan ukuran. <b>Yang sudah diubah</b> menampilkan editanmu saja.</p>
+        <p>Klik satu tekstur untuk membuka detailnya: Ekspor dan Impor PNG, ubah warna (klik gambarnya untuk mengubah warna yang mirip saja), atau Kembalikan.</p>
+      </article>
+
+      <article class="tile part" id="lihat">
+        <h2>Peta, Menu, Cutscene: klik lalu edit</h2>
+        <p>Di tiga bagian ini kamu melihat tekstur di tempatnya di dalam game. Klik sesuatu untuk melihat teksturnya, lalu edit; hasilnya langsung terlihat.</p>
+        <ul>
+          <li><b>Peta</b>: pilih stage dan misi, lalu <b>Muat</b>. Terbang dengan <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>, <kbd>Q</kbd>/<kbd>E</kbd> untuk turun dan naik, <kbd>Shift</kbd> untuk cepat. Klik permukaan atau objek untuk melihat teksturnya.</li>
+          <li><b>Menu</b>: layout 2D game (menu dan HUD) digambar seperti di game. Klik satu bagian, lalu <b>Edit tekstur</b> membukanya di Semua Tekstur.</li>
+          <li><b>Cutscene</b>: adegan diputar dari datanya sendiri, dengan kamera, karakter, dan subtitle. Klik karakter atau objek untuk mengedit teksturnya.</li>
+        </ul>
+      </article>
+
+      <article class="tile part" id="mod">
+        <h2>Wizard Mod</h2>
+        <p>Bagian <b>Mod</b> membuat paketnya dalam empat langkah:</p>
+        <ol>
+          <li><b>Info</b>: ID (huruf kecil, jangan diganti saat merilis versi baru), nama, versi, pembuat, lisensi, base yang sudah kamu coba, dan gambar pratinjau (diambil dari tampilan 3D, atau pilih gambar sendiri).</li>
+          <li><b>Perubahan</b>: semua yang ada di mod, dan cara tekstur dikirim: <b>ganti di file game</b> (jalan di Wii asli, Dolphin, dan SB3Utage) atau <b>paket tekstur HD</b> (untuk tekstur yang lebih besar dari aslinya).</li>
+          <li><b>Periksa</b>: paket dibuat lalu diterapkan ulang ke game-mu, persis seperti di aplikasi. Masalahnya terlihat sebelum dibagikan.</li>
+          <li><b>Ekspor</b>: pilih salah satu dari tiga jenis di bawah.</li>
+        </ol>
+        <p>Mau memperbaiki mod lama? <b>Buka .sb3umod</b> di bagian Mod memuatnya kembali ke studio. Naikkan <b>Versi</b> setiap kali merilis ulang.</p>
+      </article>
+
+      <article class="tile part" id="ekspor">
+        <h2>Tiga jenis ekspor dan cara memasangnya</h2>
+        <div class="table ways">
+          <table>
+            <thead><tr><th>Ekspor</th><th>Dipakai di</th><th>Cara pasang</th></tr></thead>
+            <tbody>
+              <tr>
+                <td>.sb3umod</td>
+                <td data-h="Dipakai di">SB3Utage <b>1.0.8.1</b> ke atas (segera hadir)</td>
+                <td data-h="Cara pasang">Menu Mods di aplikasi. Ini yang dibagikan ke pemain lain: isinya hanya selisih dari disc asli.</td>
+              </tr>
+              <tr>
+                <td>Tes di Dolphin<br><span class="small muted">zip Riivolution</span></td>
+                <td data-h="Dipakai di">Dolphin, Wii, dan SB3Utage</td>
+                <td data-h="Cara pasang"><b>Dolphin:</b> ekstrak ke folder <span class="mono">Load/Riivolution</span>, klik kanan game › <i>Start with Riivolution Patches</i>, aktifkan <b>Mods</b>, mulai dari awal (jangan muat state). <b>Wii:</b> ekstrak ke kartu SD, jalankan lewat Riivolution. <b>SB3Utage:</b> salin isi zip ke folder <span class="mono">SB3Utage/Riivolution</span> di HP, lalu pilih di tab Patch.</td>
+              </tr>
+              <tr>
+                <td>Paket tekstur HD</td>
+                <td data-h="Dipakai di">Dolphin dan SB3Utage (bukan Wii asli)</td>
+                <td data-h="Cara pasang"><b>Dolphin:</b> ekstrak ke folder <span class="mono">Load/Textures</span> (jadi <span class="mono">Load/Textures/S3HJ08/…</span>), lalu nyalakan <i>Graphics › Advanced › Load Custom Textures</i>. <b>SB3Utage:</b> Pengaturan › Tekstur, impor zip-nya.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+
+      <article class="tile part" id="batas">
+        <h2>Batasan</h2>
+        <ul>
+          <li><b>Masih Beta.</b> Belum semua fitur dicoba di dalam game. Coba dulu modmu (Tes di Dolphin) sebelum membagikannya, dan laporkan masalah di <a href="https://t.me/deoexp">Telegram</a> atau <a href="https://github.com/DeZer04/sb3utage-indo/issues">GitHub Issues</a>.</li>
+          <li><b>.sb3umod</b> baru bisa dipasang di SB3Utage 1.0.8.1 (segera hadir). Sampai saat itu, pakai zip Riivolution atau paket tekstur HD.</li>
+          <li><b>Base JP atau Indonesia.</b> Patch terjemahan mengubah sebagian besar tekstur menu dan HUD. Tekstur UI yang diedit di base JP tidak cocok di game berpatch, dan sebaliknya. Untuk mod UI, pilih base yang dipakai pemainmu, atau di langkah Perubahan pilih nama tekstur untuk <b>JP dan base terjemahan</b>.</li>
+          <li>Tekstur yang lebih besar dari aslinya hanya ikut di paket tekstur HD, jadi tidak tampil di Wii asli.</li>
+          <li>SB3Utage memakai satu patch sekaligus: selama zip Riivolution dipilih di tab Patch, patch terjemahan tidak aktif. Mod bersama terjemahan menunggu .sb3umod di 1.0.8.1.</li>
+          <li>Butuh memori: di HP dengan RAM kecil, browser bisa menutup tab saat membuka peta besar.</li>
+        </ul>
+      </article>
+
+      <article class="tile part" id="kredit">
+        <h2>Kredit dan lisensi</h2>
+        <ul>
+          <li>Mod Studio bagian dari SB3Utage oleh DeZer04, perangkat lunak bebas di bawah <b>GNU GPL v3</b>. <a href="https://github.com/DeZer04/sb3utage-indo">Kode sumber</a>: <span class="mono">docs/modstudio</span> dan <span class="mono">tools/modstudio</span>.</li>
+          <li><b>Tidak ada data game yang disertakan atau diunggah.</b> Model, tekstur, dan gerakan dibaca dari file game milikmu di browser. Paket mod hanya berisi selisih dari disc asli dan isi buatanmu sendiri.</li>
+          <li>Komponen: three.js r170 dan fflate 0.8.2 (MIT), fzstd (MIT), ikon Lucide (ISC), huruf IBM Plex dan Shippori Mincho (SIL OFL). Rinciannya di <a href="https://github.com/DeZer04/sb3utage-indo/blob/main/docs/modstudio/THIRD-PARTY.md">THIRD-PARTY.md</a>.</li>
+          <li>Format <span class="mono">.sb3umod</span> terbuka: <a href="https://github.com/DeZer04/sb3utage-indo/blob/main/docs/sb3umod-spec.md">spesifikasinya</a> untuk alat lain.</li>
+          <li>Hormati pembuat lain: jangan membagikan ulang mod orang lain tanpa izin, dan isi kolom Lisensi di modmu.</li>
+        </ul>
+      </article>
+    </div>
+  </section>
+</main>
+
+<!-- site footer -->
+<footer class="site-foot">
+  <div class="wrap">
+    <div class="cols">
+      <nav aria-label="SB3Utage"><h2>SB3Utage</h2><ul>
+        <li><a href="../#android">Unduh untuk Android</a></li>
+        <li><a href="../#pc">Unduh untuk PC</a></li>
+        <li><a href="https://github.com/DeZer04/sb3utage-indo/releases">Semua rilis</a></li>
+        <li><a href="https://github.com/DeZer04/sb3utage-indo">Kode sumber (GPL v3)</a></li>
+      </ul></nav>
+      <nav aria-label="Dolphin dan Wii"><h2>Dolphin &amp; Wii</h2><ul>
+        <li><a href="../patcher/">Patcher ISO</a></li>
+        <li><a href="../patcher/riivolution.html">Patcher Riivolution</a></li>
+        <li><a href="https://github.com/DeZer04/sengoku-basara-2-heroes-id/releases/tag/app-v1.1.1">Basara Indo Patcher (Android)</a></li>
+      </ul></nav>
+      <nav aria-label="Mod"><h2>Mod</h2><ul>
+        <li><a href="../modstudio/">Mod Studio (Beta)</a></li>
+        <li><a href="../modstudio/panduan.html">Panduan Mod Studio</a></li>
+        <li><a href="https://github.com/DeZer04/sb3utage-indo/blob/main/docs/sb3umod-spec.md">Format .sb3umod</a></li>
+      </ul></nav>
+      <nav aria-label="Bantuan"><h2>Bantuan</h2><ul>
+        <li><a href="https://t.me/deoexp">Telegram</a></li>
+        <li><a href="https://github.com/DeZer04/sb3utage-indo/issues">GitHub Issues</a></li>
+        <li><a href="https://saweria.co/deozz">Dukung di Saweria</a></li>
+      </ul></nav>
+    </div>
+    <div class="legal">
+      <p>SB3Utage oleh DeZer04. Perangkat lunak bebas di bawah GNU GPL v3, tanpa garansi apa pun.</p>
+      <p>Mod Studio memakai <a href="https://threejs.org/">three.js</a> dan <a href="https://github.com/101arrowz/fflate">fflate</a> (MIT) serta ikon <a href="https://lucide.dev/">Lucide</a> (ISC); rinciannya di <a href="https://github.com/DeZer04/sb3utage-indo/blob/main/docs/modstudio/THIRD-PARTY.md">THIRD-PARTY.md</a>.</p>
+      <p>Butuh game asli milik sendiri: aplikasi, patch, patcher, dan Mod Studio tidak berisi data game.</p>
+      <p>Fan project tidak resmi, tidak berafiliasi dengan Capcom. Sengoku BASARA adalah merek dagang milik Capcom.</p>
+    </div>
+  </div>
+</footer>
+<!-- /site footer -->
+<script src="../assets/site.js"></script>
+</body>
+</html>

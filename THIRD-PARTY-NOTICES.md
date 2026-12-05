@@ -169,6 +169,13 @@ fzstd (<https://github.com/101arrowz/fzstd>) and fflate (<https://github.com/101
 Barrett, MIT licensed. `docs/patcher/disc/vendor/` holds the unmodified minified builds with their license
 texts; the website's ISO patcher decompresses RVZ (Zstandard) and the patch payload (zlib) with them.
 
+### The website's Mod Studio and fonts
+
+The Mod Studio (`docs/modstudio/`) vendors three.js r170 and its OrbitControls (MIT), fflate 0.8.2 (MIT) and a
+subset of the Lucide 0.460.0 icons (ISC), unmodified, with their licence texts; `docs/modstudio/THIRD-PARTY.md`
+lists them. The website serves IBM Plex Sans, IBM Plex Mono and Shippori Mincho B1 itself (`docs/assets/fonts/`,
+Google Fonts subsets, SIL Open Font License 1.1, licence texts beside the font files).
+
 ---
 
 ## Fetched at build time and redistributed in release builds

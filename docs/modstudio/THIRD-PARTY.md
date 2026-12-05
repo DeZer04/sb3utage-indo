@@ -11,11 +11,11 @@ motion is read at runtime from the player's own disc image or extracted folder, 
 | fzstd | as vendored by the ISO patcher | MIT | `../patcher/disc/vendor/fzstd.js` (shared, not copied) | Zstandard groups of RVZ files |
 | SB3Utage disc engine | this repository | GPL-3.0 | `../patcher/disc/engine.js` (shared) | RVZ / Wii ISO reading |
 | Lucide icons | 0.460.0 (npm `lucide-static`, a subset of `icons/*.svg`) | ISC (portions MIT, Feather) | `vendor/lucide-0.460.0/sprite.svg` (the SVG paths as `<symbol>`s, nothing else changed), licence in `LICENSE` | the studio's icons |
-| IBM Plex Sans / Mono, Shippori Mincho B1 | Google Fonts | SIL OFL 1.1 | loaded from fonts.googleapis.com, like the rest of the site | page text |
+| IBM Plex Sans / Mono, Shippori Mincho B1 | Google Fonts subsets (Latin, Latin Extended; 宴 alone for the banner) | SIL OFL 1.1 | served by the site: `../assets/fonts/*.woff2`, licences `../assets/fonts/OFL-*.txt` | page text |
 
 The files under `vendor/` are unmodified copies of the npm packages named above (`three@0.170.0`,
 `fflate@0.8.2`; the Lucide sprite is the listed SVGs of `lucide-static@0.460.0` wrapped as symbols), pinned by version;
-nothing is fetched from a CDN at runtime.
+nothing is fetched from a CDN at runtime (the fonts come from the site too).
 
 Written for the studio (no third-party code): the CMPR (GX DXT1) encoder and the GX texture decoders (`js/tex.js`;
 gctex, GPL-2.0-or-later, was a reference for the format only), the VCDIFF encoder (`js/vcdiff.js`, RFC 3284), the
