@@ -53,9 +53,11 @@ public static class UpdateCheck
             if (json.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True) continue;
             var tag = PatchStore.OptString(json, "tag_name", null);
             if (tag == null) continue;
+            // PC releases are tagged pc-v<version> (the Android app reads a tag it can't parse as 0.x and leaves it).
+            var version = tag.StartsWith("pc-", StringComparison.OrdinalIgnoreCase) ? tag[3..] : tag;
             var release = new Release
             {
-                Version = tag.TrimStart('v', 'V'),
+                Version = version.TrimStart('v', 'V'),
                 Page = PatchStore.OptString(json, "html_url", "") ?? "",
             };
             if (json.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)

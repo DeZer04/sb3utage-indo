@@ -1099,6 +1099,13 @@ internal sealed class MainForm : Form
             code = 0;
         }
         process.Dispose();
+        // The game stopped on a game file it couldn't read: what to do, and the tab to do it in.
+        if (DamagedFile.Take(setup.Layout) is { } damage)
+        {
+            ShowTab(damage.Where == DamagedFile.Source.Patch ? PatchTab : GameTab);
+            Ui.Error(this, Tr.T("Damaged game file"), damage.Body(), damage.Host + "\n" + damage.Error);
+            return;
+        }
         // A start that ends at once with an error (a missing DLL: 0xC0000135) shows nothing of its own.
         if (code != 0 && Environment.TickCount64 - gameStarted < 15000)
         {

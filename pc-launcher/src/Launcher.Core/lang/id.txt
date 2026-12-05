@@ -176,3 +176,12 @@ Ready to play	Siap dimainkan
 With 	Dengan 
 Installing 	Memasang 
 Version	Versi
+Damaged game file	File game rusak
+The game stopped because it couldn't read this file from your game file (ISO or RVZ):	Game berhenti karena tidak bisa membaca file ini dari file game milikmu (ISO atau RVZ):
+That part of the game file is damaged or missing.	Bagian file game itu rusak atau hilang.
+It is at %d%% of the file.	Letaknya di %d%% dari file.
+This usually means the download or copy didn't finish or got corrupted. The launcher can't repair it: download or copy the game file again, then choose the new one in the Game tab. Dolphin can check a copy (right-click the game > Properties > Verify).	Biasanya ini karena unduhan atau salinannya belum selesai atau rusak. Launcher tidak bisa memperbaikinya: unduh atau salin lagi file game-nya, lalu pilih file yang baru di tab Game. Dolphin bisa memeriksa salinannya (klik kanan game > Properties > Verify).
+The game stopped because a file of the translation patch is missing or damaged:	Game berhenti karena ada file patch terjemahan yang hilang atau rusak:
+Install the patch again in the Patch tab.	Pasang lagi patch-nya di tab Patch.
+The game stopped because one of the game's files is missing or damaged:	Game berhenti karena salah satu file game hilang atau rusak:
+Extract the game again with Dolphin (right-click the game > Extract Entire Disc), or choose your ISO or RVZ in the Game tab.	Ekstrak lagi game-nya dengan Dolphin (klik kanan game > Extract Entire Disc), atau pilih ISO atau RVZ milikmu di tab Game.

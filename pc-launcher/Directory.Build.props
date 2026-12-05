@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
-    <!-- The PC launcher's version (shown in its window and sent as its User-Agent). -->
-    <Version>0.1.0</Version>
+    <!-- The PC launcher's version (shown in its window and sent as its User-Agent): the PC release's. -->
+    <Version>1.0.8</Version>
     <Authors>DeZer04</Authors>
     <Copyright>SB3Utage contributors, GPL-3.0</Copyright>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>

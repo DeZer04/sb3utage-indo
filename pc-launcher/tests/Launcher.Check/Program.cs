@@ -134,7 +134,27 @@ void Unit(string? catalogJson)
     ConfigChecks();
     LaunchConfigChecks();
     HeaderChecks();
+    DamagedFileChecks();
     if (catalogJson != null) CatalogChecks(File.ReadAllText(catalogJson));
+}
+
+// The game's note on a game file it couldn't read (runtime dvd.cpp FailDamagedGameFile), as the launcher reads it.
+void DamagedFileChecks()
+{
+    const string patchDir = @"C:\Users\p\Documents\SB3Utage\Riivolution";
+    var image = DamagedFile.Parse("file: files/nativeWii/rom/battle.arc\nhost: F:\\Games\\utage.rvz\\files\\nativeWii\\rom\\battle.arc\n" +
+                                  "source: image\nerror: RVZ chunk looks damaged [D-RVZ-3 @0x80000000]\nimage size: 4294967296\n", patchDir);
+    Check(image != null && image.Where == DamagedFile.Source.Image && image.Percent == 50 && image.File == "files/nativeWii/rom/battle.arc",
+        "damaged note: an ISO/RVZ read in place, half way in");
+    var patch = DamagedFile.Parse("file: files/nativeWii/msg/a.arc\nhost: C:\\Users\\p\\Documents\\SB3Utage\\Riivolution\\full\\S3HJ08\\a.arc\n" +
+                                  "source: folder\nerror: the file is shorter than listed\n", patchDir);
+    Check(patch != null && patch.Where == DamagedFile.Source.Patch && patch.Percent == -1, "damaged note: a patch's file");
+    var folder = DamagedFile.Parse("file: files/x.arc\nhost: D:\\Game\\files\\x.arc\nsource: folder\nerror: missing\n", patchDir);
+    Check(folder != null && folder.Where == DamagedFile.Source.GameFolder, "damaged note: an extracted game's file");
+    Check(DamagedFile.Parse("", patchDir) == null, "damaged note: an empty note is none");
+    Tr.Init(Tr.Language.Indonesian);
+    Check(image!.Body().Contains("Letaknya di 50% dari file.") && patch!.Body().Contains("tab Patch"), "damaged note: Indonesian advice");
+    Tr.Init(Tr.Language.English);
 }
 
 void ConfigChecks()

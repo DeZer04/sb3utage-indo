@@ -220,6 +220,10 @@ public sealed class GameSetup
         foreach (var (name, value) in environment) start.Environment[name] = value;
         // The data folder the launcher set up (Config.toml, patches): the game uses it, whatever it would find itself.
         start.Environment[RuntimeLayout.DataDirVariable] = Layout.DataDir;
+        // A game file it can't read: the game leaves a note there before it ends (DamagedFile, shown once it closed).
+        var note = DamagedFile.NotePath(Layout);
+        try { File.Delete(note); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        start.Environment["BASARA_DAMAGED_FILE_NOTE"] = note;
         var process = new Process { StartInfo = start, EnableRaisingEvents = exited != null };
         if (exited != null) process.Exited += (_, _) => exited(process);
         if (!process.Start()) throw new PatchException(Tr.T("The game didn't start."));
