@@ -552,6 +552,10 @@ final class Mods {
             } else if (e.on && refused.containsKey(e.mod.id)) {
                 lines.add(Tr.t("Off: ") + refused.get(e.mod.id));
             }
+            // Its texture pack made for the other base (the Japanese game, or a patch: TextureBase).
+            final File textures = e.on ? e.mod.textures() : null;
+            final String base = textures != null ? TexturePacks.modBaseWarning(mf.texturesBase, textures) : null;
+            if (base != null) lines.add(base);
             out.put(e.mod.id, lines);
         }
         final Map<String, Set<String>> overrides = info != null ? info.overriddenBy : ModLayer.overrides(plan.applyOrder);

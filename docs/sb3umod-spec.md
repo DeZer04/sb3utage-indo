@@ -38,6 +38,7 @@ preview.jpg              optional, ≤ 512 KB, shown in mod lists
   "description": "…",
   "license": "…",                      // optional
   "app_min": "1.0.8.1",                // optional: oldest SB3Utage that can play it
+  "textures_base": ["full@1.4.0"],     // optional: the bases textures/ fits: "jp", "<patch id>@<version>" (or one string)
   "bases": {"any": true, "tested": ["jp", "full@1.4.0", "full-sn@1.4.0"]},
   "requires": [],                      // ids of mods that must be active (and earlier in the order)
   "conflicts": [],                     // ids that must not be active together with this one
@@ -98,6 +99,13 @@ For each target path, in a stable order:
 - `requires` / `conflicts` are checked before merging; a broken rule keeps the mod off with a reason.
   Of two conflicting mods the higher one in the order stays on. A required mod must be lower in the order
   (applied earlier) than the mod that requires it.
+- `textures/` plays ahead of the player's own texture mods and of the patch's textures (the order the game gets:
+  .sb3umod mods top first, the ticked texture mods, the active patch's `Textures/`, the HD cache). Texture names
+  carry the texture's hash, and a translation patch redraws many menu and text textures, so a pack made on the
+  Japanese game misses those on a patch and the other way round. `textures_base` lists the bases its names fit (the
+  same tags as `bases.tested`; a single string is read as a list of one); the app warns when none of them is the
+  base in use (Full Indo + Sin-Nohara counts as Full Indo) and the pack's names differ between the bases (assets/texture_bases maps, tools/u_texture_basemap.py). Without the field the app
+  judges by the names alone.
 - `bases.any: false`: the mod plays only on a base whose tag (`full@1.4.0`) or bare id (`full`, `jp`) is in
   `bases.tested`.
 - A `patch`/`replace` target member missing from the base (the patch removed it) is inserted after its

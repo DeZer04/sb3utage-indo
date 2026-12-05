@@ -370,9 +370,12 @@ public final class GameActivity extends SDLActivity
             appliedSustained = sustainedMode();
             if (appliedSustained) Os.setenv("BASARA_CPU_BOOST", "0", false);
             if (settings.recordingAudio()) Os.setenv("BASARA_AUDIO_RECORDABLE", "1", false);
-            // Low RAM (ARMSX2 caps its texture pools on weak phones): a smaller cache for replaced textures.
+            // The replaced textures kept on the GPU (on a phone, in its RAM): a quarter of the RAM up to 4 GB, 256 MB
+            // with 4.5 GB or less (192 MB with HD Textures). Before 1.0.8.1 every phone from 4.6 GB had 4 GB.
             final long ram = DeviceProfile.ramMb(this);
-            if (ram > 0 && ram < 4608) Os.setenv("AURORA_REPLACEMENT_CACHE_MB", settings.hdTextures() != 0 ? "192" : "512", false);
+            if (ram > 0) {
+                Os.setenv("AURORA_REPLACEMENT_CACHE_MB", String.valueOf(replacementCacheMb(ram, settings.hdTextures() != 0)), false);
+            }
             // Upload Memory: Auto leaves the choice to the start-up measurement (vk_webgpu.cpp).
             if (settings.uploadMemory() != 0) {
                 Os.setenv("AURORA_VK_CACHED_STAGING", settings.uploadMemory() == 2 ? "1" : "0", false);
@@ -669,6 +672,12 @@ public final class GameActivity extends SDLActivity
         rumblePoll.removeCallbacks(pollRumble);
         rumblePoll.post(pollRumble);
         hideSystemBars();
+    }
+
+    /** AURORA_REPLACEMENT_CACHE_MB for a phone with `ramMb` of RAM (aurora texture_replacement.cpp replacement_budget). */
+    static long replacementCacheMb(long ramMb, boolean hdTextures) {
+        if (ramMb < 4608) return hdTextures ? 192 : 256;
+        return Math.min(4096, ramMb / 4);
     }
 
     @Override

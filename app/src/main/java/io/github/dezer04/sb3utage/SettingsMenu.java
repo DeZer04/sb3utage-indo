@@ -553,8 +553,8 @@ final class SettingsMenu {
         for (int i = 0; i < scales.length; ++i) if (scales[i] == settings.textureScale()) selected = i;
         restart(null);
         choiceRow(Tr.t("Texture Size"), Tr.t("For the textures of mods and of Full Indo + Sin-Nohara Textures: "
-                        + "smaller ones need less RAM and load faster on a weak phone. 2x stays sharp, 1x is the "
-                        + "game's own size."),
+                        + "smaller ones take less GPU memory (RAM on a phone) and upload faster; reading the files "
+                        + "takes as long. 2x stays sharp, 1x is the game's own size."),
                 new String[] {Tr.t("Full"), "2x", "1x"}, selected, true,
                 which -> settings.setTextureScale(scales[which]));
     }
@@ -606,11 +606,15 @@ final class SettingsMenu {
         final java.io.File root = AppFiles.textureDir();
         final java.util.List<TexturePacks.Pack> packs = TexturePacks.load(settings, root);
         final boolean enabled = settings.customTextures();
-        used = TexturePacks.used(root);
-        TexturePacks.countMissing(activity, root, packs, () -> {
+        // What the game plays, first wins: .sb3umod mods, the ticked texture mods, the patch's own textures.
+        final java.util.List<TextureNames.Layer> layers = TexturePacks.layers(activity, settings, root, packs);
+        used = TexturePacks.used(root, layers);
+        TexturePacks.countMissing(activity, root, packs, layers, () -> {
             if (section == TEXTURES) show(section);
         });
-        final java.util.Map<String, Integer> overridden = TexturePacks.overridden(packs);
+        final java.util.Map<String, Integer> overridden = TexturePacks.overridden(layers);
+        TextureNames.Layer patchLayer = null;
+        for (TextureNames.Layer l : layers) if (l.kind == TextureNames.PATCH) patchLayer = l;
         showTextureStatus(packs, overridden, enabled, folder);
 
         group(Tr.t("Texture Mod Folders") + (inGame ? "  " + Tr.t("⟳ Restart") : ""));
@@ -619,9 +623,10 @@ final class SettingsMenu {
                     Ui.SECONDARY);
         } else {
             note(Tr.t("Tap a mod to tick it, i for what was found in it. The higher mod wins when two change the "
-                    + "same texture."), Ui.MUTED);
+                    + "same texture, and every mod wins over the patch's own textures (last row)."), Ui.MUTED);
         }
         for (int i = 0; i < packs.size(); ++i) packRow(packs, i, enabled, overridden);
+        if (patchLayer != null) patchTexturesRow(patchLayer, overridden.get(patchLayer.id));
         if (packs.size() > 1) {
             final LinearLayout bulk = new LinearLayout(activity);
             for (int on = 1; on >= 0; --on) {
@@ -804,6 +809,12 @@ final class SettingsMenu {
         if (empty > 0) note(Tr.t("⚠ A ticked mod has no texture the game can use: tap i on it."), Ui.WARNING);
         if (notSeen > 0) note(Tr.t("⚠ A ticked mod matches none of the textures in Dump: it may be for another "
                 + "game or version (this one is S3HJ08)."), Ui.WARNING);
+        for (TexturePacks.Pack p : packs) {
+            if (!p.on) continue;
+            final String base = TexturePacks.baseWarning(TexturePacks.info(p.name),
+                    p.name.equals(TexturePacks.LOOSE) ? Tr.t("(Loose files)") : p.name);
+            if (base != null) note(base, Ui.WARNING);
+        }
         if (conflicts > 0) note(String.format(java.util.Locale.ROOT, Tr.t("%d textures are in more than one ticked "
                 + "mod: the higher mod's are used."), conflicts), Ui.MUTED);
         final long ram = DeviceProfile.ramMb(activity);
@@ -846,6 +857,9 @@ final class SettingsMenu {
             color = Ui.WARNING;
         } else if (pack.on && enabled && used.containsKey(pack.name) && used.get(pack.name).failed > 0) {
             status = String.format(java.util.Locale.ROOT, Tr.t("⚠ %d failed"), used.get(pack.name).failed);
+            color = Ui.WARNING;
+        } else if (pack.on && enabled && TexturePacks.baseShort(info) != null) {
+            status = TexturePacks.baseShort(info);
             color = Ui.WARNING;
         } else if (pack.on && enabled && used.containsKey(pack.name) && used.get(pack.name).ok > 0) {
             status = String.format(java.util.Locale.ROOT, Tr.t("✓ %d in use"), used.get(pack.name).ok);
@@ -893,6 +907,76 @@ final class SettingsMenu {
         rows.addView(row, Ui.matchWidth(0));
     }
 
+    /**
+     * The active patch's own textures: a fixed row under the texture mods (the game plays them after every mod, with
+     * the patch, whether Use Texture Mods is on or not), with how many of them a mod above covers.
+     */
+    private void patchTexturesRow(TextureNames.Layer patch, Integer lost) {
+        final LinearLayout row = new LinearLayout(activity);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(3), 0, dp(3));
+        row.addView(Ui.toggle(activity, true));
+        final TextView name = Ui.text(activity, Tr.t("Patch textures: ") + patch.label, 13, Ui.TEXT);
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        final LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        nameParams.leftMargin = dp(8);
+        row.addView(name, nameParams);
+        final TexturePacks.Info info = TexturePacks.info(patch.id);
+        final TexturePacks.Used u = used.get(patch.id);
+        final String status;
+        int color = Ui.SECONDARY;
+        if (info == null) {
+            status = "…";
+        } else if (u != null && u.failed > 0) {
+            status = String.format(java.util.Locale.ROOT, Tr.t("⚠ %d failed"), u.failed);
+            color = Ui.WARNING;
+        } else if (u != null && u.ok > 0) {
+            status = String.format(java.util.Locale.ROOT, Tr.t("✓ %d in use"), u.ok);
+            color = Ui.SUCCESS;
+        } else if (lost != null && lost > 0) {
+            status = String.format(java.util.Locale.ROOT, Tr.t("%d files, %d covered"), info.valid, lost);
+        } else {
+            status = String.format(java.util.Locale.ROOT, Tr.t("%d files"), info.valid);
+        }
+        final TextView files = Ui.text(activity, status, 12, color);
+        files.setSingleLine(true);
+        row.addView(files);
+        final TextView about = Ui.chip(activity, "i", false, info != null, v -> showPatchTexturesInfo(patch, lost));
+        about.setPadding(0, 0, 0, 0);
+        final LinearLayout.LayoutParams aboutParams = new LinearLayout.LayoutParams(dp(30), dp(28));
+        aboutParams.leftMargin = dp(8);
+        row.addView(about, aboutParams);
+        // Where the arrows of a mod are: room kept so the columns line up.
+        final android.view.View gap = new android.view.View(activity);
+        row.addView(gap, new LinearLayout.LayoutParams(dp(64), dp(28)));
+        rows.addView(row, Ui.matchWidth(0));
+    }
+
+    private void showPatchTexturesInfo(TextureNames.Layer patch, Integer lost) {
+        final TexturePacks.Info i = TexturePacks.info(patch.id);
+        if (i == null) return;
+        final Sheet sheet = new Sheet(activity, Tr.t("Patch textures: ") + patch.label, null);
+        sheet.paragraph(String.format(java.util.Locale.ROOT, Tr.t("%d textures that come with the patch in use (%s). "
+                + "They show while the patch is on, with Use Texture Mods on or off, after every mod: a mod that "
+                + "changes the same texture wins."), i.valid, megabytes(i.bytes)));
+        final TexturePacks.Used u = used.get(patch.id);
+        if (u != null && u.ok > 0) {
+            sheet.paragraph(String.format(java.util.Locale.ROOT, inGame ? Tr.t("%d of them are in use in the game now.")
+                    : Tr.t("%d of them were used the last time in game."), u.ok));
+        }
+        if (u != null && u.failed > 0) {
+            sheet.warning(String.format(java.util.Locale.ROOT, Tr.t("%d could not be read by the game"), u.failed),
+                    Tr.t("The file is damaged or not a real PNG or DDS. For example:") + " " + u.failedSample);
+        }
+        if (lost != null && lost > 0) {
+            sheet.paragraph(String.format(java.util.Locale.ROOT, Tr.t("%d of them are also in your mods, so the "
+                    + "mods' are used."), lost));
+        }
+        sheet.action(Tr.t("Close"), null, true, false, null).show();
+    }
+
     /** What the scan found in one mod, and what each problem means. */
     private void showPackInfo(TexturePacks.Pack pack, Integer lost) {
         final TexturePacks.Info i = TexturePacks.info(pack.name);
@@ -928,8 +1012,8 @@ final class SettingsMenu {
                     + "has shown on this phone)."), i.seen));
         }
         if (lost != null && lost > 0) {
-            sheet.paragraph(String.format(java.util.Locale.ROOT, Tr.t("%d are also in a mod above this one, so "
-                    + "that mod's are used. Move this mod up to use its own."), lost));
+            sheet.paragraph(String.format(java.util.Locale.ROOT, Tr.t("%d are also in a mod above this one (or in a "
+                    + "file mod), so that mod's are used. Move this mod up to use its own."), lost));
         }
         if (i.duplicates > 0) {
             sheet.paragraph(String.format(java.util.Locale.ROOT, Tr.t("%d textures are in this mod twice (a .png and "
@@ -939,6 +1023,17 @@ final class SettingsMenu {
             sheet.warning(String.format(java.util.Locale.ROOT, Tr.t("%d images with names the game cannot match"),
                     i.bad), Tr.t("Names must look like tex1_64x64_1a2b3c4d5e6f7a8b_5.png (Dolphin style, made by "
                     + "Dump Textures). For example:") + " " + i.badSample);
+        }
+        final TextureBase.Verdict base = TexturePacks.verdict(i);
+        if (base != null && base.madeForOther()) {
+            sheet.warning(base.onPatch ? Tr.t("Made for the Japanese game") : Tr.t("Made for the Indo patch"),
+                    String.format(java.util.Locale.ROOT, base.onPatch
+                            ? Tr.t("%d of its textures are ones the patch in use redrew (their names changed), so they "
+                                    + "can't show here; %d match this patch. Ask for a version made for the patch, or "
+                                    + "play without the patch.")
+                            : Tr.t("%d of its textures are an Indo patch's own versions, so they show only with that "
+                                    + "patch on (Manage Patches); %d match the Japanese game."),
+                            base.otherBase, base.thisBase));
         }
         if (i.valid > 0 && i.seen == 0) {
             sheet.warning(Tr.t("Not seen in this game"), Tr.t("None of its names are in Dump. Maybe it is made for "

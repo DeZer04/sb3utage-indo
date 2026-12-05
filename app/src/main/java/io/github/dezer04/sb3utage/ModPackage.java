@@ -59,6 +59,8 @@ final class ModPackage implements Closeable {
 
     static final class Manifest {
         String id, name, version, author = "", description = "", license = "", appMin = "";
+        /** The bases its textures/ names fit ("jp", "<patch id>@<version>"); empty when not said. */
+        final List<String> texturesBase = new ArrayList<>();
         boolean basesAny = true;
         final List<String> tested = new ArrayList<>();
         final List<String> requires = new ArrayList<>();
@@ -202,6 +204,12 @@ final class ModPackage implements Closeable {
         m.description = orEmpty(o.get("description"));
         m.license = orEmpty(o.get("license"));
         m.appMin = orEmpty(o.get("app_min"));
+        // "textures_base": one tag, or a list (Mod Studio writes every base its HD names fit).
+        final Object texturesBase = o.get("textures_base");
+        if (texturesBase instanceof String && !((String) texturesBase).trim().isEmpty()) {
+            m.texturesBase.add(((String) texturesBase).trim());
+        }
+        for (Object t : list(texturesBase)) if (t instanceof String && !((String) t).trim().isEmpty()) m.texturesBase.add(((String) t).trim());
         final Object bases = o.get("bases");
         if (bases instanceof Map) {
             final Object any = ((Map<?, ?>) bases).get("any");
