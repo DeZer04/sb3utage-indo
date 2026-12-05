@@ -68,12 +68,15 @@ final class ModPackage implements Closeable {
 
     final File file;
     final Manifest manifest;
+    /** mod.json as written. */
+    final String json;
     private final ZipFile zip;
 
-    private ModPackage(File file, ZipFile zip, Manifest manifest) {
+    private ModPackage(File file, ZipFile zip, Manifest manifest, String json) {
         this.file = file;
         this.zip = zip;
         this.manifest = manifest;
+        this.json = json;
     }
 
     /** The package at `file`, its manifest checked; thrown (in the player's language) when it can't be used. */
@@ -99,7 +102,7 @@ final class ModPackage implements Closeable {
                     }
                 }
             }
-            return new ModPackage(file, zip, manifest);
+            return new ModPackage(file, zip, manifest, json);
         } catch (IOException | RuntimeException e) {
             try {
                 zip.close();

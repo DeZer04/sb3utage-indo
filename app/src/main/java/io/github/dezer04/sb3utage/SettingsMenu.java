@@ -25,7 +25,7 @@ final class SettingsMenu {
     static final int DISPLAY = 0, GRAPHICS = 1, PERFORMANCE = 2, CONTROLS = 3, SAVE_DATA = 4, CHEATS = 5,
             TEXTURES = 6, SYSTEM = 7, STATES = 8, QUICK = 9;
     private static final String[] NAMES = {"Display", "Graphics", "Performance", "Controls", "Save Data",
-        "Cheats", "Texture Mods", "Saves & System", "Save State", "Quick"};
+        "Cheats", "Mods", "Saves & System", "Save State", "Quick"};
     private static final int[] ICONS = {R.drawable.ic_display, R.drawable.ic_graphics, R.drawable.ic_performance,
         R.drawable.ic_controls, R.drawable.ic_save, R.drawable.ic_cheats, R.drawable.ic_textures,
         R.drawable.ic_system, R.drawable.ic_save, R.drawable.ic_quick};
@@ -65,6 +65,8 @@ final class SettingsMenu {
     Runnable layoutEditor;
     /** In the game: closes the menu and the game goes on (Save On-Screen Textures needs its next frames). */
     Runnable resumeGame;
+    /** In the game: asks, then closes it for the launcher's Mods tab (installing and removing mods), or null. */
+    Runnable manageMods;
 
     SettingsMenu(Activity activity, LinearLayout rows, boolean inGame, Runnable onChanged) {
         this.activity = activity;
@@ -494,8 +496,10 @@ final class SettingsMenu {
                 Tr.t("Choose"), () -> DevTools.showReset(activity, gameRunning, () -> show(SYSTEM)));
     }
 
-    /** Everything about the game's textures: packs, dump, the key report and HD Textures. */
+    /** Mods: the file mods (.sb3umod, Mods), then the texture mods: packs, dump, the key report and HD Textures. */
     private void showTextures() {
+        showFileMods();
+        group(Tr.t("Texture Mods"));
         showCustomTextures();
         if (inGame && resumeGame != null && AppFiles.hasFileAccess(activity)) {
             group(Tr.t("Texture Creator"));
@@ -609,7 +613,7 @@ final class SettingsMenu {
         final java.util.Map<String, Integer> overridden = TexturePacks.overridden(packs);
         showTextureStatus(packs, overridden, enabled, folder);
 
-        group(Tr.t("Mods") + (inGame ? "  " + Tr.t("⟳ Restart") : ""));
+        group(Tr.t("Texture Mod Folders") + (inGame ? "  " + Tr.t("⟳ Restart") : ""));
         if (packs.isEmpty()) {
             note(Tr.t("No mods yet. Put each mod in its own folder in ") + folder + Tr.t(" (how: README.txt there)."),
                     Ui.SECONDARY);
@@ -638,6 +642,96 @@ final class SettingsMenu {
         explainedActionRow(Tr.t("Import Mod (.zip)"), Tr.t("A texture mod shared as a .zip: unpacked into its own "
                         + "folder here, then shown above, not ticked."),
                 Tr.t("Import"), () -> TextureImport.start(activity, this::changed));
+    }
+
+    /**
+     * File mods (.sb3umod, Mods): ticked and ordered here like the texture mods, merged when the game starts again
+     * (ModsPage.prepare); installed and removed on the app's first page.
+     */
+    private void showFileMods() {
+        group(Tr.t("File Mods") + (inGame ? "  " + Tr.t("⟳ Restart") : ""));
+        if (!AppFiles.hasFileAccess(activity)) {
+            note(Tr.t("Needs \"All files access\" for this app, to read ") + folderName("Mods") + ".", Ui.WARNING);
+            return;
+        }
+        final Mods.Plan plan = Mods.plan(settings);
+        final java.util.List<String> onNames = new java.util.ArrayList<>();
+        for (Mods.Entry e : plan.entries) if (e.on) onNames.add(e.mod.name());
+        if (inGame) trackRestart(Tr.t("File Mods"), onNames.isEmpty() ? Tr.t("None") : String.join(", ", onNames));
+        final java.util.Map<String, java.util.List<String>> warnings = Mods.warnings(activity, plan);
+        if (plan.entries.isEmpty()) {
+            note(Tr.t("No mods installed yet: install them on the app's first page, Mods tab."), Ui.SECONDARY);
+        } else {
+            note(Tr.t("Tap a mod to turn it on or off, i for details. The higher mod wins when two change the same "
+                    + "part."), Ui.MUTED);
+        }
+        for (int i = 0; i < plan.entries.size(); ++i) {
+            fileModRow(plan.entries, i, warnings.get(plan.entries.get(i).mod.id));
+        }
+        if (manageMods != null) {
+            explainedActionRow(Tr.t("Install Mods"), Tr.t("Install, update or remove mods (.sb3umod) on the app's "
+                    + "first page."), Tr.t("Open"), manageMods);
+        }
+    }
+
+    /** One file mod: its tick, name, version or what keeps it off, i for details, arrows for the order. */
+    private void fileModRow(java.util.List<Mods.Entry> entries, int index, java.util.List<String> warnings) {
+        final Mods.Entry entry = entries.get(index);
+        final LinearLayout row = new LinearLayout(activity);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(3), 0, dp(3));
+        row.addView(Ui.toggle(activity, entry.on));
+        final TextView name = Ui.text(activity, entry.mod.name(), 13, Ui.TEXT);
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        final LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        nameParams.leftMargin = dp(8);
+        row.addView(name, nameParams);
+        final boolean warn = entry.on && warnings != null && !warnings.isEmpty();
+        final TextView state = Ui.text(activity, warn ? "⚠ " + warnings.get(0)
+                : entry.mod.version().isEmpty() ? "" : "v" + entry.mod.version(), 12, warn ? Ui.WARNING : Ui.SECONDARY);
+        state.setSingleLine(true);
+        state.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        state.setMaxWidth(dp(220));
+        row.addView(state);
+        final TextView about = Ui.chip(activity, "i", false, true,
+                v -> ModsPage.showDetails(activity, entry.mod, warnings, null));
+        about.setPadding(0, 0, 0, 0);
+        final LinearLayout.LayoutParams aboutParams = new LinearLayout.LayoutParams(dp(30), dp(28));
+        aboutParams.leftMargin = dp(8);
+        row.addView(about, aboutParams);
+        for (int dir = -1; dir <= 1; dir += 2) {
+            final int to = index + dir;
+            final boolean can = to >= 0 && to < entries.size();
+            final TextView arrow = Ui.chip(activity, dir < 0 ? "▲" : "▼", false, can, v -> {
+                java.util.Collections.swap(entries, index, to);
+                Mods.save(settings, entries);
+                changed();
+            });
+            arrow.setPadding(0, 0, 0, 0);
+            final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(30), dp(28));
+            params.leftMargin = dp(2);
+            row.addView(arrow, params);
+        }
+        row.setClickable(true);
+        row.setOnClickListener(v -> {
+            entry.on = !entry.on;
+            Mods.save(settings, entries);
+            changed();
+        });
+        if (!entry.on) {
+            name.setAlpha(0.6f);
+            state.setAlpha(0.6f);
+        }
+        rows.addView(row, Ui.matchWidth(0));
+    }
+
+    /** A restart-only value drawn outside a card (the file mods): counted in the footer once it changes. */
+    private static void trackRestart(String title, String value) {
+        final String before = START_VALUES.computeIfAbsent(title, k -> value);
+        if (!before.equals(value)) PENDING.put(title, before + " → " + value);
+        else PENDING.remove(title);
     }
 
     /** A heading and a wrapped line of text, for rows the owner fills (Save State). */

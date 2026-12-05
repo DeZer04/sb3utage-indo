@@ -68,7 +68,45 @@ final class PatchCatalog {
         final List<Online> updates = new ArrayList<>();
     }
 
+    /**
+     * A mod in the online list: "mods": [{"id", "name", "version", "author", "description", "url", "size", "sha256",
+     * "app_min", "preview"}]. Apps before 1.0.8.1 don't read the key.
+     */
+    static final class OnlineMod {
+        String id, name, version, author = "", description = "", url, sha256, appMin = "", preview;
+        long size;
+    }
+
     private PatchCatalog() {}
+
+    /** The online list's mods (fetchOnline's text): none when it has none or can't be read. */
+    static List<OnlineMod> mods(String json) {
+        final List<OnlineMod> mods = new ArrayList<>();
+        if (json == null) return mods;
+        try {
+            final JSONArray list = new JSONObject(json).optJSONArray("mods");
+            for (int i = 0; list != null && i < list.length(); ++i) {
+                final JSONObject o = list.optJSONObject(i);
+                if (o == null || !o.has("url") || !o.has("version")) continue;
+                final OnlineMod m = new OnlineMod();
+                m.id = o.optString("id", "");
+                if (!m.id.matches(ModPackage.ID)) continue;
+                m.name = o.optString("name", m.id);
+                m.version = o.getString("version");
+                m.author = o.optString("author", "");
+                m.description = o.optString("description", "");
+                m.url = o.getString("url");
+                m.size = o.optLong("size");
+                m.sha256 = o.optString("sha256", null);
+                m.appMin = o.optString("app_min", "");
+                m.preview = o.optString("preview", null);
+                mods.add(m);
+            }
+        } catch (org.json.JSONException ignored) {
+            // a list this version can't read: the mods on the phone still show
+        }
+        return mods;
+    }
 
     /** The list as known without the network: installed patches and .patch files on the phone. */
     static List<Choice> local() {

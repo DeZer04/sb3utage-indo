@@ -674,6 +674,22 @@ final class AppFiles {
         return home != null ? new File(home, "Riivolution") : null;
     }
 
+    /**
+     * Mods (.sb3umod): SB3Utage/Mods, one folder per installed mod (Mods), or null without file access. The
+     * merged files the game plays are in its .layer folder (modLayerDir).
+     */
+    static File modsDir() {
+        final File dir = homeSub("Mods");
+        if (dir != null) noMedia(dir);  // their texture packs
+        return dir;
+    }
+
+    /** SB3Utage/Mods/.layer: the mods' merged files, one Riivolution root per mod list (ModLayer), or null. */
+    static File modLayerDir() {
+        final File mods = modsDir();
+        return mods != null ? new File(mods, ".layer") : null;
+    }
+
     /** The name of the patch at `root` (its XML's first section), or null when no Riivolution XML is there. */
     static String patchName(File root) {
         final File[] xmls = root == null ? null : new File(root, "riivolution").listFiles(
@@ -696,6 +712,13 @@ final class AppFiles {
         final String game = gameDir(context).getAbsolutePath().replace('\\', '/');
         final String active = settings.activePatch();
         final File patch = !active.isEmpty() && GamePatch.installed(active) != null ? GamePatch.root(active) : null;
+        // The mods' layer goes first: the runtime's first overlay root wins (dvd.cpp scans them in reverse).
+        final File mods = Mods.overlayRoot(context, settings);
+        final StringBuilder roots = new StringBuilder();
+        for (File root : new File[] {mods, patch}) {
+            if (root == null) continue;
+            roots.append(roots.length() == 0 ? "" : ", ").append('\'').append(root.getAbsolutePath().replace('\\', '/')).append('\'');
+        }
         final String text = "# Written by the app before every start; change settings in the game menu.\n"
                 + "\n[video]\n"
                 + "aspect_mode = " + settings.aspectMode() + "\n"
@@ -720,7 +743,8 @@ final class AppFiles {
                 + "frame_graph = " + settings.frameGraph() + "\n"
                 + "overlay_items = " + settings.overlayFlags() + "\n"
                 + "vsync = " + settings.vsync() + "\n"
-                + "texture_replacements = " + (settings.customTextures() || GamePatch.textures(active) != null) + "\n"
+                + "texture_replacements = " + (settings.customTextures() || GamePatch.textures(active) != null
+                        || !Mods.texturePacks(context, settings).isEmpty()) + "\n"
                 + "texture_dumps = " + (settings.customTextures() && settings.dumpTextures()) + "\n"
                 + "hd_textures = " + settings.hdTextures() + "\n"
                 + "hd_cache_mb = " + settings.hdCacheMb() + "\n"
@@ -745,7 +769,7 @@ final class AppFiles {
                 + "\n[discord]\nenabled = false\n"
                 + "\n[paths]\n"
                 + "dvd_root = '" + game + "'\n"
-                + (patch != null ? "overlay_roots = ['" + patch.getAbsolutePath().replace('\\', '/') + "']\n" : "");
+                + (roots.length() > 0 ? "overlay_roots = [" + roots + "]\n" : "");
         writeReplacing(config, text + keptSections(config));
     }
 

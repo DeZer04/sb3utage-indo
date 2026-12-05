@@ -89,13 +89,17 @@ final class TexturePacks {
     }
 
     /**
-     * BASARA_TEXTURE_PACKS: the active patch's textures first (GamePatch.textures), then the mods ticked
-     * in Settings, in their order. At the start, and again by Reload Textures (TextureTools).
+     * BASARA_TEXTURE_PACKS: the file mods' texture packs (Mods.texturePacks), the active patch's textures
+     * (GamePatch.textures), then the texture mods ticked in Settings, in their order. At the start, and again by
+     * Reload Textures (TextureTools).
      */
-    static String gamePacks(AppSettings settings, File root) {
+    static String gamePacks(android.content.Context context, AppSettings settings, File root) {
         final File patch = GamePatch.textures(settings.activePatch());
         final String mods = settings.customTextures() && root != null ? envValue(load(settings, root), root) : "";
-        return (patch != null ? patch.getAbsolutePath() + "\n" : "") + mods;
+        // The file mods' own texture packs, top mod first, ahead of the patch's: a mod wins over the patch.
+        final StringBuilder fileMods = new StringBuilder();
+        for (File pack : Mods.texturePacks(context, settings)) fileMods.append(pack.getAbsolutePath()).append('\n');
+        return fileMods + (patch != null ? patch.getAbsolutePath() + "\n" : "") + mods;
     }
 
     /** What a scan found in one mod (or in the loose files). */

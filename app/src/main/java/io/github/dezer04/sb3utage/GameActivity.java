@@ -248,6 +248,13 @@ public final class GameActivity extends SDLActivity
         } catch (Exception e) {
             notePrepareError(prepareErrors, "gpu drivers", e);
         }
+        // The mods' layer is made by the launcher before it opens the game; a start that came another way (back from
+        // the recent apps after the process was ended) makes a small one here, or starts without mods this once.
+        try {
+            prepareMods();
+        } catch (Exception | Error e) {
+            notePrepareError(prepareErrors, "mods", new Exception(e));
+        }
         try {
             AppFiles.writeConfig(this, settings);
         } catch (Exception e) {
@@ -338,13 +345,14 @@ public final class GameActivity extends SDLActivity
             // HD Textures keeps its own cache folder; without Custom Textures it is the only one indexed.
             // A patch with its own textures (GamePatch.textures) needs the index too, Custom Textures or not.
             final java.io.File patchTextures = GamePatch.textures(settings.activePatch());
-            final boolean replacing = settings.customTextures() || patchTextures != null;
+            final boolean replacing = settings.customTextures() || patchTextures != null
+                    || !Mods.texturePacks(this, settings).isEmpty();
             final java.io.File hdCache = settings.hdTextures() != 0 ? AppFiles.hdCacheDir() : null;
             final java.io.File textures = replacing ? AppFiles.textureDir() : hdCache;
             if (textures != null) Os.setenv("BASARA_TEXTURE_DIR", textures.getAbsolutePath(), true);
             // The patch's textures first, then only the mods ticked in Settings, in their order (TexturePacks).
             if (replacing && textures != null) {
-                Os.setenv("BASARA_TEXTURE_PACKS", TexturePacks.gamePacks(settings, textures), true);
+                Os.setenv("BASARA_TEXTURE_PACKS", TexturePacks.gamePacks(this, settings, textures), true);
             }
             // Dumps and Save On-Screen Textures go to Textures/Dump, Custom Textures on or not; Session Folders
             // and Texture Creator Mode (texture_replacement.cpp).
@@ -931,12 +939,35 @@ public final class GameActivity extends SDLActivity
         return home != null ? home : new java.io.File(AppFiles.dataDir(this), "States");
     }
 
-    /** The translation patch in use as a state records it: "<id> <version>", or "none". */
+    /**
+     * The translation patch in use as a state records it: "<id> <version>", or "none"; with mods played,
+     * "+m:<first 8 of the layer key>" after it (Mods.stateTag), so a state made with other mods is told apart.
+     */
     private String statePatch() {
         final String id = settings.activePatch();
-        if (id == null || id.isEmpty()) return "none";
+        final String mods = Mods.stateTag(this, settings);
+        if (id == null || id.isEmpty()) return "none" + mods;
         final GamePatch.Info info = GamePatch.installed(id);
-        return id + " " + (info != null ? info.version : "?");
+        return id + " " + (info != null ? info.version : "?") + mods;
+    }
+
+    /** Mods' file builds at most this much in the game's own start (the launcher shows progress for more). */
+    private static final long MODS_BUILD_HERE_MAX = 48L << 20;
+
+    /** The fallback layer build (prepare block): small ones now, else this start goes without mods. */
+    private void prepareMods() throws java.io.IOException {
+        if (!AppFiles.hasFileAccess(this) || !Mods.needsBuild(this, settings) || Mods.skippedRecently(settings)) return;
+        if (Mods.buildSize(settings) > MODS_BUILD_HERE_MAX) {
+            Toast.makeText(this, Tr.t("Mods are off for this start: start the game from the app's first page to "
+                    + "prepare them."), Toast.LENGTH_LONG).show();
+            return;
+        }
+        try {
+            Mods.build(this, settings, null, new java.util.concurrent.atomic.AtomicBoolean());
+        } catch (java.io.IOException e) {
+            Log.w(TAG, "mods' layer not made", e);
+            Toast.makeText(this, Tr.t("Mods are off for this start: ") + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
     }
 
     private static String stateScene(String scene) {
@@ -959,7 +990,10 @@ public final class GameActivity extends SDLActivity
             final java.util.Date when = new java.util.Date(o.optLong("time") * 1000L);
             String text = android.text.format.DateFormat.getMediumDateFormat(this).format(when) + " "
                     + android.text.format.DateFormat.getTimeFormat(this).format(when) + " · " + stateScene(o.optString("scene"));
-            if (!o.optString("patch").equals(statePatch())) text += " · " + Tr.t("other patch");
+            if (!o.optString("patch").equals(statePatch())) {
+                text += " · " + (o.optString("patch").contains("+m:") || statePatch().contains("+m:")
+                        ? Tr.t("other patch or mods") : Tr.t("other patch"));
+            }
             return text;
         } catch (Exception e) {
             return Tr.t("Unreadable");
@@ -1680,6 +1714,12 @@ public final class GameActivity extends SDLActivity
                 close();
                 startLayoutEdit();
             };
+            // Mods > Install Mods: the launcher's Mods tab (installing ends the game, as patches do).
+            menu.manageMods = () -> new Sheet(GameActivity.this, Tr.t("Go to the mod list?"), Tr.t("The game closes "
+                    + "without saving; start it again from the first page."))
+                    .action(Tr.t("Open"), null, true, false, () -> toLauncher(LauncherActivity.ACTION_MODS, null))
+                    .action(Tr.t("Cancel"), null, false, false, null)
+                    .show();
 
             // The game shows dimmed around the window, as DefJam's panel (most of the screen's height).
             final android.widget.FrameLayout backdrop = new android.widget.FrameLayout(a);

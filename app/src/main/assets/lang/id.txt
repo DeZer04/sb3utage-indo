@@ -1174,3 +1174,66 @@ Deleting… %d of %d files	Menghapus… %d dari %d file
 Choose Another Game File	Pilih Ulang File Game
 Choose Another Game File on the Game tab changes the game file at any time.	Tombol Pilih Ulang File Game di tab Game mengganti file game kapan saja.
 Removing a patch shows its progress.	Menghapus patch kini menampilkan progresnya.
+Not enough space: the mod needs %.0f MB, %.0f MB is free.	Ruang tidak cukup: mod butuh %.0f MB, yang kosong %.0f MB.
+The mod package is damaged.	Paket mod rusak.
+Needs SB3Utage %s or newer.	Butuh SB3Utage %s atau yang lebih baru.
+Off: 	Mati: 
+Partly overridden by %s.	Sebagian ditimpa oleh %s.
+Changes a part the translation also changes: the mod's is used there.	Mengubah bagian yang juga diubah terjemahan: di situ yang dipakai milik mod.
+ (%d parts)	 (%d bagian)
+Mods need "All files access" for this app: they are kept in SB3Utage/Mods.	Mod perlu "Akses semua file" untuk aplikasi ini: mod disimpan di SB3Utage/Mods.
+Characters, weapons and textures made by players. Tick the ones to play and put them in order: the higher one wins when two change the same part. They are laid over your game and the patch in use when the game starts; your game file isn't changed.	Karakter, senjata, dan tekstur buatan pemain. Centang yang mau dipakai lalu urutkan: yang lebih atas menang bila dua mod mengubah bagian yang sama. Mod dipasang di atas game dan patch yang dipakai saat game dimulai; file game-mu tidak diubah.
+No mods installed yet.	Belum ada mod terpasang.
+Choose a .sb3umod File	Pilih File .sb3umod
+Kept in SB3Utage/Mods. A change applies the next time the game starts.	Disimpan di SB3Utage/Mods. Perubahan berlaku saat game dimulai lagi.
+by 	oleh 
+Changes no game file (textures only).	Tidak mengubah file game (hanya tekstur).
+Changes:	Yang diubah:
+Has its own textures, played while the mod is on.	Punya tekstur sendiri, dipakai selama mod nyala.
+Needs: 	Butuh: 
+Not together with: 	Tidak bisa bersama: 
+For SB3Utage %s and newer.	Untuk SB3Utage %s ke atas.
+License: 	Lisensi: 
+Its files are deleted from SB3Utage/Mods. You can install it again later.	File-nya dihapus dari SB3Utage/Mods. Kamu bisa memasangnya lagi nanti.
+Update · 	Update · 
+Available	Tersedia
+The online list can't be reached: only the mods on this phone show.	Daftar online tidak bisa dihubungi: hanya mod yang ada di HP yang tampil.
+Choose a .sb3umod file	Pilih file .sb3umod
+No folders or .sb3umod files here.	Tidak ada folder atau file .sb3umod di sini.
+Updates the installed v%s.	Memperbarui v%s yang terpasang.
+Replaces the installed v%s.	Menggantikan v%s yang terpasang.
+It installs, but stays off until the app is updated.	Tetap bisa dipasang, tapi mati sampai aplikasi diupdate.
+Checking the mod…	Mengecek mod…
+The mod couldn't be installed	Mod gagal dipasang
+ is installed and on.	 terpasang dan nyala.
+Preparing mods	Menyiapkan mod
+Done once after the mods or the patch change; the next starts are quick.	Dilakukan sekali setelah mod atau patch berubah; mulai berikutnya cepat.
+Start Without Mods	Mulai Tanpa Mod
+Merging… %d of %d files	Menggabungkan… %d dari %d file
+Mods are off for this start	Mod dimatikan untuk kali ini
+%d mods are off: see why in the Mods tab.	%d mod mati: lihat sebabnya di tab Mod.
+Not a mod package (.sb3umod), or it is damaged.	Bukan paket mod (.sb3umod), atau file-nya rusak.
+The mod package is damaged: a file is missing in it.	Paket mod rusak: ada file yang hilang di dalamnya.
+This mod needs a newer SB3Utage.	Mod ini butuh SB3Utage versi yang lebih baru.
+This mod is for another game, not Sengoku Basara 3 Utage (S3HJ08).	Mod ini untuk game lain, bukan Sengoku Basara 3 Utage (S3HJ08).
+Made only for: %s.	Hanya dibuat untuk: %s.
+Can't be on together with %s.	Tidak bisa nyala bersama %s.
+Needs the mod %s, turned on.	Butuh mod %s dalam keadaan nyala.
+Needs %s below it in the list.	Butuh %s di bawahnya dalam daftar.
+The patch's %s is damaged. Install the patch again.	File %s dari patch rusak. Pasang lagi patch-nya.
+Your game's %s has no %s: the mod is for another version of the game.	File %s di game-mu tidak punya %s: mod ini untuk versi game lain.
+Your game's %s isn't the original disc's, so the mod can't be put on it.	File %s di game-mu bukan dari disc asli, jadi mod tidak bisa dipasang.
+Texture Mod Folders	Folder Mod Tekstur
+File Mods	Mod File
+None	Tidak ada
+No mods installed yet: install them on the app's first page, Mods tab.	Belum ada mod terpasang: pasang di halaman awal aplikasi, tab Mod.
+Tap a mod to turn it on or off, i for details. The higher mod wins when two change the same part.	Ketuk mod untuk menyalakan atau mematikannya, i untuk detail. Mod yang lebih atas menang bila dua mod mengubah bagian yang sama.
+Install Mods	Pasang Mod
+Install, update or remove mods (.sb3umod) on the app's first page.	Pasang, perbarui, atau hapus mod (.sb3umod) di halaman awal aplikasi.
+Mods are off for this start: start the game from the app's first page to prepare them.	Mod dimatikan untuk kali ini: mulai game dari halaman awal aplikasi untuk menyiapkannya.
+Mods are off for this start: 	Mod dimatikan untuk kali ini: 
+other patch or mods	patch atau mod lain
+Go to the mod list?	Buka daftar mod?
+Manage Mods	Kelola Mod
+The game stopped because a file the mods made is missing or damaged:	Game berhenti karena ada file buatan mod yang hilang atau rusak:
+It is made again from your mods at the next start. If it happens again, turn the mods off in the Mods tab.	File itu dibuat lagi dari mod-mu saat game dimulai lagi. Kalau terjadi lagi, matikan mod di tab Mod.

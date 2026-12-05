@@ -19,6 +19,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * The mods' merged files (docs/sb3umod-spec.md, "Applying"): for each game file the active mods change, the
@@ -188,6 +190,56 @@ final class ModLayer {
                 }
             }
         }
+        return out;
+    }
+
+    private static final Pattern FOLDER_TAG = Pattern.compile("<folder\\b[^>]*>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern EXTERNAL = Pattern.compile("\\bexternal\\s*=\\s*\"([^\"]*)\"");
+    private static final Pattern DISC = Pattern.compile("\\bdisc\\s*=\\s*\"([^\"]*)\"");
+
+    /**
+     * A Riivolution package at `root` (riivolution/*.xml beside its folders: an installed patch) as a source of
+     * files: its XMLs' folder patches with a disc path (external -> disc; XMLs in name order, the later mapping
+     * wins, as the runtime takes them), else its S3HJ08 folder (every patch the app installs).
+     */
+    static Files riivolutionFiles(File root) {
+        final List<String[]> folders = new ArrayList<>();  // {external, disc}, both without outer slashes
+        final File[] xmls = new File(root, "riivolution").listFiles((d, n) -> n.toLowerCase(Locale.ROOT).endsWith(".xml"));
+        if (xmls != null) {
+            Arrays.sort(xmls);
+            for (File xml : xmls) {
+                try {
+                    final String text = new String(java.nio.file.Files.readAllBytes(xml.toPath()), StandardCharsets.UTF_8);
+                    final Matcher tag = FOLDER_TAG.matcher(text);
+                    while (tag.find()) {
+                        final Matcher e = EXTERNAL.matcher(tag.group()), d = DISC.matcher(tag.group());
+                        if (e.find() && d.find()) folders.add(new String[] {trimSlashes(e.group(1)), trimSlashes(d.group(1))});
+                    }
+                } catch (IOException ignored) {
+                    // an unreadable XML maps nothing
+                }
+            }
+        }
+        if (folders.isEmpty()) folders.add(new String[] {"S3HJ08/nativeWii", "nativeWii"});
+        return path -> {
+            final String lower = path.toLowerCase(Locale.ROOT);
+            for (int i = folders.size() - 1; i >= 0; --i) {
+                final String disc = folders.get(i)[1];
+                final String rest;
+                if (disc.isEmpty()) rest = path;  // the whole disc
+                else if (lower.startsWith(disc.toLowerCase(Locale.ROOT) + "/")) rest = path.substring(disc.length() + 1);
+                else continue;
+                final File file = new File(new File(root, folders.get(i)[0]), rest);
+                if (file.isFile()) return java.nio.file.Files.readAllBytes(file.toPath());
+            }
+            return null;
+        };
+    }
+
+    private static String trimSlashes(String s) {
+        String out = s.replace('\\', '/');
+        while (out.startsWith("/")) out = out.substring(1);
+        while (out.endsWith("/")) out = out.substring(0, out.length() - 1);
         return out;
     }
 

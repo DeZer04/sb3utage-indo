@@ -43,6 +43,8 @@ final class HomePage {
     private final LinearLayout patchRows;
     private final LinearLayout patchActions;
     private final TextView patchNote;
+    /** The Mods tab: installed mods, the ones to install, and the step before the game that merges them. */
+    private final ModsPage mods;
 
     private List<PatchCatalog.Choice> choices = new ArrayList<>();
     /** The row chosen in the list (GamePatch ids; "" for No Patch), or null: the one in use. */
@@ -75,6 +77,7 @@ final class HomePage {
         patchCard.addView(patchActions, Ui.matchWidth(dp(12)));
         patchNote = Ui.text(activity, "", 11.5f, Ui.MUTED);
         patchCard.addView(patchNote, Ui.matchWidth(dp(10)));
+        mods = new ModsPage(activity, settings, changed);
     }
 
     /** The Game tab: the game file and how it is read. */
@@ -83,14 +86,18 @@ final class HomePage {
     /** The Patch tab: the translation patches. */
     View patchView() { return patchCard; }
 
-    /** A patch is being downloaded or installed: the game must not start. */
-    boolean busy() { return busy; }
+    /** The Mods tab. */
+    View modsView() { return mods.view(); }
+
+    /** A patch or a mod is being downloaded or installed: the game must not start. */
+    boolean busy() { return busy || mods.busy(); }
 
     /** Reads the game and the patches again (the phone first, the online list once it answers), then shows them. */
     void reload() {
         final boolean askOnline = !onlineAsked;
         onlineAsked = true;
         if (askOnline) lastOnlineAsk = android.os.SystemClock.elapsedRealtime();
+        mods.reload();
         new Thread(() -> {
             final List<PatchCatalog.Choice> local = PatchCatalog.local();
             describeGameFile();
@@ -161,6 +168,9 @@ final class HomePage {
         choices = found;
         showGame();
         showPatches();
+        // The mods' rows say what the patch in use does to them, and the online list has mods too.
+        mods.online(online, onlineFailed, onlineDone);
+        mods.show();
     }
 
     // --- the game ------------------------------------------------------------------------------
@@ -209,6 +219,12 @@ final class HomePage {
         final PatchCatalog.Choice active = activeChoice();
         gameRows.addView(infoRow(Tr.t("Patch"), active != null ? label(active.installed)
                 : Tr.t("None (original Japanese)"), null));
+        if (AppFiles.hasFileAccess(activity)) {
+            int on = 0;
+            for (Mods.Entry e : Mods.load(settings)) if (e.on) ++on;
+            gameRows.addView(infoRow(Tr.t("Mods"), on == 0 ? Tr.t("None") : String.format(Locale.ROOT,
+                    Tr.t("%d on"), on), null));
+        }
         // Another copy of the game (a damaged or incomplete ISO/RVZ, a new download): before, only the game's own
         // Settings > Game File could change it.
         gameRows.addView(button(R.drawable.ic_folder, Tr.t("Choose Another Game File"), Ui.PLAIN, activity::pickDisc),
