@@ -293,8 +293,8 @@ final class ModsPage {
         for (PatchCatalog.OnlineMod m : PatchCatalog.mods(online)) {
             final Mods.Installed have = installed.get(m.id);
             if (have != null && ModPackage.compareVersions(m.version, have.version()) <= 0) continue;
-            final String known = offered.get(m.id);
-            if (known != null && ModPackage.compareVersions(m.version, known) >= 0) continue;
+            final String known = offered.get(m.id);  // a package on the phone as new or newer: that one is offered
+            if (known != null && ModPackage.compareVersions(m.version, known) <= 0) continue;
             final boolean tooNew = !m.appMin.isEmpty() && ModPackage.compareVersions(BuildConfig.VERSION_NAME, m.appMin) < 0;
             final String state = tooNew ? String.format(Tr.t("Needs SB3Utage %s or newer."), m.appMin)
                     : (have != null ? Tr.t("Update · ") : "") + Tr.t("Download") + (m.size > 0 ? " · " + mb(m.size) : "");
