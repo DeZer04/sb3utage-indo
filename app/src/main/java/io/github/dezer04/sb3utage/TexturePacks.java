@@ -141,6 +141,8 @@ final class TexturePacks {
         int seen = -1;       // of `valid`, how many the game has shown (names in Dump/); -1: no dump
         long bytes;          // size of the valid files
         final java.util.Set<String> keys = new java.util.HashSet<>();
+        List<TextureBase.Map> verdictMaps;  // what `verdict` was worked out against (TexturePacks.verdict)
+        TextureBase.Verdict verdict;
     }
 
     /** Per mod (folder name, or a pack's full path), filled off the UI thread (mods hold thousands of files). */
@@ -309,7 +311,13 @@ final class TexturePacks {
     static TextureBase.Verdict verdict(Info i) {
         final List<TextureBase.Map> maps = baseMaps;
         if (i == null || baseLoaded == null || maps.isEmpty()) return null;
-        return TextureBase.verdict(i.keys, baseOnPatch, maps);
+        synchronized (i) {  // kept per pack until the maps change: a redraw asks several times
+            if (i.verdictMaps != maps) {
+                i.verdict = TextureBase.verdict(i.keys, baseOnPatch, maps);
+                i.verdictMaps = maps;
+            }
+            return i.verdict;
+        }
     }
 
     /** "⚠ for the Japanese game" / "⚠ for the Indo patch", or null when the pack fits the base in use. */
