@@ -1,0 +1,23 @@
+# Mod Studio: third-party code
+
+The Mod Studio (this folder, GPL-3.0 with the rest of the repository) ships no game data: every model, texture and
+motion is read at runtime from the player's own disc image or extracted folder, in their browser.
+
+| Component | Version | Licence | Where | Used for |
+|---|---|---|---|---|
+| three.js | r170 (0.170.0, npm) | MIT | `vendor/three-0.170.0/three.module.min.js`, licence in `LICENSE.txt` | WebGL rendering |
+| three.js OrbitControls | r170 (`examples/jsm/controls/OrbitControls.js`) | MIT (three.js) | `vendor/three-0.170.0/OrbitControls.js` | orbit camera |
+| fflate | 0.8.2 (npm, `esm/browser.js`) | MIT | `vendor/fflate-0.8.2/fflate.esm.js`, licence in `LICENSE.txt` | zlib for ARC members, zip for `.sb3umod` and Riivolution exports |
+| fzstd | as vendored by the ISO patcher | MIT | `../patcher/disc/vendor/fzstd.js` (shared, not copied) | Zstandard groups of RVZ files |
+| SB3Utage disc engine | this repository | GPL-3.0 | `../patcher/disc/engine.js` (shared) | RVZ / Wii ISO reading |
+| Lucide icons | 0.460.0 (npm `lucide-static`, a subset of `icons/*.svg`) | ISC (portions MIT, Feather) | `vendor/lucide-0.460.0/sprite.svg` (the SVG paths as `<symbol>`s, nothing else changed), licence in `LICENSE` | the studio's icons |
+| IBM Plex Sans / Mono, Shippori Mincho B1 | Google Fonts | SIL OFL 1.1 | loaded from fonts.googleapis.com, like the rest of the site | page text |
+
+The files under `vendor/` are unmodified copies of the npm packages named above (`three@0.170.0`,
+`fflate@0.8.2`; the Lucide sprite is the listed SVGs of `lucide-static@0.460.0` wrapped as symbols), pinned by version;
+nothing is fetched from a CDN at runtime.
+
+Written for the studio (no third-party code): the CMPR (GX DXT1) encoder and the GX texture decoders (`js/tex.js`;
+gctex, GPL-2.0-or-later, was a reference for the format only), the VCDIFF encoder (`js/vcdiff.js`, RFC 3284), the
+MT ARC / rModel / MDL0 / LMT readers (`js/arc.js`, `js/rmd.js`, `js/lmt.js`). The VCDIFF decoder is the web
+patcher's (`../patcher/patcher-core.js`).

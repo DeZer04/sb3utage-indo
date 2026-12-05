@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mod Studio SB3Utage</title>
+<meta name="description" content="Buat mod Sengoku BASARA 3 Utage di browser: lihat karakter, peta, menu dan cutscene, ubah warna atau ganti tekstur, tukar senjata, lalu ekspor paket .sb3umod. Dibaca dari game milikmu sendiri.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@700;800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/site.css">
+<link rel="stylesheet" href="studio.css">
+<script>try { const t = localStorage.getItem('sb3ums.theme'); if (t === '"light"' || t === '"dark"') document.documentElement.dataset.theme = JSON.parse(t); } catch { /* no storage */ }</script>
+<script type="importmap">{ "imports": { "three": "./vendor/three-0.170.0/three.module.min.js" } }</script>
+</head>
+<body>
+<a class="skip" href="#main">Lewati ke isi</a>
+<div id="icons" hidden></div>
+
+<header class="appbar">
+  <a class="brand" href="../">SB3<span>Utage</span> <small>Mod Studio</small></a>
+  <nav class="appnav" id="appnav" aria-label="Bagian studio">
+    <button class="nav" type="button" data-view="chars" id="navChars"><svg class="i" aria-hidden="true"><use href="#user"/></svg><span>Karakter</span></button>
+    <button class="nav" type="button" data-view="map" id="mapBtn"><svg class="i" aria-hidden="true"><use href="#map"/></svg><span>Peta</span></button>
+    <button class="nav" type="button" data-view="alltex" id="allTexBtn"><svg class="i" aria-hidden="true"><use href="#images"/></svg><span>Semua <span class="lbl-long">Tekstur</span></span></button>
+    <button class="nav" type="button" data-view="menu" id="navMenu"><svg class="i" aria-hidden="true"><use href="#layout-template"/></svg><span>Menu</span></button>
+    <button class="nav" type="button" data-view="cut" id="navCut"><svg class="i" aria-hidden="true"><use href="#clapperboard"/></svg><span>Cutscene</span></button>
+    <button class="nav" type="button" data-view="mod" id="navMod"><svg class="i" aria-hidden="true"><use href="#package"/></svg><span>Mod</span> <span id="editCount" class="badge" hidden>0</span></button>
+  </nav>
+  <div class="ctx">
+    <span class="chip hide-md" id="gameChip" title="Game yang dibuka"><svg class="i" aria-hidden="true"><use href="#disc-3"/></svg><span id="gameLabel">Belum ada game</span></span>
+    <button class="chip" type="button" id="baseChip" aria-haspopup="dialog" title="Base: disc Jepang asli, atau Jepang + patch terjemahan"><svg class="i" aria-hidden="true"><use href="#languages"/></svg><span id="baseLabel">JP asli</span></button>
+    <button class="iconbtn" type="button" id="themeBtn" aria-label="Tema"><svg class="i" aria-hidden="true"><use href="#monitor"/></svg></button>
+    <button class="iconbtn" type="button" id="helpBtn" aria-label="Bantuan dan pintasan keyboard (?)"><svg class="i" aria-hidden="true"><use href="#circle-help"/></svg></button>
+  </div>
+</header>
+
+<main id="main" class="app" tabindex="-1">
+
+<!-- ================================================================ first run -->
+<section id="start" class="view scroll start" data-view="start" aria-labelledby="startTitle">
+  <div class="page">
+    <div class="stack">
+      <p class="eyebrow">Beta · semua berjalan di browser-mu</p>
+      <h1 id="startTitle">Mod Studio <em>Utage</em></h1>
+      <p class="lead muted">Lihat karakter, peta, menu dan cutscene Sengoku BASARA 3 Utage, ubah warna atau ganti tekstur, tukar senjata, lalu ekspor paket <b>.sb3umod</b> untuk aplikasi SB3Utage atau Dolphin.</p>
+    </div>
+    <div id="dropZone" class="drop" role="group" aria-labelledby="dropTitle">
+      <svg class="i xl" aria-hidden="true"><use href="#folder-open"/></svg>
+      <h2 id="dropTitle">Buka file game milikmu</h2>
+      <p class="muted">RVZ, ISO, atau folder hasil Extract dari Dolphin. Seret ke sini, atau pilih:</p>
+      <div class="row center">
+        <label class="btn primary file"><svg class="i" aria-hidden="true"><use href="#disc-3"/></svg> Pilih file RVZ/ISO<input id="pickDisc" type="file" accept=".rvz,.iso,.wia,application/octet-stream"></label>
+        <button id="pickFolder" class="btn ghost" type="button"><svg class="i" aria-hidden="true"><use href="#folder-open"/></svg> Pilih folder</button>
+        <input id="pickFolderList" type="file" webkitdirectory hidden>
+      </div>
+      <button id="reopenBtn" class="btn quiet sm" type="button" hidden><svg class="i" aria-hidden="true"><use href="#history"/></svg> Buka lagi: <span id="reopenName"></span></button>
+      <div id="startProgress" class="progress" hidden aria-live="polite"><div class="bar"></div><span id="startProgressText">Membaca…</span></div>
+      <p id="startMsg" class="msg" role="status"></p>
+    </div>
+    <div class="cards">
+      <section class="card"><h3><svg class="i" aria-hidden="true"><use href="#palette"/></svg>Warna &amp; tekstur</h3><p class="muted small">Ubah warna per bagian model, atau ekspor tekstur ke PNG, edit di aplikasi gambar, lalu impor lagi.</p></section>
+      <section class="card"><h3><svg class="i" aria-hidden="true"><use href="#map"/></svg>Peta, menu, cutscene</h3><p class="muted small">Lihat tekstur di tempatnya di dalam game, klik untuk mengedit, hasilnya langsung terlihat.</p></section>
+      <section class="card"><h3><svg class="i" aria-hidden="true"><use href="#package"/></svg>Ekspor mod</h3><p class="muted small">Paket <span class="mono">.sb3umod</span> untuk menu Mods aplikasi SB3Utage, zip untuk mencoba di Dolphin, atau paket tekstur HD.</p></section>
+    </div>
+    <p class="muted small"><svg class="i" aria-hidden="true"><use href="#shield-check"/></svg> File game tidak diunggah ke mana pun. Paket mod hanya berisi selisih dari disc asli, jadi aman dibagikan.</p>
+  </div>
+</section>
+
+<!-- ================================================================ Karakter -->
+<section id="studio" class="view studio" data-view="chars" hidden aria-label="Karakter">
+  <aside class="pane left" id="paneChars" aria-label="Daftar karakter">
+    <div class="pane-head">
+      <h2 class="pane-title">Karakter <span class="muted xs" id="charCount"></span></h2>
+      <input id="charFilter" type="search" placeholder="Cari karakter…" aria-label="Cari karakter">
+    </div>
+    <div id="charList" class="list"></div>
+  </aside>
+
+  <section class="stage" aria-label="Tampilan 3D">
+    <div class="view3d" id="view"><canvas id="canvas" aria-label="Model 3D. Seret untuk memutar, roda atau cubit untuk zoom, klik untuk memilih bagian."></canvas>
+      <div class="view-msg" id="viewMsg"><svg class="i xl" aria-hidden="true"><use href="#user"/></svg><span>Pilih karakter, lalu modelnya.</span></div>
+      <div class="pick-hint" id="pickHint" hidden></div>
+    </div>
+    <div class="wep-info" id="wepInfo"></div>
+    <div class="toolbar" role="toolbar" aria-label="Kontrol tampilan 3D">
+      <span id="modelLabel" class="model-label"></span>
+      <select id="motionSel" aria-label="Gerakan"><option value="">Pose diam</option></select>
+      <button id="playBtn" class="tb icon" type="button" aria-label="Putar / jeda (Spasi)"><svg class="i" aria-hidden="true"><use href="#play"/></svg></button>
+      <input id="frameSlider" type="range" min="0" max="1" step="1" value="0" aria-label="Frame gerakan">
+      <button id="fitBtn" class="tb icon" type="button" aria-label="Pusatkan kamera (F)"><svg class="i" aria-hidden="true"><use href="#crosshair"/></svg></button>
+      <details class="pop tb-more" id="tbMore" open>
+        <summary class="tb icon" aria-label="Opsi tampilan lain"><svg class="i" aria-hidden="true"><use href="#settings-2"/></svg></summary>
+        <div class="pop-body">
+          <select id="wepSel" aria-label="Senjata di tangan" disabled><option value="">Tanpa senjata</option></select>
+          <select id="debugSel" aria-label="Mode tampilan (cek apakah masalah dari tekstur atau cahaya)">
+            <option value="0">Lengkap</option><option value="1">Tanpa cahaya</option><option value="2">Tekstur saja</option><option value="3">Normal</option>
+          </select>
+          <label class="tb chk"><input id="bonesChk" type="checkbox"> Tulang</label>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <aside class="pane right" id="paneRight" aria-label="Panel edit" data-size="half">
+    <button class="sheet-handle" id="sheetHandle" type="button" aria-label="Perbesar atau perkecil panel"></button>
+    <nav class="tabs" role="tablist" aria-label="Panel">
+      <button class="tab only-phone" data-tab="chars" type="button" role="tab"><svg class="i" aria-hidden="true"><use href="#users"/></svg>Karakter</button>
+      <button class="tab on" data-tab="tex" type="button" role="tab"><svg class="i" aria-hidden="true"><use href="#palette"/></svg>Tekstur</button>
+      <button class="tab" data-tab="wep" type="button" role="tab"><svg class="i" aria-hidden="true"><use href="#sword"/></svg>Senjata</button>
+    </nav>
+
+    <div class="tabpane" id="tab-tex" role="tabpanel">
+      <div id="texList" class="tex-list"><p class="muted small">Tekstur model yang dibuka tampil di sini.</p></div>
+      <div id="texEdit" class="tex-edit" hidden>
+        <div class="tex-head"><b id="texName"></b><span id="texInfo" class="muted xs mono"></span></div>
+        <div class="row">
+          <button id="texExport" class="btn quiet sm" type="button"><svg class="i" aria-hidden="true"><use href="#image-down"/></svg>Ekspor PNG</button>
+          <label class="btn quiet sm file"><svg class="i" aria-hidden="true"><use href="#image-up"/></svg>Impor PNG<input id="texImport" type="file" accept="image/png,image/*"></label>
+          <button id="texRevert" class="btn quiet sm" type="button"><svg class="i" aria-hidden="true"><use href="#rotate-ccw"/></svg>Kembalikan</button>
+        </div>
+        <fieldset class="recolour">
+          <legend>Ubah warna <button class="tip" type="button" data-tip="Geser hue, saturasi dan kecerahan. Hasilnya langsung terlihat di model; tekan Terapkan untuk memasukkannya ke mod."></button></legend>
+          <label>Bagian
+            <select id="regionSel">
+              <option value="all">Seluruh tekstur</option>
+              <option value="mat">Material yang dipilih (klik model)</option>
+              <option value="island">Pulau UV (klik model, bisa beberapa)</option>
+              <option value="colour">Warna mirip (klik model)</option>
+            </select>
+          </label>
+          <p class="xs muted">Pulau UV <button class="tip" type="button" data-tip="Pulau UV = satu potongan tekstur yang tersambung, misalnya satu lengan baju. Klik beberapa di model untuk memilih; klik lagi untuk melepas."></button> · Material <button class="tip" type="button" data-tip="Material = satu bagian model yang digambar sekaligus (misalnya kain, kulit, logam)."></button></p>
+          <div class="row small" id="regionInfo"></div>
+          <label>Hue <output id="hueOut">0°</output><input id="hue" type="range" min="-180" max="180" value="0"></label>
+          <label class="chk"><input id="colorize" type="checkbox"> Warnai satu hue</label>
+          <label>Saturasi <output id="satOut">100%</output><input id="sat" type="range" min="0" max="200" value="100"></label>
+          <label>Kecerahan <output id="valOut">100%</output><input id="val" type="range" min="0" max="200" value="100"></label>
+          <label id="tolRow" hidden>Toleransi warna <output id="tolOut">18°</output><input id="tol" type="range" min="4" max="60" value="18"></label>
+          <div class="row">
+            <button id="applyBtn" class="btn primary sm" type="button"><svg class="i" aria-hidden="true"><use href="#check"/></svg>Terapkan</button>
+            <button id="resetBtn" class="btn ghost sm" type="button">Batal</button>
+          </div>
+        </fieldset>
+        <fieldset class="recolour">
+          <legend>Ukuran &amp; tekstur baru <button class="tip" type="button" data-tip="Tekstur lebih besar = lebih tajam, tapi Wii asli punya memori terbatas. Tekstur sendiri untuk satu bagian membuat bagian itu bisa dicat terpisah."></button></legend>
+          <label>Ukuran tekstur ini <select id="resSel"></select></label>
+          <div class="xs muted" id="resInfo"></div>
+          <div class="row"><button id="resApply" class="btn quiet sm" type="button">Ubah ukuran</button></div>
+          <hr class="sep">
+          <p class="xs muted">Tekstur sendiri untuk satu bagian: pilih "Material yang dipilih" atau "Pulau UV", klik bagian di model, lalu Pisahkan. Bagian lain tetap memakai tekstur ini.</p>
+          <label>Ukuran tekstur baru <select id="splitSize"><option>256</option><option selected>512</option><option>1024</option></select></label>
+          <label class="chk"><input id="splitFill" type="checkbox"> Rentangkan UV bagian itu ke seluruh tekstur baru</label>
+          <div class="row">
+            <button id="splitBtn" class="btn quiet sm" type="button"><svg class="i" aria-hidden="true"><use href="#scissors"/></svg>Pisahkan bagian</button>
+            <button id="uvGuideBtn" class="btn quiet sm" type="button">Panduan UV (PNG)</button>
+          </div>
+          <div class="xs" id="splitInfo"></div>
+        </fieldset>
+      </div>
+    </div>
+
+    <div class="tabpane" id="tab-wep" role="tabpanel" hidden>
+      <p class="muted small">Pasang model senjata dari set lain ke slot senjata. Slot tetap memakai nama file dan model yang dicari game; tekstur ikut dipindah.</p>
+      <label>Kostum <select id="wepCostume"><option value="1">Kostum 1</option><option value="2">Kostum 2</option></select></label>
+      <label>Ambil dari set <select id="wepSrc"></select></label>
+      <label>Pasang di slot <select id="wepDst"></select></label>
+      <div class="row"><button id="wepPreview" class="btn quiet sm" type="button">Cek</button><button id="wepApply" class="btn primary sm" type="button"><svg class="i" aria-hidden="true"><use href="#swords"/></svg>Tukar</button></div>
+      <div id="wepReport" class="report"></div>
+    </div>
+
+    <div class="tabpane only-phone" id="tab-chars" role="tabpanel" hidden></div>
+  </aside>
+</section>
+
+<!-- ================================================================ Semua Tekstur -->
+<section id="allTex" class="view alltex" data-view="alltex" hidden aria-label="Semua tekstur">
+  <div class="vbar">
+    <input id="atSearch" type="search" placeholder="Cari nama tekstur atau ARC…" aria-label="Cari tekstur">
+    <select id="atCat" aria-label="Kategori"></select>
+    <select id="atGroup" aria-label="Kelompok" hidden></select>
+    <select id="atFolder" aria-label="Folder"></select>
+    <select id="atSize" aria-label="Ukuran">
+      <option value="">Semua ukuran</option><option value="s">Kecil (≤ 8 KB)</option><option value="m">Sedang</option>
+      <option value="l">Besar (&gt; 128 KB)</option><option value="e">Yang sudah diubah</option>
+    </select>
+    <label class="chk small"><input id="atUnique" type="checkbox" checked> Satu per nama <button class="tip" type="button" data-tip="Banyak tekstur ada di beberapa ARC sekaligus. Dengan ini tiap nama tampil sekali; salinannya ada di detail."></button></label>
+    <span class="count muted xs"><span id="atCount"></span> <span id="atShown"></span></span>
+    <button id="atBack" class="btn ghost sm" type="button" hidden>← Karakter</button>
+  </div>
+  <div class="at-body">
+    <div class="at-list"><div id="atGrid" class="at-grid"></div><button id="atMore" class="btn quiet sm" type="button" hidden>Tampilkan lebih banyak</button></div>
+    <aside id="atDetail" class="side sheet" hidden aria-label="Detail tekstur">
+      <div class="side-head"><b id="atName"></b><button id="atClose" class="iconbtn" type="button" aria-label="Tutup detail"><svg class="i" aria-hidden="true"><use href="#x"/></svg></button></div>
+      <div id="atInfo" class="small"></div>
+      <div class="at-preview"><canvas id="atCanvas" class="fit" aria-label="Pratinjau tekstur: klik untuk memilih warna"></canvas></div>
+      <label>Zoom <select id="atZoom"><option value="fit">Pas</option><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
+      <div id="atCopies" class="small muted"></div>
+      <div class="row">
+        <button id="atExport" class="btn quiet sm" type="button"><svg class="i" aria-hidden="true"><use href="#image-down"/></svg>Ekspor PNG</button>
+        <label class="btn quiet sm file"><svg class="i" aria-hidden="true"><use href="#image-up"/></svg>Impor PNG<input id="atImport" type="file" accept="image/png,image/*"></label>
+        <button id="atRevert" class="btn quiet sm" type="button"><svg class="i" aria-hidden="true"><use href="#rotate-ccw"/></svg>Kembalikan</button>
+      </div>
+      <fieldset class="recolour">
+        <legend>Ubah warna <button class="tip" type="button" data-tip="Klik gambar untuk mengubah warna yang mirip saja; tanpa klik, seluruh tekstur."></button></legend>
+        <div id="atPickInfo" class="xs muted"></div>
+        <label>Hue<input id="atHue" type="range" min="-180" max="180" value="0"></label>
+        <label class="chk"><input id="atColorize" type="checkbox"> Warnai satu hue</label>
+        <label>Saturasi<input id="atSat" type="range" min="0" max="200" value="100"></label>
+        <label>Kecerahan<input id="atVal" type="range" min="0" max="200" value="100"></label>
+        <label>Toleransi warna<input id="atTol" type="range" min="4" max="60" value="18"></label>
+        <div class="row"><button id="atApply" class="btn primary sm" type="button"><svg class="i" aria-hidden="true"><use href="#check"/></svg>Terapkan</button><button id="atReset" class="btn ghost sm" type="button">Batal</button></div>
+      </fieldset>
+    </aside>
+  </div>
+</section>
+
+<!-- ================================================================ Peta -->
+<section id="mapView" class="view mapview" data-view="map" hidden aria-label="Peta">
+  <div class="vbar">
+    <select id="mapStage" aria-label="Stage"></select>
+    <select id="mapMission" aria-label="Misi"></select>
+    <button id="mapLoad" class="btn primary sm" type="button">Muat</button>
+    <button id="mapStart" class="btn quiet sm" type="button" disabled><svg class="i" aria-hidden="true"><use href="#flag"/></svg>Start pemain</button>
+    <button id="mapHome" class="btn quiet sm" type="button"><svg class="i" aria-hidden="true"><use href="#mountain"/></svg>Atas peta</button>
+    <details class="pop" id="mapOpts">
+      <summary class="btn quiet sm"><svg class="i" aria-hidden="true"><use href="#settings-2"/></svg>Opsi</summary>
+      <div class="pop-body">
+        <label>Langit <select id="mapSky" aria-label="Langit"></select></label>
+        <label class="chk"><input id="mapProps" type="checkbox" checked> Objek</label>
+        <label class="chk"><input id="mapSoldiers" type="checkbox" checked> Prajurit &amp; perwira <button class="tip" type="button" data-tip="Prajurit di tempat awal mereka menurut data misi (kelompok musuh dan pasukan). Dimuat saat menekan Muat."></button></label>
+        <label class="chk"><input id="mapLights" type="checkbox" checked> Cahaya &amp; kabut dari game <button class="tip" type="button" data-tip="Warna dan arah cahaya serta kabut dari jadwal misi (sdl\mission) di frame awal. Matikan untuk cahaya netral studio."></button></label>
+        <label class="chk"><input id="mapWire" type="checkbox"> Kerangka (wireframe)</label>
+        <label>Jarak pandang objek <input id="mapDist" type="range" min="5000" max="150000" step="5000" value="60000"></label>
+        <label>Laju terbang <input id="mapSpeed" type="range" min="200" max="8000" step="100" value="2000"></label>
+      </div>
+    </details>
+    <button id="mapBack" class="btn ghost sm" type="button" hidden>← Karakter</button>
+  </div>
+  <div class="map-body">
+    <div class="map-stage"><canvas id="mapCanvas" aria-label="Peta 3D. Seret untuk melihat, WASD untuk terbang, klik untuk info."></canvas>
+      <div class="map-hud"><span id="mapStats"></span><br><span id="mapPos" class="mono"></span><br>
+        <span class="muted help">Seret: lihat · WASD/panah: terbang · Q/E: turun/naik · Shift: cepat · roda: maju · klik: info</span></div>
+    </div>
+    <aside id="mapInfo" class="side sheet map-info small" aria-label="Info permukaan"></aside>
+  </div>
+</section>
+
+<!-- ================================================================ Menu (M-D) -->
+<section id="menuView" class="view mapview" data-view="menu" hidden aria-label="Menu"></section>
+
+<!-- ================================================================ Cutscene (M-E) -->
+<section id="cutView" class="view mapview" data-view="cut" hidden aria-label="Cutscene"></section>
+
+<!-- ================================================================ Mod -->
+<section id="modView" class="view scroll" data-view="mod" hidden aria-labelledby="modTitle">
+  <div class="wiz">
+    <div class="row"><h1 id="modTitle" class="grow" style="font-size: var(--fs-xl)">Paket mod</h1>
+      <label class="btn quiet sm file"><svg class="i" aria-hidden="true"><use href="#folder-open"/></svg>Buka .sb3umod<input id="openPkg" type="file" accept=".sb3umod,.zip"></label></div>
+    <ol class="wsteps" aria-label="Langkah">
+      <li><button class="step" type="button" data-step="info"><b>Info</b><span id="stepInfoSum">nama, versi, gambar</span></button></li>
+      <li><button class="step" type="button" data-step="changes"><b>Perubahan</b><span id="stepChangesSum">-</span></button></li>
+      <li><button class="step" type="button" data-step="check"><b>Periksa</b><span id="stepCheckSum">belum</span></button></li>
+      <li><button class="step" type="button" data-step="export"><b>Ekspor</b><span>.sb3umod, Dolphin</span></button></li>
+    </ol>
+
+    <section class="wstep" data-step="info">
+      <form id="metaForm" class="meta" autocomplete="off">
+        <div class="row2">
+          <label class="field"><span class="lbl">ID <button class="tip" type="button" data-tip="Nama unik untuk mesin: huruf kecil, angka, - dan _. Contoh: masamune-merah. Jangan diganti saat merilis versi baru."></button></span><input name="id" required pattern="[a-z0-9_\-]{1,40}" placeholder="masamune-merah"></label>
+          <label class="field"><span class="lbl">Nama</span><input name="name" required placeholder="Masamune Jaket Merah"></label>
+        </div>
+        <div class="row2">
+          <label class="field"><span class="lbl">Versi <button class="tip" type="button" data-tip="Naikkan setiap kali merilis ulang, misalnya 1.0 lalu 1.1. Aplikasi membandingkannya seperti versi aplikasi (1.10 lebih baru dari 1.9)."></button></span><input name="version" required value="1.0"></label>
+          <label class="field"><span class="lbl">Pembuat</span><input name="author" required></label>
+        </div>
+        <label class="field"><span class="lbl">Deskripsi</span><textarea name="description" rows="2"></textarea></label>
+        <label class="field"><span class="lbl">Lisensi <button class="tip" type="button" data-tip="Opsional. Misalnya CC BY 4.0 supaya orang lain boleh membagikan ulang dengan menyebut namamu."></button></span><input name="license" placeholder="opsional, misal CC BY 4.0"></label>
+        <fieldset class="box">
+          <legend>Sudah diuji di <button class="tip" type="button" data-tip="Base = game yang dipakai pemain: disc Jepang asli, atau Jepang + patch terjemahan. Centang yang sudah kamu coba sendiri."></button></legend>
+          <div id="baseTested" class="row"></div>
+          <label class="chk"><input id="basesOnly" type="checkbox"> Hanya boleh dimainkan di base yang dicentang</label>
+        </fieldset>
+      </form>
+      <fieldset class="box">
+        <legend>Gambar pratinjau <button class="tip" type="button" data-tip="Tampil di daftar mod aplikasi. Diambil otomatis dari tampilan 3D; kamu juga bisa memilih gambar sendiri."></button></legend>
+        <div class="preview-box">
+          <img id="previewImg" class="preview-img" alt="Pratinjau mod">
+          <div class="stack">
+            <div class="row">
+              <button id="prevFromChar" class="btn quiet sm" type="button"><svg class="i" aria-hidden="true"><use href="#camera"/></svg>Dari Karakter</button>
+              <button id="prevFromMap" class="btn quiet sm" type="button"><svg class="i" aria-hidden="true"><use href="#camera"/></svg>Dari Peta</button>
+              <label class="btn quiet sm file"><svg class="i" aria-hidden="true"><use href="#image-up"/></svg>Pilih gambar<input id="prevFile" type="file" accept="image/*"></label>
+              <button id="prevClear" class="btn ghost sm" type="button">Hapus</button>
+            </div>
+            <p id="previewInfo" class="xs muted">Belum ada gambar.</p>
+          </div>
+        </div>
+      </fieldset>
+    </section>
+
+    <section class="wstep" data-step="changes" hidden>
+      <div class="row"><h2 class="grow">Perubahan di mod ini</h2>
+        <button class="btn quiet sm" type="button" data-undo><svg class="i" aria-hidden="true"><use href="#undo-2"/></svg>Urungkan</button>
+        <button class="btn quiet sm" type="button" data-redo><svg class="i" aria-hidden="true"><use href="#redo-2"/></svg>Ulangi</button></div>
+      <div id="editList" class="edit-list"><p class="muted small">Belum ada perubahan.</p></div>
+      <label class="field"><span class="lbl">Tekstur yang diubah dikirim sebagai <button class="tip" type="button" data-tip="Ganti di file game: jalan di Wii asli, Dolphin dan aplikasi SB3Utage. Paket tekstur HD: untuk tekstur lebih besar dari aslinya, hanya Dolphin dan aplikasi SB3Utage."></button></span>
+        <select id="texMode">
+          <option value="a">Ganti di file game (Wii, Dolphin, SB3Utage)</option>
+          <option value="b">Paket tekstur HD (Dolphin &amp; SB3Utage, bukan Wii asli)</option>
+        </select>
+      </label>
+      <p class="muted xs" id="texModeNote">Tekstur yang ukurannya diubah (HD) hanya ikut di paket tekstur HD.</p>
+      <fieldset class="box">
+        <legend>Paket tekstur HD <button class="tip" type="button" data-tip="Dolphin dan aplikasi mengenali tekstur HD dari nama yang dihitung dari tekstur game. Patch terjemahan mengubah banyak tekstur (terutama menu), jadi namanya berbeda per base."></button></legend>
+        <label class="field"><span class="lbl">Nama tekstur untuk</span>
+          <select id="hdBase"><option value="chosen">Base yang dipilih (kanan atas)</option><option value="both">JP dan base terjemahan (dua salinan bila berbeda)</option></select>
+        </label>
+        <label class="chk"><input id="hdMips" type="checkbox" checked> Sertakan level mip (_mip1, _mip2 …) <button class="tip" type="button" data-tip="Tekstur model game punya beberapa level mip. Dengan level mip, tekstur HD tidak berkedip saat jauh, di Dolphin maupun di HP."></button></label>
+        <div id="hdWarn" class="report"></div>
+      </fieldset>
+    </section>
+
+    <section class="wstep" data-step="check" hidden>
+      <h2>Periksa paket</h2>
+      <p class="muted small">Paket dibuat lalu diterapkan ulang ke game-mu, persis seperti di aplikasi. Kalau ada masalah, terlihat di sini sebelum dibagikan.</p>
+      <div class="row"><button id="checkBtn" class="btn primary" type="button"><svg class="i" aria-hidden="true"><use href="#shield-check"/></svg>Periksa sekarang</button></div>
+      <div id="checkReport" class="report"></div>
+    </section>
+
+    <section class="wstep" data-step="export" hidden>
+      <h2>Ekspor</h2>
+      <div class="cards export-cards">
+        <section class="card"><h3><svg class="i" aria-hidden="true"><use href="#package"/></svg>.sb3umod</h3><p class="muted small">Untuk menu Mods aplikasi SB3Utage (1.0.8.1 ke atas). Ini yang dibagikan.</p>
+          <button id="exportBtn" class="btn primary sm" type="button"><svg class="i" aria-hidden="true"><use href="#download"/></svg>Ekspor .sb3umod</button></section>
+        <section class="card"><h3><svg class="i" aria-hidden="true"><use href="#play"/></svg>Tes di Dolphin</h3><p class="muted small">Zip Riivolution: ekstrak ke folder Load/Riivolution Dolphin, lalu Start with Riivolution Patches.</p>
+          <button id="riivBtn" class="btn quiet sm" type="button"><svg class="i" aria-hidden="true"><use href="#file-archive"/></svg>Zip Riivolution</button></section>
+        <section class="card"><h3><svg class="i" aria-hidden="true"><use href="#images"/></svg>Paket tekstur HD</h3><p class="muted small">Zip untuk Load/Textures Dolphin (Load Custom Textures). Nama mengikuti base yang dipilih di atas.</p>
+          <button id="dolphinTexBtn" class="btn quiet sm" type="button"><svg class="i" aria-hidden="true"><use href="#download"/></svg>Zip tekstur Dolphin</button></section>
+      </div>
+      <pre id="modLog" class="log" aria-live="polite"></pre>
+    </section>
+
+    <div class="wiz-nav"><button id="wizBack" class="btn ghost" type="button"><svg class="i" aria-hidden="true"><use href="#arrow-left"/></svg>Kembali</button>
+      <button id="wizNext" class="btn primary" type="button">Lanjut<svg class="i" aria-hidden="true"><use href="#arrow-right"/></svg></button></div>
+  </div>
+</section>
+</main>
+
+<footer class="statusbar" aria-label="Status">
+  <span id="busy" class="sb-busy" hidden><span class="spinner" aria-hidden="true"></span><span id="busyText">Memuat…</span></span>
+  <span id="sbMsg" class="sb-msg" role="status"></span>
+  <span class="sb-right">
+    <button id="undoBtn" class="iconbtn" type="button" data-undo aria-label="Urungkan (Ctrl+Z)" disabled><svg class="i" aria-hidden="true"><use href="#undo-2"/></svg></button>
+    <button id="redoBtn" class="iconbtn" type="button" data-redo aria-label="Ulangi (Ctrl+Y)" disabled><svg class="i" aria-hidden="true"><use href="#redo-2"/></svg></button>
+    <button id="changesBtn" class="sb-changes" type="button" aria-controls="changesPanel" aria-expanded="false"><svg class="i" aria-hidden="true"><use href="#history"/></svg>Perubahan <span id="changesCount" class="badge">0</span></button>
+  </span>
+</footer>
+
+<nav class="bottomnav" aria-label="Bagian studio">
+  <button class="nav" type="button" data-view="chars" id="navChars2"><svg class="i lg" aria-hidden="true"><use href="#user"/></svg><span>Karakter</span></button>
+  <button class="nav" type="button" data-view="map" id="mapBtn2"><svg class="i lg" aria-hidden="true"><use href="#map"/></svg><span>Peta</span></button>
+  <button class="nav" type="button" data-view="alltex" id="allTexBtn2"><svg class="i lg" aria-hidden="true"><use href="#images"/></svg><span>Tekstur</span></button>
+  <button class="nav" type="button" data-view="menu" id="navMenu2"><svg class="i lg" aria-hidden="true"><use href="#layout-template"/></svg><span>Menu</span></button>
+  <button class="nav" type="button" data-view="cut" id="navCut2"><svg class="i lg" aria-hidden="true"><use href="#clapperboard"/></svg><span>Cutscene</span></button>
+  <button class="nav" type="button" data-view="mod" id="navMod2"><svg class="i lg" aria-hidden="true"><use href="#package"/></svg><span>Mod</span><span id="editCount2" class="badge" hidden>0</span></button>
+</nav>
+
+<aside id="changesPanel" class="drawer" hidden aria-labelledby="changesTitle">
+  <header><h2 id="changesTitle">Perubahan</h2>
+    <button class="iconbtn" type="button" data-undo aria-label="Urungkan (Ctrl+Z)"><svg class="i" aria-hidden="true"><use href="#undo-2"/></svg></button>
+    <button class="iconbtn" type="button" data-redo aria-label="Ulangi (Ctrl+Y)"><svg class="i" aria-hidden="true"><use href="#redo-2"/></svg></button>
+    <button class="iconbtn" type="button" id="changesClose" aria-label="Tutup"><svg class="i" aria-hidden="true"><use href="#x"/></svg></button></header>
+  <div class="drawer-body">
+    <h3>Sekarang di mod</h3>
+    <div id="changesList" class="edit-list"></div>
+    <h3>Riwayat <button class="tip" type="button" data-tip="Klik satu langkah untuk kembali ke keadaan itu. Ctrl+Z mengurungkan, Ctrl+Y mengulangi."></button></h3>
+    <ol id="historyList" class="hist" reversed></ol>
+  </div>
+</aside>
+
+<div id="veil" class="veil" hidden><div class="veil-box"><span class="spinner" aria-hidden="true"></span><span id="veilText">Memuat…</span></div></div>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+
+<dialog id="helpDlg" class="dlg" aria-labelledby="helpTitle">
+  <header><h2 id="helpTitle">Bantuan &amp; pintasan</h2><button class="iconbtn" type="button" data-close aria-label="Tutup"><svg class="i" aria-hidden="true"><use href="#x"/></svg></button></header>
+  <div class="dlg-body">
+    <p class="small muted">Alurnya sama di setiap bagian: <b>pilih</b> sesuatu, <b>lihat</b> detailnya, <b>edit</b>, hasilnya <b>langsung terlihat</b>, dan otomatis <b>masuk ke mod</b>. Ekspor di bagian Mod.</p>
+    <dl class="keys">
+      <dt><kbd>?</kbd></dt><dd>Bantuan ini</dd>
+      <dt><kbd>Ctrl</kbd> + <kbd>Z</kbd></dt><dd>Urungkan perubahan terakhir</dd>
+      <dt><kbd>Ctrl</kbd> + <kbd>Y</kbd> / <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd></dt><dd>Ulangi</dd>
+      <dt><kbd>Alt</kbd> + <kbd>1</kbd>…<kbd>6</kbd></dt><dd>Karakter, Peta, Semua Tekstur, Menu, Cutscene, Mod</dd>
+      <dt><kbd>Spasi</kbd></dt><dd>Putar / jeda gerakan (Karakter, Cutscene)</dd>
+      <dt><kbd>F</kbd></dt><dd>Pusatkan kamera (Karakter)</dd>
+      <dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>, <kbd>Q</kbd>/<kbd>E</kbd>, <kbd>Shift</kbd></dt><dd>Terbang di Peta (klik petanya dulu)</dd>
+      <dt><kbd>/</kbd></dt><dd>Cari (Karakter, Semua Tekstur)</dd>
+      <dt><kbd>Esc</kbd></dt><dd>Tutup panel atau dialog</dd>
+    </dl>
+    <p class="small muted">Tanda <span class="tip" aria-hidden="true"></span> menjelaskan istilah: arahkan kursor atau ketuk.</p>
+  </div>
+</dialog>
+
+<dialog id="baseDlg" class="dlg" aria-labelledby="baseTitle">
+  <header><h2 id="baseTitle">Base game</h2><button class="iconbtn" type="button" data-close aria-label="Tutup"><svg class="i" aria-hidden="true"><use href="#x"/></svg></button></header>
+  <div class="dlg-body">
+    <p class="small muted">Mod dibuat dari disc Jepang asli. Kalau kamu main dengan patch terjemahan, pilih file <span class="mono">.patch</span>-nya: tekstur menu tampil dalam terjemahan, nama tekstur HD cocok, dan zip Dolphin membawa terjemahannya.</p>
+    <div class="choice" role="radiogroup" aria-label="Base">
+      <label><input type="radio" name="base" value="jp" checked><span><b>JP asli</b><br><span class="xs muted">Disc Jepang tanpa patch.</span></span></label>
+      <label><input type="radio" name="base" value="patch"><span><b>JP + patch terjemahan</b><br><span class="xs muted" id="basePatchLabel">Belum ada file .patch.</span></span></label>
+    </div>
+    <div class="row"><label class="btn quiet sm file"><svg class="i" aria-hidden="true"><use href="#file-plus"/></svg>Pilih .patch<input id="basePatch" type="file" accept=".patch"></label></div>
+  </div>
+</dialog>
+
+<script type="module" src="js/studio.js"></script>
+</body>
+</html>

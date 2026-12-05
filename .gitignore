@@ -57,11 +57,13 @@ __pycache__/
 /local/
 /docs/*
 !/docs/architecture.md
-# The website (GitHub Pages from /docs): the home page and the Dolphin patcher.
+!/docs/sb3umod-spec.md
+# The website (GitHub Pages from /docs): the home page, the Dolphin patcher and the Mod Studio.
 !/docs/index.html
 !/docs/.nojekyll
 !/docs/assets/
 !/docs/patcher/
+!/docs/modstudio/
 /CLAUDE.md
 /.agents/
 /.claude/
