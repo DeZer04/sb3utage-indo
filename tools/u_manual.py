@@ -5088,6 +5088,11 @@ namespace {
     ('src/pgo_dump.cpp',
      '                std::this_thread::sleep_for(std::chrono::seconds(seconds));\n                __llvm_profile_write_file();\n            }\n',
      '                std::this_thread::sleep_for(std::chrono::seconds(seconds));\n                std::remove(temp.c_str());\n                if (__llvm_profile_write_file() == 0) std::rename(temp.c_str(), path.c_str());\n            }\n'),
+    # fix/pvr-memory: GameActivity.onTrimMemory reaches aurora's memory guard (gfx/memory_guard.cpp), which lets go of
+    # cached textures and idle pipelines when the system says memory runs low.
+    ('src/android/android_bridge.cpp',
+     'JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSetReduceEffects(JNIEnv*, jclass, jboolean on)\n{\n    aurora_set_reduce_effects(on == JNI_TRUE);\n}\n',
+     "JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSetReduceEffects(JNIEnv*, jclass, jboolean on)\n{\n    aurora_set_reduce_effects(on == JNI_TRUE);\n}\n\n// GameActivity.onTrimMemory: the system's memory warnings. Aurora lets go of cached textures and idle pipelines at\n// the next frame when memory runs low (gfx/memory_guard.cpp; PowerVR GE8320 phones with 3.8 GB ran out of GPU\n// memory, 1.0.6.x-1.0.8).\nJNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeTrimMemory(JNIEnv*, jclass, jint level)\n{\n    aurora_on_trim_memory(level);\n}\n"),
 ]
 
 

@@ -74,6 +74,37 @@ final class GpuDrivers {
     /** Left by the Vulkan renderer when the GPU stopped responding (VK_ERROR_DEVICE_LOST). */
     static File gpuLostFile(Context context) { return new File(context.getFilesDir(), "gpu_lost"); }
 
+    /** Written by the Vulkan renderer when the GPU ran out of memory with nothing left to free (AURORA_GPU_OOM_FILE). */
+    static File gpuOomFile(Context context) { return new File(context.getFilesDir(), "gpu_oom"); }
+
+    /**
+     * The last game closed because the GPU ran out of memory even after the renderer freed its caches and dropped
+     * frames (fix/pvr-memory: PowerVR GE8320 phones with 3.8 GB, vivo V2204, OPPO A54/A16). Render Resolution goes
+     * one step lower (a smaller EFB and fewer tiles to keep), down to 0.5x; then HD Textures goes off. Null if it
+     * did not happen.
+     */
+    static String checkGpuOom(Context context, AppSettings settings) {
+        final File oom = gpuOomFile(context);
+        if (!oom.isFile()) return null;
+        oom.delete();
+        final float scale = settings.resolutionScale();
+        float lower = scale;
+        for (float s : AppSettings.RESOLUTION_SCALES) {
+            if (s >= 0.5f && s < scale - 0.01f) lower = s;  // the largest step below, never Auto (0)
+        }
+        if (scale > 0.51f && lower < scale - 0.01f) {
+            settings.setResolutionScale(lower);
+            return Tr.t("The GPU ran out of memory and the game closed. Render Resolution lowered to ")
+                    + (lower == (int) lower ? String.valueOf((int) lower) : String.valueOf(lower)) + "x.";
+        }
+        if (settings.hdTextures() != 0) {
+            settings.setHdTextures(0);
+            return Tr.t("The GPU ran out of memory and the game closed. HD Textures is now off.");
+        }
+        return Tr.t("The GPU ran out of memory and the game closed. Close other apps before playing, or turn Custom "
+                + "Textures off.");
+    }
+
     /**
      * The last game closed because the GPU stopped responding (a hang under too much work a frame). Above
      * 1x, Render Resolution goes one step lower. At 1x or below the hang is not the resolution's: a Redmi

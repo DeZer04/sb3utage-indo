@@ -65,6 +65,8 @@ public final class GameActivity extends SDLActivity
     static native boolean nativeToggleLockOn();
     static native void nativeSetDisableFog(boolean disabled);
     static native void nativeSetReduceEffects(boolean on);
+    /** The system's memory warnings (onTrimMemory): cached textures and idle pipelines go (aurora gfx/memory_guard.cpp). */
+    static native void nativeTrimMemory(int level);
     /** Settings > Display > Screen Colours: brightness, contrast, saturation, gamma 0-100 (50 = as drawn), FXAA. */
     static native void nativeSetColorAdjust(int brightness, int contrast, int saturation, int gamma, boolean fxaa);
 
@@ -244,6 +246,8 @@ public final class GameActivity extends SDLActivity
             // the lower Render Resolution or Reduce Effects, before writeConfig and the renderer read them.
             final String lost = GpuDrivers.checkGpuLost(this, settings);
             if (lost != null) Toast.makeText(this, lost, Toast.LENGTH_LONG).show();
+            final String oom = GpuDrivers.checkGpuOom(this, settings);
+            if (oom != null) Toast.makeText(this, oom, Toast.LENGTH_LONG).show();
             GpuDrivers.applyToGame(this, settings);
         } catch (Exception e) {
             notePrepareError(prepareErrors, "gpu drivers", e);
@@ -306,6 +310,8 @@ public final class GameActivity extends SDLActivity
             }
             // Written by the Vulkan renderer when the GPU stops responding (GpuDrivers.checkGpuLost).
             Os.setenv("AURORA_GPU_LOST_FILE", GpuDrivers.gpuLostFile(this).getAbsolutePath(), true);
+            // ...and when it runs out of memory with nothing left to free (GpuDrivers.checkGpuOom).
+            Os.setenv("AURORA_GPU_OOM_FILE", GpuDrivers.gpuOomFile(this).getAbsolutePath(), true);
             // Written by the runtime when the game's files can't be read (DamagedFile). One from an earlier run was
             // the launcher's to show before this start.
             //noinspection ResultOfMethodCallIgnored
@@ -661,6 +667,17 @@ public final class GameActivity extends SDLActivity
         rumblePoll.removeCallbacks(pollRumble);
         rumblePoll.post(pollRumble);
         hideSystemBars();
+    }
+
+    /** The system is short of memory: the renderer lets go of what it can rebuild (fix/pvr-memory). */
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (!nativeReady) return;
+        try {
+            nativeTrimMemory(level);
+        } catch (UnsatisfiedLinkError ignored) {
+        }
     }
 
     @Override

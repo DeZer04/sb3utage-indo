@@ -491,6 +491,9 @@ Plays straight from the ISO or RVZ, which must stay where it is. Needs no space.
 This file's location can't be kept for later. Move it to the phone's storage (Download), or choose Extract.	Lokasi file ini tidak bisa diingat. Pindahkan ke memori HP (Download), atau pilih Ekstrak.
 The game file can't be opened: it was moved, renamed or deleted. Choose it again.	File game tidak bisa dibuka: sudah dipindah, diganti nama, atau dihapus. Pilih lagi.
 The GPU stopped responding and the game closed. Render Resolution lowered to 	GPU berhenti merespons dan game tertutup. Render Resolution diturunkan ke 
+The GPU ran out of memory and the game closed. Render Resolution lowered to 	Memori GPU habis dan game tertutup. Render Resolution diturunkan ke 
+The GPU ran out of memory and the game closed. HD Textures is now off.	Memori GPU habis dan game tertutup. Tekstur HD sekarang mati.
+The GPU ran out of memory and the game closed. Close other apps before playing, or turn Custom Textures off.	Memori GPU habis dan game tertutup. Tutup aplikasi lain sebelum bermain, atau matikan Tekstur Custom.
 Changes are saved as you make them. ⟳ Restart = applies after Restart.	Perubahan langsung tersimpan. ⟳ Restart = berlaku setelah Mulai Ulang.
 Restart the game? Progress since your last save is lost.	Mulai ulang game? Progres sejak save terakhir hilang.
 Will change:	Yang akan berubah:
