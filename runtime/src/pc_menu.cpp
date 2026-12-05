@@ -38,6 +38,7 @@ void Open() {}
 #include "settings_overlay.h"
 
 #include <aurora/aurora.h>
+#include <aurora/gfx.h>
 #include <aurora/imgui.h>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -324,6 +325,27 @@ const char* T(const char* en) {
          "Pertempuran dilihat dari atas, seperti Diablo; stik tetap menggerakkan karakter sesuai arah layar."},
         {"Angle", "Sudut"},
         {"Distance (m)", "Jarak (m)"},
+        {"Screen Colours", "Warna Layar"},
+        {"Brightness, contrast and saturation of the picture, as Shade Boost in AetherSX2. Natural is the game's own "
+         "colours; moving a slider below makes it Custom.",
+         "Kecerahan, kontras, dan saturasi gambar, seperti Shade Boost di AetherSX2. Natural adalah warna asli game; "
+         "menggeser slider di bawah membuatnya Custom."},
+        {"Natural", "Natural"},
+        {"Bright", "Cerah"},
+        {"Vivid", "Vivid"},
+        {"Film", "Film"},
+        {"Dim", "Redup"},
+        {"Brightness", "Kecerahan"},
+        {"Contrast", "Kontras"},
+        {"Saturation", "Saturasi"},
+        {"Gamma", "Gamma"},
+        {"Smooth Edges (FXAA)", "Haluskan Tepi (FXAA)"},
+        {"Smooths jagged edges, as Dolphin's FXAA. Costs a little GPU.",
+         "Menghaluskan tepi bergerigi, seperti FXAA di Dolphin. Sedikit menambah beban GPU."},
+        {"Upscaler Is On", "Upscaler Menyala"},
+        {"Screen Colours and Smooth Edges work with the upscaler (FSR / SGSR) off.",
+         "Warna Layar dan Haluskan Tepi bekerja saat upscaler (FSR / SGSR) mati."},
+        {"Turn Off", "Matikan"},
         {"Graphics, resolution, controller buttons and audio: the F10 bar.",
          "Grafis, resolusi, tombol controller dan audio: bilah F10."},
         {"Screenshots & Folders", "Screenshot & Folder"},
@@ -1154,6 +1176,31 @@ constexpr std::array<int, 6> kSpeeds{100, 110, 125, 150, 175, 200};
 constexpr std::array<float, 3> kDistances{1.0f, 1.5f, 2.0f};
 // hle/utage_topcam.cpp's levels (Off, Low, Medium, High): degrees above the horizon, battle units away.
 constexpr std::array<std::array<int, 2>, 4> kTopLevels{{{0, 0}, {45, 1400}, {60, 1800}, {75, 2300}}};
+// Screen Colours (aurora_set_color_adjust): brightness, contrast, saturation, gamma 0-100 (50 = the game's own), the
+// Android app's presets (AppSettings.COLOR_PRESETS), FXAA. [pc] color_* in Config.toml.
+constexpr std::array<std::array<int, 4>, 5> kColorPresets{{
+    {50, 50, 50, 50},  // Natural: as the game draws
+    {54, 50, 52, 60},  // Bright: the midtones lifted
+    {50, 56, 66, 50},  // Vivid
+    {48, 58, 42, 46},  // Film
+    {40, 46, 46, 44},  // Dim: for a dark room
+}};
+constexpr int kColorCustom = static_cast<int>(kColorPresets.size());
+std::array<int, 4> g_colors{50, 50, 50, 50};
+int g_colorPreset = 0;
+bool g_fxaa = false;
+
+void ApplyColors() {
+    aurora_set_color_adjust(g_colors[0], g_colors[1], g_colors[2], g_colors[3], g_fxaa);
+}
+
+void SaveColors() {
+    static const char* const kKeys[] = {"color_brightness", "color_contrast", "color_saturation", "color_gamma"};
+    for (size_t i = 0; i < g_colors.size(); ++i) Setting("pc", kKeys[i], std::to_string(g_colors[i]));
+    Setting("pc", "color_preset", std::to_string(g_colorPreset));
+    Setting("pc", "fxaa", g_fxaa ? "true" : "false");
+}
+
 int g_fpsLimit = 60;
 int g_speed = 100;
 int g_topLevel = 0;  // 0-3 the levels, 4 Custom
@@ -1258,6 +1305,16 @@ void Load() {
     g_topPitch = std::clamp(FindConfigInt(document, "pc", "topcam_angle").value_or(60), 30, 85);
     g_topMetres = std::clamp(FindConfigInt(document, "pc", "topcam_distance").value_or(18), 6, 30);
     if (g_topLevel != 0) ApplyTopCamera();
+
+    {
+        static const char* const kKeys[] = {"color_brightness", "color_contrast", "color_saturation", "color_gamma"};
+        for (size_t i = 0; i < g_colors.size(); ++i) {
+            g_colors[i] = std::clamp(FindConfigInt(document, "pc", kKeys[i]).value_or(50), 0, 100);
+        }
+        g_colorPreset = std::clamp(FindConfigInt(document, "pc", "color_preset").value_or(0), 0, kColorCustom);
+        g_fxaa = FindConfigValue<bool>(document, "pc", "fxaa").value_or(false);
+        if (g_fxaa || g_colors != std::array<int, 4>{50, 50, 50, 50}) ApplyColors();
+    }
 
     SetStatePatchIdentity();
     RT_LOGF(RT_TAG_RUNTIME, "pc menu: ready (%s, %d cheats on, %zu Gecko codes%s)\n", g_indonesian ? "Indonesian" : "English",
@@ -1731,6 +1788,54 @@ void DrawGameTab() {
         }
     }
     About(T("Graphics, resolution, controller buttons and audio: the F10 bar."));
+
+    Heading(T("Screen Colours"));
+    const bool plain = aurora_get_fsr() == 0;
+    if (!plain) {
+        // An upscaler draws the picture itself, without the colour pass (aurora gpu.cpp).
+        ImGui::TextColored(kWarning, "%s", T("Upscaler Is On"));
+        ImGui::SameLine();
+        if (ImGui::SmallButton(T("Turn Off"))) {
+            aurora_set_fsr(0);
+            RuntimeConfigFile::SetFsr(aurora_get_fsr());
+        }
+        About(T("Screen Colours and Smooth Edges work with the upscaler (FSR / SGSR) off."));
+    }
+    ImGui::BeginDisabled(!plain);
+    if (Choice(T("Screen Colours"),
+               T("Brightness, contrast and saturation of the picture, as Shade Boost in AetherSX2. Natural is the game's own "
+                 "colours; moving a slider below makes it Custom."),
+               g_colorPreset, {T("Natural"), T("Bright"), T("Vivid"), T("Film"), T("Dim"), T("Custom")})) {
+        if (g_colorPreset < kColorCustom) {
+            for (size_t i = 0; i < g_colors.size(); ++i) g_colors[i] = kColorPresets[static_cast<size_t>(g_colorPreset)][i];
+        }
+        ApplyColors();
+        SaveColors();
+    }
+    {
+        const char* const names[] = {T("Brightness"), T("Contrast"), T("Saturation"), T("Gamma")};
+        bool moved = false, released = false;
+        ImGui::Indent(g_px * 1.7f);
+        for (size_t i = 0; i < g_colors.size(); ++i) {
+            ImGui::SetNextItemWidth(g_px * 14.0f);
+            if (ImGui::SliderInt(names[i], &g_colors[i], 0, 100)) {
+                g_colors[i] = (g_colors[i] + 2) / 5 * 5;  // steps of 5, as the app's sliders
+                moved = true;
+            }
+            released |= ImGui::IsItemDeactivatedAfterEdit();
+        }
+        ImGui::Unindent(g_px * 1.7f);
+        if (moved) {
+            g_colorPreset = kColorCustom;
+            ApplyColors();
+        }
+        if (released) SaveColors();
+    }
+    if (Toggle(T("Smooth Edges (FXAA)"), T("Smooths jagged edges, as Dolphin's FXAA. Costs a little GPU."), g_fxaa)) {
+        ApplyColors();
+        SaveColors();
+    }
+    ImGui::EndDisabled();
 
     Heading(T("Menu Language"));
     const char* const languages[] = {T("Auto"), "English", "Bahasa Indonesia"};
