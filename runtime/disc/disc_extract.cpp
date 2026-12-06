@@ -6,6 +6,8 @@
 #include <zstd.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -82,6 +84,39 @@ u64 Be64(const u8* p) { return static_cast<u64>(Be32(p)) << 32 | Be32(p + 4); }
 void ReadExact(const ReadAt& read, u64 offset, void* out, size_t size) {
     tl_lastRead = offset;
     if (size != 0 && !read(offset, out, size)) Fail(kUnreadable);
+}
+
+// GameDisc's ReadStats as they are counted, from any thread.
+struct Counters {
+    std::atomic<u64> reads{0}, bytes{0}, readNanos{0}, waitNanos{0};
+    std::atomic<u64> ioCalls{0}, ioBytes{0}, ioNanos{0}, decodeNanos{0}, junkNanos{0};
+    std::atomic<u64> decoded{0}, hits{0}, ahead{0}, aheadUsed{0};
+
+    static u64 Now() {
+        return static_cast<u64>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+                .count());
+    }
+    static void Add(std::atomic<u64>& counter, u64 value) { counter.fetch_add(value, std::memory_order_relaxed); }
+    ReadStats Snapshot() const {
+        ReadStats s;
+        const auto get = [](const std::atomic<u64>& c) { return c.load(std::memory_order_relaxed); };
+        s.reads = get(reads), s.bytes = get(bytes), s.readNanos = get(readNanos), s.waitNanos = get(waitNanos);
+        s.ioCalls = get(ioCalls), s.ioBytes = get(ioBytes), s.ioNanos = get(ioNanos);
+        s.decodeNanos = get(decodeNanos), s.junkNanos = get(junkNanos);
+        s.decoded = get(decoded), s.hits = get(hits), s.ahead = get(ahead), s.aheadUsed = get(aheadUsed);
+        return s;
+    }
+};
+
+// ReadExact for a piece, counted when `counters` is set (GameDisc's reads; Extract counts nothing).
+void ReadPieceBytes(const ReadAt& read, u64 offset, void* out, size_t size, Counters* counters) {
+    if (counters == nullptr) return ReadExact(read, offset, out, size);
+    const u64 start = Counters::Now();
+    ReadExact(read, offset, out, size);
+    Counters::Add(counters->ioNanos, Counters::Now() - start);
+    Counters::Add(counters->ioCalls, 1);
+    Counters::Add(counters->ioBytes, size);
 }
 
 // --- AES-128 CBC decryption, for ISOs ----------------------------------------------------------
@@ -315,6 +350,11 @@ public:
     virtual void SelectPartition(u64 partition, const u8* header) = 0;
     // The selected partition's data, decrypted and without the hash blocks.
     virtual void ReadData(u64 offset, u8* out, size_t size) = 0;
+    // Where piece reads, decodes and cache hits are counted (GameDisc's); null counts nothing.
+    virtual void Count(Counters* counters) { counters_ = counters; }
+
+protected:
+    Counters* counters_ = nullptr;
 };
 
 constexpr size_t kPartitionHeaderSize = 0x2C0;
@@ -373,7 +413,11 @@ private:
     static constexpr u64 kRunBlocks = 8;
 
     const u8* LoadRun(u64 index) {
-        if (const u8* run = runs_.Find(index)) return run;
+        if (const u8* run = runs_.Find(index)) {
+            if (counters_ != nullptr) Counters::Add(counters_->hits, 1);
+            return run;
+        }
+        if (counters_ != nullptr) Counters::Add(counters_->decoded, 1);
         std::vector<u8>& run = runs_.Reuse();
         run.resize(kRunBlocks * kBlockTotal);
         // An image can end with its partition, inside the last run (the Indonesian translation's ISOs
@@ -384,12 +428,14 @@ private:
             blocks = dataSize_ > start ? (dataSize_ - start) / kBlockTotal : 0;
             std::fill(run.begin() + static_cast<std::ptrdiff_t>(blocks * kBlockTotal), run.end(), u8{0});
         }
-        ReadExact(read_, dataStart_ + start, run.data(), static_cast<size_t>(blocks * kBlockTotal));
+        ReadPieceBytes(read_, dataStart_ + start, run.data(), static_cast<size_t>(blocks * kBlockTotal), counters_);
+        const u64 decodeStart = counters_ != nullptr ? Counters::Now() : 0;
         for (u64 b = 0; b < blocks && encrypted_; ++b) {
             u8* block = run.data() + b * kBlockTotal;
             // Each block's data is chained from an IV kept in its still-encrypted hash area.
             aes_->DecryptCbc(block + 0x3D0, block + kBlockHeader, block + kBlockHeader, kBlockData);
         }
+        if (counters_ != nullptr) Counters::Add(counters_->decodeNanos, Counters::Now() - decodeStart);
         return runs_.Keep(index);
     }
 
@@ -449,6 +495,7 @@ public:
     void ReadRaw(u64 offset, u8* out, size_t size) override { iso_.ReadRaw(offset, out, size); }
     void SelectPartition(u64 partition, const u8* header) override { iso_.SelectPartition(partition, header); }
     void ReadData(u64 offset, u8* out, size_t size) override { iso_.ReadData(offset, out, size); }
+    void Count(Counters* counters) override { iso_.Count(counters); }
 
 private:
     // `size` bytes of the disc at `offset`: each WBFS sector from where the table puts it, zeros for one left out.
@@ -692,7 +739,11 @@ private:
 
     // Group numbers are unique across the raw and partition regions, so they key the cache.
     const u8* LoadGroup(u64 group, u64 chunk, u64 dataOffset, u32 lists) {
-        if (const u8* bytes = chunks_->Find(group)) return bytes;
+        if (const u8* bytes = chunks_->Find(group)) {
+            if (counters_ != nullptr) Counters::Add(counters_->hits, 1);
+            return bytes;
+        }
+        if (counters_ != nullptr) Counters::Add(counters_->decoded, 1);
         if ((group + 1) * kGroupEntrySize > groups_.size()) Fail(kDamaged);
         const u8* e = groups_.data() + group * kGroupEntrySize;
         const u64 fileOffset = u64{Be32(e)} << 2;
@@ -706,12 +757,14 @@ private:
         const size_t maxPlain = lists * kMaxExceptionList + std::max<size_t>(chunk, packedSize) + 1;
         if (storedSize > maxPlain + (64 << 10)) Fail(kDamaged);
         stored_.resize(storedSize);
-        ReadExact(read_, fileOffset, stored_.data(), storedSize);
+        ReadPieceBytes(read_, fileOffset, stored_.data(), storedSize, counters_);
         const u8* plain = stored_.data();
         size_t plainSize = storedSize;
         if (compressed) {
             inflated_.resize(maxPlain);
+            const u64 decodeStart = counters_ != nullptr ? Counters::Now() : 0;
             plainSize = Inflate(stored_.data(), storedSize, inflated_.data(), inflated_.size());
+            if (counters_ != nullptr) Counters::Add(counters_->decodeNanos, Counters::Now() - decodeStart);
             plain = inflated_.data();
         }
         // The hash exceptions come first: only the hash blocks need them, and those aren't kept.
@@ -741,10 +794,12 @@ private:
             const size_t take = static_cast<size_t>(std::min<u64>(word & 0x7FFFFFFF, chunk - written));
             if (word & 0x80000000) {
                 if (pos + LaggedFibonacci::kSeedWords * 4 > inSize) Fail(kDamaged);
+                const u64 junkStart = counters_ != nullptr ? Counters::Now() : 0;
                 junk_.SetSeed(in + pos);
                 pos += LaggedFibonacci::kSeedWords * 4;
                 junk_.Skip(static_cast<size_t>((dataOffset + written) % kBlockTotal));
                 junk_.Generate(out + written, take);
+                if (counters_ != nullptr) Counters::Add(counters_->junkNanos, Counters::Now() - junkStart);
             } else {
                 if (take > inSize - pos) Fail(kDamaged);
                 std::memcpy(out + written, in + pos, take);
@@ -957,28 +1012,40 @@ public:
         // 32 MiB of decoded pieces: a scene's archives and the music streaming beside them.
         image_ = OpenImage(read_, u64{32} << 20);
         files_ = OpenGamePartition(*image_);
+        image_->Count(&counters_);
     }
 
     const std::vector<DiscFile>& Files() const override { return files_; }
 
     bool Read(uint64_t offset, void* out, size_t size, std::string* error) override {
-        std::lock_guard lock(mutex_);
+        const u64 start = Counters::Now();
+        std::unique_lock lock(mutex_);
+        const u64 locked = Counters::Now();
+        bool ok = false;
         try {
             image_->ReadData(offset, static_cast<u8*>(out), size);
-            return true;
+            ok = true;
         } catch (const Failure& failure) {
             if (error != nullptr) *error = Describe(failure);
         } catch (const std::exception& e) {
             if (error != nullptr) *error = e.what();
         }
-        return false;
+        lock.unlock();
+        Counters::Add(counters_.reads, 1);
+        Counters::Add(counters_.bytes, size);
+        Counters::Add(counters_.waitNanos, locked - start);
+        Counters::Add(counters_.readNanos, Counters::Now() - start);
+        return ok;
     }
+
+    ReadStats Stats() const override { return counters_.Snapshot(); }
 
 private:
     ReadAt read_;  // before image_, which keeps a reference to it
     std::unique_ptr<Image> image_;
     std::vector<DiscFile> files_;
     std::mutex mutex_;
+    Counters counters_;
 };
 
 }  // namespace
