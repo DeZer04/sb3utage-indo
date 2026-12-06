@@ -270,16 +270,18 @@ dl.sums dd { margin: 2px 0 0; font: 13px/1.5 var(--mono); color: var(--muted); o
         <article class="tile dl" id="mod">
           <div class="dl-top">
             <span class="dl-ico"><svg class="ic" aria-hidden="true"><use href="#i-palette"/></svg></span>
-            <div><h3>Mod Studio <span class="pill line">Beta</span></h3><span class="ver">di browser</span></div>
+            <div><h3>Mod Studio <span class="pill line">Beta</span></h3><span class="ver">di browser · Windows</span></div>
           </div>
           <p>Buat mod sendiri: ubah warna karakter, ganti tekstur, tukar senjata, lihat peta, menu, dan cutscene di tempatnya, lalu ekspor.</p>
           <ul class="req">
-            <li>Chrome atau Edge di PC (layar besar paling nyaman)</li>
+            <li>Chrome atau Edge di PC (layar besar paling nyaman), atau aplikasi Windows yang berjalan tanpa internet</li>
             <li>File game milikmu; tidak ada yang diunggah</li>
             <li>Paket <span class="mono">.sb3umod</span> bisa dipasang di SB3Utage mulai 1.0.8.1 (segera). Sekarang: zip Riivolution dan paket tekstur HD</li>
           </ul>
           <div class="actions">
             <a class="btn primary" href="modstudio/">Buka Mod Studio</a>
+            <a class="btn quiet ms-link" href="https://github.com/DeZer04/sb3utage-indo/releases/download/modstudio-v1.0.0-beta/SB3Utage-Mod-Studio-1.0.0-beta-win-x64.zip"><svg class="ic" aria-hidden="true"><use href="#i-download"/></svg>Unduh untuk Windows</a>
+            <a class="btn quiet ms-rel" href="https://github.com/DeZer04/sb3utage-indo/releases/tag/modstudio-v1.0.0-beta">Catatan rilis</a>
             <a class="btn quiet" href="modstudio/panduan.html">Panduan</a>
           </div>
         </article>
@@ -638,6 +640,11 @@ dl.sums dd { margin: 2px 0 0; font: 13px/1.5 var(--mono); color: var(--muted); o
         all('.pc-size', (el) => { el.textContent = mb(pc.asset.size); });
         set('sum-pc-name', pc.asset.name);
         if (pc.asset.digest) set('sum-pc', pc.asset.digest.replace(':', ' '));
+      }
+      const ms = newest(list, /^modstudio-v(\d.*)$/i, '-win-x64.zip', true);
+      if (ms) {
+        all('.ms-link', (a) => { a.href = ms.asset.browser_download_url; });
+        all('.ms-rel', (a) => { a.href = ms.url; });
       }
       const iso = newest(list, /^disc-v(\d[\d.]*)$/i, '.patch', false);
       if (iso) all('.iso-ver', (el) => { el.textContent = iso.v; });
