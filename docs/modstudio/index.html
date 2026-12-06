@@ -134,6 +134,7 @@
       <button class="tab only-phone" data-tab="chars" type="button" role="tab"><svg class="i" aria-hidden="true"><use href="#users"/></svg>Karakter</button>
       <button class="tab on" data-tab="tex" type="button" role="tab"><svg class="i" aria-hidden="true"><use href="#palette"/></svg>Tekstur</button>
       <button class="tab" data-tab="wep" type="button" role="tab"><svg class="i" aria-hidden="true"><use href="#sword"/></svg>Senjata</button>
+      <button class="tab" data-tab="m3d" type="button" role="tab"><svg class="i" aria-hidden="true"><use href="#box"/></svg>Model 3D</button>
     </nav>
 
     <div class="tabpane" id="tab-tex" role="tabpanel">
@@ -192,6 +193,61 @@
       <label>Pasang di slot <select id="wepDst"></select></label>
       <div class="row"><button id="wepPreview" class="btn quiet sm" type="button">Cek</button><button id="wepApply" class="btn primary sm" type="button"><svg class="i" aria-hidden="true"><use href="#swords"/></svg>Tukar</button></div>
       <div id="wepReport" class="report"></div>
+    </div>
+
+    <div class="tabpane" id="tab-m3d" role="tabpanel" hidden>
+      <div class="m3d-budget" id="m3dBudget" aria-live="polite"></div>
+      <section class="m3d-sec" aria-labelledby="m3dExpTitle">
+        <h3 id="m3dExpTitle">Ekspor ke Blender <button class="tip" type="button" data-tip="File .glb berisi mesh, UV, tulang dengan nama asli game, bobot skin dan tekstur warna. 1 unit Blender = 1 meter = 100 cm game. Lihat Panduan › Blender."></button></h3>
+        <button id="m3dExport" class="btn quiet sm" type="button"><svg class="i" aria-hidden="true"><use href="#download"/></svg>Ekspor .glb</button>
+      </section>
+      <section class="m3d-sec" aria-labelledby="m3dPartsTitle">
+        <h3 id="m3dPartsTitle">Bagian model <button class="tip" type="button" data-tip="Sembunyikan = bagian tidak digambar (geometrinya tetap). Hapus = dibuang dari model. Ganti = mesh dari .glb menggantikannya."></button></h3>
+        <div id="m3dParts" class="m3d-parts"></div>
+      </section>
+      <section class="m3d-sec" aria-labelledby="m3dImpTitle">
+        <h3 id="m3dImpTitle">Impor .glb <button class="tip" type="button" data-tip="Aksesori baru (topi, jubah, sayap) atau mesh pengganti satu bagian. Model dari Blender: File › Export › glTF 2.0 (.glb)."></button></h3>
+        <label class="btn primary sm file"><svg class="i" aria-hidden="true"><use href="#upload"/></svg>Pilih file .glb<input id="m3dFile" type="file" accept=".glb,.gltf,model/gltf-binary,model/gltf+json"></label>
+        <div id="m3dImport" class="m3d-import" hidden>
+          <p id="m3dFileInfo" class="small"></p>
+          <ul id="m3dWarn" class="m3d-warn" aria-live="polite"></ul>
+          <label>Jadikan <select id="m3dMode"><option value="add">Aksesori baru</option><option value="replace">Ganti bagian…</option></select></label>
+          <label id="m3dReplaceRow" hidden>Bagian yang diganti <select id="m3dReplaceObj"></select></label>
+          <label>Pasang <select id="m3dAttach"><option value="rigid">Kaku, ikut satu tulang</option><option value="skin">Skinning (bobot dari .glb)</option></select></label>
+          <label id="m3dJointRow">Tulang <select id="m3dJoint"></select></label>
+          <label id="m3dInfRow" hidden>Pengaruh tulang per titik (maks) <select id="m3dInf"><option>1</option><option>2</option><option>3</option><option selected>4</option></select></label>
+          <label>Satuan file <select id="m3dUnit"><option value="100">meter (Blender, glTF)</option><option value="1">sentimeter</option><option value="10">desimeter</option></select></label>
+          <fieldset class="m3d-xf">
+            <legend>Posisi <button class="tip" type="button" data-tip="Geser, putar dan skalakan dengan gizmo di tampilan 3D atau dengan angka di sini (cm dan derajat, dari posisi di file)."></button></legend>
+            <div class="row seg" role="group" aria-label="Mode gizmo">
+              <button type="button" class="btn quiet sm" data-gizmo="translate" aria-pressed="true">Geser</button>
+              <button type="button" class="btn quiet sm" data-gizmo="rotate" aria-pressed="false">Putar</button>
+              <button type="button" class="btn quiet sm" data-gizmo="scale" aria-pressed="false">Skala</button>
+              <button type="button" class="btn ghost sm" id="m3dReset">Reset</button>
+            </div>
+            <div class="m3d-grid">
+              <label>X <input id="m3dPx" type="number" step="0.5" value="0" inputmode="decimal"></label><label>Y <input id="m3dPy" type="number" step="0.5" value="0" inputmode="decimal"></label><label>Z <input id="m3dPz" type="number" step="0.5" value="0" inputmode="decimal"></label>
+              <label>Putar X° <input id="m3dRx" type="number" step="5" value="0"></label><label>Y° <input id="m3dRy" type="number" step="5" value="0"></label><label>Z° <input id="m3dRz" type="number" step="5" value="0"></label>
+              <label>Skala % <input id="m3dS" type="number" step="5" value="100" min="1"></label>
+            </div>
+          </fieldset>
+          <fieldset class="m3d-mat">
+            <legend>Material <button class="tip" type="button" data-tip="Material baru disalin dari material model yang dipilih. Tanpa kilau: tidak memakai env map (kilau logam), jadi warna gelap tetap gelap."></button></legend>
+            <label>Salin dari <select id="m3dMat"></select></label>
+            <label>Tekstur <select id="m3dTex"><option value="glb">Dari file .glb</option><option value="base">Tekstur material itu (tanpa tekstur baru)</option><option value="png">PNG lain…</option></select></label>
+            <label class="btn quiet sm file"><svg class="i" aria-hidden="true"><use href="#image-up"/></svg>Pilih PNG<input id="m3dPng" type="file" accept="image/png,image/*"></label>
+            <label>Ukuran tekstur <select id="m3dTexSize"><option>128</option><option selected>256</option><option>512</option><option>1024</option></select></label>
+            <label class="chk"><input id="m3dNoEnv" type="checkbox" checked> Tanpa kilau logam (env map)</label>
+            <label class="chk"><input id="m3dAlpha" type="checkbox"> Potongan transparan (alpha test)</label>
+            <label class="chk"><input id="m3dDouble" type="checkbox"> Dua sisi</label>
+          </fieldset>
+          <div class="row">
+            <button id="m3dApply" class="btn primary sm" type="button"><svg class="i" aria-hidden="true"><use href="#check"/></svg>Tambahkan ke mod</button>
+            <button id="m3dCancel" class="btn ghost sm" type="button">Batal</button>
+          </div>
+        </div>
+        <p id="m3dResult" class="xs" aria-live="polite"></p>
+      </section>
     </div>
 
     <div class="tabpane only-phone" id="tab-chars" role="tabpanel" hidden></div>

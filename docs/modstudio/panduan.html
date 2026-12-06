@@ -71,7 +71,7 @@ kbd { font: 13px var(--mono); border: 1px solid var(--line-strong); border-botto
     <div class="wrap">
       <p class="eyebrow">Panduan · Beta</p>
       <h1>Panduan <em>Mod Studio</em></h1>
-      <p class="lead">Mod Studio membuat mod Sengoku BASARA 3 Utage di browser: ubah warna atau ganti tekstur karakter, tukar senjata, edit tekstur yang kamu lihat di peta, menu, dan cutscene, lalu ekspor modnya. Semuanya dibaca dari file game milikmu, langsung di perangkatmu.</p>
+      <p class="lead">Mod Studio membuat mod Sengoku BASARA 3 Utage di browser: ubah warna atau ganti tekstur karakter, tambahkan aksesori 3D dari Blender, tukar senjata, edit tekstur yang kamu lihat di peta, menu, dan cutscene, lalu ekspor modnya. Semuanya dibaca dari file game milikmu, langsung di perangkatmu.</p>
       <div class="actions">
         <a class="btn primary" href="./">Buka Mod Studio</a>
         <a class="btn quiet" href="https://t.me/deoexp">Lapor masalah</a>
@@ -80,6 +80,7 @@ kbd { font: 13px var(--mono); border: 1px solid var(--line-strong); border-botto
         <li><a href="#butuh">Yang dibutuhkan</a></li>
         <li><a href="#buka">Buka game</a></li>
         <li><a href="#karakter">Tekstur karakter</a></li>
+        <li><a href="#model3d">Model 3D &amp; Blender</a></li>
         <li><a href="#semua">Semua Tekstur</a></li>
         <li><a href="#lihat">Peta, Menu, Cutscene</a></li>
         <li><a href="#mod">Wizard Mod</a></li>
@@ -120,6 +121,39 @@ kbd { font: 13px var(--mono); border: 1px solid var(--line-strong); border-botto
           <li>Butuh lebih tajam? Di <b>Ukuran &amp; tekstur baru</b>, perbesar teksturnya, atau pisahkan satu bagian model ke tekstur sendiri supaya bisa dicat terpisah.</li>
         </ol>
         <p>Panel <b>Senjata</b> memasang model senjata dari set lain ke slot senjata karakter yang sama. Setiap perubahan langsung masuk ke mod: <kbd>Ctrl</kbd>+<kbd>Z</kbd> mengurungkan, <kbd>Ctrl</kbd>+<kbd>Y</kbd> mengulangi, dan daftar lengkapnya ada di <b>Perubahan</b> (kanan bawah).</p>
+      </article>
+
+      <article class="tile part" id="model3d">
+        <h2>Model 3D: aksesori dan bagian baru dari Blender</h2>
+        <p>Panel <b>Model 3D</b> (di sebelah Tekstur dan Senjata) mengekspor model ke Blender dan memasukkan model buatanmu kembali ke game: aksesori baru (topi, jubah, sayap), mesh pengganti satu bagian, atau senjata baru.</p>
+        <h3>1. Ekspor ke Blender</h3>
+        <ol>
+          <li>Buka karakter dan kostumnya (atau satu senjata), lalu panel <b>Model 3D</b> › <b>Ekspor .glb</b>.</li>
+          <li>Di Blender (3.6 atau lebih baru): <i>File › Import › glTF 2.0</i>, pilih file itu. Mesh, tulang dengan nama asli game (misalnya <span class="mono">body_j004</span> untuk kepala), bobot skin, dan tekstur warna ikut.</li>
+        </ol>
+        <h3>2. Buat atau edit di Blender</h3>
+        <ul>
+          <li><b>Skala:</b> 1 unit Blender = 1 meter = 100 cm di game; karakter tingginya sekitar 1,8 m. Jangan skalakan armature. Objek yang diskalakan, terapkan dulu (<kbd>Ctrl</kbd>+<kbd>A</kbd> › Scale).</li>
+          <li><b>Arah:</b> karakter menghadap −Y di Blender (depan glTF). Biarkan seperti itu.</li>
+          <li><b>Aksesori kaku</b> (topi, helm, pelindung): letakkan di tempatnya pada model, lalu jadikan anak tulangnya: pilih objek, <kbd>Shift</kbd>-klik armature, masuk Pose Mode, pilih tulangnya, <kbd>Ctrl</kbd>+<kbd>P</kbd> › <i>Bone</i>. Studio membaca nama tulang itu sendiri.</li>
+          <li><b>Aksesori lentur</b> (jubah, rok, rambut): <kbd>Ctrl</kbd>+<kbd>P</kbd> › <i>With Automatic Weights</i> ke armature, lalu rapikan di Weight Paint. Maksimal 4 tulang per titik; lebih dari itu, yang terkecil dibuang. Jangan ganti nama tulang dan jangan tambah tulang baru (belum didukung).</li>
+          <li><b>UV dan tekstur:</b> buat UV (<kbd>U</kbd> › <i>Smart UV Project</i>, atau unwrap sendiri), pasang satu gambar PNG di Base Color material. Ukuran kelipatan dua (128, 256, 512) paling baik; studio menyesuaikan ukurannya dan menyandikannya untuk Wii.</li>
+          <li><b>Jumlah segitiga:</b> satu karakter utuh 6.000 sampai 10.000 segitiga. Aksesori sebaiknya ratusan sampai 2.000 (pakai <i>Decimate</i> kalau perlu).</li>
+          <li><b>Arah permukaan:</b> normal harus mengarah keluar (<i>Overlays › Face Orientation</i>: biru di luar). Untuk kain tipis yang terlihat dari dua sisi, centang <b>Dua sisi</b> saat impor.</li>
+        </ul>
+        <h3>3. Ekspor dari Blender</h3>
+        <p>Pilih objekmu (dan armature-nya untuk aksesori lentur), <i>File › Export › glTF 2.0</i>, Format <b>glTF Binary (.glb)</b>, centang <i>Limit to Selected Objects</i>. Biarkan Skinning dan Materials aktif; matikan Shape Keys dan kompresi Draco.</p>
+        <h3>4. Impor di studio</h3>
+        <ol>
+          <li>Buka model tujuannya, panel <b>Model 3D</b> › <b>Pilih file .glb</b>. Peringatan (skala salah, tulang tidak dikenal, tanpa UV, terlalu banyak titik) tampil paling atas.</li>
+          <li><b>Jadikan:</b> Aksesori baru, atau Ganti bagian (pilih bagiannya; <i>Semua bagian</i> untuk mengganti seluruh senjata).</li>
+          <li><b>Pasang:</b> Kaku (pilih tulangnya) atau Skinning (bobot dari .glb).</li>
+          <li>Geser, putar, dan skalakan dengan gizmo di tampilan 3D, atau dengan angka di panel. Putar gerakan di bawah tampilan untuk melihat aksesori ikut bergerak.</li>
+          <li><b>Material</b> disalin dari material model. <b>Tanpa kilau logam</b> (bawaan) membuat warnanya seperti teksturmu; tanpa centang, kilau env map game ikut. <b>Potongan transparan</b> untuk bulu atau renda berlubang (alpha di PNG).</li>
+          <li><b>Tambahkan ke mod.</b> Perubahan masuk ke daftar Perubahan (bisa diurungkan), lalu ekspor lewat Wizard Mod seperti biasa. Coba dulu dengan Tes di Dolphin.</li>
+        </ol>
+        <p>Di <b>Bagian model</b>, ikon mata menyembunyikan satu bagian (misalnya hiasan bawaan), tempat sampah membuangnya, dan ikon unggah menggantinya dengan .glb. Meter di atas panel menunjukkan jumlah segitiga, titik, dan ukuran model.</p>
+        <p class="small muted">Salinan model yang sama di file lain (misalnya senjata yang sama di kostum 1 dan 2, atau model di mode cerita) ikut diubah otomatis saat ekspor.</p>
       </article>
 
       <article class="tile part" id="semua">
@@ -183,6 +217,7 @@ kbd { font: 13px var(--mono); border: 1px solid var(--line-strong); border-botto
           <li><b>.sb3umod</b> baru bisa dipasang di SB3Utage 1.0.8.1 (segera hadir). Sampai saat itu, pakai zip Riivolution atau paket tekstur HD.</li>
           <li><b>Base JP atau Indonesia.</b> Patch terjemahan mengubah sebagian besar tekstur menu dan HUD. Tekstur UI yang diedit di base JP tidak cocok di game berpatch, dan sebaliknya. Untuk mod UI, pilih base yang dipakai pemainmu, atau di langkah Perubahan pilih nama tekstur untuk <b>JP dan base terjemahan</b>.</li>
           <li>Tekstur yang lebih besar dari aslinya hanya ikut di paket tekstur HD, jadi tidak tampil di Wii asli.</li>
+          <li><b>Model 3D:</b> belum bisa menambah tulang atau animasi baru, fisika kain/rambut, dan efek. Aksesori ikut tulang yang sudah ada. Wii asli punya memori terbatas: aksesori besar dengan tekstur besar bisa membuat game kehabisan memori di stage ramai.</li>
           <li>SB3Utage memakai satu patch sekaligus: selama zip Riivolution dipilih di tab Patch, patch terjemahan tidak aktif. Mod bersama terjemahan menunggu .sb3umod di 1.0.8.1.</li>
           <li>Butuh memori: di HP dengan RAM kecil, browser bisa menutup tab saat membuka peta besar.</li>
         </ul>

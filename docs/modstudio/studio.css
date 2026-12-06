@@ -474,3 +474,32 @@ kbd { font: 600 var(--fs-xs) var(--mono); border: 1px solid var(--line); border-
 .beta-note b { color: var(--ink); }
 .start-links { gap: var(--sp-2); }
 @media (max-width: 820px) { .beta-tag { display: none; } }
+
+/* ------------------------------------------------------------------ Model 3D panel: budget, parts, import */
+.m3d-budget { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: var(--sp-2); }
+.m3d-meter { border: 1px solid var(--line); border-radius: var(--r-1); padding: 6px 8px; display: grid; gap: 2px; font-size: var(--fs-xs); color: var(--muted); position: relative; overflow: hidden; }
+.m3d-meter b { color: var(--ink); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.m3d-meter i { display: block; height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--ok) 70%, transparent); width: var(--p, 0%); }
+.m3d-meter.warn i { background: var(--warn); }
+.m3d-meter.warn b { color: var(--warn); }
+.m3d-plus { font-size: var(--fs-xs); color: var(--gold); align-self: center; }
+.m3d-sec { display: grid; gap: var(--sp-2); }
+.m3d-sec > h3 { font: 600 var(--fs-sm) var(--body); display: flex; align-items: center; gap: var(--sp-1); margin: 0; }
+.m3d-parts { display: grid; border: 1px solid var(--line); border-radius: var(--r-2); overflow: hidden; }
+.m3d-part { display: flex; align-items: center; gap: var(--sp-1); padding: 4px 4px 4px 10px; border-top: 1px solid var(--line); font-size: var(--fs-sm); }
+.m3d-part:first-child { border-top: 0; }
+.m3d-part .grow { min-width: 0; overflow-wrap: anywhere; }
+.m3d-part.off b { color: var(--muted); text-decoration: line-through; }
+.m3d-import { display: grid; gap: var(--sp-2); }
+.m3d-warn { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: var(--fs-sm); }
+.m3d-warn:empty { display: none; }
+.m3d-warn .e { color: var(--crimson); }
+.m3d-warn .w { color: var(--warn); }
+.m3d-warn .i { color: var(--muted); }
+.m3d-xf, .m3d-mat { border: 1px solid var(--line); border-radius: var(--r-2); padding: var(--sp-2) var(--sp-3) var(--sp-3); display: grid; gap: var(--sp-2); margin: 0; min-width: 0; }
+.m3d-xf > legend, .m3d-mat > legend { font-weight: 600; font-size: var(--fs-sm); padding: 0 var(--sp-1); display: flex; align-items: center; gap: var(--sp-1); }
+.m3d-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-2); }
+.m3d-grid input { width: 100%; min-width: 0; }
+.seg { flex-wrap: wrap; gap: var(--sp-1); }
+.seg [aria-pressed="true"] { background: var(--crimson-wash); color: var(--crimson); border-color: color-mix(in srgb, var(--crimson) 40%, var(--line)); }
+@media (max-width: 820px), (pointer: coarse) { #tab-m3d .btn.sm { min-height: var(--target); } }

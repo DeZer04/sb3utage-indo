@@ -20,6 +20,7 @@ import { createHistory, renderChangeList, renderHistory, changeRows } from './hi
 import { initModWizard } from './modwizard.js';
 import { initMenuView } from './menu.js';
 import { initCutsceneView } from './cutscene.js';
+import { initModel3D } from './model3d.js';
 
 const $ = id => document.getElementById(id);
 const CHARS = ['Date Masamune', 'Sanada Yukimura', 'Ishida Mitsunari', 'Tokugawa Ieyasu', 'Saika Magoichi', 'Kuroda Kanbei',
@@ -383,6 +384,7 @@ async function openModel(path, rmdName, { keepTab = false } = {}) {
     renderTexList();
     await loadMotions(model);
     markEdited();
+    if (S.m3d) S.m3d.modelOpened();
     if (PHONE.matches && !keepTab) { showTab('tex'); setSheet('half'); }
   } catch (e) {
     console.error(e);
@@ -1013,6 +1015,7 @@ const openInChars = async (path, rmd) => { await go('chars'); await openModel(pa
 S.mapView = initMapView({ S, busy, busyText, registerView, go, toast, toastErr, openInChars });
 S.menuView = initMenuView({ S, busy, busyText, registerView, getArc, toast, toastErr });
 S.cutView = initCutsceneView({ S, busy, busyText, registerView, getArc, toast, toastErr, openInChars });
+S.m3d = initModel3D({ S, busy, busyText, getArc, record, renderEdits, markEdited, openModel, toast, toastErr, download, afterEditToast });
 S.wizard = initModWizard({ S, busy, busyText, download, record, pruneEdits, histVersion: () => hist.state.version,
   captureChar: () => (S.view && S.viewer ? S.viewer.snapshot() : null),
   captureMap: () => (S.mapView.state.viewer && S.mapView.state.stage ? S.mapView.state.viewer.snapshot() : null),
