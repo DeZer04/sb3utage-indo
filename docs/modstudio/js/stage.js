@@ -230,7 +230,21 @@ export function initMapView(ctx) {
       if (ma && $('mapSoldiers').checked && ep && S.game.has(ep)) {
         busyText('Membaca prajurit…');
         const ea = await arcAt(ep), spawns = missionSpawns(ma.arc), models = enemyModels(ea);
-        arcs.push({ path: ep, arc: ea });                       // their textures
+        arcs.push({ path: ep, arc: ea });                       // the officers' textures
+        // the soldiers' body/face/gear textures are not in mNNN.arc: each army keeps them in rom/enemy/aNN.arc
+        // (model\game\army017_hanyou\em0800_017 uses em0000_017_*_BM from a17.arc)
+        const armies = new Set();
+        for (const m of ea.members) {
+          const k = m.type === TYPES.RMD && /model\\game\\army(\d{3})_/i.exec(m.name);
+          if (k && +k[1] < 100) armies.add(k[1].slice(1));
+        }
+        for (const nn of armies) {
+          const ap = `nativeWii/rom/enemy/a${nn}.arc`;
+          if (!S.game.has(ap)) continue;
+          busyText(`Membaca tekstur pasukan a${nn}…`);
+          const aa = await arcAt(ap);
+          if (aa) arcs.push({ path: ap, arc: aa });
+        }
         const groups = new Map(), offs = [];
         let budget = TOUCH ? 150 : 2000;
         spawns.forEach((sp, i) => {
