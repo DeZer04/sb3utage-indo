@@ -69,6 +69,8 @@ public:
     virtual bool Read(uint64_t offset, void* out, size_t size, std::string* error = nullptr) = 0;
     // Totals since Open.
     virtual ReadStats Stats() const = 0;
+    // The image's kind and how it is read (cache, threads, read-ahead), for the log.
+    virtual std::string Settings() const = 0;
 };
 
 // The image file at `path`, kept open while the returned function (or a copy) lives. Empty when it

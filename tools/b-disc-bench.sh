@@ -3,6 +3,7 @@
 # decoder (no assembly, as on the phone).
 #   tools/b-disc-bench.sh OUT.exe [THIRD_PARTY]
 # THIRD_PARTY: the folder holding llvm-mingw and deps/zstd (default: this checkout's, else the main one's).
+# DISC_DIR=folder: build with that folder's disc_extract.cpp/.h instead (an older reader, for before/after).
 set -e
 repo=$(cd "$(dirname "$0")/.." && pwd)
 out=${1:?usage: b-disc-bench.sh OUT.exe [THIRD_PARTY]}
@@ -22,6 +23,7 @@ for source in common/debug.c common/entropy_common.c common/error_private.c comm
         "$zstd/$source" -o "$object"
     set -- "$@" "$object"
 done
-"$cxx" -std=c++20 -O2 -static -I"$zstd" "$repo/runtime/tests/disc_read_bench.cpp" "$repo/runtime/disc/disc_extract.cpp" \
+disc=${DISC_DIR:-$repo/runtime/disc}
+"$cxx" -std=c++20 -O2 -static -I"$zstd" -I"$disc" "$repo/runtime/tests/disc_read_bench.cpp" "$disc/disc_extract.cpp" \
     "$@" -o "$out"
 echo "built $out"

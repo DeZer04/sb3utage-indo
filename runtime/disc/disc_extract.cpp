@@ -8,16 +8,28 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <thread>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
 #include <io.h>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #else
 #include <fcntl.h>
 #include <unistd.h>
@@ -341,6 +353,20 @@ private:
     u64 clock_ = 0;
 };
 
+// A piece of the selected partition's data: what is decoded at once (an RVZ chunk, an ISO run of blocks).
+struct PieceInfo {
+    u64 key = 0;           // unique among the image's pieces
+    u64 dataStart = 0;     // the partition data offset of its first byte
+    u64 dataSize = 0;      // how much partition data it holds from there
+    u64 fileOffset = 0;    // where its stored bytes are (ReadStored)
+    u64 fileSize = 0;      // how many (0: none, it is all zeros)
+    u64 chunk = 0;         // RVZ: the decoded chunk's size
+    u64 regionOffset = 0;  // RVZ: the chunk's offset in its region, for the junk
+    u32 lists = 0;         // RVZ: hash exception lists before its data
+};
+
+struct Scratch;
+
 class Image {
 public:
     virtual ~Image() = default;
@@ -348,10 +374,25 @@ public:
     virtual void ReadRaw(u64 offset, u8* out, size_t size) = 0;
     // Chooses the partition whose header is at `partition`; its data is then at ReadData's offset 0.
     virtual void SelectPartition(u64 partition, const u8* header) = 0;
-    // The selected partition's data, decrypted and without the hash blocks.
+    // The selected partition's data, decrypted and without the hash blocks. One thread at a time.
     virtual void ReadData(u64 offset, u8* out, size_t size) = 0;
     // Where piece reads, decodes and cache hits are counted (GameDisc's); null counts nothing.
     virtual void Count(Counters* counters) { counters_ = counters; }
+
+    // The same data by pieces, for GameDisc's reads from many threads at once: these keep no state
+    // (each thread brings its own Scratch), once a partition is selected.
+    // The size of a decoded piece.
+    virtual size_t PieceCapacity() const = 0;
+    // The piece holding partition data `offset`; false when the data has no pieces (ReadDirect it).
+    virtual bool Locate(u64 offset, PieceInfo& piece) const = 0;
+    // Stored bytes of pieces: [offset, offset + size) of the image as their PieceInfo name it.
+    virtual void ReadStored(u64 offset, u8* out, size_t size) const = 0;
+    // `piece` from its stored bytes (null when it has none) into `out`, PieceCapacity bytes.
+    virtual void Decode(const PieceInfo& piece, const u8* stored, u8* out, Scratch& scratch) const = 0;
+    // Partition data that has no pieces (Locate false).
+    virtual void ReadDirect(u64 offset, u8* out, size_t size) const = 0;
+    // "RVZ (Zstandard, 128 KiB chunks)", for the log.
+    virtual std::string Kind() const = 0;
 
 protected:
     Counters* counters_ = nullptr;
@@ -395,16 +436,46 @@ public:
             return;
         }
         while (size != 0) {
-            const u64 block = offset / kBlockData;
-            const u8* run = LoadRun(block / kRunBlocks);
-            const u64 inBlock = offset % kBlockData;
-            const size_t take = static_cast<size_t>(std::min<u64>(size, kBlockData - inBlock));
-            const u8* data = run + (block % kRunBlocks) * kBlockTotal + kBlockHeader + inBlock;
-            std::memcpy(out, data, take);
+            PieceInfo piece;
+            Locate(offset, piece);
+            const u8* run = LoadRun(piece);
+            const size_t take = static_cast<size_t>(std::min<u64>(size, piece.dataStart + piece.dataSize - offset));
+            std::memcpy(out, run + (offset - piece.dataStart), take);
             offset += take;
             out += take;
             size -= take;
         }
+    }
+
+    size_t PieceCapacity() const override { return kRunBlocks * kBlockData; }
+
+    bool Locate(u64 offset, PieceInfo& piece) const override {
+        if (!hashes_) return false;
+        const u64 index = offset / (kRunBlocks * kBlockData);
+        // An image can end with its partition, inside the last run (the Indonesian translation's ISOs
+        // do): only the blocks the partition has are read, the rest of the run is zeros.
+        const u64 start = index * kRunBlocks * kBlockTotal;
+        u64 blocks = kRunBlocks;
+        if (dataSize_ != 0 && start + blocks * kBlockTotal > dataSize_) {
+            blocks = dataSize_ > start ? (dataSize_ - start) / kBlockTotal : 0;
+        }
+        piece = {};
+        piece.key = index;
+        piece.dataStart = index * kRunBlocks * kBlockData;
+        piece.dataSize = kRunBlocks * kBlockData;
+        piece.fileOffset = dataStart_ + start;
+        piece.fileSize = blocks * kBlockTotal;
+        return true;
+    }
+
+    void ReadStored(u64 offset, u8* out, size_t size) const override { ReadPieceBytes(read_, offset, out, size, counters_); }
+
+    void Decode(const PieceInfo& piece, const u8* stored, u8* out, Scratch&) const override { DecodeRun(piece, stored, out); }
+
+    void ReadDirect(u64 offset, u8* out, size_t size) const override { ReadExact(read_, dataStart_ + offset, out, size); }
+
+    std::string Kind() const override {
+        return !hashes_ ? "ISO (no hashes: NKit)" : encrypted_ ? "ISO" : "ISO (not encrypted)";
     }
 
 private:
@@ -412,31 +483,30 @@ private:
     // and a small one keeps a read in place from decrypting far more than it asked for.
     static constexpr u64 kRunBlocks = 8;
 
-    const u8* LoadRun(u64 index) {
-        if (const u8* run = runs_.Find(index)) {
-            if (counters_ != nullptr) Counters::Add(counters_->hits, 1);
-            return run;
-        }
-        if (counters_ != nullptr) Counters::Add(counters_->decoded, 1);
-        std::vector<u8>& run = runs_.Reuse();
-        run.resize(kRunBlocks * kBlockTotal);
-        // An image can end with its partition, inside the last run (the Indonesian translation's ISOs
-        // do): only the blocks the partition has are read, the rest of the run stays zero.
-        const u64 start = index * kRunBlocks * kBlockTotal;
-        u64 blocks = kRunBlocks;
-        if (dataSize_ != 0 && start + blocks * kBlockTotal > dataSize_) {
-            blocks = dataSize_ > start ? (dataSize_ - start) / kBlockTotal : 0;
-            std::fill(run.begin() + static_cast<std::ptrdiff_t>(blocks * kBlockTotal), run.end(), u8{0});
-        }
-        ReadPieceBytes(read_, dataStart_ + start, run.data(), static_cast<size_t>(blocks * kBlockTotal), counters_);
+    void DecodeRun(const PieceInfo& piece, const u8* stored, u8* out) const {
         const u64 decodeStart = counters_ != nullptr ? Counters::Now() : 0;
-        for (u64 b = 0; b < blocks && encrypted_; ++b) {
-            u8* block = run.data() + b * kBlockTotal;
-            // Each block's data is chained from an IV kept in its still-encrypted hash area.
-            aes_->DecryptCbc(block + 0x3D0, block + kBlockHeader, block + kBlockHeader, kBlockData);
+        const u64 blocks = piece.fileSize / kBlockTotal;
+        for (u64 b = 0; b < blocks; ++b) {
+            const u8* block = stored + b * kBlockTotal;
+            if (encrypted_) {
+                // Each block's data is chained from an IV kept in its still-encrypted hash area.
+                aes_->DecryptCbc(block + 0x3D0, block + kBlockHeader, out + b * kBlockData, kBlockData);
+            } else {
+                std::memcpy(out + b * kBlockData, block + kBlockHeader, kBlockData);
+            }
         }
+        std::memset(out + blocks * kBlockData, 0, static_cast<size_t>((kRunBlocks - blocks) * kBlockData));
         if (counters_ != nullptr) Counters::Add(counters_->decodeNanos, Counters::Now() - decodeStart);
-        return runs_.Keep(index);
+    }
+
+    const u8* LoadRun(const PieceInfo& piece) {
+        if (const u8* run = runs_.Find(piece.key)) return run;
+        std::vector<u8>& run = runs_.Reuse();
+        run.resize(PieceCapacity());
+        stored_.resize(static_cast<size_t>(piece.fileSize));
+        ReadExact(read_, piece.fileOffset, stored_.data(), stored_.size());
+        DecodeRun(piece, stored_.data(), run.data());
+        return runs_.Keep(piece.key);
     }
 
     const ReadAt& read_;
@@ -446,6 +516,7 @@ private:
     u64 dataStart_ = 0;
     u64 dataSize_ = 0;  // the partition's encrypted size, from its header (0: unknown)
     PieceCache runs_;
+    std::vector<u8> stored_;
 };
 
 // --- WBFS (Wii Backup Manager, USB loaders) ------------------------------------------------------------
@@ -496,6 +567,14 @@ public:
     void SelectPartition(u64 partition, const u8* header) override { iso_.SelectPartition(partition, header); }
     void ReadData(u64 offset, u8* out, size_t size) override { iso_.ReadData(offset, out, size); }
     void Count(Counters* counters) override { iso_.Count(counters); }
+    size_t PieceCapacity() const override { return iso_.PieceCapacity(); }
+    bool Locate(u64 offset, PieceInfo& piece) const override { return iso_.Locate(offset, piece); }
+    void ReadStored(u64 offset, u8* out, size_t size) const override { iso_.ReadStored(offset, out, size); }
+    void Decode(const PieceInfo& piece, const u8* stored, u8* out, Scratch& scratch) const override {
+        iso_.Decode(piece, stored, out, scratch);
+    }
+    void ReadDirect(u64 offset, u8* out, size_t size) const override { iso_.ReadDirect(offset, out, size); }
+    std::string Kind() const override { return "WBFS"; }
 
 private:
     // `size` bytes of the disc at `offset`: each WBFS sector from where the table puts it, zeros for one left out.
@@ -573,10 +652,21 @@ private:
     size_t position_ = 0;
 };
 
+// What decoding a piece needs besides the image: one per thread decoding at the same time.
+struct Scratch {
+    Scratch() : zstd(ZSTD_createDCtx()) {}
+    ~Scratch() { ZSTD_freeDCtx(zstd); }
+    Scratch(const Scratch&) = delete;
+    Scratch& operator=(const Scratch&) = delete;
+    ZSTD_DCtx* zstd;
+    std::vector<u8> stored, inflated;
+    LaggedFibonacci junk;
+};
+
 class RvzImage final : public Image {
 public:
     // `cacheBytes` of decoded chunks are kept (one at least).
-    RvzImage(const ReadAt& read, u64 cacheBytes) : read_(read), zstd_(ZSTD_createDCtx()) {
+    RvzImage(const ReadAt& read, u64 cacheBytes) : read_(read) {
         u8 head[0x48];
         ReadExact(read_, 0, head, sizeof(head));
         // The file's own size is in its header (wia_file_size). A copy or download that has not finished, or
@@ -629,9 +719,8 @@ public:
         partitionEntrySize_ = partitionEntrySize;
         rawEntries_ = ReadTable(rawOffset, rawSize, size_t{rawCount} * kRawEntrySize);
         groups_ = ReadTable(groupsOffset, groupsSize, size_t{groupCount} * kGroupEntrySize);
-        chunks_ = std::make_unique<PieceCache>(static_cast<size_t>(std::min<u64>(64, cacheBytes / chunkSize_)));
+        chunks_ = std::make_unique<PieceCache>(static_cast<size_t>(cacheBytes / chunkSize_));
     }
-    ~RvzImage() override { ZSTD_freeDCtx(zstd_); }
 
     void ReadRaw(u64 offset, u8* out, size_t size) override {
         // The first 0x80 bytes live in the file's disc struct, not in the raw data.
@@ -671,25 +760,86 @@ public:
     }
 
     void ReadData(u64 offset, u8* out, size_t size) override {
+        while (size != 0) {
+            PieceInfo piece;
+            Locate(offset, piece);
+            const u8* bytes = LoadGroup(piece);
+            const size_t take = static_cast<size_t>(std::min<u64>(size, piece.dataStart + piece.dataSize - offset));
+            std::memcpy(out, bytes + (offset - piece.dataStart), take);
+            offset += take;
+            out += take;
+            size -= take;
+        }
+    }
+
+    size_t PieceCapacity() const override { return static_cast<size_t>(chunkSize_ * kBlockData / kBlockTotal); }
+
+    bool Locate(u64 offset, PieceInfo& piece) const override {
         const u64 chunk = chunkSize_ * kBlockData / kBlockTotal;
         const u32 lists = static_cast<u32>(std::max<u64>(1, chunk / kGroupData));
         const u64 base = Be32(selected_ + 0x10);
-        while (size != 0) {
-            bool found = false;
-            for (int d = 0; d < 2 && !found; ++d) {
-                const u8* e = selected_ + 0x10 + d * 0x10;
-                const u64 start = (Be32(e) - base) * kBlockData;
-                const u64 end = start + u64{Be32(e + 4)} * kBlockData;
-                if (Be32(e) < base || offset < start || offset >= end) continue;
-                found = true;
-                const size_t took = ReadRegion(offset - start, out, std::min<u64>(size, end - offset), chunk,
-                                               Be32(e + 8), Be32(e + 12), lists);
-                offset += took;
-                out += took;
-                size -= took;
-            }
-            if (!found) Fail(kDamaged);
+        for (int d = 0; d < 2; ++d) {
+            const u8* e = selected_ + 0x10 + d * 0x10;
+            const u64 start = (Be32(e) - base) * kBlockData;
+            const u64 end = start + u64{Be32(e + 4)} * kBlockData;
+            if (Be32(e) < base || offset < start || offset >= end) continue;
+            const u64 index = (offset - start) / chunk;
+            if (index >= Be32(e + 12)) Fail(kDamaged);
+            GroupPiece(u64{Be32(e + 8)} + index, chunk, index * chunk, lists, piece);
+            piece.dataStart = start + index * chunk;
+            piece.dataSize = std::min(chunk, end - piece.dataStart);
+            return true;
         }
+        Fail(kDamaged);
+    }
+
+    void ReadStored(u64 offset, u8* out, size_t size) const override { ReadPieceBytes(read_, offset, out, size, counters_); }
+
+    void Decode(const PieceInfo& piece, const u8* stored, u8* out, Scratch& scratch) const override {
+        const u8* e = groups_.data() + piece.key * kGroupEntrySize;
+        const bool compressed = (Be32(e + 4) & 0x80000000) != 0 && compression_ == kCompressionZstd;
+        const u32 packedSize = Be32(e + 8);
+        const size_t storedSize = static_cast<size_t>(piece.fileSize);
+        const size_t chunk = static_cast<size_t>(piece.chunk);
+        if (storedSize == 0) {  // all zeroes
+            std::memset(out, 0, chunk);
+            return;
+        }
+        const u8* plain = stored;
+        size_t plainSize = storedSize;
+        if (compressed) {
+            scratch.inflated.resize(MaxPlain(piece.lists, chunk, packedSize));
+            const u64 decodeStart = counters_ != nullptr ? Counters::Now() : 0;
+            plainSize = Inflate(scratch.zstd, stored, storedSize, scratch.inflated.data(), scratch.inflated.size());
+            if (counters_ != nullptr) Counters::Add(counters_->decodeNanos, Counters::Now() - decodeStart);
+            plain = scratch.inflated.data();
+        }
+        // The hash exceptions come first: only the hash blocks need them, and those aren't kept.
+        size_t pos = 0;
+        for (u32 i = 0; i < piece.lists; ++i) {
+            if (pos + 2 > plainSize) Fail(kDamaged);
+            pos += 2 + size_t{Be16(plain + pos)} * 22;
+        }
+        if (!compressed && piece.lists != 0) pos = (pos + 3) & ~size_t{3};
+        if (pos > plainSize) Fail(kDamaged);
+        size_t written = 0;
+        if (packedSize != 0) {
+            if (packedSize > plainSize - pos) Fail(kDamaged);
+            written = Unpack(plain + pos, packedSize, chunk, piece.regionOffset, out, scratch.junk);
+        } else {
+            written = std::min(chunk, plainSize - pos);
+            std::memcpy(out, plain + pos, written);
+        }
+        std::memset(out + written, 0, chunk - written);
+    }
+
+    void ReadDirect(u64, u8*, size_t) const override { Fail(kDamaged); }  // Locate never says so
+
+    std::string Kind() const override {
+        char text[64];
+        std::snprintf(text, sizeof(text), "RVZ (%s, %llu KiB chunks)", compression_ == kCompressionZstd ? "Zstandard" : "stored",
+                      static_cast<unsigned long long>(chunkSize_ >> 10));
+        return text;
     }
 
 private:
@@ -700,12 +850,16 @@ private:
     // A block's 0x400 hash bytes are 52 SHA-1 slots at most, each 2 + 20 bytes when it differs.
     static constexpr size_t kMaxExceptionList = 2 + 22 * 52 * kBlocksPerGroup;
 
-    size_t Inflate(const u8* in, size_t inSize, u8* out, size_t capacity) {
-        ZSTD_DCtx_reset(zstd_, ZSTD_reset_session_only);
+    static size_t MaxPlain(u32 lists, size_t chunk, u32 packedSize) {
+        return lists * kMaxExceptionList + std::max<size_t>(chunk, packedSize) + 1;
+    }
+
+    static size_t Inflate(ZSTD_DCtx* zstd, const u8* in, size_t inSize, u8* out, size_t capacity) {
+        ZSTD_DCtx_reset(zstd, ZSTD_reset_session_only);
         ZSTD_inBuffer input{in, inSize, 0};
         ZSTD_outBuffer output{out, capacity, 0};
         while (true) {
-            const size_t left = ZSTD_decompressStream(zstd_, &output, &input);
+            const size_t left = ZSTD_decompressStream(zstd, &output, &input);
             if (ZSTD_isError(left)) Fail(kDamaged);
             if (left == 0) return output.pos;
             if (input.pos == input.size || output.pos == output.size) Fail(kDamaged);
@@ -721,71 +875,52 @@ private:
             return stored;
         }
         std::vector<u8> table(size + 1);
-        if (Inflate(stored.data(), stored.size(), table.data(), table.size()) != size) Fail(kDamaged);
+        if (Inflate(scratch_.zstd, stored.data(), stored.size(), table.data(), table.size()) != size) Fail(kDamaged);
         table.resize(size);
         return table;
+    }
+
+    // Group `group`, which holds a region's data from `regionOffset` in `chunk`-sized groups.
+    void GroupPiece(u64 group, u64 chunk, u64 regionOffset, u32 lists, PieceInfo& piece) const {
+        if ((group + 1) * kGroupEntrySize > groups_.size()) Fail(kDamaged);
+        const u8* e = groups_.data() + group * kGroupEntrySize;
+        piece = {};
+        piece.key = group;  // group numbers are unique across the raw and partition regions
+        piece.fileOffset = u64{Be32(e)} << 2;
+        piece.fileSize = Be32(e + 4) & 0x7FFFFFFF;
+        piece.chunk = chunk;
+        piece.regionOffset = regionOffset;
+        piece.lists = lists;
+        if (piece.fileSize > MaxPlain(lists, static_cast<size_t>(chunk), Be32(e + 8)) + (64 << 10)) Fail(kDamaged);
     }
 
     // Copies from `region` (its data split into `chunk`-sized groups) and returns how much.
     size_t ReadRegion(u64 offset, u8* out, u64 size, u64 chunk, u32 firstGroup, u32 groupCount, u32 lists) {
         const u64 index = offset / chunk;
         if (index >= groupCount) Fail(kDamaged);
-        const u8* bytes = LoadGroup(u64{firstGroup} + index, chunk, index * chunk, lists);
+        PieceInfo piece;
+        GroupPiece(u64{firstGroup} + index, chunk, index * chunk, lists, piece);
+        const u8* bytes = LoadGroup(piece);
         const u64 inChunk = offset % chunk;
         const size_t take = static_cast<size_t>(std::min(size, chunk - inChunk));
         std::memcpy(out, bytes + inChunk, take);
         return take;
     }
 
-    // Group numbers are unique across the raw and partition regions, so they key the cache.
-    const u8* LoadGroup(u64 group, u64 chunk, u64 dataOffset, u32 lists) {
-        if (const u8* bytes = chunks_->Find(group)) {
-            if (counters_ != nullptr) Counters::Add(counters_->hits, 1);
-            return bytes;
-        }
-        if (counters_ != nullptr) Counters::Add(counters_->decoded, 1);
-        if ((group + 1) * kGroupEntrySize > groups_.size()) Fail(kDamaged);
-        const u8* e = groups_.data() + group * kGroupEntrySize;
-        const u64 fileOffset = u64{Be32(e)} << 2;
-        const u32 stored = Be32(e + 4);
-        const bool compressed = (stored & 0x80000000) != 0 && compression_ == kCompressionZstd;
-        const size_t storedSize = stored & 0x7FFFFFFF;
-        const u32 packedSize = Be32(e + 8);
+    // The piece, decoded once into the cache (one thread at a time: ReadRaw and ReadData).
+    const u8* LoadGroup(const PieceInfo& piece) {
+        if (const u8* bytes = chunks_->Find(piece.key)) return bytes;
         std::vector<u8>& out = chunks_->Reuse();
-        out.assign(chunk, 0);
-        if (storedSize == 0) return chunks_->Keep(group);  // all zeroes
-        const size_t maxPlain = lists * kMaxExceptionList + std::max<size_t>(chunk, packedSize) + 1;
-        if (storedSize > maxPlain + (64 << 10)) Fail(kDamaged);
-        stored_.resize(storedSize);
-        ReadPieceBytes(read_, fileOffset, stored_.data(), storedSize, counters_);
-        const u8* plain = stored_.data();
-        size_t plainSize = storedSize;
-        if (compressed) {
-            inflated_.resize(maxPlain);
-            const u64 decodeStart = counters_ != nullptr ? Counters::Now() : 0;
-            plainSize = Inflate(stored_.data(), storedSize, inflated_.data(), inflated_.size());
-            if (counters_ != nullptr) Counters::Add(counters_->decodeNanos, Counters::Now() - decodeStart);
-            plain = inflated_.data();
-        }
-        // The hash exceptions come first: only the hash blocks need them, and those aren't kept.
-        size_t pos = 0;
-        for (u32 i = 0; i < lists; ++i) {
-            if (pos + 2 > plainSize) Fail(kDamaged);
-            pos += 2 + size_t{Be16(plain + pos)} * 22;
-        }
-        if (!compressed && lists != 0) pos = (pos + 3) & ~size_t{3};
-        if (pos > plainSize) Fail(kDamaged);
-        if (packedSize != 0) {
-            if (packedSize > plainSize - pos) Fail(kDamaged);
-            Unpack(plain + pos, packedSize, chunk, dataOffset, out.data());
-        } else {
-            std::memcpy(out.data(), plain + pos, static_cast<size_t>(std::min<u64>(chunk, plainSize - pos)));
-        }
-        return chunks_->Keep(group);
+        out.resize(static_cast<size_t>(piece.chunk));
+        scratch_.stored.resize(static_cast<size_t>(piece.fileSize));
+        ReadExact(read_, piece.fileOffset, scratch_.stored.data(), scratch_.stored.size());
+        Decode(piece, scratch_.stored.data(), out.data(), scratch_);
+        return chunks_->Keep(piece.key);
     }
 
-    // RVZ packing: runs of stored bytes and of generated padding, each with a size in front.
-    void Unpack(const u8* in, size_t inSize, u64 chunk, u64 dataOffset, u8* out) {
+    // RVZ packing: runs of stored bytes and of generated padding, each with a size in front. Returns how
+    // much of `out` it wrote.
+    size_t Unpack(const u8* in, size_t inSize, u64 chunk, u64 dataOffset, u8* out, LaggedFibonacci& junk) const {
         size_t pos = 0;
         u64 written = 0;
         while (written < chunk && pos + 4 <= inSize) {
@@ -795,10 +930,10 @@ private:
             if (word & 0x80000000) {
                 if (pos + LaggedFibonacci::kSeedWords * 4 > inSize) Fail(kDamaged);
                 const u64 junkStart = counters_ != nullptr ? Counters::Now() : 0;
-                junk_.SetSeed(in + pos);
+                junk.SetSeed(in + pos);
                 pos += LaggedFibonacci::kSeedWords * 4;
-                junk_.Skip(static_cast<size_t>((dataOffset + written) % kBlockTotal));
-                junk_.Generate(out + written, take);
+                junk.Skip(static_cast<size_t>((dataOffset + written) % kBlockTotal));
+                junk.Generate(out + written, take);
                 if (counters_ != nullptr) Counters::Add(counters_->junkNanos, Counters::Now() - junkStart);
             } else {
                 if (take > inSize - pos) Fail(kDamaged);
@@ -807,10 +942,11 @@ private:
             }
             written += take;
         }
+        return static_cast<size_t>(written);
     }
 
     const ReadAt& read_;
-    ZSTD_DCtx* zstd_;
+    Scratch scratch_;  // ReadRaw's and ReadData's (one thread)
     u32 compression_ = 0;
     u64 chunkSize_ = 0;
     u8 header_[0x80] = {};
@@ -820,8 +956,6 @@ private:
     std::vector<u8> groups_;
     const u8* selected_ = nullptr;
     std::unique_ptr<PieceCache> chunks_;
-    std::vector<u8> stored_, inflated_;
-    LaggedFibonacci junk_;
 };
 
 // `cacheBytes`: how much decoded data to keep (one piece at least).
@@ -1003,49 +1137,579 @@ std::vector<DiscFile> OpenGamePartition(Image& image) {
     return files;
 }
 
+// --- reading in place, from any thread ----------------------------------------------------------
+
+// GameDisc's reads. Each piece is decoded once into a cache every thread shares, under its own state
+// rather than one lock for the whole image, so a read (the music streaming while a battle loads) never
+// waits for another thread's piece, only for its own. The stored bytes of neighbouring pieces are read
+// in one go (a phone reads the image through FUSE, where many small reads cost far more than a few
+// large ones), a large read's batches go to a few worker threads at once (flash storage serves several
+// reads in parallel), and when a file is read in order its next pieces are decoded before they are
+// asked for (read-ahead), so a stream finds them ready.
+class PieceReader {
+public:
+    struct Settings {
+        u64 cacheBytes = u64{32} << 20;
+        unsigned threads = 0;           // workers beside the reading threads (0: each read does all its own work)
+        bool readAhead = true;          // needs workers
+        u64 batchBytes = u64{512} << 10;  // stored bytes read at once
+    };
+
+    PieceReader(const Image& image, const std::vector<DiscFile>& files, const Settings& settings, Counters& counters)
+        : image_(image),
+          counters_(counters),
+          capacity_(image.PieceCapacity()),
+          readAhead_(settings.readAhead && settings.threads != 0),
+          batchBytes_(std::max<u64>(settings.batchBytes, 1)) {
+        const u64 count = std::max<u64>(kMinSlots, capacity_ != 0 ? settings.cacheBytes / capacity_ : 0);
+        slots_ = std::vector<Slot>(static_cast<size_t>(count));
+        index_.reserve(slots_.size() * 2);
+        // A quarter of the cache at most is pinned by one read, and as much may be decoded ahead.
+        window_ = std::clamp<size_t>(slots_.size() / 4, 4, 32);
+        maxAhead_ = std::clamp<size_t>(slots_.size() / 4, 4, 32);
+        for (const DiscFile& file : files) {
+            if (file.size != 0) files_.emplace_back(file.offset, file.offset + file.size);
+        }
+        std::sort(files_.begin(), files_.end());
+        for (unsigned i = 0; i < settings.threads; ++i) threads_.emplace_back([this] { Work(); });
+    }
+
+    ~PieceReader() {
+        {
+            std::lock_guard lock(mutex_);
+            stop_ = true;
+        }
+        work_.notify_all();
+        for (std::thread& thread : threads_) thread.join();
+    }
+
+    PieceReader(const PieceReader&) = delete;
+    PieceReader& operator=(const PieceReader&) = delete;
+
+    // Throws Failure.
+    void Read(u64 offset, u8* out, size_t size) {
+        if (size == 0) return;
+        PieceInfo piece;
+        if (!image_.Locate(offset, piece)) {
+            image_.ReadDirect(offset, out, size);
+            return;
+        }
+        const u64 end = offset + size;
+        u64 at = offset;
+        while (at < end) {
+            // A window of pieces at a time, so a huge read (a whole movie for the patch installer) never
+            // pins more than part of the cache.
+            std::vector<PieceInfo> pieces;
+            u64 scan = at;
+            while (scan < end && pieces.size() < window_) {
+                image_.Locate(scan, piece);
+                scan = piece.dataStart + piece.dataSize;
+                pieces.push_back(piece);
+            }
+            std::vector<Slot*> slots(pieces.size(), nullptr);
+            std::vector<char> mine(pieces.size(), 0);
+            std::vector<std::shared_ptr<Task>> tasks;
+            {
+                std::lock_guard lock(mutex_);
+                std::vector<Job> jobs;
+                for (size_t i = 0; i < pieces.size(); ++i) {
+                    const size_t before = jobs.size();
+                    slots[i] = Acquire(pieces[i], jobs);
+                    mine[i] = jobs.size() != before;
+                }
+                tasks = Batch(jobs, false);
+                // The first batch is this thread's own; the others go to the workers.
+                for (size_t i = 1; i < tasks.size() && !threads_.empty(); ++i) foreground_.push_back(tasks[i]);
+            }
+            if (tasks.size() > 1 && !threads_.empty()) work_.notify_all();
+            for (const std::shared_ptr<Task>& task : tasks) {
+                if (Claim(*task)) Run(*task);
+            }
+            std::vector<u8> own;  // a piece no slot was free for
+            try {
+                for (size_t i = 0; i < pieces.size(); ++i) {
+                    const PieceInfo& p = pieces[i];
+                    const u8* bytes = slots[i] != nullptr ? WaitReady(slots[i], p, mine[i] != 0) : DecodeOwn(p, own);
+                    const u64 from = std::max(at, p.dataStart);
+                    const u64 to = std::min(end, p.dataStart + p.dataSize);
+                    std::memcpy(out + (from - offset), bytes + (from - p.dataStart), static_cast<size_t>(to - from));
+                }
+            } catch (...) {
+                Unpin(slots);
+                throw;
+            }
+            Unpin(slots);
+            at = scan;
+        }
+        if (readAhead_) ReadAhead(offset, end);
+    }
+
+    std::string Describe() const {
+        char text[128];
+        std::snprintf(text, sizeof(text), "%llu MiB cache (%zu pieces), %zu worker thread(s), read-ahead %s, %llu KiB reads",
+                      static_cast<unsigned long long>(slots_.size() * capacity_ >> 20), slots_.size(), threads_.size(),
+                      readAhead_ ? "on" : "off", static_cast<unsigned long long>(batchBytes_ >> 10));
+        return text;
+    }
+
+private:
+    static constexpr u64 kNone = ~u64{0};
+    static constexpr size_t kMinSlots = 16;
+    // Stored bytes between two pieces that are read and dropped rather than split into two reads.
+    static constexpr u64 kGap = 64 << 10;
+
+    enum class State : u8 { Empty, Loading, Ready, Failed };
+    struct Task;
+    struct Slot {
+        u64 key = kNone;
+        u64 use = 0;
+        u32 pins = 0;         // reads copying from it or waiting for it
+        State state = State::Empty;
+        bool ahead = false;   // filled by read-ahead, no read has asked for it yet
+        std::shared_ptr<Task> task;                 // Loading: the batch that fills it
+        std::shared_ptr<const Failure> failure;     // Failed: why
+        std::vector<u8> bytes;
+    };
+    struct Job {
+        Slot* slot;
+        PieceInfo piece;
+    };
+    // Pieces whose stored bytes are read at once, then decoded one by one.
+    struct Task {
+        std::vector<Job> jobs;
+        bool ahead = false;
+        std::atomic<bool> claimed{false};  // a thread runs it (or read-ahead dropped it)
+    };
+
+    static bool Claim(Task& task) {
+        bool expected = false;
+        return task.claimed.compare_exchange_strong(expected, true);
+    }
+
+    // Under mutex_: the slot for `piece`, pinned; when it wasn't there (or its last fill failed) it is
+    // taken for `piece` (Loading) and added to `jobs`. Null when every slot is busy.
+    Slot* Acquire(const PieceInfo& piece, std::vector<Job>& jobs) {
+        if (const auto it = index_.find(piece.key); it != index_.end()) {
+            Slot* slot = it->second;
+            ++slot->pins;
+            slot->use = ++clock_;
+            if (slot->ahead) {
+                slot->ahead = false;
+                Counters::Add(counters_.aheadUsed, 1);
+            }
+            if (slot->state == State::Failed) {
+                Take(*slot, piece);
+                jobs.push_back({slot, piece});
+            } else {
+                Counters::Add(counters_.hits, 1);
+            }
+            return slot;
+        }
+        Slot* slot = Evict();
+        if (slot == nullptr) return nullptr;
+        Take(*slot, piece);
+        slot->pins = 1;
+        index_.emplace(piece.key, slot);
+        jobs.push_back({slot, piece});
+        return slot;
+    }
+
+    void Take(Slot& slot, const PieceInfo& piece) {
+        slot.key = piece.key;
+        slot.state = State::Loading;
+        slot.failure.reset();
+        slot.task.reset();
+        slot.ahead = false;
+        slot.use = ++clock_;
+    }
+
+    // Under mutex_: an empty slot, or the least recently used one nobody is reading or filling.
+    Slot* Evict() {
+        Slot* best = nullptr;
+        for (Slot& slot : slots_) {
+            if (slot.pins != 0 || slot.state == State::Loading) continue;
+            if (slot.state == State::Empty) {
+                best = &slot;
+                break;
+            }
+            if (best == nullptr || slot.use < best->use) best = &slot;
+        }
+        if (best != nullptr && best->key != kNone) {
+            index_.erase(best->key);
+            best->key = kNone;
+            best->state = State::Empty;
+            best->failure.reset();
+            best->ahead = false;
+        }
+        return best;
+    }
+
+    void Unpin(const std::vector<Slot*>& slots) {
+        std::lock_guard lock(mutex_);
+        for (Slot* slot : slots) {
+            if (slot != nullptr) --slot->pins;
+        }
+    }
+
+    // Under mutex_: `jobs` (in data order) as batches of pieces whose stored bytes lie close together.
+    std::vector<std::shared_ptr<Task>> Batch(const std::vector<Job>& jobs, bool ahead) {
+        std::vector<std::shared_ptr<Task>> tasks;
+        u64 spanStart = 0, spanEnd = 0;
+        for (const Job& job : jobs) {
+            const PieceInfo& p = job.piece;
+            bool join = !tasks.empty();
+            if (join && p.fileSize != 0 && spanEnd != 0) {
+                join = p.fileOffset >= spanEnd && p.fileOffset - spanEnd <= kGap &&
+                       p.fileOffset + p.fileSize - spanStart <= batchBytes_;
+            }
+            if (!join) {
+                tasks.push_back(std::make_shared<Task>());
+                tasks.back()->ahead = ahead;
+                spanStart = spanEnd = 0;
+            }
+            tasks.back()->jobs.push_back(job);
+            if (p.fileSize != 0) {
+                if (spanEnd == 0) spanStart = p.fileOffset;
+                spanEnd = p.fileOffset + p.fileSize;
+            }
+            job.slot->task = tasks.back();
+        }
+        return tasks;
+    }
+
+    std::unique_ptr<Scratch> TakeScratch() {
+        {
+            std::lock_guard lock(scratchMutex_);
+            if (!scratches_.empty()) {
+                std::unique_ptr<Scratch> scratch = std::move(scratches_.back());
+                scratches_.pop_back();
+                return scratch;
+            }
+        }
+        return std::make_unique<Scratch>();
+    }
+    void GiveScratch(std::unique_ptr<Scratch> scratch) {
+        std::lock_guard lock(scratchMutex_);
+        scratches_.push_back(std::move(scratch));
+    }
+
+    // Reads the task's stored bytes at once and decodes its pieces into their slots. Failures land in
+    // the slots that weren't filled; the reads that wanted them see it.
+    void Run(Task& task) {
+        std::unique_ptr<Scratch> scratch = TakeScratch();
+        size_t done = 0;
+        std::shared_ptr<const Failure> failure;
+        try {
+            u64 first = kNone, last = 0;
+            for (const Job& job : task.jobs) {
+                if (job.piece.fileSize == 0) continue;
+                first = std::min(first, job.piece.fileOffset);
+                last = std::max(last, job.piece.fileOffset + job.piece.fileSize);
+            }
+            if (first < last) {
+                scratch->stored.resize(static_cast<size_t>(last - first));
+                image_.ReadStored(first, scratch->stored.data(), scratch->stored.size());
+            }
+            for (; done < task.jobs.size(); ++done) {
+                const Job& job = task.jobs[done];
+                // Its slot is Loading: nobody else touches the bytes until it is Ready.
+                job.slot->bytes.resize(capacity_);
+                const u8* stored = job.piece.fileSize != 0 ? scratch->stored.data() + (job.piece.fileOffset - first) : nullptr;
+                image_.Decode(job.piece, stored, job.slot->bytes.data(), *scratch);
+                {
+                    std::lock_guard lock(mutex_);
+                    job.slot->state = State::Ready;
+                    job.slot->task.reset();
+                }
+                changed_.notify_all();
+                Counters::Add(task.ahead ? counters_.ahead : counters_.decoded, 1);
+            }
+        } catch (const Failure& f) {
+            failure = std::make_shared<const Failure>(f);
+        } catch (const std::exception& e) {
+            failure = std::make_shared<const Failure>(Failure{e.what(), __LINE__, tl_lastRead});
+        }
+        GiveScratch(std::move(scratch));
+        if (failure) {
+            {
+                std::lock_guard lock(mutex_);
+                for (size_t i = done; i < task.jobs.size(); ++i) {
+                    Slot* slot = task.jobs[i].slot;
+                    slot->state = State::Failed;
+                    slot->failure = failure;
+                    slot->task.reset();
+                }
+            }
+            changed_.notify_all();
+        }
+    }
+
+    // The bytes of a pinned slot once Ready: runs its batch here if no thread has started it, else
+    // waits for it. A failed fill is this read's failure when it asked for the piece (`mine`); another
+    // thread's failed fill (read-ahead past damage, say) is tried again here.
+    const u8* WaitReady(Slot* slot, const PieceInfo& piece, bool mine) {
+        std::unique_lock lock(mutex_);
+        u64 waitStart = 0;
+        while (slot->state != State::Ready) {
+            if (slot->state == State::Failed) {
+                if (mine) throw Failure(*slot->failure);
+                mine = true;
+                Take(*slot, piece);
+                std::vector<Job> jobs{{slot, piece}};
+                std::shared_ptr<Task> task = Batch(jobs, false).front();
+                task->claimed = true;
+                lock.unlock();
+                Run(*task);
+                lock.lock();
+                continue;
+            }
+            if (const std::shared_ptr<Task> task = slot->task; task != nullptr && Claim(*task)) {
+                lock.unlock();
+                Run(*task);
+                lock.lock();
+                continue;
+            }
+            if (waitStart == 0) waitStart = Counters::Now();
+            changed_.wait(lock);
+        }
+        if (waitStart != 0) Counters::Add(counters_.waitNanos, Counters::Now() - waitStart);
+        return slot->bytes.data();
+    }
+
+    // A piece decoded into `buffer`, outside the cache (every slot was busy).
+    const u8* DecodeOwn(const PieceInfo& piece, std::vector<u8>& buffer) {
+        std::unique_ptr<Scratch> scratch = TakeScratch();
+        buffer.resize(capacity_);
+        scratch->stored.resize(static_cast<size_t>(piece.fileSize));
+        if (piece.fileSize != 0) image_.ReadStored(piece.fileOffset, scratch->stored.data(), scratch->stored.size());
+        image_.Decode(piece, piece.fileSize != 0 ? scratch->stored.data() : nullptr, buffer.data(), *scratch);
+        Counters::Add(counters_.decoded, 1);
+        GiveScratch(std::move(scratch));
+        return buffer.data();
+    }
+
+    // The end of the file holding partition data `offset`, or 0.
+    u64 FileEnd(u64 offset) const {
+        auto it = std::upper_bound(files_.begin(), files_.end(), std::make_pair(offset, kNone));
+        if (it == files_.begin()) return 0;
+        --it;
+        return offset < it->second ? it->second : 0;
+    }
+
+    // After a read of [offset, end): when it continues an earlier read (a stream, a file read in parts) or
+    // is large, the file's next pieces are queued for the workers. Never past the file's end.
+    void ReadAhead(u64 offset, u64 end) {
+        const u64 size = end - offset;
+        const u64 fileEnd = FileEnd(offset);
+        if (fileEnd <= end) return;
+        std::vector<std::shared_ptr<Task>> tasks;
+        {
+            std::lock_guard lock(mutex_);
+            Stream* match = nullptr;
+            Stream* oldest = &streams_[0];
+            for (Stream& stream : streams_) {
+                if (stream.next != kNone && offset + capacity_ >= stream.next && offset <= stream.next + capacity_) {
+                    match = &stream;
+                    break;
+                }
+                if (stream.use < oldest->use) oldest = &stream;
+            }
+            if (match == nullptr) {
+                match = oldest;
+                match->run = 0;
+            } else {
+                ++match->run;
+            }
+            match->next = end;
+            match->use = ++clock_;
+            if (match->run == 0 && size < 2 * capacity_) return;  // one small read: nothing to go on yet
+            // Twice the read, at least four pieces, at most a quarter of the cache.
+            const u64 want = std::min<u64>(std::max<u64>(2 * size, 4 * capacity_), maxAhead_ * capacity_);
+            const u64 limit = std::min(fileEnd, end + want);
+            DropStaleAhead();
+            std::vector<Job> jobs;
+            try {
+                for (u64 scan = end; scan < limit && aheadQueued_ + jobs.size() < maxAhead_;) {
+                    PieceInfo piece;
+                    image_.Locate(scan, piece);
+                    scan = piece.dataStart + piece.dataSize;
+                    if (index_.count(piece.key) != 0) continue;  // there, or on its way
+                    Slot* slot = Evict();
+                    if (slot == nullptr) break;
+                    Take(*slot, piece);
+                    slot->ahead = true;
+                    index_.emplace(piece.key, slot);
+                    jobs.push_back({slot, piece});
+                }
+            } catch (const Failure&) {
+                // Damaged past here: the read that gets there reports it.
+            }
+            tasks = Batch(jobs, true);
+            for (const std::shared_ptr<Task>& task : tasks) {
+                ahead_.push_back(task);
+                aheadQueued_ += task->jobs.size();
+            }
+        }
+        if (!tasks.empty()) work_.notify_all();
+    }
+
+    // Under mutex_: read-ahead queued for a pattern that has moved on is dropped, oldest first, when the
+    // queue is full (only batches no read waits for).
+    void DropStaleAhead() {
+        while (aheadQueued_ >= maxAhead_ && !ahead_.empty()) {
+            const std::shared_ptr<Task> task = ahead_.front();
+            if (task->claimed.load()) {  // a read that needed it runs it already
+                ahead_.pop_front();
+                aheadQueued_ -= task->jobs.size();
+                continue;
+            }
+            bool waited = false;
+            for (const Job& job : task->jobs) waited = waited || job.slot->pins != 0;
+            if (waited || !Claim(*task)) break;
+            ahead_.pop_front();
+            aheadQueued_ -= task->jobs.size();
+            for (const Job& job : task->jobs) {
+                index_.erase(job.slot->key);
+                job.slot->key = kNone;
+                job.slot->state = State::Empty;
+                job.slot->task.reset();
+                job.slot->ahead = false;
+            }
+        }
+    }
+
+    void Work() {
+        while (true) {
+            std::shared_ptr<Task> task;
+            {
+                std::unique_lock lock(mutex_);
+                work_.wait(lock, [this] { return stop_ || !foreground_.empty() || !ahead_.empty(); });
+                if (stop_) return;
+                std::deque<std::shared_ptr<Task>>& queue = !foreground_.empty() ? foreground_ : ahead_;
+                task = std::move(queue.front());
+                queue.pop_front();
+                if (task->ahead) aheadQueued_ -= task->jobs.size();
+            }
+            if (Claim(*task)) Run(*task);
+        }
+    }
+
+    struct Stream {
+        u64 next = kNone;  // where the last read in it ended
+        u64 use = 0;
+        u32 run = 0;       // reads in a row that continued it
+    };
+
+    const Image& image_;
+    Counters& counters_;
+    const size_t capacity_;
+    const bool readAhead_;
+    const u64 batchBytes_;
+    size_t window_ = 4;
+    size_t maxAhead_ = 4;
+    std::vector<std::pair<u64, u64>> files_;  // [start, end) of every file, sorted
+
+    std::mutex mutex_;  // everything below, except the bytes of a Loading slot (its task's)
+    std::condition_variable changed_;  // a slot became Ready or Failed
+    std::condition_variable work_;     // a task was queued, or stop_
+    std::vector<Slot> slots_;
+    std::unordered_map<u64, Slot*> index_;
+    u64 clock_ = 0;
+    std::deque<std::shared_ptr<Task>> foreground_, ahead_;
+    size_t aheadQueued_ = 0;  // pieces in ahead_
+    Stream streams_[8];
+    bool stop_ = false;
+    std::vector<std::thread> threads_;
+
+    std::mutex scratchMutex_;
+    std::vector<std::unique_ptr<Scratch>> scratches_;
+};
+
+u64 PhysicalMemory() {
+#if defined(_WIN32)
+    MEMORYSTATUSEX status{};
+    status.dwLength = sizeof(status);
+    return GlobalMemoryStatusEx(&status) ? status.ullTotalPhys : 0;
+#else
+    const long pages = sysconf(_SC_PHYS_PAGES), page = sysconf(_SC_PAGE_SIZE);
+    return pages > 0 && page > 0 ? static_cast<u64>(pages) * static_cast<u64>(page) : 0;
+#endif
+}
+
+long EnvNumber(const char* name, long fallback) {
+    const char* text = std::getenv(name);
+    if (text == nullptr || *text == '\0') return fallback;
+    char* end = nullptr;
+    const long value = std::strtol(text, &end, 10);
+    return end != text ? value : fallback;
+}
+
+// The reader's settings for this device. The cache follows the RAM (a "4 GB" phone reports about
+// 3.6-3.8 GiB): 16 MiB under 3 GiB, 32 MiB to 4.5 GiB (as the low-RAM phones had), 64 MiB to 6.5 GiB,
+// 128 MiB above. BASARA_DISC_CACHE_MB, BASARA_DISC_THREADS, BASARA_DISC_READAHEAD (0 off) and
+// BASARA_DISC_BATCH_KB override them, for tests.
+PieceReader::Settings ChooseSettings() {
+    PieceReader::Settings settings;
+    constexpr u64 kGiB = u64{1} << 30;
+    const u64 ram = PhysicalMemory();
+    settings.cacheBytes = ram == 0              ? u64{32} << 20
+                          : ram < 3 * kGiB      ? u64{16} << 20
+                          : ram < kGiB * 9 / 2  ? u64{32} << 20
+                          : ram < kGiB * 13 / 2 ? u64{64} << 20
+                                                : u64{128} << 20;
+    if (const long mb = EnvNumber("BASARA_DISC_CACHE_MB", -1); mb >= 0) settings.cacheBytes = static_cast<u64>(mb) << 20;
+    const unsigned cores = std::thread::hardware_concurrency();
+    settings.threads = std::clamp<unsigned>(cores / 2, 1, 4);
+    if (const long threads = EnvNumber("BASARA_DISC_THREADS", -1); threads >= 0) {
+        settings.threads = static_cast<unsigned>(std::min<long>(threads, 16));
+    }
+    settings.readAhead = EnvNumber("BASARA_DISC_READAHEAD", 1) != 0;
+    if (const long kb = EnvNumber("BASARA_DISC_BATCH_KB", -1); kb > 0) settings.batchBytes = static_cast<u64>(kb) << 10;
+    return settings;
+}
+
 class GameDiscImage final : public GameDisc {
 public:
     explicit GameDiscImage(ReadAt read) : read_(std::move(read)) {}
 
     // Throws Failure.
     void Open() {
-        // 32 MiB of decoded pieces: a scene's archives and the music streaming beside them.
-        image_ = OpenImage(read_, u64{32} << 20);
+        // A few pieces for finding the partition and the file list; the reads after go through reader_.
+        image_ = OpenImage(read_, u64{2} << 20);
         files_ = OpenGamePartition(*image_);
         image_->Count(&counters_);
+        reader_ = std::make_unique<PieceReader>(*image_, files_, ChooseSettings(), counters_);
     }
 
     const std::vector<DiscFile>& Files() const override { return files_; }
 
     bool Read(uint64_t offset, void* out, size_t size, std::string* error) override {
         const u64 start = Counters::Now();
-        std::unique_lock lock(mutex_);
-        const u64 locked = Counters::Now();
         bool ok = false;
         try {
-            image_->ReadData(offset, static_cast<u8*>(out), size);
+            reader_->Read(offset, static_cast<u8*>(out), size);
             ok = true;
         } catch (const Failure& failure) {
             if (error != nullptr) *error = Describe(failure);
         } catch (const std::exception& e) {
             if (error != nullptr) *error = e.what();
         }
-        lock.unlock();
         Counters::Add(counters_.reads, 1);
         Counters::Add(counters_.bytes, size);
-        Counters::Add(counters_.waitNanos, locked - start);
         Counters::Add(counters_.readNanos, Counters::Now() - start);
         return ok;
     }
 
     ReadStats Stats() const override { return counters_.Snapshot(); }
 
+    std::string Settings() const override { return image_->Kind() + "; " + reader_->Describe(); }
+
 private:
     ReadAt read_;  // before image_, which keeps a reference to it
     std::unique_ptr<Image> image_;
     std::vector<DiscFile> files_;
-    std::mutex mutex_;
     Counters counters_;
+    std::unique_ptr<PieceReader> reader_;  // last: its workers stop before the image goes
 };
 
 }  // namespace

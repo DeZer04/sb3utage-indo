@@ -12,11 +12,13 @@
 //   --latency US --mbps N      add US microseconds and size/N MB/s to every image read (a phone's storage
 //                              behind FUSE, roughly); spins, so it costs a core like a blocking read wouldn't
 //   --runs N                   runs, each with a new GameDisc (default 2: the second finds the OS cache warm)
+//   --reuse                    one GameDisc for every run, as in the game (later runs find its cache)
 //   --piece KIB                the scene's files are read in pieces of this size (0: each file in one read)
-//   --stream SUBSTR            the file streamed beside the load (default: a BGM .dspw), 32 KiB every 10 ms
+//   --stream SUBSTR            the file streamed beside the load (default: a BGM .dspw), 32 KiB at a time
+//   --stream-ms MS             every MS milliseconds (default 2)
 //   --movie SUBSTR             also play this file alone: 64 KiB reads with 2 ms of "decoding" between them
 //   --work US                  "parsing" between two scene files (default 300 us)
-#include "../disc/disc_extract.h"
+#include "disc_extract.h"  // runtime/disc, or the one b-disc-bench.sh is given
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -57,22 +59,30 @@ struct IoModel {
 
 disc::ReadAt OpenImage(const std::string& path, const IoModel& model) {
     const std::wstring wide = std::filesystem::path(path).wstring();
-    const DWORD flags = FILE_ATTRIBUTE_NORMAL | (model.unbuffered ? FILE_FLAG_NO_BUFFERING : 0);
+    // Overlapped, so reads from several threads run at once as pread does on a phone (a synchronous handle
+    // serializes them).
+    const DWORD flags = FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED | (model.unbuffered ? FILE_FLAG_NO_BUFFERING : 0);
     HANDLE file = CreateFileW(wide.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, flags, nullptr);
     if (file == INVALID_HANDLE_VALUE) return {};
     auto shared = std::shared_ptr<void>(file, [](void* h) { CloseHandle(h); });
     return [shared, model](uint64_t offset, void* out, size_t size) {
         Spin(model.latencyUs + (model.mbps > 0 ? static_cast<double>(size) / model.mbps : 0.0));
-        // Positional reads (OVERLAPPED offsets on a synchronous handle): any thread, no shared file position.
+        // Positional reads, each waited for on this thread's own event.
+        thread_local HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         const auto readAt = [&](uint64_t at, void* into, size_t want, size_t& got) {
             got = 0;
             while (got < want) {
                 OVERLAPPED ov{};
                 ov.Offset = static_cast<DWORD>(at + got);
                 ov.OffsetHigh = static_cast<DWORD>((at + got) >> 32);
+                ov.hEvent = event;
                 DWORD n = 0;
                 const DWORD ask = static_cast<DWORD>(std::min<size_t>(want - got, 1u << 30));
-                if (!ReadFile(shared.get(), static_cast<char*>(into) + got, ask, &n, &ov) || n == 0) return;
+                if (!ReadFile(shared.get(), static_cast<char*>(into) + got, ask, nullptr, &ov) &&
+                    GetLastError() != ERROR_IO_PENDING) {
+                    return;
+                }
+                if (!GetOverlappedResult(shared.get(), &ov, &n, TRUE) || n == 0) return;
                 got += n;
             }
         };
@@ -304,10 +314,12 @@ const disc::DiscFile* Find(const disc::GameDisc& disc, const std::string& substr
 struct Options {
     IoModel io;
     int runs = 2;
+    bool reuse = false;
     size_t pieceKiB = 0;
     std::string stream = "sound/stream/bgm/data/bgm_bs000";
     std::string movie;
     double workUs = 300;
+    int streamMs = 2;
 };
 
 struct Latencies {
@@ -325,6 +337,14 @@ struct Latencies {
     }
 };
 
+disc::ReadStats Since(const disc::ReadStats& before, disc::ReadStats s) {
+    s.reads -= before.reads, s.bytes -= before.bytes, s.readNanos -= before.readNanos;
+    s.waitNanos -= before.waitNanos, s.ioCalls -= before.ioCalls, s.ioBytes -= before.ioBytes;
+    s.ioNanos -= before.ioNanos, s.decodeNanos -= before.decodeNanos, s.junkNanos -= before.junkNanos;
+    s.decoded -= before.decoded, s.hits -= before.hits, s.ahead -= before.ahead, s.aheadUsed -= before.aheadUsed;
+    return s;
+}
+
 void PrintStats(const char* label, const disc::ReadStats& s) {
     const double hitRate = s.decoded + s.hits ? 100.0 * static_cast<double>(s.hits) / static_cast<double>(s.decoded + s.hits) : 0;
     std::printf("  %s: %llu reads %.1f MiB in %.1f ms (wait %.1f ms) | io %llu calls %.1f MiB %.1f ms | decode %.1f ms | "
@@ -337,8 +357,11 @@ void PrintStats(const char* label, const disc::ReadStats& s) {
 }
 
 int Bench(const std::string& image, const Options& options) {
+    std::unique_ptr<disc::GameDisc> kept;
     for (int run = 1; run <= options.runs; ++run) {
-        auto disc = OpenDisc(image, options.io);
+        std::unique_ptr<disc::GameDisc> fresh;
+        if (!options.reuse || !kept) (options.reuse ? kept : fresh) = OpenDisc(image, options.io);
+        disc::GameDisc* disc = options.reuse ? kept.get() : fresh.get();
         std::vector<const disc::DiscFile*> scene;
         for (const char* prefix : kScene) {
             const auto found = Match(*disc, prefix);
@@ -347,8 +370,9 @@ int Bench(const std::string& image, const Options& options) {
         uint64_t sceneBytes = 0;
         for (const auto* f : scene) sceneBytes += f->size;
         const disc::DiscFile* stream = Find(*disc, options.stream);
+        const disc::ReadStats runStart = disc->Stats();
 
-        // The stream: 32 KiB every 10 ms from the start of the load to its end, its read times kept.
+        // The stream: 32 KiB every streamMs from the start of the load to its end, its read times kept.
         std::atomic<bool> loading{true};
         Latencies streamLat;
         std::thread streamer([&] {
@@ -362,7 +386,7 @@ int Bench(const std::string& image, const Options& options) {
                 disc->Read(stream->offset + at, buffer.data(), take);
                 streamLat.ms.push_back(Ms(Clock::now() - t0));
                 at = (at + take) % stream->size;
-                next += std::chrono::milliseconds(10);
+                next += std::chrono::milliseconds(options.streamMs);
                 std::this_thread::sleep_until(next);
             }
         });
@@ -390,7 +414,7 @@ int Bench(const std::string& image, const Options& options) {
         const double loadMs = Ms(Clock::now() - t0);
         loading = false;
         streamer.join();
-        const disc::ReadStats afterLoad = disc->Stats();
+        const disc::ReadStats afterLoad = Since(runStart, disc->Stats());
 
         std::printf("run %d: scene %zu files %.1f MiB loaded in %.1f ms (reads %.1f ms, longest %.2f ms); stream %zu reads "
                     "p50 %.3f p99 %.3f max %.3f ms\n",
@@ -414,11 +438,7 @@ int Bench(const std::string& image, const Options& options) {
                     Spin(2000);  // the movie decoder's work on those bytes
                 }
                 const double total = Ms(Clock::now() - m0);
-                disc::ReadStats s = disc->Stats();
-                s.reads -= before.reads, s.bytes -= before.bytes, s.readNanos -= before.readNanos;
-                s.waitNanos -= before.waitNanos, s.ioCalls -= before.ioCalls, s.ioBytes -= before.ioBytes;
-                s.ioNanos -= before.ioNanos, s.decodeNanos -= before.decodeNanos, s.junkNanos -= before.junkNanos;
-                s.decoded -= before.decoded, s.hits -= before.hits, s.ahead -= before.ahead, s.aheadUsed -= before.aheadUsed;
+                const disc::ReadStats s = Since(before, disc->Stats());
                 std::printf("  movie %s: %.1f MiB in %.1f ms, reads %.1f ms in all (p50 %.3f p99 %.3f max %.3f ms)\n",
                             movie->path.c_str(), static_cast<double>(limit) / (1 << 20), total, movieLat.Sum(),
                             movieLat.Percentile(0.5), movieLat.Percentile(0.99), movieLat.Max());
@@ -456,10 +476,12 @@ int main(int argc, char** argv) {
             else if (a == "--latency") options.io.latencyUs = std::stod(value());
             else if (a == "--mbps") options.io.mbps = std::stod(value());
             else if (a == "--runs") options.runs = std::stoi(value());
+            else if (a == "--reuse") options.reuse = true;
             else if (a == "--piece") options.pieceKiB = std::stoul(value());
             else if (a == "--stream") options.stream = value();
             else if (a == "--movie") options.movie = value();
             else if (a == "--work") options.workUs = std::stod(value());
+            else if (a == "--stream-ms") options.streamMs = std::stoi(value());
         }
         return Bench(argv[2], options);
     }
