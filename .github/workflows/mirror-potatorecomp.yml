@@ -1,8 +1,8 @@
-# Keeps PotatoRecomp/B3UWii-Android a copy of this repository: every branch, every tag and every
+# Keeps PotatoRecomp/sb3utage-indo a copy of this repository: every branch, every tag and every
 # release with its files. This repository stays the source (the app, the PC launcher and the site
 # read updates and patches from here), so the copy is overwritten, never merged.
 #
-# Needs the secret POTATO_MIRROR_TOKEN: a token that can write to PotatoRecomp/B3UWii-Android
+# Needs the secret POTATO_MIRROR_TOKEN: a token that can write to PotatoRecomp/sb3utage-indo
 # (fine-grained: Contents and Workflows read and write; classic: repo and workflow).
 name: Mirror to PotatoRecomp
 
@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  DEST: PotatoRecomp/B3UWii-Android
+  DEST: PotatoRecomp/sb3utage-indo
 
 jobs:
   mirror:
