@@ -1,0 +1,86 @@
+# Keeps PotatoRecomp/B3UWii-Android a copy of this repository: every branch, every tag and every
+# release with its files. This repository stays the source (the app, the PC launcher and the site
+# read updates and patches from here), so the copy is overwritten, never merged.
+#
+# Needs the secret POTATO_MIRROR_TOKEN: a token that can write to PotatoRecomp/B3UWii-Android
+# (fine-grained: Contents and Workflows read and write; classic: repo and workflow).
+name: Mirror to PotatoRecomp
+
+on:
+  push:
+  release:
+    types: [published, edited]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror-potatorecomp
+  cancel-in-progress: false
+
+env:
+  DEST: PotatoRecomp/B3UWii-Android
+
+jobs:
+  mirror:
+    # The copy carries this file too; it must not run there.
+    if: github.repository == 'DeZer04/sb3utage-indo'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      TOKEN: ${{ secrets.POTATO_MIRROR_TOKEN }}
+      SRC_TOKEN: ${{ github.token }}
+    steps:
+      - name: Branches and tags
+        run: |
+          set -euo pipefail
+          if [ -z "$TOKEN" ]; then
+            echo "::warning::POTATO_MIRROR_TOKEN is not set, nothing was mirrored"
+            exit 0
+          fi
+          git clone --quiet --bare "https://github.com/$GITHUB_REPOSITORY.git" src.git
+          cd src.git
+          dest="https://x-access-token:$TOKEN@github.com/$DEST.git"
+          # A branch that moved on the copy itself is kept as archive/<branch>-<time> before it is overwritten.
+          while read -r sha ref <&3; do
+            branch=${ref#refs/heads/}
+            case $branch in archive/*) continue ;; esac
+            git rev-parse -q --verify "refs/heads/$branch" >/dev/null || continue
+            git merge-base --is-ancestor "$sha" "refs/heads/$branch" 2>/dev/null && continue
+            git fetch --quiet "$dest" "$ref:refs/copy/$branch"
+            git push "$dest" "refs/copy/$branch:refs/heads/archive/$branch-$(date -u +%Y%m%d-%H%M%S)"
+          done 3< <(git ls-remote --heads "$dest")
+          git push --force "$dest" 'refs/heads/*:refs/heads/*' 'refs/tags/*:refs/tags/*'
+
+      - name: Releases
+        run: |
+          set -euo pipefail
+          [ -n "$TOKEN" ] || exit 0
+          export GH_TOKEN=$TOKEN
+          latest=$(GH_TOKEN=$SRC_TOKEN gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name || true)
+          GH_TOKEN=$SRC_TOKEN gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft | not) | @base64' > releases.txt
+          # Oldest first, as they were made here.
+          while read -r row <&3; do
+            field() { printf '%s' "$row" | base64 -d | jq -r "$1"; }
+            tag=$(field .tag_name)
+            pre=$(field .prerelease)
+            field '.body // ""' > notes.md
+            if gh release view "$tag" -R "$DEST" >/dev/null 2>&1; then
+              gh release edit "$tag" -R "$DEST" --title "$(field '.name // ""')" --notes-file notes.md --prerelease="$pre"
+            else
+              gh release create "$tag" -R "$DEST" --verify-tag --title "$(field '.name // ""')" \
+                --notes-file notes.md --prerelease="$pre" --latest=false
+            fi
+            # Files by name and size: a file replaced here is replaced on the copy too.
+            have=$(gh release view "$tag" -R "$DEST" --json assets --jq '.assets[] | "\(.name)\t\(.size)"')
+            while IFS=$'\t' read -r name size <&4; do
+              grep -qxF "$name"$'\t'"$size" <<<"$have" && continue
+              rm -rf dl
+              GH_TOKEN=$SRC_TOKEN gh release download "$tag" -R "$GITHUB_REPOSITORY" -p "$name" -D dl
+              gh release upload "$tag" "dl/$name" -R "$DEST" --clobber
+              echo "$tag: $name"
+            done 4< <(field '.assets[] | "\(.name)\t\(.size)"')
+          done 3< <(tac releases.txt)
+          [ -z "$latest" ] || gh release edit "$latest" -R "$DEST" --latest
