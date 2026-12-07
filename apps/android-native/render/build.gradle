@@ -1,0 +1,17 @@
+// OpenGL ES 3.0 renderer: the character viewer and the map viewer (ports of viewer.js / mapviewer.js).
+plugins {
+    id 'com.android.library'
+    id 'org.jetbrains.kotlin.android'
+}
+
+android {
+    namespace 'io.github.dezer04.sb3umodstudio.render'
+    compileSdk 35
+    defaultConfig { minSdk 26 }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    kotlinOptions { jvmTarget = '17' }
+}
+
+dependencies {
+    api project(':core')
+}

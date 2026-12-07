@@ -1,0 +1,36 @@
+{
+  "name": "sb3utage-mod-studio",
+  "productName": "SB3Utage Mod Studio",
+  "version": "1.0.0-beta",
+  "description": "Mod Studio SB3Utage (Sengoku BASARA 3 Utage) for Windows, offline",
+  "homepage": "https://dezer04.github.io/sb3utage-indo/modstudio/",
+  "author": "DeZer04",
+  "license": "GPL-3.0-or-later",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "sync": "node ../sync-web.mjs web",
+    "start": "npm run sync && electron .",
+    "dist": "npm run sync && electron-builder --win --x64",
+    "test:e2e": "node test/e2e.mjs"
+  },
+  "devDependencies": {
+    "electron": "45.4.1",
+    "electron-builder": "26.18.1"
+  },
+  "build": {
+    "appId": "io.github.dezer04.sb3umodstudio",
+    "productName": "SB3Utage Mod Studio",
+    "copyright": "DeZer04, GNU GPL v3",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["main.js", "package.json", "web/**/*"],
+    "asar": true,
+    "electronLanguages": ["en-US", "id"],
+    "win": {
+      "target": ["portable", "zip"],
+      "icon": "build/icon.ico",
+      "artifactName": "SB3Utage-Mod-Studio-${version}-win-${arch}.${ext}"
+    },
+    "portable": { "artifactName": "SB3Utage-Mod-Studio-${version}-portable.exe" }
+  }
+}
