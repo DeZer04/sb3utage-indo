@@ -270,17 +270,19 @@ dl.sums dd { margin: 2px 0 0; font: 13px/1.5 var(--mono); color: var(--muted); o
         <article class="tile dl" id="mod">
           <div class="dl-top">
             <span class="dl-ico"><svg class="ic" aria-hidden="true"><use href="#i-palette"/></svg></span>
-            <div><h3>Mod Studio <span class="pill line">Beta</span></h3><span class="ver">di browser · Windows</span></div>
+            <div><h3>Mod Studio <span class="pill line">Beta</span></h3><span class="ver">di browser · Windows · Android</span></div>
           </div>
           <p>Buat mod sendiri: ubah warna karakter, ganti tekstur, tukar senjata, lihat peta, menu, dan cutscene di tempatnya, lalu ekspor.</p>
           <ul class="req">
-            <li>Chrome atau Edge di PC (layar besar paling nyaman), atau aplikasi Windows yang berjalan tanpa internet</li>
+            <li>Chrome atau Edge di PC (layar besar paling nyaman), atau aplikasi Windows dan Android yang berjalan tanpa internet</li>
+            <li>Aplikasi Android (8 MB): karakter, semua tekstur, dan ekspor mod. Peta, menu, cutscene, dan Model 3D menyusul</li>
             <li>File game milikmu; tidak ada yang diunggah</li>
             <li>Paket <span class="mono">.sb3umod</span> bisa dipasang di SB3Utage mulai 1.0.8.1 (segera). Sekarang: zip Riivolution dan paket tekstur HD</li>
           </ul>
           <div class="actions">
             <a class="btn primary" href="modstudio/">Buka Mod Studio</a>
             <a class="btn quiet ms-link" href="https://github.com/DeZer04/sb3utage-indo/releases/download/modstudio-v1.0.0-beta/SB3Utage-Mod-Studio-1.0.0-beta-win-x64.zip"><svg class="ic" aria-hidden="true"><use href="#i-download"/></svg>Unduh untuk Windows</a>
+            <a class="btn quiet ms-apk" href="https://github.com/DeZer04/sb3utage-indo/releases/download/modstudio-v1.0.0-beta/SB3Utage-Mod-Studio-1.0.0-beta-android.apk"><svg class="ic" aria-hidden="true"><use href="#i-download"/></svg>Unduh untuk Android</a>
             <a class="btn quiet ms-rel" href="https://github.com/DeZer04/sb3utage-indo/releases/tag/modstudio-v1.0.0-beta">Catatan rilis</a>
             <a class="btn quiet" href="modstudio/panduan.html">Panduan</a>
           </div>
@@ -494,7 +496,7 @@ dl.sums dd { margin: 2px 0 0; font: 13px/1.5 var(--mono); color: var(--muted); o
         <details class="fold"><summary>Save hilang saat update?</summary><div class="fold-body"><p>Tidak. Versi baru dipasang di atas yang lama. Untuk jaga-jaga, simpan cadangan di Pengaturan › Data Save › Backup. Di PC, save ada di <span class="mono">Documents\SB3Utage\NAND</span>.</p></div></details>
         <details class="fold"><summary>Windows menahan program ini?</summary><div class="fold-body"><p>Muncul "Windows protected your PC": klik <b>More info</b> lalu <b>Run anyway</b>. Programnya belum ditandatangani digital; cocokkan SHA-256 zip-nya dengan yang di <a href="#lapor">Bantuan</a>. Error MSVCP140.dll: pasang <a href="https://aka.ms/vs/17/release/vc_redist.x64.exe">Visual C++ Redistributable x64</a>.</p></div></details>
         <details class="fold"><summary>Bisa dimainkan di Dolphin atau Wii asli?</summary><div class="fold-body"><p>Bisa: buat ISO Indonesia dengan <a href="patcher/">patcher ISO</a> (Full Patch Indo v1.4.1), atau pakai <a href="patcher/riivolution.html">folder Riivolution</a> di Dolphin PC.</p></div></details>
-        <details class="fold"><summary>Mod Studio itu apa?</summary><div class="fold-body"><p>Alat buat mod di browser (beta): ubah warna dan tekstur karakter, lihat peta, menu, dan cutscene, lalu ekspor mod. Baca <a href="modstudio/panduan.html">panduannya</a>.</p></div></details>
+        <details class="fold"><summary>Mod Studio itu apa?</summary><div class="fold-body"><p>Alat buat mod (beta) di browser, Windows, dan Android: ubah warna dan tekstur karakter, lihat peta, menu, dan cutscene, lalu ekspor mod. Baca <a href="modstudio/panduan.html">panduannya</a>.</p></div></details>
       </div>
     </div>
   </section>
@@ -646,6 +648,8 @@ dl.sums dd { margin: 2px 0 0; font: 13px/1.5 var(--mono); color: var(--muted); o
         all('.ms-link', (a) => { a.href = ms.asset.browser_download_url; });
         all('.ms-rel', (a) => { a.href = ms.url; });
       }
+      const msApk = newest(list, /^modstudio-v(\d.*)$/i, '-android.apk', true);
+      if (msApk) all('.ms-apk', (a) => { a.href = msApk.asset.browser_download_url; });
       const iso = newest(list, /^disc-v(\d[\d.]*)$/i, '.patch', false);
       if (iso) all('.iso-ver', (el) => { el.textContent = iso.v; });
     })
