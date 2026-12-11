@@ -239,6 +239,38 @@ bool ReadWithOpenFile(const fs::path& path, uint64_t offset, uint32_t length, st
 }
 #endif
 
+// Read mode: what the image's reads cost since the last line, every 30 s at most while the game reads (4 MiB
+// or more since): the numbers to look at when loading from an ISO or RVZ feels slow on a phone.
+void LogImageReads() {
+    static std::atomic<int64_t> s_next{0};
+    const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch())
+                            .count();
+    if (now < s_next.load(std::memory_order_relaxed)) return;
+    static std::mutex s_mutex;
+    std::unique_lock lock(s_mutex, std::try_to_lock);
+    if (!lock.owns_lock()) return;
+    static disc::ReadStats s_last;
+    const disc::ReadStats s = g_discImage->Stats();
+    if (s.bytes - s_last.bytes < (4u << 20)) return;
+    s_next.store(now + 30000, std::memory_order_relaxed);
+    const auto ms = [](uint64_t ns) { return static_cast<double>(ns) / 1e6; };
+    const auto mib = [](uint64_t bytes) { return static_cast<double>(bytes) / (1 << 20); };
+    const uint64_t decoded = s.decoded - s_last.decoded, hits = s.hits - s_last.hits;
+    RT_LOGF(RT_TAG_DVD,
+            "image reads: %llu reads %.1f MiB in %.0f ms (%.0f ms waiting); file %llu reads %.1f MiB in %.0f ms, "
+            "decode %.0f ms; pieces %llu decoded, %llu found (%.0f%%), %llu read ahead (%llu used)\n",
+            static_cast<unsigned long long>(s.reads - s_last.reads), mib(s.bytes - s_last.bytes),
+            ms(s.readNanos - s_last.readNanos), ms(s.waitNanos - s_last.waitNanos),
+            static_cast<unsigned long long>(s.ioCalls - s_last.ioCalls), mib(s.ioBytes - s_last.ioBytes),
+            ms(s.ioNanos - s_last.ioNanos), ms(s.decodeNanos - s_last.decodeNanos),
+            static_cast<unsigned long long>(decoded), static_cast<unsigned long long>(hits),
+            decoded + hits != 0 ? 100.0 * static_cast<double>(hits) / static_cast<double>(decoded + hits) : 0.0,
+            static_cast<unsigned long long>(s.ahead - s_last.ahead),
+            static_cast<unsigned long long>(s.aheadUsed - s_last.aheadUsed));
+    s_last = s;
+}
+
 // ReadExact's contract for a file of the disc image (Read mode).
 bool ReadImageFile(const ImageFile& file, uint64_t offset, uint32_t length, std::vector<uint8_t>& destination,
                    DvdReadContract::HostReadFailure& failure) {
@@ -259,6 +291,7 @@ bool ReadImageFile(const ImageFile& file, uint64_t offset, uint32_t length, std:
         failure = DvdReadContract::HostReadFailure::ShortRead;
         return false;
     }
+    LogImageReads();
     return true;
 }
 
@@ -547,6 +580,7 @@ static void OpenDiscImage(const fs::path& path) {
     }
     RT_LOGF(RT_TAG_DVD, "reading the game in place from %s (%zu files)\n", HostPathText(path).c_str(),
             g_discImage->Files().size());
+    RT_LOGF(RT_TAG_DVD, "image: %s\n", g_discImage->Settings().c_str());
 }
 
 // The disc header's disc number and revision (sys/boot.bin bytes 6 and 7, from the image or the

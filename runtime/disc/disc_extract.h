@@ -41,6 +41,20 @@ bool ReadHeader(const ReadAt& read, uint8_t header[8], std::string& message);
 // game needs more than `freeBytes`.
 Result Extract(const ReadAt& read, const std::string& outDir, uint64_t freeBytes, const Progress& progress);
 
+// What a GameDisc's reads have cost so far (GameDisc::Stats): for the game's log and the host
+// benchmark (runtime/tests/disc_read_bench.cpp). Times are wall-clock nanoseconds.
+struct ReadStats {
+    uint64_t reads = 0, bytes = 0, readNanos = 0;  // Read calls, the bytes they asked for, time inside them
+    uint64_t waitNanos = 0;   // of that, waiting for another thread (the reader's lock, a piece being decoded)
+    uint64_t ioCalls = 0, ioBytes = 0, ioNanos = 0;  // reads of the image file for pieces (every thread)
+    uint64_t decodeNanos = 0;  // zstd (RVZ) or AES (ISO), every thread
+    uint64_t junkNanos = 0;    // RVZ: generating the disc's padding
+    uint64_t decoded = 0;      // pieces decoded (RVZ chunks, ISO block runs)
+    uint64_t hits = 0;         // pieces a read found already decoded
+    uint64_t ahead = 0;        // pieces decoded ahead of the reads (read-ahead)
+    uint64_t aheadUsed = 0;    // of those, how many a read then used
+};
+
 // The game partition of an image, read in place. Recently decoded pieces are kept (a few MiB), so
 // reads that hop between files don't decode the same piece again.
 class GameDisc {
@@ -53,6 +67,10 @@ public:
     // `size` bytes at `offset` of the partition's data. Safe from any thread; false (with why in
     // `error`) when the image can't be read there, as when the file was moved or damaged.
     virtual bool Read(uint64_t offset, void* out, size_t size, std::string* error = nullptr) = 0;
+    // Totals since Open.
+    virtual ReadStats Stats() const = 0;
+    // The image's kind and how it is read (cache, threads, read-ahead), for the log.
+    virtual std::string Settings() const = 0;
 };
 
 // The image file at `path`, kept open while the returned function (or a copy) lives. Empty when it
