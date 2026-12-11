@@ -29,6 +29,17 @@ PipelineRef find_pipeline(ShaderType type, const Config& config, NewPipelineCall
 
 bool wait_pipeline(PipelineRef ref, wgpu::RenderPipeline& pipeline);
 bool try_pipeline(PipelineRef ref, wgpu::RenderPipeline& pipeline);
+// Pipeline residency (fix/pvr-memory): idle GX pipelines let go of above a cap (level 0) or under memory
+// pressure (1-3); a draw that needs one again builds it from its kept recipe. Returns how many went.
+uint32_t trim_pipelines(int level, bool lowRam) noexcept;
+struct PipelineResidency {
+  uint32_t live = 0;          // built and held
+  uint32_t evicted = 0;       // let go of, recipe kept
+  uint32_t pending = 0;       // queued or building
+  uint64_t evictedTotal = 0;  // this session
+  uint64_t rebuiltTotal = 0;  // evicted ones a draw asked for again
+};
+PipelineResidency pipeline_residency() noexcept;
 bool wait_pipeline_briefly(PipelineRef ref, wgpu::RenderPipeline& pipeline);
 uint32_t dormant_pipeline_count() noexcept;
 void discard_cached_pipelines();

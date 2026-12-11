@@ -186,6 +186,14 @@ JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSetRed
     aurora_set_reduce_effects(on == JNI_TRUE);
 }
 
+// GameActivity.onTrimMemory: the system's memory warnings. Aurora lets go of cached textures and idle pipelines at
+// the next frame when memory runs low (gfx/memory_guard.cpp; PowerVR GE8320 phones with 3.8 GB ran out of GPU
+// memory, 1.0.6.x-1.0.8).
+JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeTrimMemory(JNIEnv*, jclass, jint level)
+{
+    aurora_on_trim_memory(level);
+}
+
 // GameActivity.nativeSetColorAdjust: Settings > Display > Screen Colours (aurora gpu.cpp).
 JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSetColorAdjust(JNIEnv*, jclass, jint brightness,
                                                                                         jint contrast, jint saturation,

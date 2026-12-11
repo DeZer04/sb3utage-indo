@@ -46,6 +46,11 @@ constexpr const char* SdlVfsName = "aurora_pipeline_cache_sdl_vfs";
 struct CachedPipeline {
   wgpu::RenderPipeline pipeline;
   uint32_t firstFrameUsed = UINT32_MAX;
+  // The residency cap (trim_pipelines) lets go of GX pipelines no draw has bound for a while; the recipe
+  // stays, so the next draw that needs one builds it again from the driver's cache.
+  NewPipelineCallback create;
+  uint32_t lastUsed = 0;   // g_pipelineClock (frames) when a draw last bound it
+  bool evictable = false;  // GX pipelines; the few clear pipelines stay
 };
 
 struct PendingPipeline {
@@ -55,6 +60,7 @@ struct PendingPipeline {
   // False for a cached pipeline built only to fill the translated-shader and driver caches
   // (prewarm_cached_pipelines): dropped once built unless a draw asked for it meanwhile.
   bool keep = true;
+  bool evictable = false;  // a GX pipeline (CachedPipeline::evictable once built)
 };
 
 struct PipelineCacheWrite {
@@ -119,6 +125,18 @@ static std::vector<PendingPipeline> g_dormantPipelines;
 static absl::flat_hash_set<PipelineRef> g_dormantHashes;
 // Draws that asked for a pipeline while it was being built warm-only: it is kept after all.
 static absl::flat_hash_set<PipelineRef> g_wantedPipelines;
+// Pipeline residency (trim_pipelines). Every pipeline a draw ever bound stayed built for the rest of the
+// session: on a PowerVR GE8320 phone with 3.8 GB the driver keeps each one's programs and state, and a long
+// session through many stages and menus kept adding to them while the GPU ran out of memory (vivo V2204,
+// 1.0.8, after 30 minutes). Pipelines no draw has bound for a while are let go of above a cap; their recipes
+// wait here, and a draw that needs one again queues it like a new one (requeue_evicted_locked), built in
+// milliseconds from the driver's cache. The memory log line reports both counts.
+static absl::flat_hash_map<PipelineRef, PendingPipeline> g_evictedPipelines;
+// Frames begun (begin_pipeline_frame): a pause or the app in the background does not age the pipelines.
+static std::atomic<uint32_t> g_pipelineClock{1};
+constexpr uint32_t PipelineClockPerSecond = 30;  // idle times below are in frames at 30 fps
+static std::atomic<uint64_t> g_pipelinesEvicted{0};
+static std::atomic<uint64_t> g_pipelinesRebuilt{0};
 
 static sqlite3* g_pipelineCacheDb = nullptr;
 static sqlite3_stmt* g_pipelineCacheLoadStmt = nullptr;
@@ -496,6 +514,7 @@ static PipelineRef find_pipeline_impl(ShaderType type, const PipelineConfig& con
               .hash = hash,
               .firstFrameUsed = firstFrameUsed,
               .create = std::move(cb),
+              .evictable = type == ShaderType::GX,
           });
           g_priorityHashes.insert(hash);
           ++queuedPipelines;
@@ -509,6 +528,8 @@ static PipelineRef find_pipeline_impl(ShaderType type, const PipelineConfig& con
         syncCreate = true;
       }
     } else {
+      // A draw asking again for a pipeline the residency cap let go of: its own recipe builds it now.
+      g_evictedPipelines.erase(hash);
       if (g_pipelineFrameActive && !deferGxPipeline) {
         syncCreate = true;
       } else {
@@ -541,6 +562,7 @@ static PipelineRef find_pipeline_impl(ShaderType type, const PipelineConfig& con
               .hash = hash,
               .firstFrameUsed = firstFrameUsed,
               .create = std::move(cb),
+              .evictable = type == ShaderType::GX,
           });
           g_pendingPipelines.insert(hash);
           ++queuedPipelines;
@@ -567,6 +589,9 @@ static PipelineRef find_pipeline_impl(ShaderType type, const PipelineConfig& con
       auto [it, inserted] = g_pipelines.try_emplace(hash, CachedPipeline{
                                                               .pipeline = pipeline,
                                                               .firstFrameUsed = firstFrameUsed,
+                                                              .create = std::move(cb),
+                                                              .lastUsed = g_pipelineClock.load(std::memory_order_relaxed),
+                                                              .evictable = type == ShaderType::GX,
                                                           });
       if (!inserted && persist && firstFrameUsed < it->second.firstFrameUsed) {
         it->second.firstFrameUsed = firstFrameUsed;
@@ -1313,10 +1338,14 @@ static void compile_pending_pipeline(PendingPipeline pending) {
     g_buildingPipelines.erase(pending.hash);
     const bool keep = g_wantedPipelines.erase(pending.hash) > 0 || pending.keep;
     if (keep) {
-      const auto [_, inserted] = g_pipelines.try_emplace(pending.hash, CachedPipeline{
-                                                                           .pipeline = std::move(result),
-                                                                           .firstFrameUsed = pending.firstFrameUsed,
-                                                                       });
+      const auto [_, inserted] =
+          g_pipelines.try_emplace(pending.hash, CachedPipeline{
+                                                    .pipeline = std::move(result),
+                                                    .firstFrameUsed = pending.firstFrameUsed,
+                                                    .create = std::move(pending.create),
+                                                    .lastUsed = g_pipelineClock.load(std::memory_order_relaxed),
+                                                    .evictable = pending.evictable,
+                                                });
       if (inserted) {
         ++createdPipelines;
       }
@@ -1565,6 +1594,7 @@ static void load_pipeline_cache_entries(ShaderType type, uint32_t configVersion,
             .hash = hash,
             .firstFrameUsed = firstFrameUsed,
             .create = [=] { return create(config); },
+            .evictable = true,
         });
       }
       continue;
@@ -1721,6 +1751,7 @@ void shutdown_pipeline_cache() {
   g_pipelineFrameActive = false;
   g_pipelinesPerFrame = 0;
   g_pipelines.clear();
+  g_evictedPipelines.clear();
   g_priorityPipelines.clear();
   g_backgroundPipelines.clear();
   g_pendingPipelines.clear();
@@ -1730,6 +1761,7 @@ void shutdown_pipeline_cache() {
 }
 
 void begin_pipeline_frame() {
+  g_pipelineClock.fetch_add(1, std::memory_order_relaxed);
   g_pipelineFrameActive = true;
   if (!g_hasPipelineThread) {
     g_pipelinesPerFrame = 0;
@@ -1757,14 +1789,116 @@ uint32_t queued_pipeline_count() noexcept {
 #endif
 }
 
-bool try_pipeline(PipelineRef ref, wgpu::RenderPipeline& pipeline) {
-  std::scoped_lock lock{g_pipelineMutex};
-  const auto it = g_pipelines.find(ref);
-  if (it == g_pipelines.end()) {
+// A pipeline the residency cap let go of, asked for by a draw again: queued for the draw-time workers from
+// its recipe. True if it is pending now. Caller holds g_pipelineMutex and notifies g_pipelineCv after.
+static bool requeue_evicted_locked(PipelineRef ref) {
+  const auto it = g_evictedPipelines.find(ref);
+  if (it == g_evictedPipelines.end()) {
     return false;
   }
-  pipeline = it->second.pipeline;
+  PendingPipeline pending = std::move(it->second);
+  g_evictedPipelines.erase(it);
+  if (!g_pendingPipelines.insert(ref).second) {
+    return true;
+  }
+  pending.keep = true;
+  g_priorityHashes.insert(ref);
+  g_priorityPipelines.push_back(std::move(pending));
+  ++queuedPipelines;
+  g_pipelinesRebuilt.fetch_add(1, std::memory_order_relaxed);
   return true;
+}
+
+bool try_pipeline(PipelineRef ref, wgpu::RenderPipeline& pipeline) {
+  bool requeued = false;
+  {
+    std::scoped_lock lock{g_pipelineMutex};
+    const auto it = g_pipelines.find(ref);
+    if (it != g_pipelines.end()) {
+      it->second.lastUsed = g_pipelineClock.load(std::memory_order_relaxed);
+      pipeline = it->second.pipeline;
+      return true;
+    }
+    requeued = requeue_evicted_locked(ref);
+  }
+  if (requeued) {
+    g_pipelineCv.notify_all();
+  }
+  return false;
+}
+
+// Lets go of GX pipelines no draw has bound for a while (CachedPipeline::create keeps the recipe). Level 0
+// (every couple of seconds): only above the cap, those idle for AURORA_PIPELINE_IDLE_S (60 s at 30 fps, in
+// frames), down to 7/8 of it. Level 1 (the system's memory warning): idle 20 s, down to half. 2-3 (out of
+// memory): every one idle for 5 s. The cap: AURORA_PIPELINE_CAP, else 1024 on a phone with 4 GB or less, else
+// none.
+uint32_t trim_pipelines(int level, bool lowRam) noexcept {
+  static const uint32_t s_cap = [lowRam] {
+    const char* env = std::getenv("AURORA_PIPELINE_CAP");
+    return env != nullptr && *env != '\0' ? static_cast<uint32_t>(std::strtoul(env, nullptr, 10))
+                                          : (lowRam ? 1024u : 0u);
+  }();
+  static const uint32_t s_idle = [] {
+    const char* env = std::getenv("AURORA_PIPELINE_IDLE_S");
+    const long v = env != nullptr ? std::strtol(env, nullptr, 10) : 0;
+    return v > 0 ? static_cast<uint32_t>(v) : 60u;
+  }();
+  size_t target = 0;
+  uint32_t minIdle = 5 * PipelineClockPerSecond;
+  if (level <= 0) {
+    if (s_cap == 0) {
+      return 0;
+    }
+    target = s_cap - s_cap / 8;
+    minIdle = s_idle * PipelineClockPerSecond;
+  } else if (level == 1) {
+    minIdle = std::min<uint32_t>(s_idle, 20) * PipelineClockPerSecond;
+  }
+  std::vector<wgpu::RenderPipeline> released;
+  {
+    std::scoped_lock lock{g_pipelineMutex};
+    if (level <= 0 && g_pipelines.size() <= s_cap) {
+      return 0;
+    }
+    if (level == 1) {
+      target = g_pipelines.size() / 2;
+    }
+    const uint32_t now = g_pipelineClock.load(std::memory_order_relaxed);
+    std::vector<std::pair<uint32_t, PipelineRef>> idle;
+    for (const auto& [hash, entry] : g_pipelines) {
+      if (entry.evictable && entry.create && entry.lastUsed + minIdle <= now) {
+        idle.emplace_back(entry.lastUsed, hash);
+      }
+    }
+    std::sort(idle.begin(), idle.end());
+    for (const auto& [lastUsed, hash] : idle) {
+      if (g_pipelines.size() <= target) {
+        break;
+      }
+      const auto it = g_pipelines.find(hash);
+      released.push_back(std::move(it->second.pipeline));
+      g_evictedPipelines.insert_or_assign(hash, PendingPipeline{
+                                                    .hash = hash,
+                                                    .firstFrameUsed = it->second.firstFrameUsed,
+                                                    .create = std::move(it->second.create),
+                                                    .evictable = true,
+                                                });
+      g_pipelines.erase(it);
+    }
+  }
+  g_pipelinesEvicted.fetch_add(released.size(), std::memory_order_relaxed);
+  return static_cast<uint32_t>(released.size());  // the pipelines go with `released`, outside the lock
+}
+
+PipelineResidency pipeline_residency() noexcept {
+  std::scoped_lock lock{g_pipelineMutex};
+  return {
+      .live = static_cast<uint32_t>(g_pipelines.size()),
+      .evicted = static_cast<uint32_t>(g_evictedPipelines.size()),
+      .pending = static_cast<uint32_t>(g_pendingPipelines.size()),
+      .evictedTotal = g_pipelinesEvicted.load(std::memory_order_relaxed),
+      .rebuiltTotal = g_pipelinesRebuilt.load(std::memory_order_relaxed),
+  };
 }
 
 static bool wait_pipeline_impl(PipelineRef ref, wgpu::RenderPipeline& pipeline, bool fatalIfMissing,
@@ -1773,6 +1907,9 @@ static bool wait_pipeline_impl(PipelineRef ref, wgpu::RenderPipeline& pipeline, 
     return false;  // skipped, never fatal: it is not built on this driver (never_built)
   }
   std::unique_lock lock{g_pipelineMutex};
+  if (!g_pipelines.contains(ref) && requeue_evicted_locked(ref)) {
+    g_pipelineCv.notify_all();
+  }
   if (!g_pipelines.contains(ref) && g_pendingPipelines.contains(ref)) {
     ZoneScopedN("wait_pipeline");
     const auto finished = [ref] {
@@ -1797,6 +1934,7 @@ static bool wait_pipeline_impl(PipelineRef ref, wgpu::RenderPipeline& pipeline, 
               static_cast<uint64_t>(ref));
     return false;
   }
+  it->second.lastUsed = g_pipelineClock.load(std::memory_order_relaxed);
   pipeline = it->second.pipeline;
   return true;
 }
@@ -1847,11 +1985,15 @@ bool wait_pipeline_briefly(PipelineRef ref, wgpu::RenderPipeline& pipeline) {
   };
   std::unique_lock lock{g_pipelineMutex};
   if (const auto ready = g_pipelines.find(ref); ready != g_pipelines.end()) {
+    ready->second.lastUsed = g_pipelineClock.load(std::memory_order_relaxed);
     pipeline = ready->second.pipeline;  // finished since bind_pipeline's try_pipeline
     return true;
   }
   if (!g_pendingPipelines.contains(ref)) {
-    return false;
+    if (!requeue_evicted_locked(ref)) {
+      return false;
+    }
+    g_pipelineCv.notify_all();
   }
   if (budget.count() == 0 || !g_warmPipelines.contains(ref)) {
     note(false, {});  // cold: building takes 10+ frames, waiting would only slow this one
@@ -1883,6 +2025,7 @@ bool wait_pipeline_briefly(PipelineRef ref, wgpu::RenderPipeline& pipeline) {
   if (it == g_pipelines.end()) {
     return false;
   }
+  it->second.lastUsed = g_pipelineClock.load(std::memory_order_relaxed);
   pipeline = it->second.pipeline;
   return true;
 }

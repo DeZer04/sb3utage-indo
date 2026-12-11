@@ -509,6 +509,14 @@ void prune_copy_texture_pool(const void* dest) noexcept;
 void evict_texture_object(u32 texObjId) noexcept;
 void evict_tlut_object(u32 tlutObjId) noexcept;
 void invalidate_static_texture_cache() noexcept;
+// fix/pvr-memory (gfx/memory_guard.cpp, GX thread): cached static textures let go of under memory pressure
+// (1 moderate, 2 out of memory, 3 GPU work lost: everything uploaded again); content bytes let go of.
+size_t trim_texture_caches(int level) noexcept;
+struct TextureCacheSizes {
+  size_t contentEntries = 0, contentBytes = 0, paletteEntries = 0, paletteBytes = 0, sourceEntries = 0,
+         textureObjects = 0;
+};
+TextureCacheSizes texture_cache_sizes() noexcept;
 Vec2<uint32_t> logical_fb_size() noexcept;
 MappedRenderState map_logical_render_state() noexcept;
 gfx::Viewport map_logical_viewport(const gfx::Viewport& logicalViewport) noexcept;

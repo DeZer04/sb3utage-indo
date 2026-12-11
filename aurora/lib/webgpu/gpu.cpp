@@ -68,6 +68,10 @@ extern "C" void aurora_vk_clear_attachments(WGPURenderPassEncoder pass, bool cle
                                             bool clearDepth, float depth, uint32_t x, uint32_t y, uint32_t width,
                                             uint32_t height);
 extern "C" bool aurora_vk_tier0();
+extern "C" bool aurora_vk_memory_stats(AuroraVkMemoryStats* out);
+extern "C" uint64_t aurora_vk_trim_memory(int level);
+bool vulkan_memory_stats(AuroraVkMemoryStats& out) noexcept { return aurora_wgpu_vk && aurora_vk_memory_stats(&out); }
+uint64_t vulkan_trim_memory(int level) noexcept { return aurora_wgpu_vk ? aurora_vk_trim_memory(level) : 0; }
 bool vulkan_backend_active() noexcept { return aurora_wgpu_vk; }
 bool vulkan_tier0() noexcept { return aurora_wgpu_vk && aurora_vk_tier0(); }
 static void set_vulkan_backend(bool on) { aurora_wgpu_vk = on; }
@@ -97,6 +101,8 @@ void vulkan_clear_attachments(const wgpu::RenderPassEncoder& pass, bool clearCol
   }
 }
 #else
+bool vulkan_memory_stats(AuroraVkMemoryStats&) noexcept { return false; }
+uint64_t vulkan_trim_memory(int) noexcept { return 0; }
 bool vulkan_backend_active() noexcept { return false; }
 bool vulkan_tier0() noexcept { return false; }
 static void set_vulkan_backend(bool) {}

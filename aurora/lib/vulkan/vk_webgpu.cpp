@@ -22,6 +22,8 @@ typedef unsigned long VisualID;
 
 #include <vk_mem_alloc.h>
 
+#include "vk_memory_stats.h"
+
 #if defined(__ANDROID__)
 // Android: every Vulkan call goes through these pointers, filled from either the system loader or a
 // copy of it running a Vulkan driver loaded through libadrenotools (AURORA_VK_DRIVER, e.g.
@@ -1097,6 +1099,16 @@ struct WGPUDeviceImpl : Object {
   std::atomic<uint64_t> statDiskNs{0}, statTintNs{0}, statDriverNs{0};
   // Render pipelines the driver failed to build where that is not fatal (PowerVR on Vulkan 1.1/1.2).
   std::atomic<uint64_t> statPipelineFailures{0};
+  // What the WebGPU objects hold, by kind (aurora_vk_memory_stats, the memory log line), and how
+  // out-of-memory results went (RecoverFromOom, RunQueueJob).
+  struct MemCounters {
+    std::atomic<int64_t> textures{0}, textureBytes{0}, targets{0}, targetBytes{0}, buffers{0}, bufferBytes{0};
+    std::atomic<int64_t> stagingChunks{0}, stagingBytes{0}, pipelines{0}, commandPools{0};
+    std::atomic<uint64_t> oomEvents{0}, oomRecovered{0}, oomDropped{0}, oomInjected{0};
+    // Submissions sent without their command buffers since `firstDrop` (RunQueueJob only).
+    uint32_t dropped = 0;
+    std::chrono::steady_clock::time_point firstDrop{};
+  } mem;
 
   std::thread completionThread;
   std::atomic<bool> stopping{false};
@@ -1136,6 +1148,10 @@ extern "C" bool aurora_get_reduce_effects();
 extern "C" void aurora_pipeline_driver_mark(bool inDriver);
 // ...and, where a failed build is not fatal, keeps that pipeline out of later prewarms.
 extern "C" void aurora_pipeline_driver_failed();
+// lib/gfx/memory_guard.cpp: asks the GX thread to drop cached textures and idle pipelines at its next frame
+// (2: out of memory; 3: GPU work was dropped too, so cached textures are uploaded again).
+extern "C" void aurora_request_memory_trim(int level);
+static void LogHeapBudgets(WGPUDeviceImpl* dev, const char* why);
 
 namespace {
 
@@ -1170,6 +1186,110 @@ bool LogPowerOfTwo(std::atomic<uint64_t>& counter) {
   return (n & (n - 1)) == 0;
 }
 
+// --- Out of memory ---
+// PowerVR GE8320 phones with 3.8 GB (vivo V2204 and V2111, OPPO A54; 1.0.6.x to 1.0.8) ended the game with
+// vkQueueSubmit2 failing VK_ERROR_OUT_OF_DEVICE_MEMORY, most often seconds after dynamic resolution made new
+// render targets while the old ones were still held by frames in flight, once after 30 minutes. The driver
+// takes the memory for a submission's tiling from the same RAM as everything else; nothing leaked. Such a
+// result is now answered as ARMSX2 and Dolphin answer a failed allocation: free what can be freed, wait for
+// the GPU, try again; a submission that still fails goes without its command buffers (that frame's GPU work
+// is lost, cached textures are uploaded again) and only six of those within 30 s end the game.
+
+bool IsOom(VkResult result) {
+  return result == VK_ERROR_OUT_OF_DEVICE_MEMORY || result == VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+
+// AURORA_VK_INJECT_OOM=kind:period[:streak][,...] (testing): every period-th call of that kind fails with
+// VK_ERROR_OUT_OF_DEVICE_MEMORY, and the streak-1 calls after it too. Kinds: submit (vkQueueSubmit2) and
+// alloc (texture, buffer and staging allocations). submit:600 tests the retry, submit:600:2 a dropped
+// submission (the retry fails too), submit:20:2 six drops within 30 s and submit:600:3 a failed bare submit,
+// both of which end the game with the out-of-memory note.
+struct OomInjection {
+  uint32_t period = 0;
+  uint32_t streak = 1;
+  std::atomic<uint64_t> calls{0};
+  std::atomic<uint32_t> left{0};
+};
+enum class OomSite { Submit, Alloc };
+
+OomInjection& Injection(OomSite site) {
+  static OomInjection s_injections[2];
+  static std::once_flag s_parsed;
+  std::call_once(s_parsed, [] {
+    const char* env = std::getenv("AURORA_VK_INJECT_OOM");
+    if (env == nullptr || *env == '\0') {
+      return;
+    }
+    std::string_view rest(env);
+    while (!rest.empty()) {
+      const size_t comma = rest.find(',');
+      const std::string item(rest.substr(0, comma));
+      rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
+      unsigned period = 0, streak = 1;
+      char kind[16] = {};
+      if (std::sscanf(item.c_str(), "%15[a-z]:%u:%u", kind, &period, &streak) < 2 || period == 0) {
+        continue;
+      }
+      OomInjection* inj = std::strcmp(kind, "submit") == 0  ? &s_injections[0]
+                          : std::strcmp(kind, "alloc") == 0 ? &s_injections[1]
+                                                            : nullptr;
+      if (inj != nullptr) {
+        inj->period = period;
+        inj->streak = std::max(1u, streak);
+        Log("memory: AURORA_VK_INJECT_OOM: every %u%s %s call fails out of memory (%u in a row)", period,
+            period == 1 ? "st" : "th", kind, inj->streak);
+      }
+    }
+  });
+  return s_injections[site == OomSite::Submit ? 0 : 1];
+}
+
+bool InjectOom(WGPUDeviceImpl* dev, OomSite site) {
+  OomInjection& inj = Injection(site);
+  if (inj.period == 0) {
+    return false;
+  }
+  uint32_t left = inj.left.load(std::memory_order_relaxed);
+  while (left > 0) {
+    if (inj.left.compare_exchange_weak(left, left - 1, std::memory_order_relaxed)) {
+      dev->mem.oomInjected.fetch_add(1, std::memory_order_relaxed);
+      return true;
+    }
+  }
+  if ((inj.calls.fetch_add(1, std::memory_order_relaxed) + 1) % inj.period != 0) {
+    return false;
+  }
+  inj.left.store(inj.streak - 1, std::memory_order_relaxed);
+  dev->mem.oomInjected.fetch_add(1, std::memory_order_relaxed);
+  return true;
+}
+
+// Frees what the backend can free on any thread, waits for the GPU and retires finished work; the caller
+// tries again. `queueOwner`: called where no other thread can use the queue (the submit thread, or a
+// submit run inline under queueMutex).
+void RecoverFromOom(WGPUDeviceImpl* dev, const char* what, VkResult result, bool queueOwner);
+
+// The game ends: out of memory with nothing left to free. AURORA_GPU_OOM_FILE gets a note for the launcher,
+// which lowers Render Resolution or turns HD Textures off before the next start (GpuDrivers.checkGpuOom).
+[[noreturn]] void FatalOutOfMemory(WGPUDeviceImpl* dev, const char* what, VkResult result) {
+  Log("memory: GPU out of memory (%s); %llu out-of-memory results this run, %llu recovered, %llu submissions "
+      "dropped",
+      what, static_cast<unsigned long long>(dev->mem.oomEvents.load()),
+      static_cast<unsigned long long>(dev->mem.oomRecovered.load()),
+      static_cast<unsigned long long>(dev->mem.oomDropped.load()));
+  if (const char* path = std::getenv("AURORA_GPU_OOM_FILE"); path != nullptr && *path != '\0') {
+    if (FILE* f = std::fopen(path, "w")) {
+      std::fprintf(f, "%s\n", what);
+      std::fclose(f);
+    }
+  }
+  Fatal(what, result);
+}
+
+// An allocation's VkResult, tried once more after freeing memory when it ran out (defined with RecoverFromOom).
+template <typename F>
+VkResult RetryOnOom(WGPUDeviceImpl* dev, const char* what, F&& call);
+
 CmdSlot AcquireSlot(WGPUDeviceImpl* dev) {
   CmdSlot slot;
   {
@@ -1194,14 +1314,17 @@ CmdSlot AcquireSlot(WGPUDeviceImpl* dev) {
         .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
         .queueFamilyIndex = dev->queueFamily,
     };
-    VK_CHECK(vkCreateCommandPool(dev->device, &poolInfo, nullptr, &slot.pool));
+    VK_CHECK(RetryOnOom(dev, "vkCreateCommandPool",
+                        [&] { return vkCreateCommandPool(dev->device, &poolInfo, nullptr, &slot.pool); }));
+    dev->mem.commandPools.fetch_add(1, std::memory_order_relaxed);
     const VkCommandBufferAllocateInfo allocInfo{
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
         .commandPool = slot.pool,
         .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
         .commandBufferCount = 1,
     };
-    VK_CHECK(vkAllocateCommandBuffers(dev->device, &allocInfo, &slot.cb));
+    VK_CHECK(RetryOnOom(dev, "vkAllocateCommandBuffers",
+                        [&] { return vkAllocateCommandBuffers(dev->device, &allocInfo, &slot.cb); }));
   } else {
     VK_CHECK(vkResetCommandPool(dev->device, slot.pool, 0));
   }
@@ -1477,8 +1600,14 @@ std::pair<StagingChunk*, uint64_t> AllocStaging(WGPUDeviceImpl* dev, uint64_t si
         .usage = VMA_MEMORY_USAGE_AUTO,
     };
     VmaAllocationInfo result{};
-    VK_CHECK(vmaCreateBuffer(dev->vma, &info, &allocInfo, &chunk->buffer, &chunk->alloc, &result));
+    VK_CHECK(RetryOnOom(dev, "staging allocation", [&] {
+      return InjectOom(dev, OomSite::Alloc) ? VK_ERROR_OUT_OF_DEVICE_MEMORY
+                                            : vmaCreateBuffer(dev->vma, &info, &allocInfo, &chunk->buffer,
+                                                              &chunk->alloc, &result);
+    }));
     chunk->mapped = static_cast<uint8_t*>(result.pMappedData);
+    dev->mem.stagingChunks.fetch_add(1, std::memory_order_relaxed);
+    dev->mem.stagingBytes.fetch_add(static_cast<int64_t>(chunk->size), std::memory_order_relaxed);
   }
   chunk->used = size;
   dev->uploadChunks.push_back(chunk);
@@ -1508,7 +1637,8 @@ VkFence NewSerialFence(WGPUDeviceImpl* dev, uint64_t serial) {
   auto fence = std::make_shared<SerialFence>();
   fence->device = dev->device;
   const VkFenceCreateInfo info{.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-  VK_CHECK(vkCreateFence(dev->device, &info, nullptr, &fence->fence));
+  VK_CHECK(RetryOnOom(dev, "vkCreateFence",
+                      [&] { return vkCreateFence(dev->device, &info, nullptr, &fence->fence); }));
   const VkFence handle = fence->fence;
   std::lock_guard lock(dev->fenceMutex);
   dev->serialFences.emplace_back(serial, std::move(fence));
@@ -1533,7 +1663,54 @@ VkResult RunQueueJob(WGPUDeviceImpl* dev, const QueueJob& job) {
         .signalSemaphoreInfoCount = static_cast<uint32_t>(job.signals.size()),
         .pSignalSemaphoreInfos = job.signals.empty() ? nullptr : job.signals.data(),
     };
-    VK_CHECK(vkQueueSubmit2(dev->queue, 1, &submit, job.fence));
+    const auto submitOnce = [&](const VkSubmitInfo2& info) {
+      return InjectOom(dev, OomSite::Submit) ? VK_ERROR_OUT_OF_DEVICE_MEMORY
+                                             : vkQueueSubmit2(dev->queue, 1, &info, job.fence);
+    };
+    VkResult result = submitOnce(submit);
+    if (IsOom(result)) {
+      // A failed submit leaves its semaphores, fence and command buffers as they were (Vulkan spec), so
+      // it can be sent again once memory is freed.
+      RecoverFromOom(dev, "vkQueueSubmit2", result, true);
+      result = submitOnce(submit);
+      if (result == VK_SUCCESS) {
+        dev->mem.oomRecovered.fetch_add(1, std::memory_order_relaxed);
+        Log("memory: submission %llu went through after freeing memory",
+            static_cast<unsigned long long>(job.serial));
+      } else if (IsOom(result)) {
+        // Still out of memory: the same waits, signals and fence without the command buffers, so the
+        // acquire/present semaphores and the serial still move on; this frame's GPU work is lost.
+        VkSubmitInfo2 bare = submit;
+        bare.commandBufferInfoCount = 0;
+        bare.pCommandBufferInfos = nullptr;
+        result = submitOnce(bare);
+        if (result == VK_SUCCESS) {
+          auto& m = dev->mem;
+          m.oomDropped.fetch_add(1, std::memory_order_relaxed);
+          const auto now = std::chrono::steady_clock::now();
+          if (m.dropped == 0 || now - m.firstDrop > std::chrono::seconds(30)) {
+            m.dropped = 0;
+            m.firstDrop = now;
+          }
+          ++m.dropped;
+          Log("memory: submission %llu still out of memory after freeing memory: sent without its %zu command "
+              "buffer(s), its GPU work is lost (%u within 30 s; the game stops at 6)",
+              static_cast<unsigned long long>(job.serial), job.cbs.size(), m.dropped);
+          // Uploads in the lost command buffers never reached their textures: the GX thread drops the
+          // cached ones, so they are decoded and uploaded again.
+          aurora_request_memory_trim(3);
+          if (m.dropped >= 6) {
+            FatalOutOfMemory(dev, "vkQueueSubmit2 (6 submissions dropped within 30 s)", VK_ERROR_OUT_OF_DEVICE_MEMORY);
+          }
+        }
+      }
+      if (IsOom(result)) {
+        FatalOutOfMemory(dev, "vkQueueSubmit2", result);
+      }
+    }
+    if (result != VK_SUCCESS) {
+      Fatal("vkQueueSubmit2(dev->queue, 1, &submit, job.fence)", result);
+    }
     if (job.serial != 0) {
       {
         std::lock_guard lock(dev->driverSubmitMutex);
@@ -1898,6 +2075,135 @@ void Retire(WGPUDeviceImpl* dev, bool poll = true) {
   }
 }
 
+void DestroyStagingChunk(WGPUDeviceImpl* dev, StagingChunk* chunk) {
+  dev->mem.stagingChunks.fetch_sub(1, std::memory_order_relaxed);
+  dev->mem.stagingBytes.fetch_sub(static_cast<int64_t>(chunk->size), std::memory_order_relaxed);
+  vmaDestroyBuffer(dev->vma, chunk->buffer, chunk->alloc);
+  delete chunk;
+}
+
+// Idle memory the backend holds for reuse, freed on any thread; returns the bytes freed (staging and
+// index backings; the command memory a pool releases is not counted). Level 0 (every few seconds): idle
+// staging chunks beyond two (a stage load's burst of uploads kept 8 MiB chunks for the rest of the
+// session). 1: one chunk kept, finished command pools release their memory. 2 (out of memory): nothing
+// idle kept, command slots beyond four destroyed.
+uint64_t TrimIdleMemory(WGPUDeviceImpl* dev, int level) {
+  uint64_t freed = 0;
+  const size_t keepChunks = level >= 2 ? 0 : level == 1 ? 1 : 2;
+  std::vector<StagingChunk*> chunks;
+  {
+    std::lock_guard lock(dev->chunkMutex);
+    while (dev->freeChunks.size() > keepChunks) {
+      chunks.push_back(dev->freeChunks.back());
+      dev->freeChunks.pop_back();
+    }
+  }
+  for (StagingChunk* chunk : chunks) {
+    freed += chunk->size;
+    DestroyStagingChunk(dev, chunk);
+  }
+  if (level < 1) {
+    return freed;
+  }
+  std::vector<std::tuple<uint64_t, VkBuffer, VmaAllocation, uint8_t*>> backings;
+  {
+    std::lock_guard lock(dev->backingMutex);
+    backings.swap(dev->freeBackings);
+  }
+  for (const auto& [size, buffer, alloc, mapped] : backings) {
+    freed += size;
+    vmaDestroyBuffer(dev->vma, buffer, alloc);
+  }
+  const uint64_t completed = dev->completedSerial.load(std::memory_order_acquire);
+  std::vector<CmdSlot> extra;
+  {
+    std::lock_guard lock(dev->slotMutex);
+    for (const CmdSlot& slot : dev->freeSlots) {
+      // Only pools whose last submission is finished (one handed back early is never touched here).
+      if (slot.pool != VK_NULL_HANDLE && slot.serial <= completed) {
+        vkResetCommandPool(dev->device, slot.pool, VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT);
+      }
+    }
+    if (level >= 2) {
+      for (auto it = dev->freeSlots.begin(); it != dev->freeSlots.end() && dev->freeSlots.size() > 4;) {
+        if (it->serial <= completed) {
+          extra.push_back(*it);
+          it = dev->freeSlots.erase(it);
+        } else {
+          ++it;
+        }
+      }
+    }
+  }
+  for (const CmdSlot& slot : extra) {
+    if (slot.pool != VK_NULL_HANDLE) {
+      vkDestroyCommandPool(dev->device, slot.pool, nullptr);
+      dev->mem.commandPools.fetch_sub(1, std::memory_order_relaxed);
+    }
+    if (slot.timing != nullptr) {
+      vkDestroyQueryPool(dev->device, slot.timing->pool, nullptr);
+      delete slot.timing;
+    }
+  }
+  return freed;
+}
+
+void LogMemoryCounters(WGPUDeviceImpl* dev, const char* why) {
+  const auto& m = dev->mem;
+  size_t descriptorPools = 0;
+  {
+    std::lock_guard lock(dev->poolMutex);
+    descriptorPools = dev->descriptorPools.size();
+  }
+  Log("memory: %s: textures %lld (%lld MiB), render targets %lld (%lld MiB), buffers %lld (%lld MiB), staging %lld "
+      "chunks (%lld MiB), %lld pipelines, %lld command pools, %zu descriptor pools",
+      why, static_cast<long long>(m.textures.load()), static_cast<long long>(m.textureBytes.load() >> 20),
+      static_cast<long long>(m.targets.load()), static_cast<long long>(m.targetBytes.load() >> 20),
+      static_cast<long long>(m.buffers.load()), static_cast<long long>(m.bufferBytes.load() >> 20),
+      static_cast<long long>(m.stagingChunks.load()), static_cast<long long>(m.stagingBytes.load() >> 20),
+      static_cast<long long>(m.pipelines.load()), static_cast<long long>(m.commandPools.load()), descriptorPools);
+}
+
+void RecoverFromOom(WGPUDeviceImpl* dev, const char* what, VkResult result, bool queueOwner) {
+  dev->mem.oomEvents.fetch_add(1, std::memory_order_relaxed);
+  Log("memory: %s ran out of %s memory (VkResult %d): freeing memory and waiting for the GPU", what,
+      result == VK_ERROR_OUT_OF_HOST_MEMORY ? "host" : "device", static_cast<int>(result));
+  LogHeapBudgets(dev, what);
+  LogMemoryCounters(dev, what);
+  // Cached textures, idle pipelines and the replacement cache belong to the GX thread: it drops them at the
+  // start of its next frame (gfx/memory_guard.cpp).
+  aurora_request_memory_trim(2);
+  const auto start = std::chrono::steady_clock::now();
+  // Everything submitted finishes, so the driver frees what those submissions held (the old render
+  // targets of a resolution change among them, once Retire lets go of them).
+  if (queueOwner) {
+    vkQueueWaitIdle(dev->queue);
+  } else {
+    std::lock_guard lock(dev->queueMutex);
+    WaitSubmitIdle(dev);
+    vkQueueWaitIdle(dev->queue);
+  }
+  Retire(dev);
+  const uint64_t freed = TrimIdleMemory(dev, 2);
+  Log("memory: %s: GPU idle after %.1f ms, %llu MiB of idle staging freed; trying again", what,
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(),
+      static_cast<unsigned long long>(freed >> 20));
+}
+
+// An allocation's VkResult with one more try after RecoverFromOom (not on the submit thread).
+template <typename F>
+VkResult RetryOnOom(WGPUDeviceImpl* dev, const char* what, F&& call) {
+  VkResult result = call();
+  if (IsOom(result)) {
+    RecoverFromOom(dev, what, result, false);
+    result = call();
+    if (result == VK_SUCCESS) {
+      dev->mem.oomRecovered.fetch_add(1, std::memory_order_relaxed);
+    }
+  }
+  return result;
+}
+
 uint64_t AddFuture(WGPUDeviceImpl* dev, uint64_t serial, WGPUCallbackMode mode, std::function<void()> fire) {
   uint64_t id;
   {
@@ -1985,6 +2291,7 @@ struct WGPUBufferImpl : Object {
   VmaAllocation alloc = nullptr;
   uint8_t* mapped = nullptr;
   uint64_t size = 0;
+  uint64_t allocBytes = 0;  // counted in dev->mem
   WGPUBufferUsage usage = 0;
   // A buffer mapped at creation that is not host visible: written through `staging` on unmap.
   std::vector<uint8_t> staging;
@@ -1993,6 +2300,8 @@ struct WGPUBufferImpl : Object {
 
   ~WGPUBufferImpl() override {
     if (buffer != VK_NULL_HANDLE) {
+      dev->mem.buffers.fetch_sub(1, std::memory_order_relaxed);
+      dev->mem.bufferBytes.fetch_sub(static_cast<int64_t>(allocBytes), std::memory_order_relaxed);
       vmaDestroyBuffer(dev->vma, buffer, alloc);
     }
   }
@@ -2030,6 +2339,8 @@ struct WGPUTextureImpl : Object {
   VkImageLayout home = VK_IMAGE_LAYOUT_GENERAL;
   VkImageAspectFlags aspects = VK_IMAGE_ASPECT_COLOR_BIT;
   VkImageView defaultView = VK_NULL_HANDLE;
+  uint64_t allocBytes = 0;  // counted in dev->mem (textures or targets)
+  bool target = false;      // a render attachment
 
   ~WGPUTextureImpl() override {
     if (defaultView != VK_NULL_HANDLE) {
@@ -2037,6 +2348,9 @@ struct WGPUTextureImpl : Object {
       vkDestroyImageView(dev->device, defaultView, nullptr);
     }
     if (image != VK_NULL_HANDLE && !swapchain) {
+      (target ? dev->mem.targets : dev->mem.textures).fetch_sub(1, std::memory_order_relaxed);
+      (target ? dev->mem.targetBytes : dev->mem.textureBytes)
+          .fetch_sub(static_cast<int64_t>(allocBytes), std::memory_order_relaxed);
       vmaDestroyImage(dev->vma, image, alloc);
     }
   }
@@ -2131,6 +2445,9 @@ struct WGPURenderPipelineImpl : Object {
   uint32_t id = 0;
   bool blend = false;
   ~WGPURenderPipelineImpl() override {
+    if (pipeline != VK_NULL_HANDLE) {
+      dev->mem.pipelines.fetch_sub(1, std::memory_order_relaxed);
+    }
     vkDestroyPipeline(dev->device, pipeline, nullptr);
     layout->Release();
   }
@@ -2141,6 +2458,9 @@ struct WGPUComputePipelineImpl : Object {
   VkPipeline pipeline = VK_NULL_HANDLE;
   WGPUPipelineLayoutImpl* layout = nullptr;
   ~WGPUComputePipelineImpl() override {
+    if (pipeline != VK_NULL_HANDLE) {
+      dev->mem.pipelines.fetch_sub(1, std::memory_order_relaxed);
+    }
     vkDestroyPipeline(dev->device, pipeline, nullptr);
     layout->Release();
   }
@@ -2472,8 +2792,7 @@ WGPUDeviceImpl::~WGPUDeviceImpl() {
       }
     }
     for (StagingChunk* chunk : freeChunks) {
-      vmaDestroyBuffer(vma, chunk->buffer, chunk->alloc);
-      delete chunk;
+      DestroyStagingChunk(this, chunk);
     }
     for (VkDescriptorPool pool : descriptorPools) {
       vkDestroyDescriptorPool(device, pool, nullptr);
@@ -4107,7 +4426,20 @@ WGPUBuffer wgpuDeviceCreateBuffer(WGPUDevice dev, const WGPUBufferDescriptor* de
     allocInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
     bufRes = vmaCreateBuffer(dev->vma, &info, &allocInfo, &buffer->buffer, &buffer->alloc, &result);
   }
+  if (bufRes == VK_SUCCESS && InjectOom(dev, OomSite::Alloc)) {
+    vmaDestroyBuffer(dev->vma, buffer->buffer, buffer->alloc);
+    buffer->buffer = VK_NULL_HANDLE;
+    bufRes = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+  }
+  if (IsOom(bufRes)) {
+    bufRes = RetryOnOom(dev, "buffer allocation", [&] {
+      return vmaCreateBuffer(dev->vma, &info, &allocInfo, &buffer->buffer, &buffer->alloc, &result);
+    });
+  }
   VK_CHECK(bufRes);
+  buffer->allocBytes = result.size;
+  dev->mem.buffers.fetch_add(1, std::memory_order_relaxed);
+  dev->mem.bufferBytes.fetch_add(static_cast<int64_t>(result.size), std::memory_order_relaxed);
   buffer->mapped = static_cast<uint8_t*>(result.pMappedData);
   // Adapted from ARMSX2 VKStreamBuffer.cpp (GPL-3.0): pre-touch mapped ring buffers on UMA/mobile GPUs
   // at creation time so first-touch page faults do not hitch during gameplay.
@@ -4245,7 +4577,26 @@ WGPUTexture wgpuDeviceCreateTexture(WGPUDevice dev, const WGPUTextureDescriptor*
                                                .usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
     imageResult = vmaCreateImage(dev->vma, &info, &existingOnly, &tex->image, &tex->alloc, nullptr);
   }
+  if (imageResult == VK_SUCCESS && InjectOom(dev, OomSite::Alloc)) {
+    vmaDestroyImage(dev->vma, tex->image, tex->alloc);
+    tex->image = VK_NULL_HANDLE;
+    imageResult = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+  }
+  if (IsOom(imageResult)) {
+    // Not even the blocks held had room: free memory, wait for the GPU, then once more.
+    imageResult = RetryOnOom(dev, "texture allocation",
+                             [&] { return vmaCreateImage(dev->vma, &info, &allocInfo, &tex->image, &tex->alloc, nullptr); });
+  }
   VK_CHECK(imageResult);
+  {
+    VmaAllocationInfo allocated{};
+    vmaGetAllocationInfo(dev->vma, tex->alloc, &allocated);
+    tex->allocBytes = allocated.size;
+    tex->target = (usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) != 0;
+    (tex->target ? dev->mem.targets : dev->mem.textures).fetch_add(1, std::memory_order_relaxed);
+    (tex->target ? dev->mem.targetBytes : dev->mem.textureBytes)
+        .fetch_add(static_cast<int64_t>(allocated.size), std::memory_order_relaxed);
+  }
   tex->aspects = AspectFor(tex->info, WGPUTextureAspect_All);
   if (!LayoutsEnabled() || (usage & VK_IMAGE_USAGE_STORAGE_BIT) != 0) {
     tex->home = VK_IMAGE_LAYOUT_GENERAL;
@@ -4812,6 +5163,9 @@ WGPURenderPipeline wgpuDeviceCreateRenderPipeline(WGPUDevice dev, const WGPURend
     }
   }
   if (dev->serialPipelineBuilds) aurora_pipeline_driver_mark(false);
+  if (result == VK_SUCCESS) {
+    dev->mem.pipelines.fetch_add(1, std::memory_order_relaxed);
+  }
   const auto end = std::chrono::steady_clock::now();
   dev->statDriverNs.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(end - driverStart).count(),
                               std::memory_order_relaxed);
@@ -4862,6 +5216,8 @@ WGPUComputePipeline wgpuDeviceCreateComputePipeline(WGPUDevice dev, const WGPUCo
   if (result != VK_SUCCESS) {
     ReportError(dev, "vkCreateComputePipelines failed");
     pipeline->pipeline = VK_NULL_HANDLE;
+  } else {
+    dev->mem.pipelines.fetch_add(1, std::memory_order_relaxed);
   }
   NotePipelineCreated(dev, true);
   return pipeline;
@@ -6129,6 +6485,57 @@ void aurora_vk_wait_serial(uint64_t serial) {
   }
   WaitSerial(dev, serial, UINT64_MAX);
   Retire(dev, false);
+}
+
+// The memory log line (gfx/memory_guard.cpp), from its own thread.
+bool aurora_vk_memory_stats(AuroraVkMemoryStats* out) {
+  WGPUDeviceImpl* dev = g_device;
+  if (dev == nullptr || dev->vma == nullptr || out == nullptr) {
+    return false;
+  }
+  *out = AuroraVkMemoryStats{};
+  const VkPhysicalDeviceMemoryProperties* props = nullptr;
+  vmaGetMemoryProperties(dev->vma, &props);
+  VmaBudget budgets[VK_MAX_MEMORY_HEAPS]{};
+  vmaGetHeapBudgets(dev->vma, budgets);
+  for (uint32_t i = 0; props != nullptr && i < props->memoryHeapCount; ++i) {
+    out->vmaBlockBytes += budgets[i].statistics.blockBytes;
+    out->vmaAllocationBytes += budgets[i].statistics.allocationBytes;
+    out->vmaBlocks += budgets[i].statistics.blockCount;
+    out->vmaAllocations += budgets[i].statistics.allocationCount;
+  }
+  out->heapBudgetBytes = budgets[0].budget;
+  out->heapUsageBytes = budgets[0].usage;
+  const auto& m = dev->mem;
+  out->textures = m.textures.load(std::memory_order_relaxed);
+  out->textureBytes = m.textureBytes.load(std::memory_order_relaxed);
+  out->targets = m.targets.load(std::memory_order_relaxed);
+  out->targetBytes = m.targetBytes.load(std::memory_order_relaxed);
+  out->buffers = m.buffers.load(std::memory_order_relaxed);
+  out->bufferBytes = m.bufferBytes.load(std::memory_order_relaxed);
+  out->stagingChunks = m.stagingChunks.load(std::memory_order_relaxed);
+  out->stagingBytes = m.stagingBytes.load(std::memory_order_relaxed);
+  {
+    std::lock_guard lock(dev->chunkMutex);
+    out->stagingIdle = static_cast<int64_t>(dev->freeChunks.size());
+  }
+  out->pipelines = m.pipelines.load(std::memory_order_relaxed);
+  out->commandPools = m.commandPools.load(std::memory_order_relaxed);
+  {
+    std::lock_guard lock(dev->poolMutex);
+    out->descriptorPools = static_cast<int64_t>(dev->descriptorPools.size());
+  }
+  out->oomEvents = m.oomEvents.load(std::memory_order_relaxed);
+  out->oomRecovered = m.oomRecovered.load(std::memory_order_relaxed);
+  out->oomDropped = m.oomDropped.load(std::memory_order_relaxed);
+  out->oomInjected = m.oomInjected.load(std::memory_order_relaxed);
+  return true;
+}
+
+// Idle staging and command memory (TrimIdleMemory), from the GX thread's maintenance; bytes freed.
+uint64_t aurora_vk_trim_memory(int level) {
+  WGPUDeviceImpl* dev = g_device;
+  return dev != nullptr ? TrimIdleMemory(dev, level) : 0;
 }
 
 // Adapted from Dolphin VKGfx.cpp ClearRegion (GPL-2.0-or-later): clear color and/or depth attachments

@@ -10,6 +10,7 @@
 #include "../webgpu/gpu.hpp"
 #include "../internal.hpp"
 #include "../gfx/common.hpp"
+#include "../gfx/memory_guard.hpp"
 #include "../gfx/tex_palette_conv.hpp"
 #include "../gfx/texture.hpp"
 #include "../gfx/texture_convert.hpp"
@@ -267,7 +268,12 @@ struct StaticTextureContentEntry {
 absl::flat_hash_map<StaticTextureContentKey, StaticTextureContentEntry> s_staticTextureContentCache;
 u64 s_contentCacheClock = 0;
 size_t s_contentCacheBytes = 0;
-constexpr size_t kContentCacheBudgetBytes = 96u << 20;
+// Half of it on a phone with 4 GB or less (gfx/memory_guard.hpp low_ram): a PowerVR GE8320 phone ran out of GPU
+// memory with these caches full (1.0.8).
+size_t content_cache_budget() noexcept {
+  static const size_t s_budget = aurora::memory::low_ram() ? 48u << 20 : 96u << 20;
+  return s_budget;
+}
 
 void forget_content_cached_handle(const gfx::TextureHandle& handle) {
   absl::erase_if(s_staticTextureContentCache, [&](const auto& item) {
@@ -303,7 +309,10 @@ struct StaticPaletteContentKey {
 };
 absl::flat_hash_map<StaticPaletteContentKey, StaticTextureContentEntry> s_staticPaletteContentCache;
 size_t s_paletteContentCacheBytes = 0;
-constexpr size_t kPaletteContentCacheBudgetBytes = 64u << 20;
+size_t palette_content_cache_budget() noexcept {
+  static const size_t s_budget = aurora::memory::low_ram() ? 32u << 20 : 64u << 20;
+  return s_budget;
+}
 
 void clear_static_texture_content_cache() {
   s_staticTextureContentCache.clear();
@@ -762,7 +771,7 @@ gfx::TextureHandle resolve_static_texture(const GXTexObj_& obj) {
         const size_t bytes = size_t{obj.width()} * obj.height() * 4 * (obj.mip_count() > 1 ? 4 : 3) / 3;
         s_staticTextureContentCache[contentKey] = {handle, ++s_contentCacheClock, bytes};
         s_contentCacheBytes += bytes;
-        if (s_contentCacheBytes > kContentCacheBudgetBytes) {
+        if (s_contentCacheBytes > content_cache_budget()) {
           std::vector<std::pair<u64, StaticTextureContentKey>> byAge;
           byAge.reserve(s_staticTextureContentCache.size());
           for (const auto& [key, entry] : s_staticTextureContentCache) {
@@ -770,7 +779,7 @@ gfx::TextureHandle resolve_static_texture(const GXTexObj_& obj) {
           }
           std::sort(byAge.begin(), byAge.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
           for (const auto& [age, key] : byAge) {
-            if (s_contentCacheBytes <= kContentCacheBudgetBytes * 3 / 4) {
+            if (s_contentCacheBytes <= content_cache_budget() * 3 / 4) {
               break;
             }
             const auto it = s_staticTextureContentCache.find(key);
@@ -895,7 +904,7 @@ gfx::TextureHandle resolve_static_palette_texture(const GXTexObj_& obj, const GX
         const size_t bytes = converted.data.size();
         s_staticPaletteContentCache[contentKey] = {handle, ++s_contentCacheClock, bytes};
         s_paletteContentCacheBytes += bytes;
-        if (s_paletteContentCacheBytes > kPaletteContentCacheBudgetBytes) {
+        if (s_paletteContentCacheBytes > palette_content_cache_budget()) {
           std::vector<std::pair<u64, StaticPaletteContentKey>> byAge;
           byAge.reserve(s_staticPaletteContentCache.size());
           for (const auto& [key, entry] : s_staticPaletteContentCache) {
@@ -903,7 +912,7 @@ gfx::TextureHandle resolve_static_palette_texture(const GXTexObj_& obj, const GX
           }
           std::sort(byAge.begin(), byAge.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
           for (const auto& [age, key] : byAge) {
-            if (s_paletteContentCacheBytes <= kPaletteContentCacheBudgetBytes * 3 / 4) {
+            if (s_paletteContentCacheBytes <= palette_content_cache_budget() * 3 / 4) {
               break;
             }
             const auto it = s_staticPaletteContentCache.find(key);
@@ -1385,6 +1394,87 @@ void invalidate_static_texture_cache() noexcept {
   s_lastStaticSourceNoCopyRevision.fill(0);
   prune_idle_texture_caches();
   g_gxState.stateDirty = true;
+}
+
+namespace {
+// The oldest entries of a content cache out until it holds at most `limit` bytes.
+template <typename Map>
+void shrink_content_cache(Map& cache, size_t& bytes, size_t limit) {
+  if (bytes <= limit) {
+    return;
+  }
+  std::vector<std::pair<u64, typename Map::key_type>> byAge;
+  byAge.reserve(cache.size());
+  for (const auto& [key, entry] : cache) {
+    byAge.emplace_back(entry.lastUse, key);
+  }
+  std::sort(byAge.begin(), byAge.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+  for (const auto& [age, key] : byAge) {
+    if (bytes <= limit) {
+      break;
+    }
+    const auto it = cache.find(key);
+    bytes -= std::min(bytes, it->second.bytes);
+    cache.erase(it);
+  }
+}
+} // namespace
+
+// fix/pvr-memory: static textures the caches alone keep, let go of under memory pressure (gfx/memory_guard.cpp,
+// on this thread at the start of a frame end). 1 (the system's memory warning): the content caches down to
+// half their budget. 2 (out of memory): the content caches emptied and source entries only the caches held
+// dropped. 3 (a submission's GPU work was lost: cached textures may never have got their pixels): every static
+// texture cache emptied, as when the revision counter wraps, so each texture is decoded and uploaded again.
+// Returns the content caches' bytes let go of (a texture still bound or referenced elsewhere lives on).
+size_t trim_texture_caches(int level) noexcept {
+  const size_t before = s_contentCacheBytes + s_paletteContentCacheBytes;
+  if (level <= 1) {
+    shrink_content_cache(s_staticTextureContentCache, s_contentCacheBytes, content_cache_budget() / 2);
+    shrink_content_cache(s_staticPaletteContentCache, s_paletteContentCacheBytes, palette_content_cache_budget() / 2);
+    return before - (s_contentCacheBytes + s_paletteContentCacheBytes);
+  }
+  clear_static_texture_content_cache();
+  // The memos in front of the source caches hold references too.
+  for (auto& entry : s_textureResolveIdentityCache) {
+    entry.valid = false;
+    entry.binding.reset();
+  }
+  clear_static_source_front_cache();
+  s_lastTextureResolveIdentityValid.fill(false);
+  s_lastNoCopyResolveRevision.fill(0);
+  s_lastStaticSourceResolveKeyValid.fill(false);
+  s_lastStaticSourceNoCopyRevision.fill(0);
+  if (level == 2) {
+    absl::erase_if(s_staticTextureSourceCache, [](const auto& item) { return item.second.handle.use_count() <= 1; });
+    absl::erase_if(s_staticPaletteTextureSourceCache,
+                   [](const auto& item) { return item.second.handle.use_count() <= 1; });
+  } else {
+    s_textureObjectCaches.clear();
+    s_tlutObjectCaches.clear();
+    s_staticTextureSourceCache.clear();
+    s_staticPaletteTextureSourceCache.clear();
+    s_texObjSourceKeys.clear();
+    s_texObjPaletteSourceKeys.clear();
+    s_texObjSourceKeyMemo.reset();
+    s_texObjPaletteSourceKeyMemo.reset();
+    ++s_staticTextureCacheValidationRevision;
+    if (s_staticTextureCacheValidationRevision == 0) {
+      s_staticTextureCacheValidationRevision = 1;
+    }
+  }
+  g_gxState.stateDirty = true;
+  return before;
+}
+
+TextureCacheSizes texture_cache_sizes() noexcept {
+  return {
+      .contentEntries = s_staticTextureContentCache.size(),
+      .contentBytes = s_contentCacheBytes,
+      .paletteEntries = s_staticPaletteContentCache.size(),
+      .paletteBytes = s_paletteContentCacheBytes,
+      .sourceEntries = s_staticTextureSourceCache.size() + s_staticPaletteTextureSourceCache.size(),
+      .textureObjects = s_textureObjectCaches.size(),
+  };
 }
 
 // A texture pack's file finished loading after the game already drew that texture with its original
