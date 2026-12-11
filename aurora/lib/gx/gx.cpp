@@ -2651,6 +2651,9 @@ wgpu::SamplerDescriptor aurora::gfx::TextureBind::get_descriptor() const noexcep
   const auto [magFilter, _] = wgpu_filter_mode(texObj.mag_filter());
   float minLod = texObj.min_lod();
   float maxLod = texObj.max_lod();
+  // The game's own texture is sampled with mipmaps (a replacement's levels come from its file, or are made for it
+  // when the game's texture has levels: texture_replacement.cpp make_mip_chain).
+  const bool gameMipmapped = mipFilter != wgpu::MipmapFilterMode::Undefined;
   if (ref && ref->isReplacement) {
     minFilter = wgpu::FilterMode::Linear;
     mipFilter = wgpu::MipmapFilterMode::Linear;
@@ -2665,7 +2668,9 @@ wgpu::SamplerDescriptor aurora::gfx::TextureBind::get_descriptor() const noexcep
   u16 maxAnisotropy = wgpu_aniso(texObj.max_aniso());
   // Texture Detail: mipmapped textures (the 3D world; menus are not mipmapped) are filtered
   // trilinear + anisotropic, so ground and walls seen at an angle stay sharp.
-  if (aurora::gx::g_textureFilterMode > 0 && ref && !ref->isReplacement && !ref->hasArbitraryMips &&
+  // A replacement with levels, for a texture the game mipmaps, too. Arbitrary mips never: anisotropy pushes their
+  // levels farther away (Dolphin turns it off for them).
+  if (aurora::gx::g_textureFilterMode > 0 && ref && (!ref->isReplacement || gameMipmapped) && !ref->hasArbitraryMips &&
       ref->mipCount > 1 && mipFilter != wgpu::MipmapFilterMode::Undefined && maxLod > 0.f &&
       magFilter == wgpu::FilterMode::Linear) {
     minFilter = wgpu::FilterMode::Linear;
@@ -2674,7 +2679,8 @@ wgpu::SamplerDescriptor aurora::gfx::TextureBind::get_descriptor() const noexcep
     maxAnisotropy = std::max<u16>(maxAnisotropy,
                                   std::min<u16>(want, std::max<u16>(aurora::webgpu::g_graphicsConfig.textureAnisotropy, 1)));
   }
-  if (maxAnisotropy > 1 && !supports_wgpu_aniso(magFilter, minFilter, mipFilter)) {
+  if (maxAnisotropy > 1 && (!supports_wgpu_aniso(magFilter, minFilter, mipFilter) ||
+                            (ref && ref->isReplacement && ref->hasArbitraryMips))) {
     maxAnisotropy = 1;
   }
   return {

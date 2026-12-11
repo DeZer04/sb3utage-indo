@@ -61,7 +61,7 @@ final class TextureTools {
     static void reload(Activity activity, AppSettings settings, Runnable resume) {
         boolean reloading;
         try {
-            reloading = nativeReload(TexturePacks.gamePacks(settings, AppFiles.textureDir()));
+            reloading = nativeReload(TexturePacks.gamePacks(activity, settings, AppFiles.textureDir()));
         } catch (UnsatisfiedLinkError e) {
             Log.e(TAG, "texture tools missing from libmain.so", e);
             return;

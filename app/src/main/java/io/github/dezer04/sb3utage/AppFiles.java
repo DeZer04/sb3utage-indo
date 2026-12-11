@@ -145,6 +145,7 @@ final class AppFiles {
             "SB3Utage (Sengoku Basara 3 Utage): what each folder is for\n"
             + "\n"
             + "Textures/  Texture mods, one folder per mod. How: Textures/README.txt.\n"
+            + "Mods/      Mods (.sb3umod) installed in the app's Mods tab. Its .layer folder is made by the app.\n"
             + "TouchSkins/ Your own pictures for the touch controls, one folder per skin. How: TouchSkins/README.txt.\n"
             + "HD-Cache/  Textures made sharper by HD Textures. Safe to delete: made again while playing.\n"
             + "Saves/     Save backups (game menu > Save Data).\n"
@@ -156,6 +157,7 @@ final class AppFiles {
             + "--- Bahasa Indonesia ---\n"
             + "\n"
             + "Textures/  Mod tekstur, satu folder per mod. Caranya: Textures/README.txt.\n"
+            + "Mods/      Mod (.sb3umod) yang dipasang di tab Mod aplikasi. Folder .layer di dalamnya dibuat aplikasi.\n"
             + "TouchSkins/ Gambar buatanmu untuk kontrol sentuh, satu folder per skin. Caranya: TouchSkins/README.txt.\n"
             + "HD-Cache/  Tekstur yang dipertajam HD Textures. Aman dihapus: dibuat lagi saat bermain.\n"
             + "Saves/     Cadangan save (menu game > Save Data).\n"
@@ -172,10 +174,15 @@ final class AppFiles {
             + "     tex1_<width>x<height>_<hash>_<format>.png  (or .dds)\n"
             + "     tex1_<width>x<height>_<hash>_<palette hash>_<format>.png  for palette textures;\n"
             + "     $ in place of the palette hash matches every palette.\n"
-            + "   More mip levels: the same name with _mip1, _mip2 ... at the end.\n"
-            + "   Dolphin packs made for S3HJ08 (Sengoku Basara 3 Utage, Japan) work as they are.\n"
+            + "   More mip levels: the same name with _mip1, _mip2 ... at the end (without them the game makes\n"
+            + "   the levels itself for textures it draws with mipmaps). Dolphin's _m and _arb in names are fine.\n"
+            + "   Dolphin packs for S3HJ08 (Sengoku Basara 3 Utage, Japan) are made on the Japanese game. A\n"
+            + "   translation patch redraws many menu and text textures, so their names change: a pack's menu\n"
+            + "   textures made on the Japanese game don't show on the patch (character skins still do), and the\n"
+            + "   mod's row says \"for the Japanese game\". Use a version of the pack made for the patch.\n"
             + "3. Game menu > Textures: turn on Custom Textures, tick the mods to use and order them with\n"
             + "   the arrows (the higher one wins when two mods change the same texture), then restart.\n"
+            + "   Your mods win over the textures that come with the patch in use (shown as the last row).\n"
             + "   Each mod shows how many of its files have a valid name: 0 means the names are wrong.\n"
             + "\n"
             + "Making a mod: turn on Dump Textures and play. Every texture shown is saved to Textures/Dump\n"
@@ -208,10 +215,15 @@ final class AppFiles {
             + "     tex1_<lebar>x<tinggi>_<hash>_<format>.png  (atau .dds)\n"
             + "     tex1_<lebar>x<tinggi>_<hash>_<hash palette>_<format>.png  untuk tekstur palette;\n"
             + "     $ di posisi hash palette cocok untuk semua palette.\n"
-            + "   Level mip tambahan: nama yang sama diakhiri _mip1, _mip2 ...\n"
-            + "   Paket Dolphin untuk S3HJ08 (Sengoku Basara 3 Utage, Jepang) bisa langsung dipakai.\n"
+            + "   Level mip tambahan: nama yang sama diakhiri _mip1, _mip2 ... (tanpa itu game membuat sendiri\n"
+            + "   level mip untuk tekstur yang digambar dengan mipmap). _m dan _arb ala Dolphin di nama boleh.\n"
+            + "   Paket Dolphin untuk S3HJ08 (Sengoku Basara 3 Utage, Jepang) dibuat di game Jepang. Patch\n"
+            + "   terjemahan menggambar ulang banyak tekstur menu dan teks, jadi namanya berubah: tekstur menu\n"
+            + "   dari paket buatan game Jepang tidak tampil di patch (skin karakter tetap tampil), dan baris\n"
+            + "   mod-nya bertuliskan \"untuk game Jepang\". Pakai versi paket yang dibuat untuk patch.\n"
             + "3. Menu game > Textures: nyalakan Custom Textures, centang mod yang dipakai dan urutkan dengan\n"
             + "   panah (yang di atas menang bila dua mod mengganti tekstur yang sama), lalu restart.\n"
+            + "   Mod-mu menang atas tekstur bawaan patch yang dipakai (tampil sebagai baris terakhir).\n"
             + "   Tiap mod menampilkan jumlah file yang namanya benar: 0 berarti namanya salah.\n"
             + "\n"
             + "Membuat mod: nyalakan Dump Textures lalu main. Tiap tekstur yang tampil disimpan ke Textures/Dump\n"
@@ -674,6 +686,22 @@ final class AppFiles {
         return home != null ? new File(home, "Riivolution") : null;
     }
 
+    /**
+     * Mods (.sb3umod): SB3Utage/Mods, one folder per installed mod (Mods), or null without file access. The
+     * merged files the game plays are in its .layer folder (modLayerDir).
+     */
+    static File modsDir() {
+        final File dir = homeSub("Mods");
+        if (dir != null) noMedia(dir);  // their texture packs
+        return dir;
+    }
+
+    /** SB3Utage/Mods/.layer: the mods' merged files, one Riivolution root per mod list (ModLayer), or null. */
+    static File modLayerDir() {
+        final File mods = modsDir();
+        return mods != null ? new File(mods, ".layer") : null;
+    }
+
     /** The name of the patch at `root` (its XML's first section), or null when no Riivolution XML is there. */
     static String patchName(File root) {
         final File[] xmls = root == null ? null : new File(root, "riivolution").listFiles(
@@ -696,6 +724,13 @@ final class AppFiles {
         final String game = gameDir(context).getAbsolutePath().replace('\\', '/');
         final String active = settings.activePatch();
         final File patch = !active.isEmpty() && GamePatch.installed(active) != null ? GamePatch.root(active) : null;
+        // The mods' layer goes first: the runtime's first overlay root wins (dvd.cpp scans them in reverse).
+        final File mods = Mods.overlayRoot(context, settings);
+        final StringBuilder roots = new StringBuilder();
+        for (File root : new File[] {mods, patch}) {
+            if (root == null) continue;
+            roots.append(roots.length() == 0 ? "" : ", ").append('\'').append(root.getAbsolutePath().replace('\\', '/')).append('\'');
+        }
         final String text = "# Written by the app before every start; change settings in the game menu.\n"
                 + "\n[video]\n"
                 + "aspect_mode = " + settings.aspectMode() + "\n"
@@ -720,7 +755,8 @@ final class AppFiles {
                 + "frame_graph = " + settings.frameGraph() + "\n"
                 + "overlay_items = " + settings.overlayFlags() + "\n"
                 + "vsync = " + settings.vsync() + "\n"
-                + "texture_replacements = " + (settings.customTextures() || GamePatch.textures(active) != null) + "\n"
+                + "texture_replacements = " + (settings.customTextures() || GamePatch.textures(active) != null
+                        || !Mods.texturePacks(context, settings).isEmpty()) + "\n"
                 + "texture_dumps = " + (settings.customTextures() && settings.dumpTextures()) + "\n"
                 + "hd_textures = " + settings.hdTextures() + "\n"
                 + "hd_cache_mb = " + settings.hdCacheMb() + "\n"
@@ -745,7 +781,7 @@ final class AppFiles {
                 + "\n[discord]\nenabled = false\n"
                 + "\n[paths]\n"
                 + "dvd_root = '" + game + "'\n"
-                + (patch != null ? "overlay_roots = ['" + patch.getAbsolutePath().replace('\\', '/') + "']\n" : "");
+                + (roots.length() > 0 ? "overlay_roots = [" + roots + "]\n" : "");
         writeReplacing(config, text + keptSections(config));
     }
 

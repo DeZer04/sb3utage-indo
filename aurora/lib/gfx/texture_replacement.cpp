@@ -8,6 +8,7 @@
 
 #include "dds_io.hpp"
 #include "texture_convert.hpp"
+#include "texture_replacement_util.hpp"
 
 #include <absl/container/flat_hash_map.h>
 #include <absl/container/flat_hash_set.h>
@@ -89,6 +90,7 @@ struct CachedReplacement {
 
 struct ReplacementIndexEntry {
   std::filesystem::path path;
+  bool arbitraryMips = false;  // "_arb" in the name: its levels are the game's levels redrawn (Dolphin)
 };
 
 absl::flat_hash_map<RuntimeTextureKey, ReplacementIndexEntry> s_replacementIndex;
@@ -101,20 +103,37 @@ std::list<RuntimeTextureKey> s_replacementLru;
 std::filesystem::path s_replacementRoot;
 std::filesystem::path s_dumpRoot;
 uint64_t s_replacementCacheBytes = 0;
-constexpr uint64_t kReplacementCacheBudgetBytes = 4294967296; // 4GB, reasonable for modern hardware?
+// The replacements kept on the GPU: a quarter of the RAM, at most 4 GB, and 256 MB on a phone with 4.5 GB or less
+// (on a phone the GPU's textures are the RAM). Every phone with 4.6 GB or more had 4 GB before 1.0.8.1.
+constexpr uint64_t kReplacementCacheMaxBytes = 4096ull << 20;
+constexpr uint64_t kLowRamReplacementCacheBytes = 256ull << 20;
+constexpr uint64_t kLowRamBytes = 4608ull << 20;
 // With HD Textures on, every texture gets a 4x-sized replacement: keep fewer of them on the GPU.
 constexpr uint64_t kHdReplacementCacheBudgetBytes = 384ull << 20;
 
-// AURORA_REPLACEMENT_CACHE_MB: a smaller budget on a phone with little RAM (set by the app).
+uint64_t ram_replacement_budget() noexcept {
+#if defined(__linux__)
+  const long pages = sysconf(_SC_PHYS_PAGES);
+  const long pageSize = sysconf(_SC_PAGE_SIZE);
+  if (pages > 0 && pageSize > 0) {
+    const uint64_t ram = static_cast<uint64_t>(pages) * static_cast<uint64_t>(pageSize);
+    return ram < kLowRamBytes ? kLowRamReplacementCacheBytes : std::min(kReplacementCacheMaxBytes, ram / 4);
+  }
+#endif
+  return kReplacementCacheMaxBytes;
+}
+
+// AURORA_REPLACEMENT_CACHE_MB: the app's budget for this phone (GameActivity), never above the one here.
 uint64_t replacement_budget() noexcept {
-  static const uint64_t s_override = [] {
+  static const uint64_t s_budget = [] {
     const char* v = std::getenv("AURORA_REPLACEMENT_CACHE_MB");
     const long long mb = v != nullptr ? std::atoll(v) : 0;
-    return mb > 0 ? static_cast<uint64_t>(mb) << 20 : 0;
+    const uint64_t ram = ram_replacement_budget();
+    const uint64_t budget = mb > 0 ? std::min(ram, static_cast<uint64_t>(mb) << 20) : ram;
+    Log.info("replacement cache budget {} MB", budget >> 20);
+    return budget;
   }();
-  const uint64_t budget =
-      g_config.hdTextureMode != 0 ? kHdReplacementCacheBudgetBytes : kReplacementCacheBudgetBytes;
-  return s_override != 0 ? std::min(budget, s_override) : budget;
+  return g_config.hdTextureMode != 0 ? std::min(s_budget, kHdReplacementCacheBudgetBytes) : s_budget;
 }
 
 // AURORA_REPLACEMENT_MAX_SCALE: a replacement more than N times its texture's size is halved as it loads
@@ -237,20 +256,10 @@ void hd_worker() noexcept {
     s_hdHasDone = true;
   }
 }
-constexpr uint64_t kReplacementWildcardTextureHash = 0xFFFFFFFFFFFFFFFFull;
-constexpr uint64_t kReplacementWildcardTlutHash = 0xFFFFFFFFFFFFFFFEull;
-
-bool iequals_ascii(std::string_view lhs, std::string_view rhs) noexcept {
-  if (lhs.size() != rhs.size()) {
-    return false;
-  }
-  for (size_t i = 0; i < lhs.size(); ++i) {
-    if (std::tolower(static_cast<unsigned char>(lhs[i])) != std::tolower(static_cast<unsigned char>(rhs[i]))) {
-      return false;
-    }
-  }
-  return true;
-}
+constexpr uint64_t kReplacementWildcardTextureHash = util::kWildcardTextureHash;
+constexpr uint64_t kReplacementWildcardTlutHash = util::kWildcardTlutHash;
+using util::iequals_ascii;
+using util::is_sidecar_mip;
 
 bool is_relative_to(const std::filesystem::path& path, const std::filesystem::path& root) noexcept {
   if (root.empty()) {
@@ -264,69 +273,6 @@ bool is_relative_to(const std::filesystem::path& path, const std::filesystem::pa
     }
   }
   return true;
-}
-
-bool is_sidecar_mip(std::string_view stem) noexcept {
-  constexpr std::string_view tag = "_mip";
-  size_t i = stem.size();
-  while (i > 0 && stem[i - 1] >= '0' && stem[i - 1] <= '9') {
-    --i;
-  }
-
-  if (i == stem.size() || i < tag.size()) {
-    return false;
-  }
-
-  return stem.substr(i - tag.size(), tag.size()) == tag;
-}
-
-std::optional<uint64_t> parse_hex(std::string_view text) noexcept {
-  if (text.empty()) {
-    return std::nullopt;
-  }
-  uint64_t value = 0;
-  for (const char ch : text) {
-    value <<= 4;
-    if (ch >= '0' && ch <= '9') {
-      value |= static_cast<uint64_t>(ch - '0');
-    } else if (ch >= 'a' && ch <= 'f') {
-      value |= static_cast<uint64_t>(ch - 'a' + 10);
-    } else if (ch >= 'A' && ch <= 'F') {
-      value |= static_cast<uint64_t>(ch - 'A' + 10);
-    } else {
-      return std::nullopt;
-    }
-  }
-  return value;
-}
-
-std::optional<uint32_t> parse_u32(std::string_view text, int base = 10) noexcept {
-  if (text.empty()) {
-    return std::nullopt;
-  }
-
-  uint32_t value = 0;
-  const auto* begin = text.data();
-  const auto* end = begin + text.size();
-  const auto [ptr, ec] = std::from_chars(begin, end, value, base);
-  if (ec != std::errc{} || ptr != end) {
-    return std::nullopt;
-  }
-  return value;
-}
-
-std::optional<std::pair<uint32_t, uint32_t>> parse_dimensions(std::string_view text) noexcept {
-  const size_t sep = text.find('x');
-  if (sep == std::string_view::npos) {
-    return std::nullopt;
-  }
-
-  const auto width = parse_u32(text.substr(0, sep));
-  const auto height = parse_u32(text.substr(sep + 1));
-  if (!width.has_value() || !height.has_value()) {
-    return std::nullopt;
-  }
-  return std::pair{*width, *height};
 }
 
 uint32_t texture_base_level_size(const GXTexObj_& obj) noexcept {
@@ -372,43 +318,11 @@ const TlutMetadata* active_tlut(const GXTexObj_& obj) noexcept {
 // texture's base level and the whole palette.
 std::optional<uint64_t> referenced_tlut_hash(uint32_t format, const uint8_t* textureData, uint32_t textureSize,
                                              const uint8_t* tlutData, size_t tlutDataSize) noexcept {
-  uint32_t minIndex = 0xffff;
-  uint32_t maxIndex = 0;
-  switch (format) {
-  case GX_TF_C4:
-    for (uint32_t i = 0; i < textureSize; ++i) {
-      const uint32_t lowNibble = textureData[i] & 0xf;
-      const uint32_t highNibble = textureData[i] >> 4;
-      minIndex = std::min({minIndex, lowNibble, highNibble});
-      maxIndex = std::max({maxIndex, lowNibble, highNibble});
-    }
-    break;
-  case GX_TF_C8:
-    for (uint32_t i = 0; i < textureSize; ++i) {
-      const uint32_t index = textureData[i];
-      minIndex = std::min(minIndex, index);
-      maxIndex = std::max(maxIndex, index);
-    }
-    break;
-  case GX_TF_C14X2:
-    for (uint32_t i = 0; i + sizeof(uint16_t) <= textureSize; i += sizeof(uint16_t)) {
-      uint16_t value = 0;
-      std::memcpy(&value, textureData + i, sizeof(value));
-      const uint32_t index = bswap(value) & 0x3fff;
-      minIndex = std::min(minIndex, index);
-      maxIndex = std::max(maxIndex, index);
-    }
-    break;
-  default:
+  const auto range = util::referenced_tlut_range(format, textureData, textureSize, tlutDataSize);
+  if (!range.has_value()) {
     return std::nullopt;
   }
-
-  size_t tlutSize = 2 * (static_cast<size_t>(maxIndex) + 1 - minIndex);
-  const size_t tlutOffset = 2 * static_cast<size_t>(minIndex);
-  if (tlutOffset + tlutSize > tlutDataSize) {
-    return std::nullopt;
-  }
-  return XXH64(tlutData + tlutOffset, tlutSize, 0);
+  return XXH64(tlutData + range->first, range->second, 0);
 }
 
 std::optional<uint64_t> compute_referenced_tlut_hash(const GXTexObj_& obj) noexcept {
@@ -452,105 +366,45 @@ RuntimeTextureKey build_runtime_key(const GXTexObj_& obj) noexcept {
   return key;
 }
 
-std::string format_replacement_filename(const RuntimeTextureKey& key) {
+// `mipmapped`: the draw samples it with mipmaps, named with Dolphin's "_m" so a dump works in Dolphin too (the
+// index here reads names with and without it).
+std::string format_replacement_filename(const RuntimeTextureKey& key, bool mipmapped) {
+  const std::string_view m = mipmapped ? "_m" : "";
   if (key.hasTlut) {
-    return fmt::format("tex1_{}x{}_{:016x}_{:016x}_{}.dds", key.width, key.height,
-                       key.textureHash, key.tlutHash, key.format);
+    return fmt::format("tex1_{}x{}{}_{:016x}_{:016x}_{}.dds", key.width, key.height, m, key.textureHash,
+                       key.tlutHash, key.format);
   }
-  return fmt::format("tex1_{}x{}_{:016x}_{}.dds", key.width, key.height, key.textureHash, key.format);
+  return fmt::format("tex1_{}x{}{}_{:016x}_{}.dds", key.width, key.height, m, key.textureHash, key.format);
 }
 
-std::optional<RuntimeTextureKey> parse_replacement_filename(std::string_view filename) noexcept {
-  const size_t dot = filename.rfind('.');
-  if (dot == std::string_view::npos) {
+std::string format_replacement_filename(const RuntimeTextureKey& key) { return format_replacement_filename(key, false); }
+
+bool is_mip_filter(GXTexFilter filter) noexcept {
+  return filter == GX_NEAR_MIP_NEAR || filter == GX_LIN_MIP_NEAR || filter == GX_NEAR_MIP_LIN ||
+         filter == GX_LIN_MIP_LIN;
+}
+
+struct ParsedReplacementName {
+  RuntimeTextureKey key;
+  bool arbitraryMips = false;
+};
+
+std::optional<ParsedReplacementName> parse_replacement_filename(std::string_view filename) noexcept {
+  const auto parsed = util::parse_name(filename);
+  if (!parsed.has_value()) {
     return std::nullopt;
   }
-
-  if (!iequals_ascii(filename.substr(dot), ".dds") && !iequals_ascii(filename.substr(dot), ".png")) {
-    return std::nullopt;
-  }
-
-  const std::string_view stem = filename.substr(0, dot);
-  constexpr std::string_view prefix = "tex1_";
-  if (!stem.starts_with(prefix)) {
-    return std::nullopt;
-  }
-
-  std::array<std::string_view, 6> parts{};
-  size_t partCount = 0;
-  size_t offset = 0;
-  bool consumedAll = false;
-  while (offset <= stem.size() && partCount < parts.size()) {
-    const size_t next = stem.find('_', offset);
-    parts[partCount++] = stem.substr(offset, next == std::string_view::npos ? stem.size() - offset : next - offset);
-    if (next == std::string_view::npos) {
-      consumedAll = true;
-      break;
-    }
-    offset = next + 1;
-  }
-  if (!consumedAll || partCount < 4 || partCount > 6 || parts[0] != "tex1") {
-    return std::nullopt;
-  }
-
-  const auto dimensions = parse_dimensions(parts[1]);
-  if (!dimensions.has_value()) {
-    return std::nullopt;
-  }
-
-  size_t index = 2;
-  if (parts[index] == "m") {
-    ++index;
-  }
-
-  size_t remaining = partCount - index;
-  if (remaining != 2 && remaining != 3) {
-    return std::nullopt;
-  }
-
-  uint64_t textureHash = 0;
-  if (parts[index] == "$") {
-    textureHash = kReplacementWildcardTextureHash;
-  } else {
-    const auto parsedTex = parse_hex(parts[index]);
-    if (!parsedTex.has_value()) {
-      return std::nullopt;
-    }
-    textureHash = *parsedTex;
-  }
-
-  auto formatPart = parts[partCount - 1];
-  if (formatPart == "arb") {
-    formatPart = parts[partCount - 2];
-    remaining -= 1;
-  }
-  const auto format = parse_u32(formatPart);
-  if (!format.has_value()) {
-    return std::nullopt;
-  }
-
-  uint64_t tlutHash = 0;
-  const bool hasTlut = remaining == 3;
-  if (hasTlut) {
-    const std::string_view tlutPart = parts[index + 1];
-    if (tlutPart == "$") {
-      tlutHash = kReplacementWildcardTlutHash;
-    } else {
-      const auto parsedTlutHash = parse_hex(tlutPart);
-      if (!parsedTlutHash.has_value()) {
-        return std::nullopt;
-      }
-      tlutHash = *parsedTlutHash;
-    }
-  }
-
-  return RuntimeTextureKey{
-      .textureHash = textureHash,
-      .tlutHash = tlutHash,
-      .width = dimensions->first,
-      .height = dimensions->second,
-      .hasTlut = hasTlut,
-      .format = *format,
+  return ParsedReplacementName{
+      .key =
+          RuntimeTextureKey{
+              .textureHash = parsed->textureHash,
+              .tlutHash = parsed->tlutHash,
+              .width = parsed->width,
+              .height = parsed->height,
+              .hasTlut = parsed->hasTlut,
+              .format = parsed->format,
+          },
+      .arbitraryMips = parsed->arbitraryMips,
   };
 }
 
@@ -693,10 +547,26 @@ static std::optional<ConvertedTexture> load_replacement_levels(const Replacement
     return std::nullopt;
   }
 
+  if (base->mips > 1) {
+    return base;  // a DDS with its own levels: no _mipN files beside it are read
+  }
+
   std::vector<ConvertedTexture> more;
   std::error_code ec;
+  const std::string stem = fs_path_to_string(entry.path.stem());
+  const std::string ext = fs_path_to_string(entry.path.extension());
+  // "_arb" may also come after _mipN (Dolphin takes it out of every name): <name>_mip1_arb.png.
+  std::string plain;
+  if (entry.arbitraryMips) {
+    if (const size_t arb = stem.rfind(util::kArbitraryMipTag); arb != std::string::npos) {
+      plain = stem.substr(0, arb) + stem.substr(arb + util::kArbitraryMipTag.size());
+    }
+  }
   for (uint32_t mipLevel = 1;; ++mipLevel) {
-    const auto mipPath = entry.path.parent_path() / fmt::format("{}_mip{}{}", fs_path_to_string(entry.path.stem()), mipLevel, fs_path_to_string(entry.path.extension()));
+    auto mipPath = entry.path.parent_path() / fmt::format("{}_mip{}{}", stem, mipLevel, ext);
+    if (!std::filesystem::is_regular_file(mipPath, ec) && !plain.empty()) {
+      mipPath = entry.path.parent_path() / fmt::format("{}_mip{}_arb{}", plain, mipLevel, ext);
+    }
     if (!std::filesystem::is_regular_file(mipPath, ec)) {
       break;
     }
@@ -760,44 +630,96 @@ static std::optional<ConvertedTexture> load_replacement_levels(const Replacement
   };
 }
 
-// Halves an RGBA8 replacement (a box filter, the colours weighted by alpha so transparent pixels leave no
-// dark fringe) until it is at most replacement_max_scale() times the game's texture. Files with their own
-// mips and BC textures the GPU takes as they are keep their size.
+bool is_bc_format(wgpu::TextureFormat format) noexcept {
+  return format_info(format).compressed;
+}
+
+// Levels [first, mips) of `tex`, the levels above dropped (each a level of the file, so BC data stays as it is).
+void drop_top_levels(ConvertedTexture& tex, uint32_t first) noexcept {
+  if (first == 0 || first >= tex.mips) {
+    return;
+  }
+  const uint64_t offset = calc_texture_size(tex.format, tex.width, tex.height, first);
+  const uint64_t total = calc_texture_size(tex.format, tex.width, tex.height, tex.mips);
+  if (offset >= total || total > tex.data.size()) {
+    return;
+  }
+  ByteBuffer out{static_cast<size_t>(total - offset)};
+  std::memcpy(out.data(), tex.data.data() + offset, out.size());
+  tex.width = std::max(tex.width >> first, 1u);
+  tex.height = std::max(tex.height >> first, 1u);
+  tex.mips -= first;
+  tex.data = std::move(out);
+}
+
+// Texture Size (replacement_max_scale): a replacement over N times the game's texture is brought down to at most N
+// times as it loads. A file with its own levels drops its top ones (a BC texture keeps its blocks, and a side that
+// is a multiple of 4); a single RGBA8 level is halved with the alpha-weighted box filter.
 static void shrink_to_max_scale(ConvertedTexture& tex, const RuntimeTextureKey& key) noexcept {
   const uint32_t scale = replacement_max_scale();
-  if (scale == 0 || tex.mips != 1 || tex.format != wgpu::TextureFormat::RGBA8Unorm) {
+  if (scale == 0) {
     return;
   }
   const uint64_t maxW = uint64_t{key.width} * scale, maxH = uint64_t{key.height} * scale;
-  while ((tex.width > maxW || tex.height > maxH) && tex.width >= 2 && tex.height >= 2) {
-    const uint32_t w = tex.width / 2, h = tex.height / 2;
-    const size_t stride = size_t{tex.width} * 4;
-    ByteBuffer out{size_t{w} * h * 4};
-    uint8_t* dst = out.data();
-    for (uint32_t y = 0; y < h; ++y) {
-      const uint8_t* r0 = tex.data.data() + size_t{y} * 2 * stride;
-      const uint8_t* r1 = r0 + stride;
-      for (uint32_t x = 0; x < w; ++x, dst += 4) {
-        const uint8_t* p[4] = {r0 + size_t{x} * 8, r0 + size_t{x} * 8 + 4, r1 + size_t{x} * 8, r1 + size_t{x} * 8 + 4};
-        const uint32_t a = p[0][3] + p[1][3] + p[2][3] + p[3][3];
-        for (int c = 0; c < 3; ++c) {
-          dst[c] = a != 0 ? static_cast<uint8_t>((p[0][c] * p[0][3] + p[1][c] * p[1][3] + p[2][c] * p[2][3] +
-                                                  p[3][c] * p[3][3] + a / 2) / a)
-                          : static_cast<uint8_t>((p[0][c] + p[1][c] + p[2][c] + p[3][c] + 2) / 4);
-        }
-        dst[3] = static_cast<uint8_t>((a + 2) / 4);
+  const auto over = [&](uint32_t w, uint32_t h) { return w > maxW || h > maxH; };
+  if (tex.mips > 1) {
+    uint32_t first = 0;
+    while (first + 1 < tex.mips && over(std::max(tex.width >> first, 1u), std::max(tex.height >> first, 1u))) {
+      const uint32_t nw = std::max(tex.width >> (first + 1), 1u), nh = std::max(tex.height >> (first + 1), 1u);
+      if (is_bc_format(tex.format) && (nw % 4 != 0 || nh % 4 != 0)) {
+        break;
       }
+      ++first;
     }
+    drop_top_levels(tex, first);
+    return;
+  }
+  if (tex.format != wgpu::TextureFormat::RGBA8Unorm) {
+    return;
+  }
+  while (over(tex.width, tex.height) && tex.width >= 2 && tex.height >= 2) {
+    const uint32_t w = tex.width / 2, h = tex.height / 2;
+    ByteBuffer out{size_t{w} * h * 4};
+    util::half_rgba8(tex.data.data(), tex.width, tex.height, out.data());
     tex.width = w;
     tex.height = h;
     tex.data = std::move(out);
   }
 }
 
-std::optional<ConvertedTexture> load_replacement(const RuntimeTextureKey& key,
-                                                 const ReplacementIndexEntry& entry) noexcept {
+// A single-level RGBA8 replacement for a game texture with mips gets its own chain, made here on the loader thread
+// with the same box filter, down to the game's smallest level: without it the GPU sampled the one big level at
+// every distance (shimmer, and the bandwidth of the full size far away). Files with _mipN levels or DDS levels keep
+// theirs; a BC file without levels stays as it is; "_arb" files mean their levels, so none are made up for them.
+static void make_mip_chain(ConvertedTexture& tex, const RuntimeTextureKey& key, uint32_t gameMips,
+                           bool arbitraryMips) noexcept {
+  if (gameMips <= 1 || arbitraryMips || tex.mips != 1 || tex.format != wgpu::TextureFormat::RGBA8Unorm) {
+    return;
+  }
+  const uint32_t levels = util::replacement_levels_for(tex.width, tex.height, key.width, key.height, gameMips);
+  if (levels <= 1) {
+    return;
+  }
+  const size_t bytes = util::rgba8_chain_bytes(tex.width, tex.height, levels);
+  const size_t base = size_t{tex.width} * tex.height * 4;
+  if (tex.data.size() < base) {
+    return;
+  }
+  ByteBuffer chain{bytes};
+  std::memcpy(chain.data(), tex.data.data(), base);
+  util::fill_rgba8_chain(chain.data(), tex.width, tex.height, levels);
+  tex.mips = levels;
+  tex.data = std::move(chain);
+}
+
+// `gameMips`: the levels of the game's own texture (GXTexObj mip_count).
+std::optional<ConvertedTexture> load_replacement(const RuntimeTextureKey& key, const ReplacementIndexEntry& entry,
+                                                 uint32_t gameMips) noexcept {
   auto texture = load_replacement_levels(entry);
-  if (texture.has_value() && isUnsupportedTextureFormat(*texture)) {
+  // GPUs without BC, and BC files whose size is not a multiple of 4 (WebGPU refuses those): decoded to RGBA8.
+  if (texture.has_value() &&
+      (isUnsupportedTextureFormat(*texture) ||
+       (is_bc_format(texture->format) && (texture->width % 4 != 0 || texture->height % 4 != 0)))) {
     auto decoded = decode_bc(*texture);
     if (!decoded.has_value()) {
       Log.warn("texture_replacement: failed to load texture {} due to unsupported format: {}",
@@ -807,6 +729,8 @@ std::optional<ConvertedTexture> load_replacement(const RuntimeTextureKey& key,
   }
   if (texture.has_value()) {
     shrink_to_max_scale(*texture, key);
+    make_mip_chain(*texture, key, gameMips, entry.arbitraryMips);
+    texture->hasArbitraryMips = entry.arbitraryMips && texture->mips > 1;
   }
   return texture;
 }
@@ -834,8 +758,17 @@ void evict_replacement_cache_if_needed() noexcept {
   }
 }
 
-// `recursive` false: only the files directly in `root` (the loose files beside the pack folders).
+// `recursive` false: only the files directly in `root` (the loose files beside the pack folders). The files are
+// sorted by path before they go in (Dolphin's DoFileSearch order), so which of two files for one texture wins
+// never depends on the order the storage lists them: a .dds before a .png of the same name, an earlier folder
+// before a later one. Between packs the first pack keeps a key (try_emplace).
 void index_folder(const std::filesystem::path& root, bool recursive = true) noexcept {
+  struct Found {
+    std::string text;
+    std::filesystem::path path;
+    ParsedReplacementName name;
+  };
+  std::vector<Found> found;
   std::error_code ec;
   for (std::filesystem::recursive_directory_iterator it(
            root,
@@ -850,31 +783,23 @@ void index_folder(const std::filesystem::path& root, bool recursive = true) noex
       it.disable_recursion_pending();
       continue;
     }
-
     if (!it->is_regular_file()) {
       continue;
     }
-
     const auto& path = it->path();
-
     if (is_relative_to(path, s_dumpRoot)) {
       continue;
     }
-
-    if (!iequals_ascii(fs_path_to_string(path.extension()), ".dds") && !iequals_ascii(fs_path_to_string(path.extension()), ".png")) {
-      continue;
-    }
-
-    if (is_sidecar_mip(fs_path_to_string(path.stem()))) {
-      continue;
-    }
-
+    // parse_replacement_filename takes .png/.dds only and leaves out _mipN level files (with or without _arb).
     const auto parsed = parse_replacement_filename(fs_path_to_string(path.filename()));
     if (!parsed.has_value()) {
       continue;
     }
-
-    s_replacementIndex.try_emplace(*parsed, path);
+    found.push_back(Found{fs_path_to_string(path), path, *parsed});
+  }
+  std::sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.text < b.text; });
+  for (auto& f : found) {
+    s_replacementIndex.try_emplace(f.name.key, ReplacementIndexEntry{std::move(f.path), f.name.arbitraryMips});
   }
 }
 
@@ -984,12 +909,12 @@ const ReplacementIndexEntry* find_replacement_path(const RuntimeTextureKey& key)
     return &it->second;
   }
 
-  if (key.hasTlut) {
-    RuntimeTextureKey tlutWildcardKey = key;
-    tlutWildcardKey.tlutHash = kReplacementWildcardTlutHash;
-    if (const auto it = s_replacementIndex.find(tlutWildcardKey); it != s_replacementIndex.end()) {
-      return &it->second;
-    }
+  // <hash>_$_<format>: any palette, and Dolphin tries the name for a texture without one too.
+  RuntimeTextureKey tlutWildcardKey = key;
+  tlutWildcardKey.hasTlut = true;
+  tlutWildcardKey.tlutHash = kReplacementWildcardTlutHash;
+  if (const auto it = s_replacementIndex.find(tlutWildcardKey); it != s_replacementIndex.end()) {
+    return &it->second;
   }
 
   RuntimeTextureKey textureWildcardKey = key;
@@ -1045,12 +970,14 @@ gfx::TextureHandle make_replacement_texture(const RuntimeTextureKey& key,
   auto handle = std::make_shared<gfx::TextureRef>(std::move(texture), std::move(textureView), wgpu::TextureView{}, size,
                                                   replacement->format, replacement->mips, gfx::InvalidTextureFormat);
   handle->isReplacement = true;
+  handle->hasArbitraryMips = replacement->hasArbitraryMips;  // "_arb": sampled at the game's levels (shader_info.cpp)
   gfx::write_texture(*handle, replacement->data);
   return handle;
 }
 
-gfx::TextureHandle load_replacement_texture(const RuntimeTextureKey& key, const ReplacementIndexEntry& entry) noexcept {
-  return make_replacement_texture(key, load_replacement(key, entry));
+gfx::TextureHandle load_replacement_texture(const RuntimeTextureKey& key, const ReplacementIndexEntry& entry,
+                                            uint32_t gameMips) noexcept {
+  return make_replacement_texture(key, load_replacement(key, entry, gameMips));
 }
 
 void cache_replacement(const RuntimeTextureKey& key, const gfx::TextureHandle& handle) noexcept;
@@ -1061,7 +988,8 @@ void cache_replacement(const RuntimeTextureKey& key, const gfx::TextureHandle& h
 struct LoadJob {
   RuntimeTextureKey key;
   ReplacementIndexEntry entry;
-  uint32_t epoch = 0;  // s_loadEpoch when queued
+  uint32_t epoch = 0;     // s_loadEpoch when queued
+  uint32_t gameMips = 1;  // the game's texture's levels: a chain is made for the file when it has more than one
 };
 struct LoadDone {
   RuntimeTextureKey key;
@@ -1081,8 +1009,9 @@ uint32_t s_loadEpoch = 0;
 constexpr size_t kMaxUploadsPerLookup = 2;
 
 // Textures/Loaded.txt: one line per replacement the game loaded this session ("ok" or "fail", a tab,
-// the file's path under the texture folder). The launcher's Textures tab reads it to show what is
-// really in use. Loader thread only; rewritten at the first load of each session.
+// the file's path under the texture folder, or its full path for a pack outside it: the patch's own textures and
+// the .sb3umod mods'). The launcher's Textures tab reads it to show what is really in use, per pack. Loader thread
+// only; rewritten at the first load of each session.
 void note_loaded(const std::filesystem::path& path, bool ok) noexcept {
   static FILE* s_file = nullptr;
   static bool s_tried = false;
@@ -1092,7 +1021,8 @@ void note_loaded(const std::filesystem::path& path, bool ok) noexcept {
   }
   if (s_file == nullptr) return;
   std::error_code ec;
-  const auto rel = std::filesystem::relative(path, s_replacementRoot, ec);
+  const auto rel = is_relative_to(path, s_replacementRoot) ? std::filesystem::relative(path, s_replacementRoot, ec)
+                                                             : std::filesystem::path{};
   const std::string name = ec || rel.empty() ? fs_path_to_string(path) : fs_path_to_string(rel);
   std::fprintf(s_file, "%s\t%s\n", ok ? "ok" : "fail", name.c_str());
   std::fflush(s_file);
@@ -1108,7 +1038,7 @@ void load_worker() noexcept {
       job = std::move(s_loadQueue.front());
       s_loadQueue.pop_front();
     }
-    auto converted = load_replacement(job.key, job.entry);
+    auto converted = load_replacement(job.key, job.entry, job.gameMips);
     note_loaded(job.entry.path, converted.has_value());
     {
       std::lock_guard lock(s_loadMutex);
@@ -1118,11 +1048,11 @@ void load_worker() noexcept {
   }
 }
 
-void queue_load(const RuntimeTextureKey& key, const ReplacementIndexEntry& entry) noexcept {
+void queue_load(const RuntimeTextureKey& key, const ReplacementIndexEntry& entry, uint32_t gameMips) noexcept {
   if (!s_loadPending.insert(key).second) return;
   {
     std::lock_guard lock(s_loadMutex);
-    s_loadQueue.push_back(LoadJob{key, entry, s_loadEpoch});
+    s_loadQueue.push_back(LoadJob{key, entry, s_loadEpoch, gameMips});
   }
   s_loadWake.notify_one();
 }
@@ -1290,7 +1220,7 @@ bool dump_editable_texture_dds(const RuntimeTextureKey& key, const GXTexObj_& ob
     s_dumpDirMade = ensure_directory(s_dumpDir);  // a session folder is made at its first dump
   }
   // PNG: opens in any image editor, and the index takes .png and .dds under the same name.
-  auto path = s_dumpDir / format_replacement_filename(key);
+  auto path = s_dumpDir / format_replacement_filename(key, is_mip_filter(obj.min_filter()));
   path.replace_extension(".png");
   {
     std::lock_guard lock(s_dumpMutex);
@@ -1350,7 +1280,14 @@ void take_hd_done() noexcept {
   }
 }
 
+// The textures already reported (dumped, queued for HD) this session. Movies are a new texture every frame, so it
+// is emptied at kMaxReportedMisses (a key seen again is then reported again; a dump skips a movie's shape).
+constexpr size_t kMaxReportedMisses = 32768;
+
 bool report_missing_key(const RuntimeTextureKey& key, const GXTexObj_& obj) noexcept {
+  if (s_reportedMisses.size() >= kMaxReportedMisses && !s_reportedMisses.contains(key)) {
+    s_reportedMisses.clear();
+  }
   if (!s_reportedMisses.insert(key).second) {
     return false;
   }
@@ -1414,6 +1351,7 @@ struct SnapshotTexture {
   uint16_t tlutEntries = 0;
   std::array<uint32_t, kSnapshotFrames> draws{};  // per captured frame
   std::string replacedBy;  // the replacement file in use now, under the texture folder
+  bool mipmapped = false;  // drawn with mipmaps: "_m" in its name, as Dolphin names it
 };
 
 // A draw's texture as the guest hands it over: seen again, it is only counted.
@@ -1505,7 +1443,7 @@ void snapshot_writer(std::filesystem::path folder, std::vector<SnapshotTexture> 
       if (!pixels) {
         continue;
       }
-      std::filesystem::path name = format_replacement_filename(tex.key);
+      std::filesystem::path name = format_replacement_filename(tex.key, tex.mipmapped);
       name.replace_extension(".png");
       if (!png::write_rgba8_png(folder / name, tex.key.width, tex.key.height, pixels->data.data())) {
         continue;
@@ -1562,7 +1500,7 @@ size_t add_snapshot_texture(const GXTexObj_& obj, const GXTlutObj_* tlut) noexce
   if (const auto it = s_snapByKey.find(key); it != s_snapByKey.end()) {
     return it->second;  // the same texture from another buffer
   }
-  SnapshotTexture tex{.key = key};
+  SnapshotTexture tex{.key = key, .mipmapped = is_mip_filter(obj.min_filter())};
   tex.data.assign(data, data + size);
   if (tlut != nullptr) {
     tex.tlut.assign(static_cast<const uint8_t*>(tlut->data), static_cast<const uint8_t*>(tlut->data) + tlutSize);
@@ -1985,11 +1923,11 @@ std::optional<TextureHandle> find_replacement_impl(const GXTexObj_& obj, const L
     if (!s_loadPending.contains(key)) {
       ++s_stats.diskLoads;
     }
-    queue_load(key, *path);
+    queue_load(key, *path, obj.mip_count());
     return std::nullopt;  // the original until the file is ready
   }
   t0 = std::chrono::steady_clock::now();
-  auto handle = load_replacement_texture(key, *path);
+  auto handle = load_replacement_texture(key, *path, obj.mip_count());
   ++s_stats.diskLoads;
   s_stats.diskMs += ms_since(t0);
   if (!handle) {

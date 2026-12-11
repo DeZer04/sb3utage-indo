@@ -574,6 +574,12 @@ final class AppSettings {
     /** The texture mods in order with their ticks (TexturePacks: "1|name" or "0|name" per line). */
     String texturePacks() { return prefs.getString("texture_packs", ""); }
     void setTexturePacks(String value) { prefs.edit().putString("texture_packs", value).commit(); }
+    /**
+     * The installed mods (.sb3umod, Mods) in order, top first (the higher one wins), with their ticks: "1|id" or
+     * "0|id" per line. Read at start, when the mods' layer is built.
+     */
+    String mods() { return prefs.getString("mods", ""); }
+    void setMods(String value) { prefs.edit().putString("mods", value).commit(); }
     /** With custom textures: every texture the game uses goes to Textures/Dump, named for its replacement. */
     boolean dumpTextures() { return prefs.getBoolean("dump_textures", false); }
     void setDumpTextures(boolean on) { prefs.edit().putBoolean("dump_textures", on).commit(); }

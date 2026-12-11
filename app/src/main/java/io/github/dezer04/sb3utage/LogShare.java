@@ -179,6 +179,7 @@ final class LogShare {
                 + ", game speed: " + settings.gameSpeed() + "%"
                 + ", translation patch: " + GamePatch.logName(settings.activePatch())
                 + ", graphics compatibility: " + settings.gpuCompat() + "\n"
+                + "mods: " + Mods.logLine(context, settings) + "\n"
                 + controllers();
     }
 

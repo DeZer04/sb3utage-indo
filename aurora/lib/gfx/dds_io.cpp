@@ -5,13 +5,9 @@
 #include <fstream>
 
 #include "texture.hpp"
+#include "texture_replacement_util.hpp"
 
 namespace aurora::gfx::dds {
-struct ParsedDDSLayout {
-  wgpu::TextureFormat format = wgpu::TextureFormat::Undefined;
-  size_t dataOffset = 0;
-};
-
 struct DDSPixelFormat {
   uint32_t size;
   uint32_t flags;
@@ -41,15 +37,6 @@ struct DDSHeader {
   uint32_t reserved2;
 };
 static_assert(sizeof(DDSHeader) == 124);
-
-struct DDSHeaderDX10 {
-  uint32_t dxgiFormat;
-  uint32_t resourceDimension;
-  uint32_t miscFlag;
-  uint32_t arraySize;
-  uint32_t miscFlags2;
-};
-static_assert(sizeof(DDSHeaderDX10) == 20);
 
 constexpr uint32_t kDDSMagic = 0x20534444; // "DDS"
 
@@ -94,122 +81,46 @@ std::optional<ByteBuffer> read_binary_file(const std::filesystem::path& path) no
   return bytes;
 }
 
-bool validate_dds_header(const DDSHeader& header) noexcept {
-  if (header.size != sizeof(DDSHeader) || header.ddspf.size != sizeof(DDSPixelFormat)) {
-    return false;
-  }
-  if (header.width == 0 || header.height == 0) {
-    return false;
-  }
-  if ((header.caps2 & (0x00000200 | 0x00200000)) != 0) { // Unsupported
-    return false;
-  }
-  return true;
-}
-
-std::optional<wgpu::TextureFormat> resolve_dx10_format(uint32_t dxgiFormat) noexcept {
-  switch (dxgiFormat) {
-  case 28:
-    return wgpu::TextureFormat::RGBA8Unorm;
-  case 87:
-    return wgpu::TextureFormat::BGRA8Unorm;
-  case 71:
-    return wgpu::TextureFormat::BC1RGBAUnorm;
-  case 77:
-    return wgpu::TextureFormat::BC3RGBAUnorm;
-  case 83:
-    return wgpu::TextureFormat::BC5RGUnorm;
-  case 98:
-    return wgpu::TextureFormat::BC7RGBAUnorm;
-  default:
-    return std::nullopt;
-  }
-}
-
-std::optional<ParsedDDSLayout> resolve_dds_layout(ArrayRef<uint8_t> bytes, const DDSHeader& header) noexcept {
-  ParsedDDSLayout out{.dataOffset = sizeof(uint32_t) + sizeof(DDSHeader)};
-
-  if ((header.ddspf.flags & 0x00000004) != 0) { // DDS has FourCC
-    switch (header.ddspf.fourCC) {
-    case 0x31545844:
-      out.format = wgpu::TextureFormat::BC1RGBAUnorm;
-      return out;
-    case 0x35545844:
-      out.format = wgpu::TextureFormat::BC3RGBAUnorm;
-      return out;
-    case 0x32495441:
-      out.format = wgpu::TextureFormat::BC5RGUnorm;
-      return out;
-    case 0x30315844: {
-      if (bytes.size() < out.dataOffset + sizeof(DDSHeaderDX10)) {
-        return std::nullopt;
-      }
-      const auto* dx10 = reinterpret_cast<const DDSHeaderDX10*>(bytes.data() + out.dataOffset);
-      out.dataOffset += sizeof(DDSHeaderDX10);
-      if (dx10->resourceDimension != 3 || dx10->arraySize != 1) {
-        return std::nullopt;
-      }
-      const auto format = resolve_dx10_format(dx10->dxgiFormat);
-      if (!format.has_value()) {
-        return std::nullopt;
-      }
-      out.format = *format;
-      return out;
-    }
-    default:
-      return std::nullopt;
-    }
-  }
-
-  if ((header.ddspf.flags & 0x00000040) != 0 && header.ddspf.rgbBitCount == 32) {
-    if (header.ddspf.rBitMask == 0x000000FF && header.ddspf.gBitMask == 0x0000FF00 &&
-        header.ddspf.bBitMask == 0x00FF0000 && header.ddspf.aBitMask == 0xFF000000) {
-      out.format = wgpu::TextureFormat::RGBA8Unorm;
-      return out;
-    }
-    if (header.ddspf.rBitMask == 0x00FF0000 && header.ddspf.gBitMask == 0x0000FF00 &&
-        header.ddspf.bBitMask == 0x000000FF && header.ddspf.aBitMask == 0xFF000000) {
-      out.format = wgpu::TextureFormat::BGRA8Unorm;
-      return out;
-    }
-  }
-
-  return std::nullopt;
-}
-
+// The layout and levels come from util::parse_dds_layout (texture_replacement_util.hpp, host-tested).
 std::optional<ConvertedTexture> parse_dds_bytes(ArrayRef<uint8_t> bytes) noexcept {
-  if (bytes.size() < sizeof(uint32_t) + sizeof(DDSHeader)) {
+  namespace util = texture_replacement::util;
+  const auto layout = util::parse_dds_layout(bytes.data(), bytes.size());
+  if (!layout.has_value()) {
     return std::nullopt;
   }
-
-  const uint32_t magic = *reinterpret_cast<const uint32_t*>(bytes.data());
-  if (magic != kDDSMagic) {
+  wgpu::TextureFormat format = wgpu::TextureFormat::RGBA8Unorm;
+  switch (layout->format) {
+  case util::DdsFormat::RGBA8:
+    break;
+  case util::DdsFormat::BC1:
+    format = wgpu::TextureFormat::BC1RGBAUnorm;
+    break;
+  case util::DdsFormat::BC2:
+    format = wgpu::TextureFormat::BC2RGBAUnorm;
+    break;
+  case util::DdsFormat::BC3:
+    format = wgpu::TextureFormat::BC3RGBAUnorm;
+    break;
+  case util::DdsFormat::BC4:
+    format = wgpu::TextureFormat::BC4RUnorm;
+    break;
+  case util::DdsFormat::BC5:
+    format = wgpu::TextureFormat::BC5RGUnorm;
+    break;
+  case util::DdsFormat::BC7:
+    format = wgpu::TextureFormat::BC7RGBAUnorm;
+    break;
+  }
+  if (calc_texture_size(format, layout->width, layout->height, layout->mips) != layout->outBytes) {
     return std::nullopt;
   }
-
-  const auto* header = reinterpret_cast<const DDSHeader*>(bytes.data() + sizeof(uint32_t));
-  if (!validate_dds_header(*header)) {
-    return std::nullopt;
-  }
-
-  const auto parsedLayout = resolve_dds_layout(bytes, *header);
-  if (!parsedLayout.has_value()) {
-    return std::nullopt;
-  }
-
-  const uint32_t mipCount = 1u;
-  const auto expectedSize = calc_texture_size(parsedLayout->format, header->width, header->height, mipCount);
-  if (expectedSize == 0 || parsedLayout->dataOffset + expectedSize > bytes.size()) {
-    return std::nullopt;
-  }
-
-  ByteBuffer data{expectedSize};
-  std::memcpy(data.data(), bytes.data() + parsedLayout->dataOffset, expectedSize);
+  ByteBuffer data{layout->outBytes};
+  util::convert_dds_pixels(*layout, bytes.data(), data.data());
   return ConvertedTexture{
-      .format = parsedLayout->format,
-      .width = header->width,
-      .height = header->height,
-      .mips = mipCount,
+      .format = format,
+      .width = layout->width,
+      .height = layout->height,
+      .mips = layout->mips,
       .data = std::move(data),
   };
 }

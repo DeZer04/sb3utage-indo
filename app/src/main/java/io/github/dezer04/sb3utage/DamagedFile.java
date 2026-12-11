@@ -26,7 +26,7 @@ final class DamagedFile {
     /** The reader's trace code: its line, then the offset in the image it was reading (" [D555 @0x4D72F724]"). */
     private static final Pattern AT = Pattern.compile("@0x([0-9A-Fa-f]+)\\]");
 
-    enum Source { IMAGE, GAME_FOLDER, PATCH }
+    enum Source { IMAGE, GAME_FOLDER, PATCH, MODS }
 
     static final class Damage {
         final String file, host, error;
@@ -81,7 +81,10 @@ final class DamagedFile {
         }
         // A patch's files are read over the game's (Riivolution/<patch>); the rest is the unpacked game.
         final Source where = source.equals("image") ? Source.IMAGE
-                : host.contains("/Riivolution/") ? Source.PATCH : Source.GAME_FOLDER;
+                : host.contains("/Riivolution/") ? Source.PATCH
+                : host.contains("/Mods/.layer/") ? Source.MODS : Source.GAME_FOLDER;
+        // The mods' merged files are made again from the packages at the next start.
+        if (where == Source.MODS) Mods.dropLayers();
         int percent = -1;
         final Matcher at = AT.matcher(error);
         if (where == Source.IMAGE && size > 0 && at.find()) {
@@ -112,6 +115,12 @@ final class DamagedFile {
                     text.append(' ').append(String.format(Tr.t("It is at %d%% of the file."), damage.percent));
                 }
                 text.append(' ').append(imageAdvice());
+                break;
+            case MODS:
+                text.append(Tr.t("The game stopped because a file the mods made is missing or damaged:"))
+                        .append("\n").append(damage.file).append("\n\n")
+                        .append(Tr.t("It is made again from your mods at the next start. If it happens again, turn "
+                                + "the mods off in the Mods tab."));
                 break;
             case PATCH:
                 text.append(Tr.t("The game stopped because a file of the translation patch is missing or damaged:"))

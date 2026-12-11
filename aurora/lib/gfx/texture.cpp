@@ -55,7 +55,9 @@ TextureFormatInfo format_info(wgpu::TextureFormat format) noexcept {
   case wgpu::TextureFormat::R32Float:
     return {1, 1, 4, false};
   case wgpu::TextureFormat::BC1RGBAUnorm:
+  case wgpu::TextureFormat::BC4RUnorm:  // DDS replacements (dds_io.cpp)
     return {4, 4, 8, true};
+  case wgpu::TextureFormat::BC2RGBAUnorm:
   case wgpu::TextureFormat::BC3RGBAUnorm:
   case wgpu::TextureFormat::BC5RGUnorm:
   case wgpu::TextureFormat::BC7RGBAUnorm:

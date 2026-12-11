@@ -388,7 +388,7 @@ With an installed GPU driver, only the renderers that run on it are listed (neve
 Renderer 	Renderer 
  closed the game while it was starting, so it is back to Auto.	 menutup game saat mulai, jadi dikembalikan ke Auto.
 Mod Tools	Alat Mod
-Tap a mod to tick it, i for what was found in it. The higher mod wins when two change the same texture.	Ketuk mod untuk mencentangnya, i untuk melihat isinya. Mod yang lebih atas menang bila dua mod mengubah tekstur yang sama.
+Tap a mod to tick it, i for what was found in it. The higher mod wins when two change the same texture, and every mod wins over the patch's own textures (last row).	Ketuk mod untuk mencentangnya, i untuk melihat isinya. Mod yang lebih atas menang bila dua mod mengubah tekstur yang sama, dan semua mod menang atas tekstur bawaan patch (baris terakhir).
 Tick all	Centang semua
 Untick all	Hapus centang
 Checking the mods…	Memeriksa mod…
@@ -405,7 +405,7 @@ No mod ticked: the game uses its own textures.	Tidak ada mod dicentang: game mem
 %d files, %d covered	%d file, %d tertimpa
 %d textures the game can use (%s), %d of them .dds.	%d tekstur yang bisa dipakai game (%s), %d di antaranya .dds.
 %d of them were seen in Dump (textures the game has shown on this phone).	%d di antaranya ada di Dump (tekstur yang sudah tampil di HP ini).
-%d are also in a mod above this one, so that mod's are used. Move this mod up to use its own.	%d juga ada di mod di atasnya, jadi milik mod itu yang dipakai. Naikkan mod ini untuk memakai miliknya.
+%d are also in a mod above this one (or in a file mod), so that mod's are used. Move this mod up to use its own.	%d juga ada di mod di atasnya (atau di mod file), jadi milik mod itu yang dipakai. Naikkan mod ini untuk memakai miliknya.
 %d textures are in this mod twice (a .png and a .dds, or two folders): only one of each is used.	%d tekstur ada dua kali di mod ini (.png dan .dds, atau dua folder): hanya satu yang dipakai.
 %d images with names the game cannot match	%d gambar dengan nama yang tidak dikenali game
 Names must look like tex1_64x64_1a2b3c4d5e6f7a8b_5.png (Dolphin style, made by Dump Textures). For example:	Nama harus seperti tex1_64x64_1a2b3c4d5e6f7a8b_5.png (gaya Dolphin, hasil Dump Tekstur). Contoh:
@@ -713,7 +713,7 @@ On PowerVR GPUs (an OPPO A54), ultimates and Basara mode flashed yellow on some 
 Right after an update a slow phone builds its shaders again for a few minutes: the game can stutter and a line of dialogue can repeat until Shaders reaches 100%.	Setelah update, HP yang lambat menyusun ulang shader selama beberapa menit: game bisa tersendat dan dialog bisa terulang sampai Shaders mencapai 100%.
 Texture Size	Ukuran Tekstur
 Full	Penuh
-For the textures of mods and of Full Indo + Sin-Nohara Textures: smaller ones need less RAM and load faster on a weak phone. 2x stays sharp, 1x is the game's own size.	Untuk tekstur mod dan Full Indo + Tekstur Sin-Nohara: makin kecil, makin hemat RAM dan makin cepat dimuat di HP lemah. 2x tetap tajam, 1x sama dengan ukuran asli game.
+For the textures of mods and of Full Indo + Sin-Nohara Textures: smaller ones take less GPU memory (RAM on a phone) and upload faster; reading the files takes as long. 2x stays sharp, 1x is the game's own size.	Untuk tekstur mod dan Full Indo + Tekstur Sin-Nohara: makin kecil, makin hemat memori GPU (RAM di HP) dan makin cepat diunggah ke GPU; waktu membaca filenya tetap sama. 2x tetap tajam, 1x sama dengan ukuran asli game.
 Texture Size in Settings › Textures: the textures of mods and of Full Indo + Sin-Nohara Textures can be shrunk as they load, to 2x or to the game's own size (1x), for less RAM and faster loading on a weak phone.	Ukuran Tekstur di Pengaturan › Tekstur: tekstur mod dan Full Indo + Tekstur Sin-Nohara bisa diperkecil saat dimuat, ke 2x atau ke ukuran asli game (1x), agar hemat RAM dan lebih cepat dimuat di HP lemah.
 Full Indo + Sin-Nohara Textures 1.3 is lighter: its few textures at 4x to 16x are now 2x, and every image is compressed better.	Full Indo + Tekstur Sin-Nohara 1.3 lebih ringan: tekstur yang tadinya 4x sampai 16x kini 2x, dan semua gambar dikompres lebih baik.
 Support the project on Saweria	Dukung project ini di Saweria
@@ -1174,3 +1174,81 @@ Deleting… %d of %d files	Menghapus… %d dari %d file
 Choose Another Game File	Pilih Ulang File Game
 Choose Another Game File on the Game tab changes the game file at any time.	Tombol Pilih Ulang File Game di tab Game mengganti file game kapan saja.
 Removing a patch shows its progress.	Menghapus patch kini menampilkan progresnya.
+Not enough space: the mod needs %.0f MB, %.0f MB is free.	Ruang tidak cukup: mod butuh %.0f MB, yang kosong %.0f MB.
+The mod package is damaged.	Paket mod rusak.
+Needs SB3Utage %s or newer.	Butuh SB3Utage %s atau yang lebih baru.
+Off: 	Mati: 
+Partly overridden by %s.	Sebagian ditimpa oleh %s.
+Changes a part the translation also changes: the mod's is used there.	Mengubah bagian yang juga diubah terjemahan: di situ yang dipakai milik mod.
+ (%d parts)	 (%d bagian)
+Mods need "All files access" for this app: they are kept in SB3Utage/Mods.	Mod perlu "Akses semua file" untuk aplikasi ini: mod disimpan di SB3Utage/Mods.
+Characters, weapons and textures made by players. Tick the ones to play and put them in order: the higher one wins when two change the same part. They are laid over your game and the patch in use when the game starts; your game file isn't changed.	Karakter, senjata, dan tekstur buatan pemain. Centang yang mau dipakai lalu urutkan: yang lebih atas menang bila dua mod mengubah bagian yang sama. Mod dipasang di atas game dan patch yang dipakai saat game dimulai; file game-mu tidak diubah.
+No mods installed yet.	Belum ada mod terpasang.
+Choose a .sb3umod File	Pilih File .sb3umod
+Kept in SB3Utage/Mods. A change applies the next time the game starts.	Disimpan di SB3Utage/Mods. Perubahan berlaku saat game dimulai lagi.
+by 	oleh 
+Changes no game file (textures only).	Tidak mengubah file game (hanya tekstur).
+Changes:	Yang diubah:
+Has its own textures, played while the mod is on.	Punya tekstur sendiri, dipakai selama mod nyala.
+Needs: 	Butuh: 
+Not together with: 	Tidak bisa bersama: 
+For SB3Utage %s and newer.	Untuk SB3Utage %s ke atas.
+License: 	Lisensi: 
+Its files are deleted from SB3Utage/Mods. You can install it again later.	File-nya dihapus dari SB3Utage/Mods. Kamu bisa memasangnya lagi nanti.
+Update · 	Update · 
+Available	Tersedia
+The online list can't be reached: only the mods on this phone show.	Daftar online tidak bisa dihubungi: hanya mod yang ada di HP yang tampil.
+Choose a .sb3umod file	Pilih file .sb3umod
+No folders or .sb3umod files here.	Tidak ada folder atau file .sb3umod di sini.
+Updates the installed v%s.	Memperbarui v%s yang terpasang.
+Replaces the installed v%s.	Menggantikan v%s yang terpasang.
+It installs, but stays off until the app is updated.	Tetap bisa dipasang, tapi mati sampai aplikasi diupdate.
+Checking the mod…	Mengecek mod…
+The mod couldn't be installed	Mod gagal dipasang
+ is installed and on.	 terpasang dan nyala.
+Preparing mods	Menyiapkan mod
+Done once after the mods or the patch change; the next starts are quick.	Dilakukan sekali setelah mod atau patch berubah; mulai berikutnya cepat.
+Start Without Mods	Mulai Tanpa Mod
+Merging… %d of %d files	Menggabungkan… %d dari %d file
+Mods are off for this start	Mod dimatikan untuk kali ini
+%d mods are off: see why in the Mods tab.	%d mod mati: lihat sebabnya di tab Mod.
+Not a mod package (.sb3umod), or it is damaged.	Bukan paket mod (.sb3umod), atau file-nya rusak.
+The mod package is damaged: a file is missing in it.	Paket mod rusak: ada file yang hilang di dalamnya.
+This mod needs a newer SB3Utage.	Mod ini butuh SB3Utage versi yang lebih baru.
+This mod is for another game, not Sengoku Basara 3 Utage (S3HJ08).	Mod ini untuk game lain, bukan Sengoku Basara 3 Utage (S3HJ08).
+Made only for: %s.	Hanya dibuat untuk: %s.
+Can't be on together with %s.	Tidak bisa nyala bersama %s.
+Needs the mod %s, turned on.	Butuh mod %s dalam keadaan nyala.
+Needs %s below it in the list.	Butuh %s di bawahnya dalam daftar.
+The patch's %s is damaged. Install the patch again.	File %s dari patch rusak. Pasang lagi patch-nya.
+Your game's %s has no %s: the mod is for another version of the game.	File %s di game-mu tidak punya %s: mod ini untuk versi game lain.
+Your game's %s isn't the original disc's, so the mod can't be put on it.	File %s di game-mu bukan dari disc asli, jadi mod tidak bisa dipasang.
+Texture Mod Folders	Folder Mod Tekstur
+File Mods	Mod File
+None	Tidak ada
+No mods installed yet: install them on the app's first page, Mods tab.	Belum ada mod terpasang: pasang di halaman awal aplikasi, tab Mod.
+Tap a mod to turn it on or off, i for details. The higher mod wins when two change the same part.	Ketuk mod untuk menyalakan atau mematikannya, i untuk detail. Mod yang lebih atas menang bila dua mod mengubah bagian yang sama.
+Install Mods	Pasang Mod
+Install, update or remove mods (.sb3umod) on the app's first page.	Pasang, perbarui, atau hapus mod (.sb3umod) di halaman awal aplikasi.
+Mods are off for this start: start the game from the app's first page to prepare them.	Mod dimatikan untuk kali ini: mulai game dari halaman awal aplikasi untuk menyiapkannya.
+Mods are off for this start: 	Mod dimatikan untuk kali ini: 
+other patch or mods	patch atau mod lain
+Go to the mod list?	Buka daftar mod?
+Manage Mods	Kelola Mod
+The game stopped because a file the mods made is missing or damaged:	Game berhenti karena ada file buatan mod yang hilang atau rusak:
+It is made again from your mods at the next start. If it happens again, turn the mods off in the Mods tab.	File itu dibuat lagi dari mod-mu saat game dimulai lagi. Kalau terjadi lagi, matikan mod di tab Mod.
+Patch textures: 	Tekstur patch: 
+%d textures that come with the patch in use (%s). They show while the patch is on, with Use Texture Mods on or off, after every mod: a mod that changes the same texture wins.	%d tekstur bawaan patch yang dipakai (%s). Tampil selama patch menyala, Pakai Mod Tekstur menyala atau tidak, sesudah semua mod: mod yang mengubah tekstur yang sama yang menang.
+%d of them are also in your mods, so the mods' are used.	%d di antaranya juga ada di mod-mu, jadi milik mod yang dipakai.
+Made for the Japanese game	Dibuat untuk game Jepang
+Made for the Indo patch	Dibuat untuk patch Indo
+%d of its textures are ones the patch in use redrew (their names changed), so they can't show here; %d match this patch. Ask for a version made for the patch, or play without the patch.	%d teksturnya adalah tekstur yang digambar ulang oleh patch yang dipakai (namanya berubah), jadi tidak bisa tampil di sini; %d cocok dengan patch ini. Minta versi yang dibuat untuk patch, atau main tanpa patch.
+%d of its textures are an Indo patch's own versions, so they show only with that patch on (Manage Patches); %d match the Japanese game.	%d teksturnya adalah versi milik patch Indo, jadi hanya tampil bila patch itu menyala (Kelola Patch); %d cocok dengan game Jepang.
+⚠ for the Japanese game	⚠ untuk game Jepang
+⚠ for the Indo patch	⚠ untuk patch Indo
+⚠ %s was made for the Japanese game: %d of its textures are ones the patch in use redrew, so they can't show here.	⚠ %s dibuat untuk game Jepang: %d teksturnya digambar ulang oleh patch yang dipakai, jadi tidak bisa tampil di sini.
+⚠ %s was made for the Indo patch: %d of its textures are the patch's own and show only with it on.	⚠ %s dibuat untuk patch Indo: %d teksturnya milik patch itu dan hanya tampil bila patch itu menyala.
+Its textures were made for the Japanese game: %d can't show on this patch.	Teksturnya dibuat untuk game Jepang: %d tidak bisa tampil di patch ini.
+Its textures were made for the Indo patch: %d show only with it on.	Teksturnya dibuat untuk patch Indo: %d hanya tampil bila patch itu menyala.
+Its textures were made for %s; the game plays %s.	Teksturnya dibuat untuk %s; game memakai %s.
+the Japanese game	game Jepang

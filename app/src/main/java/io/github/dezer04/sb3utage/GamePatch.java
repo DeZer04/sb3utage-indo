@@ -578,8 +578,11 @@ final class GamePatch {
         return bytes;
     }
 
-    /** The original game's files: from the ISO/RVZ in Read mode (DiscImport), else the unpacked folder. */
-    private static final class Originals implements AutoCloseable {
+    /**
+     * The original game's files: from the ISO/RVZ in Read mode (DiscImport), else the unpacked folder. Also the
+     * mods' source (Mods.build): their members are checked against these.
+     */
+    static final class Originals implements AutoCloseable {
         private final File unpacked;
         private final ParcelFileDescriptor file;
         private final long disc;

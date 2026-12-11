@@ -108,3 +108,9 @@ target_include_directories(os_alloc_tests PRIVATE
 target_compile_definitions(os_alloc_tests PRIVATE AURORA TARGET_PC)
 target_link_libraries(os_alloc_tests PRIVATE gtest gtest_main fmt::fmt)
 gtest_discover_tests(os_alloc_tests)
+
+# Texture replacement helpers (Dolphin names, palette ranges, mip chains, DDS layouts): header-only, no gtest.
+add_executable(texture_replacement_util_tests texture_replacement_util_test.cpp)
+target_include_directories(texture_replacement_util_tests PRIVATE ../lib/gfx)
+target_compile_features(texture_replacement_util_tests PRIVATE cxx_std_20)
+add_test(NAME texture_replacement_util_tests COMMAND texture_replacement_util_tests)

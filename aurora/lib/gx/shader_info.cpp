@@ -136,6 +136,11 @@ Vec4<float> texture_size_bias(const gfx::TextureBind& tex) {
   float vpBias = 0.f;
   if (enableLodBias && tex.ref && tex.ref->hasArbitraryMips) {
     vpBias = scaleLog2;
+    // A replacement's "_arb" levels stand for the game's levels: its scale (2x, 4x...) taken off, so level N shows
+    // where the game's level N would (Dolphin: log2(EFB scale / custom texture scale)).
+    if (tex.ref->isReplacement && width > 0.f && tex.ref->size.width > 0) {
+      vpBias -= log2(static_cast<float>(tex.ref->size.width) / width);
+    }
   } else if (g_textureFilterMode > 0 && tex.ref && tex.ref->mipCount > 1 && scaleLog2 < 0.f) {
     // Rendering below the game's own resolution makes the GPU pick a coarser mip than the Wii would
     // (each pixel covers more texels), so textures blur. Pick the Wii's mip instead.
