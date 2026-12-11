@@ -33,6 +33,24 @@ final class ReleaseNotes {
     }
 
     private static final Entry[] ALL = {
+        new Entry("1.0.8.1", "Mods, faster ISO and RVZ reading, low-memory phones", "2026-12-11",
+                new String[] {
+                    "Mods on the first page: install mods made with the Mod Studio (.sb3umod files from the Download folder or SB3Utage/Mods), switch each on or off and set their order. They play over the translation patch in use, and Start Without Mods is there if one causes trouble.",
+                    "Texture packs made for Dolphin look better from afar: their textures get mip levels (less shimmer), more kinds of DDS files are read, and a pack's textures come before the patch's. The app warns when a pack was made for another game version or patch.",
+                    "Playing straight from an ISO or RVZ file reads the game file faster: in bigger pieces, several at once and ahead of time, with a larger cache on phones with more memory.",
+                },
+                new String[] {
+                    "On phones with little memory (such as a vivo with a PowerVR GPU and 4 GB of RAM) the game could close in a battle when the GPU ran out of memory, as it could since 1.0.6: it now lets go of what it can build again and goes on, keeps fewer shaders and smaller caches there, and frees memory when Android asks. If it still runs out, the next start lowers Render Resolution a step, then turns HD Textures off.",
+                    "HD texture packs keep at most a quarter of the phone's memory (256 MB on phones with 4.5 GB or less) instead of up to 4 GB, so big packs leave room for the game.",
+                    "More Cheats: Max All Levels and Max All Weapons work again. Press Apply in the game's menu (Settings > Cheats) while playing, then let the game save; on the first page Apply now says so instead of doing nothing.",
+                },
+                new String[] {
+                    "A save state may not load after an update of the app.",
+                    "Cheats and Gecko codes change your save as soon as the game saves: back it up first (Settings > Save Data).",
+                    "On Xiaomi phones (HyperOS) the system may keep the CPU at a low clock in battles, so they can run slower than the phone could.",
+                    "A PS3 controller over Bluetooth can't connect to Android itself: use it with a cable, or another gamepad.",
+                    "Busy battles may still drop below 30 FPS on slower phones.",
+                }),
         new Entry("1.0.8", "Save states, Top-Down Camera, cheats, FPS Limit", "2026-12-04",
                 new String[] {
                     "Save State (Experimental) in the game's menu: keep the whole game at this moment in one of 5 slots and load it back later. Save and Load sit side by side on each slot, and ✎ gives a slot a name. Your normal save stays as it is; don't rely on states alone for your progress.",

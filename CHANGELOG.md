@@ -2,6 +2,46 @@
 
 The app shows these under **What's New** (in Indonesian or English, as the app is set). Earlier versions: the [Releases](../../releases) page and What's New in the app.
 
+## 1.0.8.1 — Mod, file ISO dan RVZ dibaca lebih cepat, HP memori kecil (2026-12-11)
+
+### Bahasa Indonesia
+
+#### Baru
+- Mod di halaman awal: pasang mod buatan Mod Studio (file .sb3umod dari folder Download atau SB3Utage/Mods), nyalakan atau matikan masing-masing, dan atur urutannya. Mod dimainkan di atas patch terjemahan yang dipakai, dan Mulai Tanpa Mod tersedia kalau ada mod yang bermasalah.
+- Paket tekstur buatan Dolphin terlihat lebih baik dari jauh: teksturnya mendapat level mip (tidak berkilau-kilau), lebih banyak jenis file DDS yang terbaca, dan tekstur paket didahulukan dari tekstur patch. Aplikasi memberi peringatan kalau paket dibuat untuk versi game atau patch lain.
+- Main langsung dari file ISO atau RVZ membaca file game lebih cepat: dalam potongan lebih besar, beberapa sekaligus dan lebih dulu, dengan cache lebih besar di HP yang memorinya lebih besar.
+
+#### Diperbaiki
+- Di HP dengan memori kecil (misalnya vivo dengan GPU PowerVR dan RAM 4 GB) game bisa tertutup di battle saat memori GPU habis, seperti sejak 1.0.6: sekarang game melepas apa yang bisa dibuat ulang lalu lanjut, menyimpan lebih sedikit shader dan cache yang lebih kecil di sana, dan membebaskan memori saat Android memintanya. Kalau masih habis juga, start berikutnya menurunkan Resolusi Render satu tingkat, lalu mematikan Tekstur HD.
+- Paket tekstur HD memakai paling banyak seperempat memori HP (256 MB di HP dengan RAM 4,5 GB atau kurang), bukan sampai 4 GB, jadi paket besar tetap menyisakan ruang untuk game.
+- Cheat Tambahan: Semua Level MAX dan Semua Senjata MAX berfungsi lagi. Tekan Terapkan di menu game (Pengaturan > Cheat) saat bermain, lalu biarkan game menyimpan; di halaman awal, Terapkan kini memberi tahu caranya, tidak lagi diam saja.
+
+#### Masalah yang diketahui
+- Save state mungkin tidak bisa dimuat setelah aplikasi di-update.
+- Cheat dan kode Gecko mengubah save-mu begitu game menyimpan: backup dulu (Pengaturan > Data Save).
+- Di HP Xiaomi (HyperOS) sistem bisa menahan CPU di clock rendah saat battle, jadi battle bisa lebih lambat dari kemampuan HP-nya.
+- Stik PS3 lewat Bluetooth memang tidak bisa tersambung ke Android: pakai dengan kabel, atau gamepad lain.
+- Battle yang ramai masih bisa turun di bawah 30 FPS di HP yang lebih lambat.
+
+### English — Mods, faster ISO and RVZ reading, low-memory phones
+
+#### New
+- Mods on the first page: install mods made with the Mod Studio (.sb3umod files from the Download folder or SB3Utage/Mods), switch each on or off and set their order. They play over the translation patch in use, and Start Without Mods is there if one causes trouble.
+- Texture packs made for Dolphin look better from afar: their textures get mip levels (less shimmer), more kinds of DDS files are read, and a pack's textures come before the patch's. The app warns when a pack was made for another game version or patch.
+- Playing straight from an ISO or RVZ file reads the game file faster: in bigger pieces, several at once and ahead of time, with a larger cache on phones with more memory.
+
+#### Fixed
+- On phones with little memory (such as a vivo with a PowerVR GPU and 4 GB of RAM) the game could close in a battle when the GPU ran out of memory, as it could since 1.0.6: it now lets go of what it can build again and goes on, keeps fewer shaders and smaller caches there, and frees memory when Android asks. If it still runs out, the next start lowers Render Resolution a step, then turns HD Textures off.
+- HD texture packs keep at most a quarter of the phone's memory (256 MB on phones with 4.5 GB or less) instead of up to 4 GB, so big packs leave room for the game.
+- More Cheats: Max All Levels and Max All Weapons work again. Press Apply in the game's menu (Settings > Cheats) while playing, then let the game save; on the first page Apply now says so instead of doing nothing.
+
+#### Known issues
+- A save state may not load after an update of the app.
+- Cheats and Gecko codes change your save as soon as the game saves: back it up first (Settings > Save Data).
+- On Xiaomi phones (HyperOS) the system may keep the CPU at a low clock in battles, so they can run slower than the phone could.
+- A PS3 controller over Bluetooth can't connect to Android itself: use it with a cable, or another gamepad.
+- Busy battles may still drop below 30 FPS on slower phones.
+
 ## 1.0.8 — Save state, Kamera Atas, cheat, Batas FPS (2026-12-04)
 
 ### Bahasa Indonesia
