@@ -1,0 +1,20 @@
+// Game formats in pure Kotlin (no Android): tested on the PC against golden outputs of the web studio's JS.
+plugins { id 'org.jetbrains.kotlin.jvm' }
+
+// built with the JDK that runs Gradle (21), class files for 17 (the Android modules use this jar)
+java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 } }
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}
+
+test {
+    maxHeapSize = '640m'
+    // game files for the golden tests (read-only); the tests skip when they are missing
+    systemProperty 'sb3u.files', System.getenv('SB3U_FILES') ?: 'F:/utage/extracted/DATA/files'
+    systemProperty 'sb3u.golden', file('src/test/resources/golden').absolutePath
+    // the Khronos reference compiler for the GLSL ES 3.00 check of the viewer's shaders (skipped when missing)
+    systemProperty 'sb3u.glslang', System.getenv('GLSLANG') ?: 'F:/tools/glslang/16.7.0/bin/glslang.exe'
+    testLogging { events 'failed', 'skipped'; exceptionFormat 'full'; showStandardStreams = false }
+}

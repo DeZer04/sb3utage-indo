@@ -1,0 +1,253 @@
+// The studio's state and its edits, without any UI (port of studio.js S + its helpers and history.js): the edited ARCs,
+// their notes, the pictures kept for the HD pack, undo / redo, the change list. The app's screens call these on one
+// worker thread (the JS runs on one thread too) and redraw from the results; the JVM tests drive the same code.
+package io.github.dezer04.sb3umodstudio.core.studio
+
+import io.github.dezer04.sb3umodstudio.core.Arc
+import io.github.dezer04.sb3umodstudio.core.ArcTypes
+import io.github.dezer04.sb3umodstudio.core.Basepatch
+import io.github.dezer04.sb3umodstudio.core.Game
+import io.github.dezer04.sb3umodstudio.core.HeadRow
+import io.github.dezer04.sb3umodstudio.core.Member
+import io.github.dezer04.sb3umodstudio.core.jsNum
+import java.io.InputStream
+
+/** a picture kept for the Dolphin HD pack (S.hd): the edit as the modder made it, maybe larger than the game's */
+class HdPic(val path: String, val member: String, val rgba: ByteArray, val w: Int, val h: Int, val origW: Int, val origH: Int,
+            val note: String, val inMember: Boolean, val added: Boolean = false)
+
+class ChangeRow(val key: String, val name: String, val type: Int, val note: String, val hd: Boolean = false) {
+    val short: String get() = name.substringAfterLast('\\')
+}
+class ChangeFile(val path: String, val file: String, val rows: List<ChangeRow>, val hdOnly: Boolean = false)
+
+/** the translation base (JP + a launcher .patch): its header and a way to read the patch again */
+class BasePatch(val fileName: String, val header: Map<String, Any?>, val open: () -> InputStream) {
+    val id: String get() = header["id"]?.toString() ?: ""
+    val version: String get() = header["version"].let { v -> if (v is Number) jsNum(v.toDouble()) else v?.toString() ?: "undefined" }
+    /** "JP + <id> <version>" in the chip, "<name or id> <version>" elsewhere */
+    val label: String get() = "${(header["name"] as? String)?.takeIf { it.isNotEmpty() } ?: id} $version"
+    val tag: String get() = "$id@$version"
+
+    companion object {
+        /** reads the header; throws with the studio's messages when the file is not a patch for S3HJ08 */
+        fun open(fileName: String, open: () -> InputStream): BasePatch {
+            val h = open().use { Basepatch.readHeader(it) }
+            if (h["game"] != "S3HJ08") throw IllegalArgumentException("Patch ini bukan untuk S3HJ08.")
+            return BasePatch(fileName, h, open)
+        }
+    }
+}
+
+class Studio(val game: Game) {
+    var edits = LinkedHashMap<String, Arc>(); internal set
+    var notes = LinkedHashMap<String, LinkedHashMap<String, String>>(); internal set
+    var hd = LinkedHashMap<String, HdPic>(); internal set
+    val heads = HashMap<String, List<HeadRow>>()
+    var base: BasePatch? = null
+        set(v) { field = v; baseCache.clear() }
+    private val baseCache = HashMap<String, ByteArray?>()
+    val history = History(this)
+
+    fun <T> record(label: String, fn: () -> T): T = history.record(label, fn)
+
+    /** the ARC as the modder has it now (edited copy, else the game's) */
+    fun getArc(path: String): Arc = edits[path] ?: Arc.parse(game.read(path) ?: throw IllegalArgumentException("File tidak ada di game: $path"))
+    /** the game's own ARC */
+    fun origArc(path: String): Arc = Arc.parse(game.read(path) ?: throw IllegalArgumentException("File tidak ada di game: $path"))
+
+    /** ARC entry tables (cached); returns the paths that have one */
+    fun heads(paths: List<String>, onProgress: ((Int, Int) -> Unit)? = null): List<String> {
+        val need = paths.filter { !heads.containsKey(it) && game.has(it) }
+        if (need.isNotEmpty()) heads.putAll(game.heads(need, onProgress))
+        return paths.filter { heads.containsKey(it) }
+    }
+
+    /** put member data into the edited copy of an ARC (made on first edit); one undo step unless inside one */
+    fun setMember(path: String, name: String, type: Int, data: ByteArray, note: String?) {
+        record(note?.takeIf { it.isNotEmpty() } ?: "${short(name)}: dikembalikan") {
+            val arc = edits.getOrPut(path) { origArc(path) }
+            val m = arc.get(name, type) ?: throw IllegalArgumentException("Member tidak ditemukan: $name")
+            m.setData(data)
+            notes.getOrPut(path) { LinkedHashMap() }[key(name, type)] = note ?: ""
+            pruneEdits(path)
+        }
+    }
+
+    /** drop members / files that are back to the original */
+    fun pruneEdits(path: String) {
+        val arc = edits[path] ?: return
+        val orig = origArc(path)
+        val n = notes[path]
+        var changed = arc.members.size != orig.members.size
+        for (m in arc.members) {
+            val o = orig.get(m.name, m.type)
+            if (o != null && same(m, o)) n?.remove(key(m.name, m.type)) else changed = true
+        }
+        if (!changed) { edits.remove(path); notes.remove(path) }
+    }
+    private fun same(m: Member, o: Member): Boolean {
+        val a = m.raw; val b = o.raw
+        if (a != null && b != null && a.contentEquals(b)) return true
+        return m.size == o.size && m.data.contentEquals(o.data)
+    }
+
+    /** the current bytes of a member by its resource path, from any edited ARC first (MT shares resources by path) */
+    fun findMember(name: String, type: Int, prefer: String?, char: String?): Pair<String, Member>? {
+        for (p in listOfNotNull(prefer) + edits.keys.toList()) {
+            val a = edits[p] ?: (if (p == prefer) getArc(p) else null)
+            val m = a?.get(name, type)
+            if (m != null) return p to m
+        }
+        if (char != null) {
+            val dir = "nativeWii/rom/player/$char/"
+            val paths = heads(game.list(dir).filter { !it.second && it.first.endsWith(".arc") }.map { dir + it.first })
+            for (p in paths) if (heads.getValue(p).any { it.first == name && it.second == type }) return getArc(p).get(name, type)?.let { p to it }
+        }
+        return null
+    }
+
+    /** revert one member (row) or a whole file (row null) to the original; returns the toast text */
+    fun revertChange(path: String, row: ChangeRow?): String {
+        val label = if (row != null) "Kembalikan ${row.short}" else "Kembalikan ${path.substringAfterLast('/')}"
+        record(label) {
+            if (row == null) {
+                edits.remove(path); notes.remove(path)
+                hd.keys.filter { it.startsWith("$path|") }.forEach { hd.remove(it) }
+                return@record
+            }
+            hd.remove("$path|${row.name}")
+            val arc = edits[path] ?: return@record
+            val o = origArc(path).get(row.name, row.type); val i = arc.find(row.name, row.type)
+            if (o != null && i >= 0) arc.members[i].setData(o.data)
+            else if (o == null && i >= 0) arc.members.removeAt(i)          // added by the studio: removed
+            notes[path]?.remove(row.key)
+            pruneEdits(path)
+        }
+        return "$label."
+    }
+
+    /** member rows of the current edits (history.js changeRows) */
+    fun changeRows(): List<ChangeFile> {
+        val out = ArrayList<ChangeFile>()
+        val hdRows = LinkedHashMap<String, MutableList<ChangeRow>>()
+        for (p in edits.keys.sorted()) {
+            val rows = ArrayList<ChangeRow>()
+            for ((k, note) in notes[p] ?: emptyMap<String, String>()) {
+                val i = k.lastIndexOf(':')
+                rows.add(ChangeRow(k, k.substring(0, i), java.lang.Long.parseLong(k.substring(i + 1)).toInt(), note.ifEmpty { "diubah" }))
+            }
+            out.add(ChangeFile(p, p.substringAfterLast('/'), rows)); hdRows[p] = rows
+        }
+        // pictures kept only for the HD pack (their member is unchanged)
+        val hdOnly = LinkedHashMap<String, MutableList<ChangeRow>>()
+        for (h in hd.values) {
+            val k = key(h.member, ArcTypes.TEX)
+            if (edits.containsKey(h.path) && notes[h.path]?.containsKey(k) == true) continue
+            val row = ChangeRow(k, h.member, ArcTypes.TEX, "HD ${h.w}×${h.h}: ${h.note}", hd = true)
+            val rows = hdRows[h.path]
+            if (rows != null) rows.add(row) else hdOnly.getOrPut(h.path) { ArrayList() }.add(row)
+        }
+        for ((p, rows) in hdOnly) out.add(ChangeFile(p, p.substringAfterLast('/'), rows, hdOnly = true))
+        return out
+    }
+    /** the badge (files) and the drawer count (rows, at least one per file) */
+    fun changeCounts(): Pair<Int, Int> { val f = changeRows(); return f.size to f.sumOf { maxOf(1, it.rows.size) } }
+    val hasEdits: Boolean get() = edits.isNotEmpty() || hd.isNotEmpty()
+
+    /** files of the chosen translation base (path -> bytes; only those the patch changes), cached per path */
+    fun baseFiles(paths: Collection<String>, onProgress: ((Int, Int) -> Unit)? = null): Map<String, ByteArray> {
+        val b = base ?: return emptyMap()
+        val need = paths.filter { !baseCache.containsKey(it) }
+        if (need.isNotEmpty()) {
+            val m = b.open().use { Basepatch.readTranslationPatch(it, need, game, onProgress) }
+            for (p in need) baseCache[p] = m[p]
+        }
+        val out = LinkedHashMap<String, ByteArray>()
+        for (p in paths) baseCache[p]?.let { out[p] = it }
+        return out
+    }
+
+    companion object {
+        fun key(name: String, type: Int) = name + ":" + Integer.toUnsignedString(type)
+        fun short(n: String) = n.substringAfterLast('\\')
+    }
+}
+
+/** one undoable step: the edits before and after it, the paths whose content changed */
+class HistEntry internal constructor(val label: String, internal val before: History.Snap, internal val after: History.Snap, val paths: Set<String>, val time: Long)
+
+/** undo / redo for every change that goes into the mod (history.js): snapshots of the member lists, not the bytes */
+class History(private val s: Studio) {
+    internal class Snap(val edits: LinkedHashMap<String, Arc>, val notes: LinkedHashMap<String, LinkedHashMap<String, String>>, val hd: LinkedHashMap<String, HdPic>)
+    val undo = ArrayList<HistEntry>()
+    val redo = ArrayList<HistEntry>()
+    private var depth = 0
+    var version = 0; private set
+    var onChange: (() -> Unit)? = null
+    val canUndo get() = undo.isNotEmpty()
+    val canRedo get() = redo.isNotEmpty()
+
+    private fun cloneArc(a: Arc) = Arc(a.version, a.members.mapTo(ArrayList()) { it.snapshot() })
+    private fun snap() = Snap(LinkedHashMap(s.edits.mapValues { cloneArc(it.value) }), LinkedHashMap(s.notes.mapValues { LinkedHashMap(it.value) }), LinkedHashMap(s.hd))
+    private fun restore(x: Snap) {
+        s.edits = LinkedHashMap(x.edits.mapValues { cloneArc(it.value) })
+        s.notes = LinkedHashMap(x.notes.mapValues { LinkedHashMap(it.value) })
+        s.hd = LinkedHashMap(x.hd)
+    }
+    /** the paths whose content differs between two snapshots */
+    private fun diff(a: Snap, b: Snap): Set<String> {
+        val out = LinkedHashSet<String>()
+        for (p in a.edits.keys + b.edits.keys) {
+            val x = a.edits[p]; val y = b.edits[p]
+            if (x == null || y == null || x.members.size != y.members.size ||
+                x.members.indices.any { i -> val m = x.members[i]; val n = y.members[i]; m.name != n.name || m.type != n.type || m.ref !== n.ref }) out.add(p)
+        }
+        for (k in a.hd.keys + b.hd.keys) if (a.hd[k] !== b.hd[k]) out.add(k.substringBefore('|'))
+        return out
+    }
+
+    /** run fn as one undoable step (nested calls join the outer step) */
+    fun <T> record(label: String, fn: () -> T): T {
+        if (depth++ > 0) try { return fn() } finally { depth-- }
+        val before = snap()
+        try { return fn() } finally {
+            depth--
+            val after = snap(); val paths = diff(before, after)
+            if (paths.isNotEmpty()) {
+                undo.add(HistEntry(label, before, after, paths, System.currentTimeMillis()))
+                if (undo.size > MAX) undo.removeAt(0)
+                redo.clear(); version++
+                onChange?.invoke()
+            }
+        }
+    }
+    fun undo(): HistEntry? {
+        val e = undo.removeLastOrNull() ?: return null
+        restore(e.before); redo.add(e); version++; onChange?.invoke(); return e
+    }
+    fun redo(): HistEntry? {
+        val e = redo.removeLastOrNull() ?: return null
+        restore(e.after); undo.add(e); version++; onChange?.invoke(); return e
+    }
+    /** jump so that `n` steps are applied; returns the paths that changed */
+    fun goto(n: Int): Set<String> {
+        val paths = LinkedHashSet<String>()
+        while (undo.size > n) { val e = undo.removeAt(undo.size - 1); redo.add(e); paths.addAll(e.paths); restore(e.before) }
+        while (undo.size < n && redo.isNotEmpty()) { val e = redo.removeAt(redo.size - 1); undo.add(e); paths.addAll(e.paths); restore(e.after) }
+        version++; onChange?.invoke()
+        return paths
+    }
+
+    /** the Riwayat list, newest first: (steps applied when chosen, label, time, future?, now?) */
+    class Item(val n: Int, val label: String, val time: Long?, val future: Boolean, val now: Boolean)
+    fun items(): List<Item> {
+        val out = ArrayList<Item>()
+        redo.reversed().forEachIndexed { i, e -> out.add(Item(undo.size + redo.size - i, e.label, e.time, future = true, now = false)) }
+        undo.reversed().forEachIndexed { i, e -> out.add(Item(undo.size - i, e.label, e.time, future = false, now = i == 0)) }
+        out.add(Item(0, "Awal (game asli)", null, future = false, now = undo.isEmpty()))
+        return out
+    }
+
+    companion object { const val MAX = 120 }
+}

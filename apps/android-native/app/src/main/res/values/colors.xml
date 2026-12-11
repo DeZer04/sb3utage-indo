@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- docs/assets/site.css bg colour, behind the system bars before Compose draws -->
+    <color name="page">#F3F4F6</color>
+</resources>

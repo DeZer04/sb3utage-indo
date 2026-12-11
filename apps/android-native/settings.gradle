@@ -1,0 +1,10 @@
+// SB3Utage Mod Studio, native Android (Kotlin + Compose + GLES 3). See PLAN.md.
+pluginManagement {
+    repositories { google(); mavenCentral(); gradlePluginPortal() }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories { google(); mavenCentral() }
+}
+rootProject.name = 'SB3UModStudioNative'
+include ':core', ':disc', ':render', ':app'
