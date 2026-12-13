@@ -921,9 +921,27 @@ public final class GameActivity extends SDLActivity
      * a save import. The start screen does it and opens the game again; `file` goes with an import.
      */
     void toLauncher(String action, String file) {
-        final Intent intent = new Intent(this, LauncherActivity.class).putExtra(LauncherActivity.EXTRA_ACTION, action);
+        final Intent intent = launcherIntent().putExtra(LauncherActivity.EXTRA_ACTION, action);
         if (file != null) intent.putExtra(LauncherActivity.EXTRA_FILE, file);
         startActivity(intent);
+    }
+
+    /** Opened through RecompLauncher (LauncherActivity.EXTRA_RECOMPLAUNCHER), at start or when brought back. */
+    private boolean recompLauncher;
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (LauncherActivity.fromRecompLauncher(intent)) recompLauncher = true;
+    }
+
+    /** To the start screen, with RecompLauncher's mark when the game came from there (no update check then). */
+    private Intent launcherIntent() {
+        final Intent intent = new Intent(this, LauncherActivity.class);
+        if (recompLauncher || LauncherActivity.fromRecompLauncher(getIntent())) {
+            intent.putExtra(LauncherActivity.EXTRA_RECOMPLAUNCHER, "1");
+        }
+        return intent;
     }
 
     /** "Restart": the game starts again in a fresh process, so settings read at start apply. */
@@ -1330,7 +1348,7 @@ public final class GameActivity extends SDLActivity
      */
     void restartForSession() {
         runOnUiThread(() -> {
-            final Intent intent = new Intent(this, LauncherActivity.class)
+            final Intent intent = launcherIntent()
                     .putExtra(LauncherActivity.EXTRA_RESTART_GAME, true)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             startActivity(intent);

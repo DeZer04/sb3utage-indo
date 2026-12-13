@@ -62,6 +62,15 @@ public final class LauncherActivity extends Activity {
     /** The first page's mod list (the game's Mods tab): the running game is ended first. */
     static final String ACTION_MODS = "mods";
     static final String EXTRA_FILE = "file";
+    /**
+     * "1" when RecompLauncher opened the app (its Play, docs/ANDROID.md there): it installs and updates the APK
+     * itself, so no update check runs, at start or by hand. The game passes it back on each trip here.
+     */
+    static final String EXTRA_RECOMPLAUNCHER = "RECOMPLAUNCHER";
+
+    static boolean fromRecompLauncher(Intent intent) {
+        return intent != null && "1".equals(intent.getStringExtra(EXTRA_RECOMPLAUNCHER));
+    }
 
     /** The app's name wherever it is shown; never translated. */
     static final String APP = "SB3Utage";
@@ -100,6 +109,9 @@ public final class LauncherActivity extends Activity {
     /** Gone to allow "All files access" before playing (the log goes to /sdcard): carry on on the way back. */
     private boolean waitingPlayAccess;
     private static final String STATE_WAITING_PLAY_ACCESS = "waiting_play_access";
+    /** Opened by RecompLauncher (EXTRA_RECOMPLAUNCHER): no update check. */
+    private boolean byRecompLauncher;
+    private static final String STATE_RECOMPLAUNCHER = "recomplauncher";
     /** The required "All files access" sheet is on screen. */
     private Sheet accessSheet;
 
@@ -164,6 +176,7 @@ public final class LauncherActivity extends Activity {
             waitingUpdate = Updater.Release.from(savedInstanceState.getBundle(STATE_WAITING_UPDATE));
             waitingFileAccess = savedInstanceState.getBoolean(STATE_WAITING_FILE_ACCESS, false);
             waitingPlayAccess = savedInstanceState.getBoolean(STATE_WAITING_PLAY_ACCESS, false);
+            byRecompLauncher = savedInstanceState.getBoolean(STATE_RECOMPLAUNCHER, false);
         }
         if (!handleIntent(getIntent())) {
             // An ordinary start (the app icon), not one the game asked for: with Start Game Directly no wait for Play.
@@ -183,6 +196,7 @@ public final class LauncherActivity extends Activity {
     /** What the game asked for (restart, new game file, update check). False: an ordinary start. */
     private boolean handleIntent(Intent intent) {
         if (intent == null) return false;
+        if (fromRecompLauncher(intent)) byRecompLauncher = true;
         if (intent.getBooleanExtra(EXTRA_RESTART_GAME, false)) {
             intent.removeExtra(EXTRA_RESTART_GAME);
             checked = notesDone = warned = true;
@@ -339,7 +353,9 @@ public final class LauncherActivity extends Activity {
 
     private void openGame() {
         // A game waiting in the background comes back; otherwise a new one starts.
-        startActivity(new Intent(this, GameActivity.class).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+        final Intent game = new Intent(this, GameActivity.class).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+        if (byRecompLauncher) game.putExtra(EXTRA_RECOMPLAUNCHER, "1");  // the game hands it back on its trips here
+        startActivity(game);
         finish();
         overridePendingTransition(0, 0);
     }
@@ -673,6 +689,7 @@ public final class LauncherActivity extends Activity {
         }
         outState.putBoolean(STATE_WAITING_FILE_ACCESS, waitingFileAccess);
         outState.putBoolean(STATE_WAITING_PLAY_ACCESS, waitingPlayAccess);
+        outState.putBoolean(STATE_RECOMPLAUNCHER, byRecompLauncher);
     }
 
     @Override
@@ -955,6 +972,17 @@ public final class LauncherActivity extends Activity {
             if (!automatic) {
                 message(Tr.t("Updates are sent by hand for now"),
                         Tr.t("New versions come straight from the developer. Install the new APK over this one; "
+                                + "your settings and saves stay."), this::finishCheck);
+            } else {
+                finishCheck();
+            }
+            return;
+        }
+        // Opened by RecompLauncher: it installs every new release itself, so nothing is looked for here.
+        if (byRecompLauncher) {
+            if (!automatic) {
+                message(Tr.t("Updated by RecompLauncher"),
+                        Tr.t("RecompLauncher installs each new version of the app itself. Update it there; "
                                 + "your settings and saves stay."), this::finishCheck);
             } else {
                 finishCheck();

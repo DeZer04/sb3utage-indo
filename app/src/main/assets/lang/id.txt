@@ -134,6 +134,8 @@ English	English
 Bahasa Indonesia	Bahasa Indonesia
 Updates are sent by hand for now	Update sementara dikirim manual
 New versions come straight from the developer. Install the new APK over this one; your settings and saves stay.	Versi baru dikirim langsung oleh pengembang. Pasang APK baru di atas yang ini; setelan dan save tetap aman.
+Updated by RecompLauncher	Diupdate lewat RecompLauncher
+RecompLauncher installs each new version of the app itself. Update it there; your settings and saves stay.	RecompLauncher memasang sendiri setiap versi baru aplikasi ini. Update lewat RecompLauncher; setelan dan save tetap aman.
 Added	Baru
 Fixed	Diperbaiki
 Known issues	Masalah yang diketahui
