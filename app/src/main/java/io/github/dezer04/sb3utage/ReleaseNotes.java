@@ -33,11 +33,12 @@ final class ReleaseNotes {
     }
 
     private static final Entry[] ALL = {
-        new Entry("1.0.8.1", "Mods, faster ISO and RVZ reading, low-memory phones", "2026-12-11",
+        new Entry("1.0.8.1", "Mods, faster ISO and RVZ reading, low-memory phones", "2026-12-13",
                 new String[] {
                     "Mods on the first page: install mods made with the Mod Studio (.sb3umod files from the Download folder or SB3Utage/Mods), switch each on or off and set their order. They play over the translation patch in use, and Start Without Mods is there if one causes trouble.",
                     "Texture packs made for Dolphin look better from afar: their textures get mip levels (less shimmer), more kinds of DDS files are read, and a pack's textures come before the patch's. The app warns when a pack was made for another game version or patch.",
                     "Playing straight from an ISO or RVZ file reads the game file faster: in bigger pieces, several at once and ahead of time, with a larger cache on phones with more memory.",
+                    "Opened from RecompLauncher, the app doesn't look for updates itself (at start or with Check for Updates): RecompLauncher installs each new version.",
                 },
                 new String[] {
                     "On phones with little memory (such as a vivo with a PowerVR GPU and 4 GB of RAM) the game could close in a battle when the GPU ran out of memory, as it could since 1.0.6: it now lets go of what it can build again and goes on, keeps fewer shaders and smaller caches there, and frees memory when Android asks. If it still runs out, the next start lowers Render Resolution a step, then turns HD Textures off.",

@@ -2,7 +2,7 @@
 
 The app shows these under **What's New** (in Indonesian or English, as the app is set). Earlier versions: the [Releases](../../releases) page and What's New in the app.
 
-## 1.0.8.1 — Mod, file ISO dan RVZ dibaca lebih cepat, HP memori kecil (2026-12-11)
+## 1.0.8.1 — Mod, file ISO dan RVZ dibaca lebih cepat, HP memori kecil (2026-12-13)
 
 ### Bahasa Indonesia
 
@@ -10,6 +10,7 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 - Mod di halaman awal: pasang mod buatan Mod Studio (file .sb3umod dari folder Download atau SB3Utage/Mods), nyalakan atau matikan masing-masing, dan atur urutannya. Mod dimainkan di atas patch terjemahan yang dipakai, dan Mulai Tanpa Mod tersedia kalau ada mod yang bermasalah.
 - Paket tekstur buatan Dolphin terlihat lebih baik dari jauh: teksturnya mendapat level mip (tidak berkilau-kilau), lebih banyak jenis file DDS yang terbaca, dan tekstur paket didahulukan dari tekstur patch. Aplikasi memberi peringatan kalau paket dibuat untuk versi game atau patch lain.
 - Main langsung dari file ISO atau RVZ membaca file game lebih cepat: dalam potongan lebih besar, beberapa sekaligus dan lebih dulu, dengan cache lebih besar di HP yang memorinya lebih besar.
+- Dibuka lewat RecompLauncher, aplikasi tidak mencari update sendiri (saat mulai maupun lewat Cek Update): RecompLauncher yang memasang setiap versi baru.
 
 #### Diperbaiki
 - Di HP dengan memori kecil (misalnya vivo dengan GPU PowerVR dan RAM 4 GB) game bisa tertutup di battle saat memori GPU habis, seperti sejak 1.0.6: sekarang game melepas apa yang bisa dibuat ulang lalu lanjut, menyimpan lebih sedikit shader dan cache yang lebih kecil di sana, dan membebaskan memori saat Android memintanya. Kalau masih habis juga, start berikutnya menurunkan Resolusi Render satu tingkat, lalu mematikan Tekstur HD.
@@ -29,6 +30,7 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 - Mods on the first page: install mods made with the Mod Studio (.sb3umod files from the Download folder or SB3Utage/Mods), switch each on or off and set their order. They play over the translation patch in use, and Start Without Mods is there if one causes trouble.
 - Texture packs made for Dolphin look better from afar: their textures get mip levels (less shimmer), more kinds of DDS files are read, and a pack's textures come before the patch's. The app warns when a pack was made for another game version or patch.
 - Playing straight from an ISO or RVZ file reads the game file faster: in bigger pieces, several at once and ahead of time, with a larger cache on phones with more memory.
+- Opened from RecompLauncher, the app doesn't look for updates itself (at start or with Check for Updates): RecompLauncher installs each new version.
 
 #### Fixed
 - On phones with little memory (such as a vivo with a PowerVR GPU and 4 GB of RAM) the game could close in a battle when the GPU ran out of memory, as it could since 1.0.6: it now lets go of what it can build again and goes on, keeps fewer shaders and smaller caches there, and frees memory when Android asks. If it still runs out, the next start lowers Render Resolution a step, then turns HD Textures off.
