@@ -104,6 +104,31 @@ object Gx {
             ZMode(zm and 1, (zm shr 1) and 7, (zm shr 4) and 1, R.containsKey(0x40)))
     }
 
+    /**
+     * The TEV stage that puts the colour texture into the output, or -1 (gx.js colourStage): a stage that samples a
+     * texture by its UVs (texgen from TEX0..7) in its colour combiner, lit (texture x light) first. A mask is skipped:
+     * a texture whose result the next stage reading it only keeps multiplied by another texture, like the _MM of the
+     * game's METAL / ALPHA materials (the colour is their _BM, _MM shapes the sphere-map shine).
+     */
+    fun colourStage(gx: GxState?): Int {
+        if (gx == null) return -1
+        val S = gx.stages; val ZERO = 15; val TEX = 8
+        fun byUV(st: TevStage): Boolean { val tg = gx.texgens.getOrNull(st.coord); return st.tex != 0 && (tg == null || tg.src in 5..12) }
+        fun usesTex(c: TevOp) = TEX in intArrayOf(c.a, c.b, c.c, c.d)
+        fun lit(c: TevOp) = intArrayOf(c.a, c.b, c.c, c.d).any { it == 10 || it == 11 }
+        fun mask(i: Int): Boolean {
+            val r = 2 * S[i].color.dest
+            for (j in i + 1 until S.size) {
+                val c = S[j].color; val f = intArrayOf(c.a, c.b, c.c)
+                if (r !in f && c.d != r) { if (c.dest == S[i].color.dest) return true; continue }
+                return c.d != r && c.a == ZERO && S[j].tex != 0 && ((c.b == r && c.c == TEX) || (c.b == TEX && c.c == r))
+            }
+            return false
+        }
+        val cand = S.indices.filter { byUV(S[it]) && usesTex(S[it].color) && !mask(it) }
+        return cand.firstOrNull { lit(S[it].color) } ?: cand.firstOrNull() ?: -1
+    }
+
     // -------------------------------------------------------------------------------------------- GLSL
     private val KC = arrayOf("1.0", "0.875", "0.75", "0.625", "0.5", "0.375", "0.25", "0.125")
     private fun kcol(sel: Int): String = when {

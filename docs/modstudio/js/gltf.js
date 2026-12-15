@@ -9,6 +9,7 @@
 // Blender) and marks the file (asset.extras.sb3u.unit = 100); import scales by 100 unless told otherwise.
 // Axes: both are Y-up with the character facing +Z, so nothing is rotated.
 import { zlibSync, unzlibSync, strToU8, strFromU8 } from '../vendor/fflate-0.8.2/fflate.esm.js';
+import { colourStage } from './gx.js';
 
 const UNIT = 0.01;           // game cm -> glTF m
 
@@ -65,16 +66,13 @@ export function decodePng(b) {
 }
 
 // ------------------------------------------------------------------------------------------------ export
-/** the layer of a material that carries the colour: the texture of the first lit stage that samples by UV */
+/**
+ * the layer of a material that carries the colour (as mdl0build.js colourLayer: the stage gx.js colourStage finds, the
+ * _BM of the METAL / ALPHA materials and not their _MM shine mask), else a _BM / _MM, else the first
+ */
 export function colourLayerOf(mat) {
-  const gx = mat.gx;
-  if (gx) for (const st of gx.stages) {
-    if (!st.tex) continue;
-    const tg = gx.texgens[st.coord];
-    if (tg && (tg.src === 1 || tg.src === 3 || tg.src === 4)) continue;
-    const c = st.color;
-    if ([c.a, c.b, c.c, c.d].includes(8)) { const L = mat.layers.find(l => l.map === st.map); if (L) return L; }
-  }
+  const st = colourStage(mat.gx);
+  if (st >= 0) { const L = mat.layers.find(l => l.map === mat.gx.stages[st].map); if (L) return L; }
   return mat.layers.find(l => /_BM\d*$/i.test(l.tex)) || mat.layers.find(l => /_MM\d*$/i.test(l.tex)) || mat.layers[0] || null;
 }
 const m34to44 = m => [m[0], m[4], m[8], 0, m[1], m[5], m[9], 0, m[2], m[6], m[10], 0, m[3], m[7], m[11], 1];   // row 3x4 -> column-major 4x4

@@ -77,6 +77,32 @@ export function parseGX(d, mo) {
   };
 }
 
+/**
+ * The TEV stage that puts the colour texture into the output, or -1: a stage that samples a texture by its UVs (a
+ * texgen from TEX0..7, not a sphere map) in its colour combiner, lit (texture x light) first. A mask is skipped: a texture whose result the next
+ * stage reading it only keeps multiplied by another texture, like the _MM of the game's METAL / ALPHA materials
+ * (stage 0 _MM x light, stage 1 sphere map x that, stage 2 + _BM x light: the colour is _BM, _MM shapes the shine).
+ */
+export function colourStage(gx) {
+  if (!gx) return -1;
+  const S = gx.stages, ZERO = 15, TEX = 8;
+  const byUV = st => { const tg = gx.texgens[st.coord]; return st.tex && (!tg || (tg.src >= 5 && tg.src <= 12)); };   // TEX0..7
+  const usesTex = c => [c.a, c.b, c.c, c.d].includes(TEX);
+  const lit = c => [c.a, c.b, c.c, c.d].some(x => x === 10 || x === 11);
+  const mask = i => {
+    const r = 2 * S[i].color.dest;                   // the colour input of the register the stage writes (cprev 0, c0 2 ...)
+    for (let j = i + 1; j < S.length; j++) {
+      const c = S[j].color, f = [c.a, c.b, c.c];
+      if (!f.includes(r) && c.d !== r) { if (c.dest === S[i].color.dest) return true; continue; }   // overwritten unread
+      return c.d !== r && c.a === ZERO && S[j].tex && ((c.b === r && c.c === TEX) || (c.b === TEX && c.c === r));
+    }
+    return false;
+  };
+  const cand = S.map((st, i) => i).filter(i => byUV(S[i]) && usesTex(S[i].color) && !mask(i));
+  const k = cand.find(i => lit(S[i].color));
+  return k !== undefined ? k : cand.length ? cand[0] : -1;
+}
+
 // ------------------------------------------------------------------------------------------------ GLSL
 const KC = ['1.0', '0.875', '0.75', '0.625', '0.5', '0.375', '0.25', '0.125'];
 function kcol(sel) {

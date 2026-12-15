@@ -2,8 +2,9 @@
 // reproducible test mods and the in-game proofs:
 //   node tools/modstudio/model3d_mod.mjs <extracted disc files/ root> <recipe.json> <out dir> [--python]
 // recipe: {id, name, version, author, description?, edits: [{arc, rmd, glb, mode: "add"|"replace", replace?: part
-//   name or "*", attach: "rigid"|"skin", joint?, material, texture: "glb"|"base", texSize?, noEnv?, alphaTest?,
-//   doubleSided?, maxInf?, offset?: [x, y, z] cm, rotate?: [x, y, z] degrees, scale?, name?}]}
+//   name or "*", attach: "rigid"|"skin", joint?, material, texture: "glb"|"base", texSize?, noEnv?, bright2x?, alphaTest?,
+//   doubleSided?, maxInf?, offset?: [x, y, z] cm, rotate?: [x, y, z] degrees, scale?, name?} | {arc, rmd, hide: part name
+//   or [names]} (the panel's eye button: the part's draw entries go, its geometry stays)]}
 // Writes <id>.sb3umod, <id>-riivolution.zip and riiv/ (the zip unpacked, for the bot Dolphin). With --python the
 // package is also checked and applied by tools/sb3umod (Python) and its ARC members compared with the JS apply.
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, rmSync } from 'node:fs';
@@ -13,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { Arc, TYPES } from '../../docs/modstudio/js/arc.js';
 import { MapGame } from '../../docs/modstudio/js/game.js';
 import { readModel, writeModel } from '../../docs/modstudio/js/mdl0doc.js';
+import { hideObject } from '../../docs/modstudio/js/mdl0build.js';
 import { readGlb, gltfPrimitives, gltfImage, gltfUnit, decodePng } from '../../docs/modstudio/js/gltf.js';
 import { mergeImport, encodeTexture, applyImport } from '../../docs/modstudio/js/m3dmesh.js';
 import { buildPackage, readPackage, applyPackages, riivolutionZip, riivolutionXml } from '../../docs/modstudio/js/sb3umod.js';
@@ -42,6 +44,17 @@ for (const e of R.edits) {
   if (!edits.has(e.arc)) edits.set(e.arc, Arc.parse(await game.read(e.arc)));
   const arc = edits.get(e.arc), m = arc.get(e.rmd, TYPES.RMD);
   if (!m) throw new Error('RMD tidak ada: ' + e.rmd);
+  if (e.hide) {
+    const doc = readModel(m.data);
+    for (const nm of [].concat(e.hide)) {
+      const k = doc.objects.findIndex(o => o.name === nm);
+      if (k < 0) throw new Error('bagian tidak ditemukan: ' + nm);
+      hideObject(doc, k);
+    }
+    m.setData(writeModel(doc));
+    log.push(`${e.arc.split('/').pop()} ${e.rmd.split('\\').pop()}: hidden ${[].concat(e.hide).join(', ')}`);
+    continue;
+  }
   const g = readGlb(new Uint8Array(readFileSync(e.glb))), prims = gltfPrimitives(g), unit = e.unit || gltfUnit(g);
   const images = new Map();
   for (const p of prims) if (p.material && p.material.texture >= 0 && !images.has(p.material.texture)) {
@@ -58,7 +71,7 @@ for (const e of R.edits) {
   const tex = img ? await encodeTexture(img, e.texSize || 256, !!e.alphaTest) : null;
   const doc = readModel(m.data);
   const joint = e.joint || prims.map(p => p.parentJoint || (p.ancestors || [])[0]).find(Boolean);
-  const r = applyImport(doc, arc, e.rmd, { mesh, skin, joint, baseMat: e.material, tex, noEnv: e.noEnv !== false, alphaTest: !!e.alphaTest,
+  const r = applyImport(doc, arc, e.rmd, { mesh, skin, joint, baseMat: e.material, tex, noEnv: e.noEnv !== false, bright2x: e.bright2x, alphaTest: !!e.alphaTest,
     doubleSided: !!e.doubleSided, maxInf: e.maxInf || 4, replace: e.mode === 'replace' ? (e.replace || '*') : null,
     name: e.name || (e.mode === 'replace' ? 'm3d_replace' : 'm3d_' + imp.file.replace(/\.(glb|gltf)$/i, '')) });
   m.setData(writeModel(doc));

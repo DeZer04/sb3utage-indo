@@ -10,7 +10,7 @@ import path from 'node:path';
 import { Arc, TYPES } from '../../docs/modstudio/js/arc.js';
 import { parseRmd } from '../../docs/modstudio/js/rmd.js';
 import { readModel, writeModel } from '../../docs/modstudio/js/mdl0doc.js';
-import { addMesh, cloneMaterial, boneTable, hideObject, removeObject, readDraws, colourLayer } from '../../docs/modstudio/js/mdl0build.js';
+import { addMesh, cloneMaterial, boneTable, hideObject, removeObject, readDraws, colourLayer, vertexColourLit } from '../../docs/modstudio/js/mdl0build.js';
 
 const args = process.argv.slice(2);
 const root = args[0], out = args.includes('--out') ? args[args.indexOf('--out') + 1] : null;
@@ -81,6 +81,20 @@ for (const [pl, f] of files) {
   const colour = doc.materials[mi].layers[colourLayer(doc, mi)].tex;
   const cm = cloneMaterial(doc, mi, { name: 'acc_test', tex: colour, noEnv: true });
   ok(doc.materials[cm].raw[0x16] === 2, `${f}: clone has 2 TEV stages`);
+  // every drawn material: the colour layer is the _BM when the material has one (not the _MM shine mask), and a clone
+  // without env map names its texture map in the slot of the coordinate its stage samples (ResTev +0x10, by texcoord:
+  // the game scales that coordinate by that map's size; a wrong slot = the Kasuga bunny suit sampled at UV / 2)
+  const dm = readModel(rm.data), dr2 = readDraws(dm);
+  dm.materials.slice().forEach((m2, i2) => {
+    if (!dr2.some(d => d.mat === be32i(m2.raw, 0x0C)) || !m2.layers.length || m2.shader < 0) return;
+    const cl = colourLayer(dm, i2);
+    if (m2.layers.some(L => /_BM\d*$/i.test(L.tex))) ok(/_BM\d*$/i.test(m2.layers[cl].tex), `${f} ${m2.name}: colour layer ${m2.layers[cl].tex} is a _BM`);
+    const c2 = cloneMaterial(dm, i2, { name: m2.name + '_t', tex: m2.layers[cl].tex, noEnv: true }), sh = dm.shaders[dm.materials[c2].shader].raw;
+    let o28 = -1;
+    for (let p = 0x20; p + 5 <= sh.length; p++) if (sh[p] === 0x61 && sh[p + 1] === 0x28) { o28 = (sh[p + 2] << 16) | (sh[p + 3] << 8) | sh[p + 4]; break; }
+    const map = o28 & 7, coord = (o28 >> 3) & 7, want = Array.from({ length: 8 }, (_, k) => (k === coord ? map : 0xFF));
+    ok(o28 >= 0 && want.every((v, k) => sh[0x10 + k] === v), `${f} ${m2.name}: clone texcoord ${coord} -> map ${map} (${[...sh.slice(0x10, 0x18)]})`);
+  });
   const hx = hb.bind[3], hy = hb.bind[7], hz = hb.bind[11];
   const bx = box(hx, hy + 22, hz, 9, 4, 9);
   const rep = addMesh(doc, { ...bx, bone: hb.i }, { name: 'hat_test', material: cm, cloneOf: mi });
@@ -95,6 +109,8 @@ for (const [pl, f] of files) {
   ok(!sameObjects(orig, back), `${f}: old objects unchanged (${sameObjects(orig, back)})`);
   const hat = back.objects.find(o => o.name === 'hat_test');
   ok(hat && hat.tris === 12, `${f}: hat has 12 triangles`);
+  // a material lit by the vertex colour gets white vertex colours for a mesh without any (the box has none)
+  if (hat) ok(!vertexColourLit(doc, cm) || (hat.geometry.col && hat.geometry.col.every(v => v === 1)), `${f}: hat has white vertex colours (${doc.materials[cm].name} lit by vertex colour)`);
   if (hat) {
     // every input corner is found among the decoded positions (quantisation <= 1/128 cm), all on the head bone
     const g = hat.geometry;

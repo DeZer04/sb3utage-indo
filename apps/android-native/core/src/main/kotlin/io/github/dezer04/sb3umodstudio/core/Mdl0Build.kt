@@ -163,7 +163,7 @@ object Mdl0Build {
             val st = gx?.stages?.firstOrNull { it.tex != 0 && it.map == map }
             val coord = st?.coord ?: 0
             val sh = doc.shaders[s.shader].raw.copyOf()
-            basicShader(sh, map, coord, opts.bright2x != false && opts.tex == null)
+            basicShader(sh, map, coord, opts.bright2x != false)   // x2 as the game's materials, also for new textures
             sh.put32(0x08, doc.shaders.size)
             doc.shaders.add(DocShader(sh))
             shader = doc.shaders.size - 1
@@ -177,18 +177,16 @@ object Mdl0Build {
         return doc.materials.size - 1
     }
 
-    /** the layer that carries the colour: the texture of the lit stage, else a _BM / _MM, else 0 */
+    /**
+     * the layer that carries the colour: the texture of the stage Gx.colourStage finds (the _BM of the METAL / ALPHA
+     * materials, not the _MM that only masks the sphere map), else a _BM / _MM, else 0
+     */
     fun colourLayer(doc: Mdl0Doc, mi: Int): Int {
         val mt = doc.materials[mi]; val gx = Gx.parse(materialBytes(doc, mi), 0)
         val lo = Mdl0Docs.layerOff(mt)
         fun mapOf(k: Int) = mt.raw.s32(lo + 0x34 * k + 0x10)
-        if (gx != null) for (st in gx.stages) {
-            if (st.tex == 0) continue
-            val tg = gx.texgens.getOrNull(st.coord)
-            if (tg != null && (tg.src == 1 || tg.src == 3 || tg.src == 4)) continue
-            val c = st.color
-            if (8 in intArrayOf(c.a, c.b, c.c, c.d)) { val k = mt.layers.indices.indexOfFirst { mapOf(it) == st.map }; if (k >= 0) return k }
-        }
+        val st = Gx.colourStage(gx)
+        if (st >= 0) { val k = mt.layers.indices.indexOfFirst { mapOf(it) == gx!!.stages[st].map }; if (k >= 0) return k }
         val k = mt.layers.indexOfFirst { Regex("_BM\\d*$", RegexOption.IGNORE_CASE).containsMatchIn(it.tex) }
         return if (k >= 0) k else maxOf(0, mt.layers.indexOfFirst { Regex("_MM\\d*$", RegexOption.IGNORE_CASE).containsMatchIn(it.tex) })
     }
@@ -201,11 +199,16 @@ object Mdl0Build {
         if (sh != null) { sh.copyInto(b, dlAt + mt.dl.size); b.put32(0x28, dlAt + mt.dl.size) } else b.put32(0x28, 0)
         return b
     }
+    /**
+     * two stages: texture (map, coord) x light, then x2 / x1. +0x10 is the texture map of each texture coordinate
+     * (ResTev texCoordToTexMapID, 0xFF unused): the game sets the coordinate's scale from that map's size, so the map
+     * goes in the coordinate's slot (a coordinate left at 0xFF keeps the previous draw's scale: the Kasuga bunny bug)
+     */
     private fun basicShader(sh: ByteArray, map: Int, coord: Int, x2: Boolean) {
         val out = ByteArray(sh.size)
         sh.copyInto(out, 0, 0, 0x20)
         out[0x0C] = 2
-        out.fill(0xFF.toByte(), 0x10, 0x18); out[0x10] = map.toByte()
+        out.fill(0xFF.toByte(), 0x10, 0x18); out[0x10 + coord] = map.toByte()
         var p = 0x20; var q = 0x20
         while (p < sh.size && !(sh.u8(p) == 0x61 && p + 1 < sh.size && sh.u8(p + 1) == 0x27)) {
             if (sh.u8(p) == 0x61) { sh.copyInto(out, q, p, minOf(sh.size, p + 5)); q += 5; p += 5 } else p++
@@ -248,6 +251,9 @@ object Mdl0Build {
         var index = mesh.index; var nv = mesh.pos.size / 3
         val nrm0 = mesh.nrm ?: computeNormals(mesh.pos, index)
         var pos = mesh.pos; var nrm = nrm0; var uv = mesh.uv; var col = mesh.col; var joints = mesh.joints; var weights = mesh.weights
+        // a material lit from the vertex colour (the game's hair) gets white ones when the mesh has none (else the GPU
+        // reads whatever colour it last had: Dolphin white, the Wii undefined)
+        if (col == null && vertexColourLit(doc, mi)) col = FloatArray(nv * 4) { 1f }
         if (opts.doubleSided) {
             fun dup(a: FloatArray, neg: Boolean = false): FloatArray { val o = FloatArray(a.size * 2); a.copyInto(o); for (i in a.indices) o[a.size + i] = if (neg) -a[i] else a[i]; return o }
             pos = dup(pos); nrm = dup(nrm, true); uv = uv?.let { dup(it) }; col = col?.let { dup(it) }
@@ -422,6 +428,11 @@ object Mdl0Build {
         var best = -1
         doc.objects.forEachIndexed { i, o -> if (fits(o) && (best < 0 || o.head.be32(0x44) > doc.objects[best].head.be32(0x44))) best = i }
         return maxOf(0, best)
+    }
+    /** whether a material's light channel 0 takes its material colour or alpha from the vertex colour */
+    fun vertexColourLit(doc: Mdl0Doc, mi: Int): Boolean {
+        val ch = Gx.parse(materialBytes(doc, mi), 0)?.chans?.getOrNull(0) ?: return false
+        return (ch.ctrlC and 1L) != 0L || (ch.ctrlA and 1L) != 0L
     }
     fun envTexgens(doc: Mdl0Doc, mi: Int): List<Int> {
         val gx = Gx.parse(materialBytes(doc, mi), 0) ?: return emptyList()

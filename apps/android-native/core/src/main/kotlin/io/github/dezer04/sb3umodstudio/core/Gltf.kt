@@ -81,16 +81,10 @@ object Gltf {
     }
 
     // -------------------------------------------------------------------------------------------- export
-    /** the layer of a material that carries the colour (the first lit stage that samples by UV) */
+    /** the layer of a material that carries the colour (as Mdl0Build.colourLayer: the stage Gx.colourStage finds) */
     fun colourLayerOf(mat: Material): TexLayer? {
-        val gx = mat.gx
-        if (gx != null) for (st in gx.stages) {
-            if (st.tex == 0) continue
-            val tg = gx.texgens.getOrNull(st.coord)
-            if (tg != null && (tg.src == 1 || tg.src == 3 || tg.src == 4)) continue
-            val c = st.color
-            if (8 in intArrayOf(c.a, c.b, c.c, c.d)) { mat.layers.firstOrNull { it.map == st.map }?.let { return it } }
-        }
+        val gx = mat.gx; val st = Gx.colourStage(gx)
+        if (gx != null && st >= 0) mat.layers.firstOrNull { it.map == gx.stages[st].map }?.let { return it }
         return mat.layers.firstOrNull { Regex("_BM\\d*$", RegexOption.IGNORE_CASE).containsMatchIn(it.tex) }
             ?: mat.layers.firstOrNull { Regex("_MM\\d*$", RegexOption.IGNORE_CASE).containsMatchIn(it.tex) } ?: mat.layers.firstOrNull()
     }

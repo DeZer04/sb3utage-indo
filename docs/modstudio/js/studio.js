@@ -47,7 +47,8 @@ S.onTextureEdited = (...a) => { for (const f of texListeners) { try { f(...a); }
 const nextFrame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
 function log(t) { const l = $('modLog'); if (l) { l.textContent += t + '\n'; l.scrollTop = l.scrollHeight; } }
 function download(bytes, name, type = 'application/octet-stream') {
-  const url = URL.createObjectURL(bytes instanceof Blob ? bytes : new Blob([bytes], { type }));
+  const blob = bytes instanceof Blob ? bytes : new Blob([bytes], { type });
+  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
@@ -190,6 +191,9 @@ $('pickDisc').parentElement.addEventListener('click', async e => {
   try { hs = await window.showOpenFilePicker({ id: 'sb3u-disc', types: [{ description: 'Disc Wii', accept: { 'application/octet-stream': ['.rvz', '.iso', '.wia'] } }] }); } catch { return; }
   openFileHandle(hs[0]);
 });
+// inside an app the start page doesn't talk about browsers
+const inApp = /\bElectron\//.test(navigator.userAgent) ? 'Windows' : '';
+if (inApp) { $('startWhere').textContent = `Beta · aplikasi ${inApp}, berjalan tanpa internet`; $('startBrowser').hidden = true; }
 $('pickFolder').onclick = async () => {
   if (fsa.dir) {
     let h;

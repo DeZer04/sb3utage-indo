@@ -10,7 +10,7 @@
 //   - single-matrix objects (weapons) have no matrix indices: their vertices are in that bone's space.
 import { be16, be32, s32, s16, f32, put16, put32, putf32, latin1 } from './bin.js';
 import { layerOff, ARRAYS } from './mdl0doc.js';
-import { parseGX } from './gx.js';
+import { parseGX, colourStage } from './gx.js';
 
 const MAX_SLOTS = 10;
 const m34 = (r, o) => { const m = new Float64Array(12); for (let k = 0; k < 12; k++) m[k] = f32(r, o + 4 * k); return m; };
@@ -128,13 +128,15 @@ function growBounds(doc, min, max) {
 export function addTexturePath(doc, path) { if (!doc.texPaths.includes(path)) doc.texPaths = doc.texPaths.concat([path]); }
 
 // ------------------------------------------------------------------------------------------------ materials
-// stage 0: texture x light; stage 1: + x light alpha, then x2 as the game's skin materials (pl000-face-skin) for its
-// half-bright textures, or x1 for a normally exposed texture (a creator's PNG / Blender image)
+// stage 0: texture x light; stage 1: x (1 + light alpha), then x2 as the game's own last stage (METAL / ALPHA / skin
+// materials: (_BM x light + shine) x (1 + light alpha) x 2) for its half-bright textures, or x1 (bright2x: false) for a
+// texture exposed for a plain viewer. x2 is the default for new textures too: the studio exports the game's _BM as the
+// part's texture, and a repaint of it at x1 came out about half as bright as the parts around it (the Kasuga headband)
 const BASIC_TEV = { c0: 0x08f8af, c1: 0x18f0b0, c1x1: 0x08f0b0, a0: 0x08ffc0, a1: 0x081ff0 };
 /**
  * Clone material `src` (document index). opts: name; layer: the layer index that gets `tex` (a texture name);
- * noEnv: the clone's TEV becomes "colour texture x light" (no sphere-map chrome, no mask), x2 for the game's own
- * half-bright textures (bright2x) or x1; alphaTest: alpha >= 128 passes (late Z); cull: 0 none / 2 back.
+ * noEnv: the clone's TEV becomes "colour texture x light" (no sphere-map chrome, no mask), x2 as the game's materials
+ * (default) or x1 with bright2x: false; alphaTest: alpha >= 128 passes (late Z); cull: 0 none / 2 back.
  * Returns the new material's document index.
  */
 export function cloneMaterial(doc, src, opts = {}) {
@@ -153,7 +155,7 @@ export function cloneMaterial(doc, src, opts = {}) {
     const st = gx && gx.stages.find(x => x.tex && x.map === map);
     const coord = st ? st.coord : 0;
     const sh = doc.shaders[s.shader].raw.slice();
-    basicShader(sh, map, coord, opts.bright2x !== false && !opts.tex);
+    basicShader(sh, map, coord, opts.bright2x !== false);
     put32(sh, 0x08, doc.shaders.length);
     doc.shaders.push({ raw: sh });
     shader = doc.shaders.length - 1;
@@ -166,19 +168,15 @@ export function cloneMaterial(doc, src, opts = {}) {
   relinkTextures(doc);
   return doc.materials.length - 1;
 }
-/** the layer that carries the colour: the texture of the stage that is lit (tex x ras), else a _BM / _MM, else 0 */
+/**
+ * the layer that carries the colour: the texture of the TEV stage that adds it to the output (gx.js colourStage: the
+ * _BM of the game's METAL / ALPHA materials, not the _MM that only masks the sphere map), else a _BM / _MM, else 0
+ */
 export function colourLayer(doc, mi) {
   const mt = doc.materials[mi], gx = parseGX(materialBytes(doc, mi), 0);
   const lo = layerOff(mt), mapOf = k => be32(mt.raw, lo + 0x34 * k + 0x10);
-  if (gx) {
-    for (const st of gx.stages) {
-      if (!st.tex) continue;
-      const tg = gx.texgens[st.coord];
-      if (tg && (tg.src === 1 || tg.src === 3 || tg.src === 4)) continue;         // a sphere map
-      const c = st.color, usesTex = [c.a, c.b, c.c, c.d].includes(8);
-      if (usesTex) { const k = mt.layers.findIndex((_, i) => mapOf(i) === st.map); if (k >= 0) return k; }
-    }
-  }
+  const st = colourStage(gx);
+  if (st >= 0) { const k = mt.layers.findIndex((_, i) => mapOf(i) === gx.stages[st].map); if (k >= 0) return k; }
   const k = mt.layers.findIndex(L => /_BM\d*$/i.test(L.tex));
   return k >= 0 ? k : Math.max(0, mt.layers.findIndex(L => /_MM\d*$/i.test(L.tex)));
 }
@@ -191,12 +189,18 @@ function materialBytes(doc, mi) {
   if (sh) { b.set(sh, dlAt + mt.dl.length); put32(b, 0x28, dlAt + mt.dl.length); } else put32(b, 0x28, 0);
   return b;
 }
-/** rewrite a shader block (0x200) to two stages: stage 0 = texture (map, coord) x light channel 0, stage 1 = x2 */
+/**
+ * rewrite a shader block (0x200) to two stages: stage 0 = texture (map, coord) x light channel 0, stage 1 = x2.
+ * +0x10 is the texture map of each texture coordinate (ResTev texCoordToTexMapID, 0xFF = unused): the game sets the
+ * coordinate's scale (GX SU_SSIZE / SU_TSIZE) from that map's size. Its slot is the coordinate's, not the stage's: a
+ * coordinate left at 0xFF keeps the scale of whatever was drawn before, and the texture is sampled at UV x (that
+ * size / its own size), the Kasuga bunny suit bug (D:\basara_scratch\modtool\kasuga_bunny).
+ */
 function basicShader(sh, map, coord, x2 = true) {
   const out = new Uint8Array(sh.length);
   out.set(sh.subarray(0, 0x20));
   out[0x0C] = 2;
-  out.fill(0xFF, 0x10, 0x18); out[0x10] = map;
+  out.fill(0xFF, 0x10, 0x18); out[0x10 + coord] = map;
   // keep the swap tables (the writes before BP 0x27), then one stage pair
   let p = 0x20, q = 0x20;
   while (p < sh.length && !(sh[p] === 0x61 && sh[p + 1] === 0x27)) {
@@ -254,6 +258,9 @@ export function addMesh(doc, mesh, opts = {}) {
   let index = mesh.index, nv = mesh.pos.length / 3;
   const nrm0 = mesh.nrm || computeNormals(mesh.pos, index);
   let pos = mesh.pos, nrm = nrm0, uv = mesh.uv || null, col = mesh.col || null, joints = mesh.joints, weights = mesh.weights;
+  // a material lit from the vertex colour (the game's hair: light channel 0 material colour = vertex) gets white ones
+  // when the mesh has none: a vertex without colour reads whatever the GPU last had (Dolphin: white, the Wii: undefined)
+  if (!col && vertexColourLit(doc, mi)) col = new Float32Array(nv * 4).fill(1);
   if (opts.doubleSided) {
     const dup = (a, n, neg) => { const o = new Float32Array(a.length * 2); o.set(a); for (let i = 0; i < a.length; i++) o[a.length + i] = neg ? -a[i] : a[i]; return o; };
     pos = dup(pos); nrm = dup(nrm, 3, true); if (uv) uv = dup(uv); if (col) col = dup(col);
@@ -423,6 +430,11 @@ function refObjectFor(doc, draws, mi, cloneOf, multi) {
   let best = -1;
   doc.objects.forEach((o, i) => { if (fits(o) && (best < 0 || be32(o.head, 0x44) > be32(doc.objects[best].head, 0x44))) best = i; });
   return Math.max(0, best);
+}
+/** whether a material's light channel 0 takes its material colour or alpha from the vertex colour */
+export function vertexColourLit(doc, mi) {
+  const gx = parseGX(materialBytes(doc, mi), 0), ch = gx && gx.chans[0];
+  return !!ch && ((ch.ctrlC & 1) !== 0 || (ch.ctrlA & 1) !== 0);
 }
 /** the texgens of a material that come from the normal (sphere maps): they need a texture matrix index per vertex */
 export function envTexgens(doc, mi) {

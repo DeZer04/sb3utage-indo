@@ -106,7 +106,8 @@ function resize(src, sw, sh, w, h) {
 /**
  * Apply an import to a model document `doc` whose RMD member is `rmdName` in ARC `arc` (an Arc; a new TEX member is
  * added to it). p: {mesh (mergeImport result, model space cm), skin, joint (bone name for rigid), baseMat (material
- * name), tex (encodeTexture result or null), noEnv, alphaTest, doubleSided, maxInf, replace (part name, '*' or
+ * name), tex (encodeTexture result or null), noEnv, bright2x (false: x1, default x2 as the game), alphaTest,
+ * doubleSided, maxInf, replace (part name, '*' or
  * null), name}. Returns {report, texName, texPath}.
  */
 export function applyImport(doc, arc, rmdName, p) {
@@ -127,7 +128,7 @@ export function applyImport(doc, arc, rmdName, p) {
     arc.members.splice(at >= 0 ? at + 1 : arc.members.length, 0, new Member(texPath, TYPES.TEX, 2, { data: t }));
   }
   const needClone = texName || p.noEnv || p.alphaTest;
-  const mi = needClone ? cloneMaterial(doc, baseMat, { name: `${p.baseMat}_m3d`, tex: texName || undefined, noEnv: !!p.noEnv, alphaTest: !!p.alphaTest }) : baseMat;
+  const mi = needClone ? cloneMaterial(doc, baseMat, { name: `${p.baseMat}_m3d`, tex: texName || undefined, noEnv: !!p.noEnv, bright2x: p.bright2x, alphaTest: !!p.alphaTest }) : baseMat;
   let visBone, ref = null, refDrawn;
   if (p.replace) {
     // the vertex format to follow is taken before the parts go (replacing every part leaves none)
