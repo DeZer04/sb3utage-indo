@@ -72,11 +72,19 @@
     {
       "id": "full-en",
       "name": "Full English Patch",
-      "version": "1.0",
+      "version": "1.0.1",
       "description": "The whole game in English: menus, story, battle text and descriptions, subtitled movies, cutscene captions and English textures (UI textures by Sin Nohara, used with permission).",
-      "url": "https://github.com/DeZer04/sb3utage-indo/releases/download/disc-en-v1.0/SB3U-EN-Full-v1.0.patch",
-      "size": 274039505,
-      "sha256": "8bd2e7471c6f4be4277671ef9510cfc972d093893fcc86bc9f3fc8853efb9ac3"
+      "url": "https://github.com/DeZer04/sb3utage-indo/releases/download/disc-en-v1.0.1/SB3U-EN-Full-v1.0.1.patch",
+      "size": 274007860,
+      "sha256": "534859ae4b9497ebb8fdbc3cc0d31699a674b5b4ab501587deda8470636ad1bb",
+      "updates": [
+        {
+          "from": "1.0",
+          "url": "https://github.com/DeZer04/sb3utage-indo/releases/download/disc-en-v1.0.1/SB3U-EN-Full-v1.0.1-update-from-1.0.patch",
+          "size": 2826095,
+          "sha256": "325f73091cb7628f8b2a73775b140f628bbdb2e81e6987085fe42cb76ec9cb9e"
+        }
+      ]
     }
   ]
 }

@@ -147,7 +147,7 @@ details li { margin: 6px 0; color: var(--muted); }
           <li><b>Patch penuh</b> (Full Patch Indo) dipasang ke dump asli Jepang, atau ke ISO Deskripsi Only hasil patcher ini. <b>Update</b> hanya untuk ISO Full Patch Indo versi sebelumnya hasil patcher ini (unduhannya kecil). <b>Deskripsi Only</b> dipasang ke dump asli. <b>English Patch</b> juga dipasang ke dump asli Jepang; hasilnya ISO berbahasa Inggris (teks, video, caption cutscene, dan grafis cutscene/misi; tekstur menu Sin-Nohara hanya ada di aplikasi dan folder Riivolution).</li>
           <li>Isi game diperiksa dulu (ID disk dan isi partisi). Dump yang sudah diubah, versi lain, atau game lain ditolak sebelum apa pun ditulis.</li>
           <li>WBFS: ubah dulu ke ISO atau RVZ di Dolphin. PC: klik kanan game › <i>Convert File…</i>. Android: tekan lama game › <i>Convert File</i>. Format <b>RVZ</b>, Compression <b>Zstandard</b>. File aslimu tidak diubah.</li>
-          <li>Butuh ruang kosong ±4,2 GB (Full dan English Patch v1.0) atau ±4,5 GB (Deskripsi Only). ISO Full dan English Patch v1.0 di bawah 4 GB, jadi muat di kartu SD FAT32; ISO Deskripsi Only sedikit di atas 4 GB (butuh exFAT/NTFS atau memori internal, atau ubah ke RVZ di Dolphin).</li>
+          <li>Butuh ruang kosong ±4,2 GB (Full dan English Patch) atau ±4,5 GB (Deskripsi Only). ISO Full dan English Patch di bawah 4 GB, jadi muat di kartu SD FAT32; ISO Deskripsi Only sedikit di atas 4 GB (butuh exFAT/NTFS atau memori internal, atau ubah ke RVZ di Dolphin).</li>
           <li>Di Chrome/Edge desktop kamu memilih lokasi simpan dulu, ISO ditulis langsung ke sana, lalu langsung diperiksa ulang. Di HP, ISO diunduh secara streaming ke folder Download; setelah selesai, pilih file itu di langkah 4 untuk diperiksa.</li>
           <li>HP: biarkan layar menyala dan jangan pindah aplikasi sampai selesai. Lebih nyaman lewat aplikasi Android patcher (jalan di latar). Proses memakai semua inti CPU, jadi HP bisa terasa hangat.</li>
           <li>Wii asli: pakai USB loader (USB Loader GX / WiiFlow) dengan cIOS; ISO hasil memakai fakesign, partisi update dibuang.</li>
@@ -209,6 +209,7 @@ const KNOWN = {
   '968e31819dc27d25a7d1f03fddcf4c77960e3769': { label: 'ISO Full Patch Indo v1.4.1', family: 'full', version: '1.4.1' },
   'ba67b0ef43a21a4b257c11a74646356744ae1981': { label: 'ISO English Patch v0.1 (beta)', family: 'en', version: '0.1' },
   'c91ef26e17e12cd124c0c698c98ce91bcb0bf691': { label: 'ISO English Patch v1.0', family: 'en', version: '1.0' },
+  '605c3538ca66518fb7bf96c51fbd7043aad9ae1b': { label: 'ISO English Patch v1.0.1', family: 'en', version: '1.0.1' },
 };
 let game = null, ident = null, patch = null, hdr = null, busy = false, worker = null, lastOut = null;
 let rel = { full: null, updaters: [], desc: null, en: null };
