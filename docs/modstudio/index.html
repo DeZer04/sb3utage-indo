@@ -135,6 +135,7 @@
       <button class="tab on" data-tab="tex" type="button" role="tab"><svg class="i" aria-hidden="true"><use href="#palette"/></svg>Tekstur</button>
       <button class="tab" data-tab="wep" type="button" role="tab"><svg class="i" aria-hidden="true"><use href="#sword"/></svg>Senjata</button>
       <button class="tab" data-tab="m3d" type="button" role="tab"><svg class="i" aria-hidden="true"><use href="#box"/></svg>Model 3D</button>
+      <button class="tab" data-tab="anim" type="button" role="tab"><svg class="i" aria-hidden="true"><use href="#film"/></svg>Gerakan</button>
     </nav>
 
     <div class="tabpane" id="tab-tex" role="tabpanel">
@@ -248,6 +249,72 @@
         </div>
         <p id="m3dResult" class="xs" aria-live="polite"></p>
       </section>
+    </div>
+
+    <div class="tabpane" id="tab-anim" role="tabpanel" hidden>
+      <div id="animInfo" class="anim-info" aria-live="polite"></div>
+      <div id="animBody" class="anim-body" hidden>
+        <section class="m3d-sec" aria-labelledby="animSwapTitle">
+          <h3 id="animSwapTitle">Ganti gerak <button class="tip" type="button" data-tip="Slot ini memakai gerak lain: dari karakter ini atau karakter lain. Kerangka badan (tulang 0-21) sama di semua karakter; tulang yang tidak cocok (rambut, kain, sarung pedang) dibuang dan ditampilkan di bawah. Suara dan efek karakter lain tidak ikut (nomornya milik karakter itu)."></button></h3>
+          <p id="animSwapTarget" class="xs muted"></p>
+          <label>Karakter sumber <select id="animSrcChar"></select></label>
+          <label>Set <select id="animSrcSet"></select></label>
+          <label>Gerak <select id="animSrcMotion"></select></label>
+          <label>Event (suara, efek, tanda game) <select id="animSrcEvents">
+            <option value="source">Dari gerak sumber (karakter yang sama)</option>
+            <option value="flags">Tanda game dari sumber, tanpa suara dan efek</option>
+            <option value="target">Milik slot ini (disesuaikan panjangnya)</option>
+            <option value="none">Kosong</option>
+          </select></label>
+          <label class="chk"><input id="animFitLen" type="checkbox"> Samakan panjang dengan gerak slot ini</label>
+          <div class="row"><button id="animSwapPreview" class="btn quiet sm" type="button"><svg class="i" aria-hidden="true"><use href="#play"/></svg>Pratinjau</button><button id="animSwapApply" class="btn primary sm" type="button"><svg class="i" aria-hidden="true"><use href="#check"/></svg>Pakai untuk slot ini</button></div>
+          <div id="animSwapReport" class="report" aria-live="polite"></div>
+        </section>
+        <section class="m3d-sec" aria-labelledby="animTimeTitle">
+          <h3 id="animTimeTitle">Waktu <button class="tip" type="button" data-tip="Kecepatan mengubah jumlah frame; event (suara, efek, tanda serangan) ikut bergeser. Potong = sisakan frame A sampai B. Sambungan loop = beda pose frame terakhir dengan frame loop: makin kecil makin mulus."></button></h3>
+          <div class="m3d-grid">
+            <label>Kecepatan % <input id="animSpeed" type="number" min="10" max="1000" step="5" value="100" inputmode="decimal"></label>
+            <label>Dari frame <input id="animTrimA" type="number" min="0" step="1" value="0"></label>
+            <label>Sampai <input id="animTrimB" type="number" min="1" step="1" value="1"></label>
+          </div>
+          <div class="row"><button id="animTrimFromA" class="btn ghost sm" type="button">Awal = frame ini</button><button id="animTrimFromB" class="btn ghost sm" type="button">Akhir = frame ini</button></div>
+          <div class="m3d-grid">
+            <label>Loop <select id="animLoopMode"><option value="loop">Berulang</option><option value="once">Main sekali</option></select></label>
+            <label>dari frame <input id="animLoopAt" type="number" min="0" step="1" value="0"></label>
+          </div>
+          <p id="animTimeMsg" class="xs" aria-live="polite"></p>
+          <div class="row"><button id="animTimeApply" class="btn primary sm" type="button"><svg class="i" aria-hidden="true"><use href="#check"/></svg>Terapkan</button><button id="animTimeReset" class="btn ghost sm" type="button">Batal</button></div>
+        </section>
+        <section class="m3d-sec" aria-labelledby="animPoseTitle">
+          <h3 id="animPoseTitle">Pose <button class="tip" type="button" data-tip="Pilih tulang (atau klik sendinya di tampilan 3D), geser slider frame, lalu putar / geser. Key di frame ini: game bergerak halus dari key sebelumnya ke sini lalu ke key berikutnya. Seluruh gerak / rentang: semua key tulang itu ikut berubah."></button></h3>
+          <label>Tulang <select id="animJoint"></select></label>
+          <p class="xs muted"><span id="animFrame"></span> · key tulang ini:</p>
+          <div id="animKeys" class="anim-keys"></div>
+          <div class="m3d-grid">
+            <label>Putar X° <input id="animRx" type="number" step="5" value="0"></label><label>Y° <input id="animRy" type="number" step="5" value="0"></label><label>Z° <input id="animRz" type="number" step="5" value="0"></label>
+            <label>Geser X <input id="animPx" type="number" step="0.5" value="0" inputmode="decimal"></label><label>Y <input id="animPy" type="number" step="0.5" value="0" inputmode="decimal"></label><label>Z <input id="animPz" type="number" step="0.5" value="0" inputmode="decimal"></label>
+          </div>
+          <label>Berlaku untuk <select id="animPoseMode"><option value="key">Key di frame ini</option><option value="range">Rentang frame</option><option value="all">Seluruh gerak</option></select></label>
+          <div class="m3d-grid" id="animRangeRow" hidden>
+            <label>Dari <input id="animRangeA" type="number" min="0" step="1" value="0"></label><label>Sampai <input id="animRangeB" type="number" min="0" step="1" value="0"></label><label>Transisi <input id="animFade" type="number" min="0" step="1" value="4"></label>
+          </div>
+          <p id="animPoseMsg" class="xs" aria-live="polite"></p>
+          <div class="row"><button id="animPoseApply" class="btn primary sm" type="button"><svg class="i" aria-hidden="true"><use href="#check"/></svg>Simpan ke gerak</button><button id="animPoseReset" class="btn ghost sm" type="button">Batal</button><button id="animKeyDel" class="btn ghost sm" type="button"><svg class="i" aria-hidden="true"><use href="#trash-2"/></svg>Hapus key frame ini</button></div>
+        </section>
+        <section class="m3d-sec" aria-labelledby="animGlbTitle">
+          <h3 id="animGlbTitle">Blender (.glb) <button class="tip" type="button" data-tip="Ekspor: model ini dengan gerak ini sebagai animasi glTF (tulang memakai nama asli game, 60 fps, 1 unit = 1 m). Edit di Blender, lalu File › Export › glTF 2.0 (.glb) dengan animasi, dan impor di sini: tulang dicocokkan lewat nama. Gerak pindah (akar) dan event diambil dari gerak slot ini."></button></h3>
+          <div class="row"><button id="animGlbExport" class="btn quiet sm" type="button"><svg class="i" aria-hidden="true"><use href="#download"/></svg>Ekspor gerak ini (.glb)</button>
+            <label class="btn quiet sm file"><svg class="i" aria-hidden="true"><use href="#upload"/></svg>Impor animasi .glb<input id="animGlbFile" type="file" accept=".glb,.gltf,model/gltf-binary,model/gltf+json"></label></div>
+          <div id="animGlbImport" class="m3d-import" hidden>
+            <p id="animGlbInfo" class="small"></p>
+            <label>Animasi <select id="animGlbAnim"></select></label>
+            <label class="chk"><input id="animGlbRoot" type="checkbox" checked> Gerak pindah (akar) dari gerak slot ini</label>
+            <label class="chk"><input id="animGlbEvents" type="checkbox" checked> Event (suara, efek, tanda game) dari gerak slot ini</label>
+            <div class="row"><button id="animGlbPreview" class="btn quiet sm" type="button"><svg class="i" aria-hidden="true"><use href="#play"/></svg>Pratinjau</button><button id="animGlbApply" class="btn primary sm" type="button"><svg class="i" aria-hidden="true"><use href="#check"/></svg>Pakai untuk slot ini</button><button id="animGlbCancel" class="btn ghost sm" type="button">Batal</button></div>
+            <div id="animGlbReport" class="report" aria-live="polite"></div>
+          </div>
+        </section>
+      </div>
     </div>
 
     <div class="tabpane only-phone" id="tab-chars" role="tabpanel" hidden></div>

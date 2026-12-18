@@ -2,6 +2,7 @@
 //   exportGlb(model, opts)  a model (rmd.js parseRmd) as a skinned glTF: one mesh with a primitive per draw
 //                           (object x material), the skeleton with the game's joint names and inverse binds, skin
 //                           weights from NodeMix, materials with their colour texture as an embedded PNG;
+//                           opts.animation (animgltf.js bakeMotion) adds the motion as one glTF animation;
 //   readGlb(bytes)          a .glb (or .gltf with embedded data URIs) -> {json, bin, images};
 //   gltfPrimitives(gltf)    every primitive in the file's rest pose: positions / normals / UVs / colours / indices
 //                           (counter-clockwise), skin joints as node names, the parent joint of rigid ones, material.
@@ -110,9 +111,14 @@ export function exportGlb(model, opts = {}) {
   // skeleton: node i = bone i (local matrix), inverse binds
   const nodes = model.bones.map(b => ({ name: b.name }));
   const roots = [];
+  const anim = opts.animation || null;
   model.bones.forEach((b, i) => {
     const local = b.parent >= 0 ? mul34(inv34(model.bones[b.parent].bind), b.bind) : b.bind.slice();
-    nodes[i].matrix = m34to44(scaleT(local));
+    const rest = anim && anim.rest.get(i);
+    if (rest) {          // an animated node has TRS (glTF: no matrix on a node an animation targets)
+      nodes[i].translation = rest.t.map(v => v * UNIT); nodes[i].rotation = rest.r;
+      if (rest.s.some(v => Math.abs(v - 1) > 1e-4)) nodes[i].scale = rest.s;
+    } else nodes[i].matrix = m34to44(scaleT(local));
     if (b.parent >= 0) (nodes[b.parent].children || (nodes[b.parent].children = [])).push(i); else roots.push(i);
   });
   const ibm = new Float32Array(16 * model.bones.length);
@@ -165,10 +171,25 @@ export function exportGlb(model, opts = {}) {
   }
   const meshNode = nodes.length;
   nodes.push({ name, mesh: 0, skin: 0 });
+  let animations;
+  if (anim) {
+    const times = Float32Array.from({ length: anim.frames }, (_, f) => f / anim.fps);
+    const input = addAcc(times, 'SCALAR', 5126, undefined, { min: [0], max: [times[times.length - 1]] });
+    const samplers = [], channels = [];
+    for (const b of anim.bones) {
+      const t = Float32Array.from(b.t, v => v * UNIT);
+      samplers.push({ input, output: addAcc(t, 'VEC3', 5126), interpolation: 'LINEAR' });
+      channels.push({ sampler: samplers.length - 1, target: { node: b.node, path: 'translation' } });
+      samplers.push({ input, output: addAcc(b.r, 'VEC4', 5126), interpolation: 'LINEAR' });
+      channels.push({ sampler: samplers.length - 1, target: { node: b.node, path: 'rotation' } });
+    }
+    animations = [{ name: anim.name || 'motion', samplers, channels, extras: { sb3u: { fps: anim.fps, frames: anim.frames, ...(anim.extras || {}) } } }];
+  }
   const json = {
     asset: { version: '2.0', generator: 'SB3Utage Mod Studio', extras: { sb3u: { unit: 1 / UNIT, model: name, note: 'Sengoku BASARA 3 Utage model; joints keep the game names' } } },
     scene: 0, scenes: [{ name, nodes: [...roots, meshNode] }], nodes,
     meshes: [{ name, primitives: prims }], skins: [{ name: name + '_skeleton', joints: model.bones.map((_, i) => i), inverseBindMatrices: ibmAcc, ...(roots.length === 1 ? { skeleton: roots[0] } : {}) }],
+    ...(animations ? { animations } : {}),
     accessors, bufferViews: views, buffers: [{ byteLength: 0 }],
     ...(materials.length ? { materials } : {}), ...(textures.length ? { textures, images, samplers: [{ magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 10497 }] } : {}),
   };

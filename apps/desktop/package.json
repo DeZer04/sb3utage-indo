@@ -1,7 +1,7 @@
 {
   "name": "sb3utage-mod-studio",
   "productName": "SB3Utage Mod Studio",
-  "version": "1.0.1-beta",
+  "version": "1.0.2-beta",
   "description": "Mod Studio SB3Utage (Sengoku BASARA 3 Utage) for Windows, offline",
   "homepage": "https://dezer04.github.io/sb3utage-indo/modstudio/",
   "author": "DeZer04",
@@ -23,7 +23,7 @@
     "productName": "SB3Utage Mod Studio",
     "copyright": "DeZer04, GNU GPL v3",
     "directories": { "output": "dist", "buildResources": "build" },
-    "files": ["main.js", "package.json", "web/**/*"],
+    "files": ["main.js", "live.js", "preload.js", "package.json", "web/**/*"],
     "asar": true,
     "electronLanguages": ["en-US", "id"],
     "win": {

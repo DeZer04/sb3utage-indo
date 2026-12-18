@@ -385,6 +385,27 @@ void main() {
     this.world = world;
     for (const A of this.attachments || []) this.poseAttachment(A);
     if (this.boneLines) this.updateBoneLines();
+    this.updateMarker();
+  }
+
+  /** a dot on one bone (the Gerakan panel's chosen joint), drawn over the model; -1 = none */
+  setMarker(bone) {
+    if (!this.marker) {
+      this.marker = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffd34d, depthTest: false, transparent: true, opacity: 0.9 }));
+      this.marker.renderOrder = 100;
+      this.marker.frustumCulled = false;
+      this.scene.add(this.marker);
+    }
+    this.markerBone = bone;
+    this.updateMarker();
+  }
+  updateMarker() {
+    if (!this.marker) return;
+    const w = this.world && this.markerBone >= 0 ? this.world[this.markerBone] : null;
+    this.marker.visible = !!w;
+    if (!w) return;
+    this.marker.position.set(w[12], w[13], w[14]);
+    this.marker.scale.setScalar(Math.max(1.2, this.camera.position.distanceTo(this.controls.target) / 160));
   }
 
   buildBoneLines() {

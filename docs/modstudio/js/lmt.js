@@ -176,7 +176,11 @@ export class Poser {
       if (ri === undefined) continue;
       let e = tr.get(ri);
       if (!e) tr.set(ri, (e = {}));
-      if (t.usage === 0) e.q = sampleKeys(t.keys, frame, true);
+      if (t.usage === 0) {
+        // unit length: a key of the 7-bit type decodes slightly off it, and the game plays it normalised
+        const q = sampleKeys(t.keys, frame, true), l = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
+        e.q = [q[0] / l, q[1] / l, q[2] / l, q[3] / l];
+      }
       else if (t.usage === 1 || t.usage === 4) e.t = sampleKeys(t.keys, frame, false);
       else if (t.usage === 2) e.s = sampleKeys(t.keys, frame, false);
     }

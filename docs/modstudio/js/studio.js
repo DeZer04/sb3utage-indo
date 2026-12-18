@@ -10,6 +10,7 @@ import { DiscGame, HandleGame, ListGame } from './game.js';
 import { recolour, rasterUV, dilate, uvIslands, uvTris, colourMask, rgbaToPngBlob, fileToRgba, thumbCanvas } from './paint.js';
 import { weaponSlots, planSwap, weaponPlan } from './weapons.js';
 import { equalBytes } from './bin.js';
+import { initLivePreview } from './livepreview.js';
 import { readPatchHeader, readTranslationPatch } from './basepatch.js';
 import { initAllTex } from './alltex.js';
 import { initMapView } from './stage.js';
@@ -21,6 +22,7 @@ import { initModWizard } from './modwizard.js';
 import { initMenuView } from './menu.js';
 import { initCutsceneView } from './cutscene.js';
 import { initModel3D } from './model3d.js';
+import { initAnim } from './anim.js';
 
 const $ = id => document.getElementById(id);
 const CHARS = ['Date Masamune', 'Sanada Yukimura', 'Ishida Mitsunari', 'Tokugawa Ieyasu', 'Saika Magoichi', 'Kuroda Kanbei',
@@ -127,6 +129,7 @@ async function afterRestore(paths, how, e) {
     if (S.allTex.refresh) await S.allTex.refresh(paths);
     if (S.mapView.refresh) await S.mapView.refresh(paths);
     if (S.menuView && S.menuView.refresh) await S.menuView.refresh(paths);
+    if (S.anim) await S.anim.refresh(paths);
   } catch (err) { toastErr(err); } finally { done(); }
   if (e) toast(`${how === 'undo' ? 'Diurungkan' : 'Diulangi'}: ${e.label}`);
 }
@@ -367,7 +370,10 @@ function initViewer() {
   $('canvas').addEventListener('pointerup', e => {
     if (!down) return;
     const [x, y, t] = down; down = null;
-    if (Math.hypot(e.clientX - x, e.clientY - y) < 6 && Date.now() - t < 500) onPick(e.clientX, e.clientY);
+    if (Math.hypot(e.clientX - x, e.clientY - y) < 6 && Date.now() - t < 500) {
+      if (!$('tab-anim').hidden && S.anim) S.anim.pick(e.clientX, e.clientY);    // the Gerakan panel picks joints
+      else onPick(e.clientX, e.clientY);
+    }
   });
 }
 
@@ -528,13 +534,14 @@ async function loadMotions(model) {
 }
 
 function selectMotion(v) {
-  if (!v) { S.viewer.setMotion(null); $('frameSlider').max = 1; return; }
+  if (!v) { S.viewer.setMotion(null); $('frameSlider').max = 1; if (S.anim) S.anim.motionSelected(-1, -1); return; }
   const [k, idx] = v.split(':').map(Number), mo = S.motions[k];
   const m = listMotions(mo.data).find(x => x.index === idx);
   const motion = readMotion(mo.data, m);
   S.viewer.setMotion(motion);
   $('frameSlider').max = Math.max(1, motion.frames - 1); $('frameSlider').value = 0;
   setPlaying(!matchMedia('(prefers-reduced-motion: reduce)').matches);
+  if (S.anim) S.anim.motionSelected(k, idx);
 }
 
 // ------------------------------------------------------------------------------------------------ textures
@@ -983,6 +990,7 @@ function showTab(name) {
   document.querySelectorAll('#paneRight .tab').forEach(t => { const on = t.dataset.tab === name; t.classList.toggle('on', on); t.setAttribute('aria-selected', String(on)); });
   document.querySelectorAll('#paneRight .tabpane').forEach(p => { p.hidden = p.id !== 'tab-' + name; });
   if (name === 'wep') refreshWeaponTab();
+  if (S.anim) { if (name === 'anim') S.anim.enter(); else S.anim.leave(); }
   $('pickHint').hidden = name !== 'tex' || !S.tex || $('regionSel').value === 'all';
 }
 document.querySelectorAll('#paneRight .tab').forEach(t => { t.onclick = () => { showTab(t.dataset.tab); if (PHONE.matches && $('paneRight').dataset.size === 'peek') setSheet('half'); }; });
@@ -1014,12 +1022,15 @@ registerView('mod', { enter: () => S.wizard && S.wizard.enter() });
 
 initShell({ onUndo: undo, onRedo: redo, hasGame: () => !!S.game });
 loadIcons();
+// Tes di game (the Windows app only: window.SB3ULive)
+S.live = initLivePreview({ S, histVersion: () => hist.state.version, busy, busyText });
 S.allTex = initAllTex({ S, busy, busyText, getArc, setMember, pruneEdits, renderEdits, download, log, record, toast, toastErr, afterEditToast, registerView, go });
 const openInChars = async (path, rmd) => { await go('chars'); await openModel(path, rmd); };
 S.mapView = initMapView({ S, busy, busyText, registerView, go, toast, toastErr, openInChars });
 S.menuView = initMenuView({ S, busy, busyText, registerView, getArc, toast, toastErr });
 S.cutView = initCutsceneView({ S, busy, busyText, registerView, getArc, toast, toastErr, openInChars });
 S.m3d = initModel3D({ S, busy, busyText, getArc, record, renderEdits, markEdited, openModel, toast, toastErr, download, afterEditToast });
+S.anim = initAnim({ S, busy, getArc, heads, setMember, record, renderEdits, toast, toastErr, afterEditToast, setPlaying, charName: S.charName, download });
 S.wizard = initModWizard({ S, busy, busyText, download, record, pruneEdits, histVersion: () => hist.state.version,
   captureChar: () => (S.view && S.viewer ? S.viewer.snapshot() : null),
   captureMap: () => (S.mapView.state.viewer && S.mapView.state.stage ? S.mapView.state.viewer.snapshot() : null),
@@ -1031,4 +1042,4 @@ for (const [id, view] of [['menuView', 'menu'], ['cutView', 'cut']]) if (!$(id).
 renderEdits();
 
 // test hook (Playwright)
-window.__studio = { S, openGame, openModel, selectTex, showTab, toggleChar, go, hist, record, currentView };
+window.__studio = { S, openGame, openModel, selectTex, showTab, toggleChar, go, hist, record, currentView, selectMotion };

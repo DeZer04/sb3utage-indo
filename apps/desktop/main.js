@@ -8,10 +8,13 @@
 // - Links outside the studio open in the default browser: the site's other pages (home, patchers) on the live site,
 //   anything else (GitHub, Telegram) as is.
 // - Unsaved edits: the studio's beforeunload guard becomes a Yes/No dialog (Electron would otherwise block silently).
+// - Tes di game (live.js, preload.js): the app's one bridge, window.SB3ULive, plays the mod in SB3Utage for PC while
+//   the modder edits it.
 'use strict';
 const { app, BrowserWindow, Menu, dialog, nativeTheme, protocol, shell, session } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
+const live = require('./live');
 
 const SCHEME = 'sb3ums', ORIGIN = `${SCHEME}://app`, START = `${ORIGIN}/modstudio/`;
 const LIVE = 'https://dezer04.github.io/sb3utage-indo/';
@@ -56,6 +59,7 @@ function outside(url) {
 }
 
 let saveDir = null;
+let mainWin = null;
 function createWindow() {
   const icon = path.join(__dirname, 'build', 'icon.png');
   const win = new BrowserWindow({
@@ -64,7 +68,7 @@ function createWindow() {
     icon: fs.existsSync(icon) ? icon : undefined,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#111215' : '#f6f5f3',
     show: false,
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false, preload: path.join(__dirname, 'preload.js') },
   });
   win.once('ready-to-show', () => win.show());
   win.on('page-title-updated', e => e.preventDefault());
@@ -100,11 +104,13 @@ function createWindow() {
     else if (k.alt && k.key === 'ArrowLeft' && wc.navigationHistory.canGoBack()) { wc.navigationHistory.goBack(); e.preventDefault(); }
   });
   win.loadURL(START);
+  mainWin = win;
   return win;
 }
 
 app.whenReady().then(() => {
   protocol.handle(SCHEME, serve);
+  live.init(() => mainWin);
   Menu.setApplicationMenu(null);
   session.defaultSession.on('will-download', (e, item) => {
     const name = item.getFilename();

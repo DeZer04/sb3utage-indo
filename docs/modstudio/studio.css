@@ -503,3 +503,14 @@ kbd { font: 600 var(--fs-xs) var(--mono); border: 1px solid var(--line); border-
 .seg { flex-wrap: wrap; gap: var(--sp-1); }
 .seg [aria-pressed="true"] { background: var(--crimson-wash); color: var(--crimson); border-color: color-mix(in srgb, var(--crimson) 40%, var(--line)); }
 @media (max-width: 820px), (pointer: coarse) { #tab-m3d .btn.sm { min-height: var(--target); } }
+/* Gerakan (motion) panel */
+#tab-anim .anim-body { display: grid; gap: var(--sp-4); }
+.anim-head { display: grid; gap: 2px; font-size: var(--fs-sm); }
+.anim-info { display: grid; gap: var(--sp-2); margin-bottom: var(--sp-3); }
+.anim-keys { display: flex; flex-wrap: wrap; gap: 4px; max-height: 96px; overflow: auto; }
+.anim-keys .chip { min-height: 24px; padding: 1px 8px; }
+#animTimeMsg .w, #animPoseMsg .w { color: var(--warn); }
+@media (max-width: 820px), (pointer: coarse) { #tab-anim .btn.sm { min-height: var(--target); } }
+/* five panel tabs in a narrow pane: text only, so they fit without scrolling */
+#paneRight { container-type: inline-size; }
+@container (max-width: 400px) { #paneRight .tab { padding: 8px 11px; } #paneRight .tab .i { display: none; } }
