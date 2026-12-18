@@ -11,6 +11,7 @@ const KNOWN = {
   'ed9d6bf6e44bd784dca201e29283bdccef14a0a1': 'ISO Full Patch Indo v1.3.2',
   '968e31819dc27d25a7d1f03fddcf4c77960e3769': 'ISO Full Patch Indo v1.4.1',
   'ba67b0ef43a21a4b257c11a74646356744ae1981': 'ISO English Patch v0.1 (beta)',
+  'c91ef26e17e12cd124c0c698c98ce91bcb0bf691': 'ISO English Patch v1.0',
 };
 
 class Cache {

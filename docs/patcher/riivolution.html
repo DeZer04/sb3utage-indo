@@ -88,7 +88,7 @@ kbd { font: 13px var(--mono); border: 1px solid var(--line); border-bottom-width
         <div class="how">
           <p>Unduh salah satu patch dari GitHub, lalu pilih file <span class="mono">.patch</span>-nya di sini.</p>
           <p><a id="dl-full" href="https://github.com/DeZer04/sb3utage-indo/releases">Full Patch Indo</a> (seluruh game, termasuk grafis) · <a id="dl-full-sn" href="https://github.com/DeZer04/sb3utage-indo/releases">Full Indo + Tekstur Sin-Nohara</a> (Full Patch dengan tekstur buatan Sin-Nohara) · <a id="dl-desc" href="https://github.com/DeZer04/sb3utage-indo/releases/download/v1.0.0/SB3U-INDO-Desc-v1.0.patch">Deskripsi Only</a> (hanya deskripsi)</p>
-          <p>English Patch (beta, <span class="mono">SB3U-EN-…patch</span>) juga bisa dipasang di sini. Patch yang terpasang sebelumnya di folder <span class="mono">Riivolution/S3HJ08</span> diganti, jadi bahasanya tidak tercampur.</p>
+          <p><a id="dl-full-en" href="https://github.com/DeZer04/sb3utage-indo/releases">Full English Patch</a> (the whole game in English) juga bisa dipasang di sini. Patch yang terpasang sebelumnya di folder <span class="mono">Riivolution/S3HJ08</span> diganti, jadi bahasanya tidak tercampur.</p>
         </div>
         <div class="act">
           <input type="file" id="patch-file" accept=".patch">
@@ -237,7 +237,7 @@ const mb = (n) => (n / 1e6).toFixed(1).replace('.', ',') + ' MB';  // decimal, a
 
 // The newest Full Patch: the catalog the app reads, or a newer one attached to a release (the app catalog can stay
 // on an older version when only Dolphin/Wii need the newer one, e.g. 1.4.1's movie end markers).
-const names = { full: 'Full Patch Indo', 'full-sn': 'Full Indo + Tekstur Sin-Nohara', desc: 'Deskripsi Only' };
+const names = { full: 'Full Patch Indo', 'full-sn': 'Full Indo + Tekstur Sin-Nohara', 'full-en': 'Full English Patch', desc: 'Deskripsi Only' };
 const newest = {};
 const vcmp = (a, b) => { const x = a.split('.'), y = b.split('.'); for (let i = 0; i < Math.max(x.length, y.length); i++) { const p = parseInt(x[i] || 0, 10), q = parseInt(y[i] || 0, 10); if (p !== q) return p - q; } return 0; };
 function offer(id, version, url, size) {
@@ -258,6 +258,8 @@ fetch('https://api.github.com/repos/DeZer04/sb3utage-indo/releases?per_page=50')
       for (const a of r.assets || []) {
         const m = a.name.match(/^SB3U-INDO-Full(-SinNohara)?-v(\d[\d.]*)\.patch$/);
         if (m) offer(m[1] ? 'full-sn' : 'full', m[2], a.browser_download_url, a.size);
+        const e = a.name.match(/^SB3U-EN-Full-v(\d[\d.]*)\.patch$/);
+        if (e) offer('full-en', e[1], a.browser_download_url, a.size);
       }
     }
   })

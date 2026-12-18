@@ -144,10 +144,10 @@ details li { margin: 6px 0; color: var(--muted); }
       <details>
         <summary>Bantuan</summary>
         <ul>
-          <li><b>Patch penuh</b> (Full Patch Indo) dipasang ke dump asli Jepang, atau ke ISO Deskripsi Only hasil patcher ini. <b>Update</b> hanya untuk ISO Full Patch Indo versi sebelumnya hasil patcher ini (unduhannya kecil). <b>Deskripsi Only</b> dipasang ke dump asli. <b>English Patch</b> (beta) juga dipasang ke dump asli Jepang; hasilnya ISO berbahasa Inggris.</li>
+          <li><b>Patch penuh</b> (Full Patch Indo) dipasang ke dump asli Jepang, atau ke ISO Deskripsi Only hasil patcher ini. <b>Update</b> hanya untuk ISO Full Patch Indo versi sebelumnya hasil patcher ini (unduhannya kecil). <b>Deskripsi Only</b> dipasang ke dump asli. <b>English Patch</b> juga dipasang ke dump asli Jepang; hasilnya ISO berbahasa Inggris (teks, video, caption cutscene, dan grafis cutscene/misi; tekstur menu Sin-Nohara hanya ada di aplikasi dan folder Riivolution).</li>
           <li>Isi game diperiksa dulu (ID disk dan isi partisi). Dump yang sudah diubah, versi lain, atau game lain ditolak sebelum apa pun ditulis.</li>
           <li>WBFS: ubah dulu ke ISO atau RVZ di Dolphin. PC: klik kanan game › <i>Convert File…</i>. Android: tekan lama game › <i>Convert File</i>. Format <b>RVZ</b>, Compression <b>Zstandard</b>. File aslimu tidak diubah.</li>
-          <li>Butuh ruang kosong ±4,2 GB (Full) atau ±4,5 GB (Deskripsi Only dan English Patch). ISO Full di bawah 4 GB, jadi muat di kartu SD FAT32; ISO Deskripsi Only dan English Patch sedikit di atas 4 GB (butuh exFAT/NTFS atau memori internal, atau ubah ke RVZ di Dolphin).</li>
+          <li>Butuh ruang kosong ±4,2 GB (Full dan English Patch v1.0) atau ±4,5 GB (Deskripsi Only). ISO Full dan English Patch v1.0 di bawah 4 GB, jadi muat di kartu SD FAT32; ISO Deskripsi Only sedikit di atas 4 GB (butuh exFAT/NTFS atau memori internal, atau ubah ke RVZ di Dolphin).</li>
           <li>Di Chrome/Edge desktop kamu memilih lokasi simpan dulu, ISO ditulis langsung ke sana, lalu langsung diperiksa ulang. Di HP, ISO diunduh secara streaming ke folder Download; setelah selesai, pilih file itu di langkah 4 untuk diperiksa.</li>
           <li>HP: biarkan layar menyala dan jangan pindah aplikasi sampai selesai. Lebih nyaman lewat aplikasi Android patcher (jalan di latar). Proses memakai semua inti CPU, jadi HP bisa terasa hangat.</li>
           <li>Wii asli: pakai USB loader (USB Loader GX / WiiFlow) dengan cIOS; ISO hasil memakai fakesign, partisi update dibuang.</li>
@@ -208,6 +208,7 @@ const KNOWN = {
   'ed9d6bf6e44bd784dca201e29283bdccef14a0a1': { label: 'ISO Full Patch Indo v1.3.2', family: 'full', version: '1.3.2' },
   '968e31819dc27d25a7d1f03fddcf4c77960e3769': { label: 'ISO Full Patch Indo v1.4.1', family: 'full', version: '1.4.1' },
   'ba67b0ef43a21a4b257c11a74646356744ae1981': { label: 'ISO English Patch v0.1 (beta)', family: 'en', version: '0.1' },
+  'c91ef26e17e12cd124c0c698c98ce91bcb0bf691': { label: 'ISO English Patch v1.0', family: 'en', version: '1.0' },
 };
 let game = null, ident = null, patch = null, hdr = null, busy = false, worker = null, lastOut = null;
 let rel = { full: null, updaters: [], desc: null, en: null };
@@ -279,7 +280,7 @@ function renderDownloads() {
   if (upd) rows.push([upd, `Update Full Patch Indo v${upd.from} → v${upd.v}`, 'untuk ISO-mu', true]);
   if (rel.full) rows.push([rel.full, `Full Patch Indo v${rel.full.v}`, 'seluruh game', !upd && (!fam || fam.family !== 'full')]);
   if (rel.desc) rows.push([rel.desc, `Deskripsi Only v${rel.desc.v}`, 'hanya deskripsi item', false]);
-  if (rel.en) rows.push([rel.en, `English Patch v${rel.en.v}`, 'seluruh teks dalam bahasa Inggris', false]);
+  if (rel.en) rows.push([rel.en, `English Patch v${rel.en.v}`, 'seluruh game dalam bahasa Inggris', false]);
   for (const u of rel.updaters) if (u !== upd) rows.push([u, `Update v${u.from} → v${u.v}`, `hanya untuk ISO Full v${u.from}`, false]);
   box.innerHTML = rows.length ? rows.map(([a, t, s, rec]) => `<a href="${a.url}" class="${rec ? 'rec' : ''}"><b>${esc(t)}${rec ? '<span class="tag">cocok</span>' : ''}</b><span>${esc(s)} · ${mb(a.size)}</span></a>`).join('')
     : `<p class="note">Patch ISO belum dirilis. Pantau <a href="https://github.com/${REPO}/releases">halaman rilis</a>.</p>`;

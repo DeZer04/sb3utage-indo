@@ -76,6 +76,7 @@ ol.steps span.how { color: var(--muted); font-size: 15px; }
 .patches { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-4); }
 .patch { padding: var(--sp-4); }
 .patch.main { border: 2px solid var(--crimson); }
+.patch.en { grid-column: 1 / -1; }
 .patch h3 { font-size: 18px; }
 .patch p { font-size: 15px; }
 .vers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); }
@@ -361,6 +362,11 @@ dl.sums dd { margin: 2px 0 0; font: 13px/1.5 var(--mono); color: var(--muted); o
           <div class="ver">Jepang asli</div>
           <p>Game asli tanpa perubahan. Bisa dipilih kapan saja tanpa memasang ulang.</p>
         </div>
+        <div class="tile patch en" lang="en">
+          <h3>Full English Patch</h3>
+          <div class="ver" id="ver-full-en">v1.0 · 274,0 MB</div>
+          <p>The whole game in English: menus, story, battle text, descriptions, subtitled movies, cutscene captions and English textures (UI textures by <b>Sin Nohara</b>, used with permission). Pick it in the app's Patch tab, or make an English ISO for Dolphin and the Wii with the <a href="patcher/">ISO patcher</a>.</p>
+        </div>
       </div>
       <div class="vers">
         <div class="tile">
@@ -492,7 +498,7 @@ dl.sums dd { margin: 2px 0 0; font: 13px/1.5 var(--mono); color: var(--muted); o
         <details class="fold"><summary>Mau balik ke bahasa Jepang?</summary><div class="fold-body"><p>Kapan saja tanpa pasang ulang: tab Patch di layar awal, atau Pengaturan › Sistem › Patch Terjemahan.</p></div></details>
         <details class="fold"><summary>Save hilang saat update?</summary><div class="fold-body"><p>Tidak. Versi baru dipasang di atas yang lama. Untuk jaga-jaga, simpan cadangan di Pengaturan › Data Save › Backup. Di PC, save ada di <span class="mono">Documents\SB3Utage\NAND</span>.</p></div></details>
         <details class="fold"><summary>Windows menahan program ini?</summary><div class="fold-body"><p>Muncul "Windows protected your PC": klik <b>More info</b> lalu <b>Run anyway</b>. Programnya belum ditandatangani digital; cocokkan SHA-256 zip-nya dengan yang di <a href="#lapor">Bantuan</a>. Error MSVCP140.dll: pasang <a href="https://aka.ms/vs/17/release/vc_redist.x64.exe">Visual C++ Redistributable x64</a>.</p></div></details>
-        <details class="fold"><summary>Bisa dimainkan di Dolphin atau Wii asli?</summary><div class="fold-body"><p>Bisa: buat ISO Indonesia dengan <a href="patcher/">patcher ISO</a> (Full Patch Indo v1.4.1), atau pakai <a href="patcher/riivolution.html">folder Riivolution</a> di Dolphin PC.</p></div></details>
+        <details class="fold"><summary>Bisa dimainkan di Dolphin atau Wii asli?</summary><div class="fold-body"><p>Bisa: buat ISO Indonesia dengan <a href="patcher/">patcher ISO</a> (Full Patch Indo v1.4.1, atau English Patch v1.0 untuk ISO bahasa Inggris), atau pakai <a href="patcher/riivolution.html">folder Riivolution</a> di Dolphin PC.</p></div></details>
         <details class="fold"><summary>Mod Studio itu apa?</summary><div class="fold-body"><p>Alat buat mod (beta) di browser, Windows, dan Android: ubah warna dan tekstur karakter, lihat peta, menu, dan cutscene, lalu ekspor mod. Baca <a href="modstudio/panduan.html">panduannya</a>.</p></div></details>
       </div>
     </div>
@@ -533,7 +539,8 @@ dl.sums dd { margin: 2px 0 0; font: 13px/1.5 var(--mono); color: var(--muted); o
       <div class="credits" id="kredit">
         <div class="tile">
           <h3>Tekstur Sin-Nohara</h3>
-          <p>Mod tekstur Bahasa Indonesia di patch Full Indo + Tekstur Sin-Nohara dibuat oleh <b>Sin-Nohara</b> dan dipakai dengan izin. Dukung pembuatnya di <a href="https://saweria.co/SinNohara">saweria.co/SinNohara</a>.</p>
+          <p>Mod tekstur Bahasa Indonesia di patch Full Indo + Tekstur Sin-Nohara, dan tekstur menu bahasa Inggris di Full English Patch, dibuat oleh <b>Sin-Nohara</b> dan dipakai dengan izin. Dukung pembuatnya di <a href="https://saweria.co/SinNohara">saweria.co/SinNohara</a>.</p>
+          <p>Referensi terjemahan Full English Patch: proyek terjemahan Inggris versi PS3 oleh Alunonymoose dan <i>Sengoku Basara: Samurai Heroes</i>.</p>
         </div>
         <div class="tile">
           <h3>Dibangun dari</h3>
@@ -655,7 +662,7 @@ dl.sums dd { margin: 2px 0 0; font: 13px/1.5 var(--mono); color: var(--muted); o
     .then((r) => (r.ok ? r.json() : Promise.reject()))
     .then((cat) => {
       for (const p of [...(cat.patches || []), ...(cat.patches2 || [])]) {
-        if (['full', 'full-sn', 'desc'].includes(p.id)) set('ver-' + p.id, 'v' + p.version + ' · ' + mb(p.size));
+        if (['full', 'full-sn', 'full-en', 'desc'].includes(p.id)) set('ver-' + p.id, 'v' + p.version + ' · ' + mb(p.size));
       }
     })
     .catch(() => {});
