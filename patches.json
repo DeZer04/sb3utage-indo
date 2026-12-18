@@ -75,8 +75,8 @@
       "version": "1.0",
       "description": "The whole game in English: menus, story, battle text and descriptions, subtitled movies, cutscene captions and English textures (UI textures by Sin Nohara, used with permission).",
       "url": "https://github.com/DeZer04/sb3utage-indo/releases/download/disc-en-v1.0/SB3U-EN-Full-v1.0.patch",
-      "size": 274046703,
-      "sha256": "71e3e7108181563cd518e8f13021d9d90c609a3c1f162c332cb7ab2880aab37a"
+      "size": 274039505,
+      "sha256": "8bd2e7471c6f4be4277671ef9510cfc972d093893fcc86bc9f3fc8853efb9ac3"
     }
   ]
 }
