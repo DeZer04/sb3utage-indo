@@ -18,3 +18,11 @@ target_include_directories(sb3ums_disc PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(sb3ums_disc PRIVATE -O2 -fexceptions -ffunction-sections -fdata-sections)
 target_link_libraries(sb3ums_disc PRIVATE zstd_decompress)
 target_link_options(sb3ums_disc PRIVATE -Wl,--gc-sections -Wl,-z,max-page-size=16384)
+
+# "Ringankan": meshoptimizer 1.3's simplifier (meshopt/, MIT), the same source the web studio runs as WebAssembly.
+# -ffp-contract=off: WebAssembly has no fused multiply-add, and with it arm64 would choose other triangles.
+add_library(sb3ums_mesh SHARED meshopt/sb3ums_mesh_jni.cpp meshopt/simplifier.cpp meshopt/allocator.cpp)
+target_include_directories(sb3ums_mesh PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/meshopt)
+target_compile_definitions(sb3ums_mesh PRIVATE NDEBUG)
+target_compile_options(sb3ums_mesh PRIVATE -O3 -ffp-contract=off -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections)
+target_link_options(sb3ums_mesh PRIVATE -Wl,--gc-sections -Wl,-z,max-page-size=16384)

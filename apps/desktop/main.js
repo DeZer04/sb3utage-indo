@@ -5,19 +5,21 @@
 //   texture index cache and "Buka lagi" (the last folder / disc handle) survive restarts.
 // - Opening the game and saving need no bridge: Chromium's own showDirectoryPicker / showOpenFilePicker open the
 //   Windows dialogs, and every download (a.download of a blob: URL) asks where to save with the Windows save dialog.
-// - Links outside the studio open in the default browser: the site's other pages (home, patchers) on the live site,
-//   anything else (GitHub, Telegram) as is.
+// - Links outside the studio open in the default browser (basaraserver.ai.id, the patchers, GitHub, Telegram).
 // - Unsaved edits: the studio's beforeunload guard becomes a Yes/No dialog (Electron would otherwise block silently).
-// - Tes di game (live.js, preload.js): the app's one bridge, window.SB3ULive, plays the mod in SB3Utage for PC while
-//   the modder edits it.
+// - Tes di game (live.js, preload.js): window.SB3ULive plays the mod in SB3Utage for PC while the modder edits it.
+// - Kirim ke Library (preload.js: window.SB3UApp): the creator portal takes a mod straight from the studio only on
+//   tools.basaraserver.ai.id, where the maker is logged in. Here the mod is saved with the Windows save dialog, then the
+//   portal's "Kirim mod" page opens in the default browser; nothing is sent by the app.
+// - Rekam (tab Suara) uses the microphone: the app's own page gets sound, nothing else of a computer (see allowed()).
 'use strict';
-const { app, BrowserWindow, Menu, dialog, nativeTheme, protocol, shell, session } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, protocol, shell, session, systemPreferences } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const live = require('./live');
 
 const SCHEME = 'sb3ums', ORIGIN = `${SCHEME}://app`, START = `${ORIGIN}/modstudio/`;
-const LIVE = 'https://dezer04.github.io/sb3utage-indo/';
+const HOME = 'https://basaraserver.ai.id/', MAIN = 'https://dezer04.github.io/sb3utage-indo/', KIRIM = HOME + 'kreator/kirim';
 const WEB = path.join(__dirname, 'web');
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
@@ -53,20 +55,58 @@ async function serve(req) {
 function outside(url) {
   if (url.startsWith(ORIGIN + '/')) {
     const rel = url.slice(ORIGIN.length + 1);
-    return rel.startsWith('modstudio/') ? null : LIVE + rel;
+    return rel.startsWith('modstudio/') ? null : rel ? MAIN + rel : HOME;      // sync-web.mjs makes these full addresses already
   }
   return /^(https?:|mailto:|tg:)/i.test(url) ? url : '';
 }
 
+/** What a page may ask Chromium for (Electron says yes to everything when nobody answers): only the app's own pages, and only
+ *  - the microphone, for Rekam: never the camera; with Windows' own microphone switch off the page hears "not allowed" and
+ *    says what to do, instead of recording silence
+ *  - reading the game file or folder the user has picked ("Buka lagi" after a restart); never writing to it
+ *  - putting text on the clipboard ("Salin laporan"); never reading it */
+function allowed(permission, url, d) {
+  if (!(url || '').startsWith(ORIGIN + '/')) return false;
+  if (permission === 'media') {
+    const kinds = d.mediaTypes || [d.mediaType];
+    return d.isMainFrame && kinds.length > 0 && kinds.every(k => k === 'audio') && systemPreferences.getMediaAccessStatus('microphone') !== 'denied';
+  }
+  if (permission === 'fileSystem') return d.fileAccessType !== 'writable';          // the checks name only the origin
+  return permission === 'clipboard-sanitized-write';
+}
+
 let saveDir = null;
 let mainWin = null;
+
+/** "Kirim ke Library": save the package, then open the portal's page; the file's path, or null when cancelled */
+let sentFile = '';
+function initLibrary() {
+  const handle = (ch, fn) => ipcMain.handle(ch, (e, ...a) => {
+    if (!((e.senderFrame && e.senderFrame.url) || '').startsWith(START)) throw new Error('not the studio');
+    return fn(...a);
+  });
+  handle('app:library', async (bytes, name) => {
+    if (!ArrayBuffer.isView(bytes) || typeof name !== 'string' || !name.endsWith('.sb3umod')) throw new Error('Paket tidak sah.');
+    name = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');       // the version is free text
+    const r = await dialog.showSaveDialog(mainWin, { title: 'Simpan ' + name, defaultPath: path.join(saveDir || app.getPath('downloads'), name),
+      filters: [{ name: 'Mod SB3Utage', extensions: ['sb3umod'] }] });
+    if (r.canceled || !r.filePath) return null;
+    await fs.promises.writeFile(r.filePath, bytes);
+    saveDir = path.dirname(r.filePath);
+    sentFile = r.filePath;
+    await shell.openExternal(KIRIM).catch(() => {});      // the page has a link as well
+    return r.filePath;
+  });
+  handle('app:showSaved', () => { if (sentFile) shell.showItemInFolder(sentFile); });
+}
+
 function createWindow() {
   const icon = path.join(__dirname, 'build', 'icon.png');
   const win = new BrowserWindow({
     width: 1400, height: 880, minWidth: 360, minHeight: 480,
     title: 'SB3Utage Mod Studio',
     icon: fs.existsSync(icon) ? icon : undefined,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#111215' : '#f6f5f3',
+    backgroundColor: '#0c0a0b',
     show: false,
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false, preload: path.join(__dirname, 'preload.js') },
   });
@@ -111,7 +151,10 @@ function createWindow() {
 app.whenReady().then(() => {
   protocol.handle(SCHEME, serve);
   live.init(() => mainWin);
+  initLibrary();
   Menu.setApplicationMenu(null);
+  session.defaultSession.setPermissionRequestHandler((wc, permission, answer, d) => answer(allowed(permission, d.requestingUrl, d)));
+  session.defaultSession.setPermissionCheckHandler((wc, permission, origin, d) => allowed(permission, d.requestingUrl || origin, d));
   session.defaultSession.on('will-download', (e, item) => {
     const name = item.getFilename();
     item.setSaveDialogOptions({ title: 'Simpan ' + name, defaultPath: path.join(saveDir || app.getPath('downloads'), name) });

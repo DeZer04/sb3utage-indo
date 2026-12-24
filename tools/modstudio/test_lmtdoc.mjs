@@ -11,7 +11,7 @@ import { Arc, TYPES } from '../../docs/modstudio/js/arc.js';
 import { listMotions, readMotion } from '../../docs/modstudio/js/lmt.js';
 import {
   readLmt, writeLmt, decodeTrack, encodeTrack, sameMotion, retime, trim, setLoop, setKey, offsetTrack, qeuler, checkMotion,
-  isRot, loopSeam, retarget, NO_LOOP, sampleKeys,
+  isRot, loopSeam, retarget, NO_LOOP, sampleKeys, legacyCoded, QUANT,
 } from '../../docs/modstudio/js/lmtdoc.js';
 
 const args = process.argv.slice(2);
@@ -24,7 +24,7 @@ const romSub = rom && args[args.indexOf('--rom') + 1] && !args[args.indexOf('--r
 if (rom) walk(path.join(root, 'nativeWii', 'rom', ...romSub.split('/').filter(Boolean)));
 else for (const pl of all ? readdirSync(plRoot).sort() : rest.length ? rest : ['pl008']) walk(path.join(plRoot, pl));
 
-const STEP = { 3: 1e-4, 4: 1 / 65535, 5: 1 / 255, 6: 1 / 4096, 7: 1 / 127 };
+const STEP = { 3: 1e-4, 4: 1 / 65520, 5: 1 / 240, 6: 1 / 4096, 7: 1 / 112 };
 let lmts = 0, same = 0, motions = 0, tracks = 0, codecOk = 0, codecBad = 0, editOk = 0, editBad = 0, aliasFiles = 0;
 const fails = [];
 const seen = new Set();
@@ -60,8 +60,10 @@ for (const file of files) {
         const enc = encodeTrack(t.usage, keys, { type: t.type, refW: t.ref[3] });
         if (enc.type !== t.type && !(enc.type <= 2)) { codecBad++; fails.push(`${tag} m${lm.index} t${k}: type ${t.type} -> ${enc.type}`); return; }
         const back = decodeTrack({ ...t, ...enc });
+        // the game's codes (8 .. span + 8) in what is written
+        if (legacyCoded({ ...t, ...enc })) { codecBad++; fails.push(`${tag} m${lm.index} t${k}: re-encoded with a code below 8`); return; }
         // one quantisation step per component (extremes: range / steps), two for renormalised quaternions
-        const QMAX = { 4: 65535, 5: 255, 7: 127 }, ev = t.ext && new DataView(t.ext.buffer, t.ext.byteOffset, 32);
+        const QMAX = { 4: QUANT[4].span, 5: QUANT[5].span, 7: QUANT[7].span }, ev = t.ext && new DataView(t.ext.buffer, t.ext.byteOffset, 32);
         // plus the f32 precision of the stored minimum (cutscene positions in world space: 52210 cm with a 0.05 range)
         const ulp = c2 => (ev ? Math.abs(ev.getFloat32(16 + 4 * c2)) * 4.8e-7 : 0);
         const tol = c2 => (ev ? ev.getFloat32(4 * c2) / QMAX[t.type] * 1.01 : STEP[t.type] * 2) + ulp(c2) + 1e-5;

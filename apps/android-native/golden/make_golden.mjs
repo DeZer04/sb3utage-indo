@@ -18,7 +18,7 @@ const OUT = path.resolve(here, '../core/src/test/resources/golden');
 const imp = m => import(new URL('file:///' + path.join(JS, m).replace(/\\/g, '/')).href);
 
 const { Arc, TYPES } = await imp('arc.js');
-const { zlibSync, zipSync } = await import(new URL('file:///' + path.resolve(JS, '../vendor/fflate-0.8.2/fflate.esm.js').replace(/\\/g, '/')).href);
+const { zlibSync, zipSync, unzipSync, strFromU8 } = await import(new URL('file:///' + path.resolve(JS, '../vendor/fflate-0.8.2/fflate.esm.js').replace(/\\/g, '/')).href);
 
 const [root, ...only] = process.argv.slice(2);
 if (!root || !existsSync(path.join(root, 'nativeWii'))) { console.error('usage: node make_golden.mjs <files root> [suite ...]'); process.exit(2); }
@@ -984,6 +984,391 @@ const suites = {
     }
     s.write();
   },
+  // LMT as a document: written back byte for byte, and the repair of motions with the codes Mod Studio up to 1.0.3-beta wrote
+  lmtdoc() {
+    const s = new Suite('lmtdoc');
+    for (const p of ['nativeWii/rom/player/pl008/pl008.arc', 'nativeWii/rom/player/pl008/pl008_def.arc', 'nativeWii/rom/player/pl000/pl000.arc', 'nativeWii/rom/battle.arc', 'nativeWii/rom/demo/evs/evs015_018_01.arc']) {
+      const arc = Arc.parse(R(p));
+      for (const m of arc.members) {
+        if (m.type !== TYPES.LMT) continue;
+        const doc = readLmt(m.data), out = writeLmt(doc), r0 = repairLmt(m.data), old = oldCodes(m.data, doc), r = old && repairLmt(old);
+        s.add(`${p}|${m.name}`, { same: sha(out) === sha(m.data), motions: doc.slots.map(q => (q ? [q.frames, q.loop, q.tracks.length, q.groups.map(g => g.events.length)] : null)),
+          clean: [r0.tracks, r0.motions], repair: r && [r.tracks, r.motions, r.bytes && sha(r.bytes)] });
+      }
+    }
+    s.write();
+  },
+  // effects: the readers and the check of a character's effects
+  fx() {
+    const s = new Suite('fx');
+    const shared = new Set(Arc.parse(R('nativeWii/rom/battle.arc')).members.map(m => m.name));
+    for (const pl of ['pl000', 'pl008', 'pl020', 'pl024']) {
+      const p = `nativeWii/rom/player/${pl}/${pl}_def.arc`, arc = Arc.parse(R(p));
+      const eco = readEco(ecoOf(arc, pl).data), mef = readMef(mefOf(arc, pl).data), motions = arc.members.filter(m => m.type === TYPES.LMT).map(m => ({ doc: readLmt(m.data), before: null }));
+      const broken = Arc.parse(R(p)); broken.members.splice(broken.members.findIndex(m => m.type === TYPES.EFL), 1);
+      const te = broken.members.filter(m => m.type === TYPES.TEX && m.name.startsWith('effect')); if (te.length) broken.members.splice(broken.members.indexOf(te[0]), 1);
+      s.add(p, { eco: eco.map(e => [e.kind, e.path]), mef: mef.map(r => [r.coll, r.slot, r.joint, r.mask, r.next]),
+        efl: arc.members.filter(m => m.type === TYPES.EFL).map(m => { const E = readEfl(m.data); return [m.name, E.size, E.els.map(e => [e.type, e.com, e.comSize, e.body, e.bodySize, e.mask, e.assets, e.tex, e.ean, e.model])]; }),
+        ean: arc.members.filter(m => m.type === TYPES.EAN).map(m => readEan(m.data).map(g => g.frames.length)),
+        events: motions.map(q => q.doc.slots.map(m => (m ? effectEvents(m).map(e => [e.frame, e.bit, e.rec, e.len]) : null))),
+        check: checkFx(pl, arc, shared, { motions, orig: arc }), checkNoOrig: checkFx(pl, arc, shared, { motions }), broken: checkFx(pl, broken, shared, { orig: arc }) }, pl === 'pl008');
+    }
+    s.write();
+  },
+  // a character's list of effects changed and two effect files added next to it: the copies of the list (the character as
+  // an opponent) get the new files too, each at its place in the ARC
+  fxcopy: async () => {
+    const s = new Suite('fxcopy'), p = 'nativeWii/rom/player/pl000/pl000_def.arc', arc = Arc.parse(R(p));
+    const eco = ecoOf(arc, 'pl000'), efl = arc.members.find(m => m.type === TYPES.EFL), i = arc.members.indexOf(efl);
+    const list = eco.data.slice(); list[list.length - 1] ^= 1; eco.setData(list);
+    arc.members.splice(i, 0, new Member('effect\\img\\zz_uji_BM', TYPES.TEX, efl.flags, { data: new Uint8Array(200).fill(7) }));
+    arc.members.splice(arc.members.indexOf(eco), 0, new Member('effect\\efl\\zz_uji', TYPES.EFL, efl.flags, { data: efl.data.slice() }));
+    const cand = [...ls('nativeWii/rom/enemy').filter(e => e.endsWith('.arc')).slice(0, 40).map(e => 'nativeWii/rom/enemy/' + e), ...ls('nativeWii/rom/player/pl000').filter(e => e.endsWith('.arc')).map(e => 'nativeWii/rom/player/pl000/' + e)];
+    const game = new MapGame(async q => (existsSync(path.join(root, q)) ? R(q) : null), cand);
+    const heads = Object.fromEntries(Object.entries(await game.heads(cand)));
+    const meta = { id: 'efek-uji', name: 'Efek uji', version: '1.0', author: 'uji', description: '', bases: { any: true, tested: ['jp'] } };
+    const built = await buildPackage({ meta, edits: new Map([[p, arc]]), game, heads, extra: {}, log: () => {} });
+    const done = await applyPackages(game, [await readPackage(built.bytes)]);
+    s.add('package', { candidates: cand, copies: built.copies, manifest: built.manifest, bytes: sha(built.bytes), files: [...done.files].map(([q, d]) => [q, sha(d)]), refused: done.refused }, true);
+    s.write();
+  },
+  // "Ringankan" and what it stands on: indexed meshes written back, welding, the simplifier's choice, the bytes
+  light: async () => {
+    const s = new Suite('light'), lib = await loadSimplifier();
+    const P = n => `nativeWii/rom/player/${n.slice(0, 5)}/${n}.arc`;
+    let first = true;
+    for (const p of [P('pl008_model_2p'), P('pl000_model'), P('pl020_model'), P('pl008_wep00'), 'nativeWii/rom/enemy/m001.arc']) {
+      const arc = Arc.parse(R(p));
+      for (const m of arc.members.filter(q => q.type === TYPES.RMD).slice(0, 3)) {
+        const id = `${p}|${m.name}`;
+        let out;
+        try {
+          const L = new Lighten(m.data, lib), all = L.meshes.map((_, k) => k), w = weld(L.E, L.meshes);
+          out = { tris: L.triangles(), drawn: L.drawn, corners: cornersOf(L.doc), weld: [w.n, th(w.pos), w.of.map(th)],
+            meshes: L.meshes.map(q => { const g = geometryOf(L.E, q); return [q.name, q.nv, th(Uint32Array.from(q.index)), th(Int32Array.from(q.mtx)), q.attrs, th(g.pos), th(g.nrm), th(g.uv), th(g.uv1), th(g.col), th(Uint32Array.from(g.skinI)), th(g.skinW)]; }),
+            set: (t => [th(t.pos), th(t.attr), sha(t.lock), th(Uint32Array.from(t.index)), t.weights.map(Math.fround)])(L.set(all)) };
+          const same = L.bytes(L.plan(all, 1)); out.same = [same.length, L.corners, sha(same)];
+          out.plans = [];
+          for (const [ks, keep] of [[all, 0.6], [all, 0.25], [all, 0.05], [[0], 0.4]]) {
+            const pl = L.plan(ks, keep), b = L.bytes(pl, all.length > 2 ? [1] : []);
+            out.plans.push([keep, [...pl].map(([k, ix]) => [k, ix.length / 3, th(Uint32Array.from(ix))]), b.length, L.corners, sha(b)]);
+          }
+          const fit = await L.fitBelow(all, Math.round(same.length * 0.7));
+          out.fit = fit && [fit.keep, fit.bytes.length, sha(fit.bytes)];
+          out.heavy = heavyFrom(m.data.length);
+        } catch (e) { out = { error: e.message }; }
+        s.add(id, out, first); first = false;
+      }
+    }
+    // vertices moved and put on other matrices (what "Edit bentuk" and "Kuas bobot" write)
+    const p = P('pl008_model_2p'), m = Arc.parse(R(p)).members.find(q => q.type === TYPES.RMD);
+    const doc = readModel(m.data), E = new MeshEdit(doc), moved = [];
+    doc.objects.forEach((o, k) => {
+      const q = E.mesh(k); if (q.multi === false && k > 2) return;
+      E.model(q);
+      const ids = [...new Set(q.mtx)];
+      for (let v = 0; v < q.nv; v += 7) { E.move(q, v, [q.P[3 * v] + 1.5, q.P[3 * v + 1] * (k ? 1 : 400), q.P[3 * v + 2] - 0.25], v % 14 ? null : [0, 1, 0]); if (q.multi) E.setMatrix(q, v, ids[(v / 7) % ids.length]); moved.push(v); }
+    });
+    E.finish();
+    const b = writeModel(doc);
+    s.add('edit', { moved: moved.length, len: b.length, sha: sha(b) }, true);
+    s.write();
+  },
+  // the Model 3D panel and Ringankan as they are used: a part hidden, a hat from a .glb moved / turned / scaled onto the
+  // body, a part replaced by a skinned mesh, fewer triangles, then the package and its check (model3d.js + m3dtools.js)
+  m3dflow: async () => {
+    const s = new Suite('m3dflow'), THREE = await import('three'), lib = await loadSimplifier();
+    const zero = { px: 0, py: 0, pz: 0, rx: 0, ry: 0, rz: 0, s: 100 };
+    const centre = (prims, u) => {
+      const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+      for (const p of prims) for (let i = 0; i < p.pos.length; i++) { const v = p.pos[i] * u; lo[i % 3] = Math.min(lo[i % 3], v); hi[i % 3] = Math.max(hi[i % 3], v); }
+      return [0, 1, 2].map(k => (lo[k] + hi[k]) / 2);
+    };
+    // currentT() of model3d.js, with the fields as applyInputs() sets them
+    const matrix = (prims, u, f) => {
+      const c = centre(prims, u), h = new THREE.Object3D(), r = THREE.MathUtils.degToRad, o = new THREE.Vector3(...c);
+      h.position.set(o.x + f.px, o.y + f.py, o.z + f.pz); h.rotation.set(r(f.rx), r(f.ry), r(f.rz));
+      const k = Math.max(1, f.s) / 100; h.scale.set(k, k, k);
+      return new THREE.Matrix4().makeTranslation(h.position.x, h.position.y, h.position.z)
+        .multiply(new THREE.Matrix4().makeRotationFromEuler(h.rotation))
+        .multiply(new THREE.Matrix4().makeScale(h.scale.x, h.scale.y, h.scale.z))
+        .multiply(new THREE.Matrix4().makeTranslation(-o.x, -o.y, -o.z)).elements;
+    };
+    const glb = n => { const g = readGlb(new Uint8Array(readFileSync(path.join(GLB_DIR, n)))); return { prims: gltfPrimitives(g), u: gltfUnit(g), g }; };
+    const hat = glb('kasa_hat.glb'), cape = glb('cape.glb');
+    const moved = { px: 3, py: -2.5, pz: 1, rx: 10, ry: -35, rz: 5, s: 90 };
+    s.add('transform', [zero, moved, { px: 0.5, py: 0, pz: -12, rx: 90, ry: 180, rz: -45, s: 250 }].map(f => { const T = matrix(hat.prims, hat.u, f); return [f, T, th(mergeImport(hat, hat.u, T, false).pos)]; }), true);
+    // the edits, each written into the model and read again as the studio does it
+    const p = 'nativeWii/rom/player/pl008/pl008_model_2p.arc', arc = Arc.parse(R(p)), rm = arc.members.find(m => m.type === TYPES.RMD), steps = [];
+    const edit = fn => { const doc = readModel(rm.data), r = fn(doc); rm.setData(writeModel(doc)); steps.push([sha(rm.data), rm.data.length]); return r; };
+    const image = async (im, size, alpha) => { const q = im.prims.find(x => x.material && x.material.texture >= 0); return q ? encodeTexture(decodePng(gltfImage(im.g, q.material.texture).bytes), size, alpha) : null; };
+    const names = readModel(rm.data).objects.map(o => o.name), mats = readModel(rm.data).materials.map(m => m.name);
+    edit(doc => hideObject(doc, 1));
+    const hatTex = await image(hat, 128, true), capeTex = await image(cape, 256, false);
+    const r1 = edit(doc => applyImport(doc, arc, rm.name, { mesh: mergeImport(hat, hat.u, matrix(hat.prims, hat.u, moved), false), skin: false, joint: 'body_j004', baseMat: mats[0], tex: hatTex,
+      noEnv: true, alphaTest: true, doubleSided: false, maxInf: 4, replace: null, name: 'm3d_kasa_hat' }));
+    const r2 = edit(doc => applyImport(doc, arc, rm.name, { mesh: mergeImport(cape, cape.u, matrix(cape.prims, cape.u, zero), true), skin: true, joint: 'body_j004', baseMat: mats[0], tex: capeTex,
+      noEnv: true, alphaTest: false, doubleSided: true, maxInf: 3, replace: names[2], name: (names[2] + '_m3d').slice(0, 40) }));
+    const L = new Lighten(rm.data, lib), ks = L.meshes.map((_, k) => k).filter(k => L.drawn[k]), drop = L.meshes.map((_, k) => k).filter(k => !L.drawn[k]);
+    const t0 = L.triangles(), plan = L.plan(ks, 0.7), light = L.bytes(plan, drop);
+    let t1 = 0; L.meshes.forEach((m, k) => { if (!drop.includes(k)) t1 += (plan.get(k) || m.index).length / 3; });
+    rm.setData(light); steps.push([sha(light), light.length]);
+    const line = r => [r.report.name, r.report.tris, r.report.batches, r.report.slotsMax, r.report.envelopesNew, r.report.warnings, r.texName, r.texPath];
+    s.add('edits', { names, mats, steps, hat: line(r1), cape: line(r2), light: [t0, t1], members: arc.members.map(m => [m.name, m.type, sha(m.data)]) }, true);
+    // the package, applied again, and its check
+    const all = [];
+    (function walk(d) { for (const e of ls(d)) { const q = `${d}/${e}`; if (statSync(path.join(root, q)).isDirectory()) walk(q); else all.push(q); } })('nativeWii/rom');
+    const game = new MapGame(async q => (existsSync(path.join(root, q)) ? R(q) : null), all);
+    const meta = { id: 'model-tiga', name: 'Model tiga', version: '1.0', author: 'uji', description: 'uji', app_min: '1.0.8.1', bases: { any: true, tested: ['jp'] } };
+    const cand = copyCandidates(game), t = await game.heads(cand), heads = Object.fromEntries(cand.filter(q => t[q]).map(q => [q, t[q]]));
+    const built = await buildPackage({ meta, edits: new Map([[p, arc]]), game, heads, extra: {}, log: () => {} });
+    const check = await applyPackages(game, [await readPackage(built.bytes)]), v = await verifyPackage(built.bytes, game), a = answerOf(v);
+    s.add('package', { bytes: sha(built.bytes), len: built.bytes.length, copies: built.copies, files: [...check.files].map(([q, d]) => [q, sha(d)]), refused: check.refused,
+      verdict: v.verdict, findings: v.findings.map(f => [f.level, f.code, f.where, f.text]), answer: [a.level, a.title, a.text], heavy: heavyModels(built.manifest).map(m => [m.model, m.times, m.ratio]) }, true);
+    s.write();
+  },
+  // the mod check: every member of some of the game's ARCs, the same members broken in many small ways, whole ARCs,
+  // whole packages with and without the game
+  verify: async () => {
+    const s = new Suite('verify');
+    const D = 'nativeWii/rom/player/pl008/', B = 'nativeWii/rom/battle.arc', EV = 'nativeWii/rom/demo/evm/evm001_00.arc';
+    const shared = new Set(Arc.parse(R(B)).members.map(m => m.name));
+    const run = (type, d, o) => { const l = []; checkMember(type, d, o, (lv, c, t) => l.push([lv, c, t])); return l; };
+    for (const p of [D + 'pl008_model_2p.arc', D + 'pl008_def.arc', D + 'pl008_wep00.arc', D + 'pl008.arc', B, 'nativeWii/rom/battleQuest.arc', EV, 'nativeWii/rom/stage/st001/m001.arc', 'nativeWii/rom/jpn/init_wii.arc']) {
+      const arc = Arc.parse(R(p)), info = new Map(), out = [];
+      for (const m of arc.members) { const l = []; info.set(m.key, checkMember(m.type, m.data, m.data, (lv, c, t) => l.push([lv, c, t]))); if (l.length) out.push([m.name, l]); }
+      const whole = []; checkArc(arc, arc, info, 0, (...x) => whole.push(x.slice(0, 4)), shared);
+      const less = Arc.parse(R(p)); less.members.splice(1, 1); const lost = []; checkArc(less, arc, info, 0, (...x) => lost.push(x.slice(0, 4)), shared);
+      s.add(`arc|${p}`, { members: arc.members.length, out, whole, lost });
+    }
+    // broken on purpose, by a recipe both sides know (fuzz)
+    const jobs = [[D + 'pl008_model_2p.arc', TYPES.RMD, 0, 160], [D + 'pl008_wep00.arc', TYPES.RMD, 0, 60], [D + 'pl008_model_2p.arc', TYPES.TEX, 0, 60], [D + 'pl008_def.arc', TYPES.LMT, 0, 80],
+      [D + 'pl008_def.arc', TYPES.EFL, 0, 60], [D + 'pl008_def.arc', TYPES.ECO, 0, 40], [D + 'pl008_def.arc', TYPES.MEF, 0, 40], [D + 'pl008_def.arc', TYPES.EAN, 0, 40], ['nativeWii/rom/battleQuest.arc', TYPES.PLT, 0, 40],
+      ['nativeWii/rom/battleQuest.arc', MSG_T, 0, 60], ['nativeWii/rom/battleQuest.arc', FNT_T, 0, 30], [B, MCL_TYPE, 0, 60], [B, LSP_TYPE, 0, 60], [EV, 0x4c0db839, 0, 80], [EV, -1, 0, 80]];
+    for (const [p, type, k, n] of jobs) {
+      const arc = Arc.parse(R(p)), m = arc.members.filter(q => (type === -1 ? isXfs(q.data) : q.type === type))[k];
+      if (!m) { console.log('verify: no member of type ' + (type >>> 0).toString(16) + ' in ' + p); continue; }
+      const rows = [];
+      for (let seed = 1; seed <= n; seed++) { const d = fuzz(m.data, seed), l = run(m.type, d, seed % 3 ? m.data : null); rows.push([l.map(x => x[0][0] + ':' + x[1]).join(' '), shaS(JSON.stringify(l)).slice(0, 12)]); }
+      s.add(`fuzz|${p}|${m.name}|${m.type >>> 0}|${n}`, rows, true);
+    }
+    // pictures of a texture pack
+    const png = encodePng(new Uint8Array(64 * 64 * 4).fill(200), 64, 64), pics = [['textures/tex1_64x64_0123456789abcdef_14.png', png], ['textures/tex1_32x64_0123456789abcdef_14.png', png], ['textures/tex1_24x24_0123456789abcdef_14.png', png], ['textures/x.png', png]];
+    for (let seed = 1; seed <= 40; seed++) pics.push([seed % 5 ? 'textures/tex1_64x64_0123456789abcdef_14.png' : 'textures/tex1_64x64_0123456789abcdef_14.dds', fuzz(seed % 5 ? png : dds(64, 64), seed)]);
+    pics.push(['textures/tex1_64x64_0123456789abcdef_14.dds', dds(64, 64)], ['textures/tex1_64x64_0123456789abcdef_14.dds', dds(9000, 16)], ['textures/tex1_64x64_0123456789abcdef_14.dds', dds(64, 64).slice(0, 900)]);
+    s.add('pictures', pics.map(([n, d]) => { const l = []; const mem = checkPicture(n, d, (lv, c, t) => l.push([lv, c, t])); return [mem, l]; }), true);
+    // whole packages: the same bytes on both sides (buildPackage is checked by "sb3umod")
+    const game = new MapGame(async p => (existsSync(path.join(root, p)) ? R(p) : null), []);
+    game.original = true;
+    game.list = dir => readdirSync(path.join(root, dir), { withFileTypes: true }).map(e => ({ name: e.name, dir: e.isDirectory() }));
+    const meta = { id: 'uji', name: 'Uji', version: '1.0', author: 'uji', bases: { any: true, tested: ['jp'] } };
+    for (const [name, make] of PACKS(D, B, EV)) {
+      const { bytes, noGame } = await make({ buildPackage, game, meta, R, Arc, TYPES });
+      const r = await verifyPackage(bytes, noGame ? null : game), a = answerOf(r);
+      s.add('package|' + name, { result: r, answer: a, heavy: heavyModels(manifestOf(bytes)), report: reportText(r, new Date(Date.UTC(2026, 11, 24, 1, 2))) }, true);
+    }
+    s.write();
+  },
+  // streamed sounds: the codec on made up sounds and on the game's own files, broken headers, the song lists
+  suara() {
+    const s = new Suite('suara');
+    for (const [id, o] of SOUNDS()) {
+      const pcm = o.kinds.map((k, c) => wave(k, o.n, o.seed + c)); if (o.same) pcm.push(pcm[0]);
+      const b = encodeDspw({ pcm, rate: o.rate, loop: o.loop }), d = decodeDspw(b);
+      s.add('enc|' + id, { len: b.length, sha: sha(b), info: dspwInfo(b), coef: [...readDspw(b).channels[0].coef], pcm: d.pcm.map(th), check: checkDspw(b) }, true);
+    }
+    // a header changed in one place each: what the check says
+    const make = loop => encodeDspw({ pcm: [wave('song', 9000, 3), wave('song', 9000, 4)], rate: 32000, loop });
+    const base = [make({ start: 2999, end: 8000 }), make(null), encodeDspw({ pcm: [wave('song', 100, 9)], rate: 28000 })];
+    base.forEach((b0, k) => {
+      const rows = [];
+      for (let at = 0; at < 0x80; at += 2) for (const v of [0, 1, 0x7fff, 0xffff]) { const d = b0.slice(); d[at] = v >> 8; d[at + 1] = v & 255; const l = checkDspw(d); rows.push([at, v, shaS(JSON.stringify(l)).slice(0, 10), l.map(x => x.code).join(' ')]); }
+      s.add('broken|' + k, rows);
+      s.add('cut|' + k, [0, 10, 0x7f, 0x80, 0x90, b0.length - 1].map(n => checkDspw(b0.subarray(0, n))), true);
+    });
+    for (const p of SOUND_FILES) { const b = R(p), d = decodeDspw(b); s.add('game|' + p, { info: dspwInfo(b), pcm: d.pcm.map(th), check: checkDspw(b), level: loudness16(d.pcm, d.rate), peaks: th(peaks(d.pcm)) }, true); }
+    const other = { size: 123456, samples: 9000, channels: 2, rate: 32000, loop: { start: 100, end: 8999 } };
+    for (const p of MUSIC_TABLES) for (const m of Arc.parse(R(p)).members) if (m.type === STRQ_TYPE) {
+      const rows = readStrq(m.data), n = rows[rows.length >> 1].name;
+      s.add(`strq|${p}|${m.name}`, { rows: rows.map(r => [r.at, r.name, r.values]), patched: sha(patchStrq(m.data, n.toUpperCase(), other)), none: patchStrq(m.data, 'sound\\x', other), same: patchStrq(patchStrq(m.data, n, other), n, { ...other }) !== m.data });
+    }
+    // names, groups and owners of every sound of the disc
+    const charName = pl => CHARS[+pl.slice(2)] || pl, dirs = [MUSIC_DIR, EVENT_DIR, ...ls(SOUND + 'voice').map(d => SOUND + 'voice/' + d + '/data')];
+    for (const d of dirs) if (existsSync(path.join(root, d))) { const l = ls(d).filter(f => /\.dspw$/i.test(f)); s.add('names|' + d, l.map(f => [f, nameSound(d + '/' + f, charName), soundLine(d + '/' + f, charName)])); }
+    s.add('dirs', Array.from({ length: 30 }, (_, i) => 'pl' + String(i).padStart(3, '0')).map(pl => voiceDirs(pl).map(v => [v.dir, ['3h041_004.dspw', '3h001_004.dspw', '3h029_ten_1.dspw'].map(v.take)])), true);
+    s.write();
+  },
+  // sound editing on samples: every step of it, bit for bit
+  suaraedit() {
+    const s = new Suite('suaraedit');
+    for (const [from, to, n] of [[44100, 32000, 30000], [48000, 28000, 20001], [22050, 32000, 9999], [8000, 28000, 3000], [32000, 32000, 500], [44100, 28000, 5], [96000, 32000, 1]]) s.add(`resample|${from}|${to}|${n}`, th(resample(wave32('song', n, 5), from, to)));
+    const six = [1, 2, 3, 4, 5, 6].map(k => wave32('song', 4000, k));
+    for (const k of [1, 2, 3, 4, 5, 6]) for (const w of [1, 2]) s.add(`mix|${k}|${w}`, mix(six.slice(0, k), w).map(th));
+    const two = [wave32('speech', 90000, 7), wave32('speech', 90000, 8)], quiet = [new Float32Array(70000)], late = [Float32Array.from({ length: 70000 }, (_, i) => (i > 30000 && i < 40000 ? wave32('song', 1, i)[0] : 0))];
+    for (const [id, ch] of [['two', two], ['quiet', quiet], ['late', late], ['one', [two[1]]]]) s.add('measure|' + id, { loud: loudness(ch, 28000), part: loudness(ch, 28000, 1234, 60000), range: soundRange(ch, 28000), peaks: th(peaks(ch, 600)), few: th(peaks(ch.map(x => x.subarray(0, 100)), 600)) }, true);
+    for (const [id, o] of EDITS()) {
+      const src = o.kinds.map((k, c) => wave32(k, o.n, o.seed + c)); if (o.same) src.push(src[0]);
+      const r = render(src, o.rate, o.p);
+      s.add('render|' + id, { pcm: r.pcm.map(th), loop: r.loop, info: r.info }, true);
+    }
+    s.write();
+  },
+  // mods with replaced sounds: the packages (byte for byte), the song lists, what the check says, the change list
+  suarapaket: async () => {
+    const s = new Suite('suarapaket');
+    const game = new MapGame(async p => (existsSync(path.join(root, p)) ? R(p) : null), [...MUSIC_TABLES, ...SOUND_FILES]);
+    game.original = true;
+    game.list = dir => readdirSync(path.join(root, dir), { withFileTypes: true }).map(e => ({ name: e.name, dir: e.isDirectory() }));
+    const meta = { id: 'uji-suara', name: 'Uji Suara', version: '1.0', author: 'uji', description: 'Uji', bases: { any: true, tested: ['jp'] } };
+    const studio = () => {
+      const S = { game, edits: new Map(), notes: new Map(), sounds: new Map(), hd: new Map(), charName: pl => CHARS[+pl.slice(2)] || pl };
+      const getArc = async p => S.edits.get(p) || Arc.parse(R(p));
+      const setMember = async (p, name, type, data, note) => {
+        const arc = await getArc(p), orig = Arc.parse(R(p)); arc.get(name, type).setData(data);
+        if (!S.notes.has(p)) S.notes.set(p, new Map()); S.notes.get(p).set(name + ':' + type, note);
+        for (const m of arc.members) if (equalBytes(m.data, orig.get(m.name, m.type).data)) S.notes.get(p).delete(m.name + ':' + m.type);
+        if (arc.members.every(m => equalBytes(m.data, orig.get(m.name, m.type).data))) { S.edits.delete(p); S.notes.delete(p); } else S.edits.set(p, arc);
+      };
+      return { S, sounds: initSounds({ S, getArc, setMember, record: (_, f) => f(), charName: S.charName }) };
+    };
+    for (const [id, change, noGame] of SOUND_MODS(R)) {
+      const w = studio(); await change(w);
+      const pkg = await buildPackage({ meta, edits: w.S.edits, whole: new Map([...w.S.sounds].map(([p, x]) => [p, x.data])), game, copies: true, heads: {} });
+      const bytes = pkg.bytes, v = await verifyPackage(bytes, noGame ? null : game), a = answerOf(v);
+      let applied = null;
+      if (id === 'good') { const r = await applyPackages(game, [await readPackage(bytes)]); applied = [[...r.files].map(([p, d]) => [p, sha(d)]), r.create, sha(riivolutionZip(r.files, r.create))]; }
+      s.add(id, { len: pkg.bytes.length, sha: sha(pkg.bytes), manifest: pkg.manifest, rows: changeRows(w.S), size: soundBytes(w.S), result: v, answer: a, report: reportText(v, new Date(Date.UTC(2026, 11, 24, 1, 2))), applied }, true);
+    }
+    s.write();
+  },
+};
+// ------------------------------------------------------------------------------------------------ sounds (the Kotlin test has the same)
+/** made up sounds as whole numbers, so both sides start from the same samples */
+function wave(kind, n, seed = 1) {
+  let x = (seed * 2654435761) >>> 0 || 1; const next = () => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x; };
+  return Int16Array.from({ length: n }, (_, i) => {
+    const r = next();
+    if (kind === 'noise') return (r & 0x7fff) - 16384;
+    if (kind === 'square') return Math.floor(i / 50) % 2 ? 32767 : -32768;
+    if (kind === 'silent') return 0;
+    if (kind === 'speech') { const e = Math.max(0, Math.sin(i / 1500 + seed)); return Math.round(e * (9000 * Math.sin(i / 32) + 6000 * Math.sin(i / 6.2) + 3000 * Math.sin(i / 2.35)) + (r % 200) - 100); }
+    return Math.round(11000 * Math.sin(i / (9 + seed)) + 5000 * Math.sin(i / 3.3) * Math.sin(i / 4000) + (r % 64));       // song
+  });
+}
+const wave32 = (kind, n, seed) => Float32Array.from(wave(kind, n, seed), v => v / 32768);
+const SOUNDS = () => {
+  const out = [];
+  for (const k of ['song', 'speech', 'noise', 'square', 'silent']) out.push([`${k}|30011`, { kinds: [k], n: 30011, seed: 2, rate: 28000 }]);
+  for (let n = 1; n <= 30; n++) out.push([`short|${n}`, { kinds: ['song'], n, seed: n, rate: 28000 }]);
+  for (const start of [0, 1, 2, 13, 14, 15, 27, 9999]) for (const end of [39999, 37950]) out.push([`loop|${start}|${end}`, { kinds: ['song', 'speech'], n: 40000, seed: 5, rate: 32000, loop: { start, end } }]);
+  out.push(['same', { kinds: ['song'], same: true, n: 20000, seed: 6, rate: 32000, loop: { start: 400, end: 19000 } }], ['long', { kinds: ['speech'], n: 700000, seed: 3, rate: 32000 }]);
+  return out;
+};
+const EDITS = () => {
+  const n = 100000, song = { kinds: ['song', 'speech'], n, seed: 4, rate: 32000 }, line = { kinds: ['speech'], n, seed: 2, rate: 28000 }, both = { kinds: ['song'], same: true, n, seed: 9, rate: 32000 };
+  return [
+    ['as it is', { ...song, p: {} }], ['part', { ...line, p: { start: 1000, end: 11000 } }], ['longer', { ...line, p: { start: 0, end: 30000, length: 60000 } }], ['cut', { ...line, p: { start: 5000, end: 90000, length: 30000 } }],
+    ['louder', { ...line, p: { gain: 14.5 } }], ['louder song', { ...song, p: { gain: 20 } }], ['no limit', { ...song, p: { gain: 20, limit: false } }], ['softer', { ...song, p: { gain: -6.5 } }],
+    ['loop', { ...song, p: { start: 0, end: 90000, loopFrom: 30000, smooth: true } }], ['loop, hard', { ...song, p: { start: 700, end: 90000, loopFrom: 30000 } }], ['loop from the start', { ...song, p: { start: 500, end: 60000, loopFrom: 0, smooth: true } }],
+    ['loop near the start', { ...song, p: { start: 500, end: 60000, loopFrom: 520, smooth: true, gain: 12 } }], ['loud loop', { ...song, p: { start: 0, end: 90000, loopFrom: 30000, smooth: true, gain: 14 } }], ['loud loop from 0', { ...both, p: { loopFrom: 0, gain: 9, smooth: true } }],
+    ['fixed', { ...song, p: { length: 80000, loop: { start: 5000, end: 50000 }, smooth: true } }], ['fixed, short part', { ...song, p: { end: 30000, length: 80000, loop: { start: 5000, end: 50000 }, smooth: true, gain: 8 } }],
+    ['short loop', { ...song, p: { start: 0, end: 4000, loopFrom: 3000, smooth: true, gain: 10 } }], ['tiny', { ...line, p: { start: 50, end: 150, gain: 18 } }], ['tiny loop', { ...song, p: { start: 50, end: 150, loopFrom: 60, gain: 18, smooth: true } }],
+    ['both', { ...both, p: { gain: 3, start: 10, end: 70000 } }], ['silent', { ...line, kinds: ['silent'], p: { gain: 24, length: 5000 } }], ['square', { ...song, kinds: ['square', 'noise'], p: { gain: 1, loopFrom: 40000 } }],
+  ];
+};
+const SOUND_MODS = R => {
+  const info = p => dspwInfo(R(p)), v0 = info(V), s0 = info(M), c0 = info(C);
+  const fixed = (i, n, k) => { const r = render(i.channels > 1 ? [wave32(k, n, 1), wave32(k, n, 2)] : [wave32(k, n, 1)], i.rate, { length: i.samples, loop: i.loop }); return encodeDspw({ pcm: r.pcm, rate: i.rate, loop: r.loop }); };
+  const voice = fixed(v0, 20000, 'speech'), track = fixed(c0, 90000, 'song');
+  const song = (() => { const r = render([wave32('song', 300000, 3), wave32('song', 300000, 4)], s0.rate, { start: 0, loopFrom: 90005, smooth: true }); return encodeDspw({ pcm: r.pcm, rate: s0.rate, loop: r.loop }); })();
+  const two = async w => { await w.sounds.put(M, song, 'lagu baru'); await w.sounds.put(V, voice, 'suara baru'); };
+  const swap = (w, p, data) => w.S.sounds.set(p, { ...w.S.sounds.get(p), data });
+  const broken = change => async w => { await two(w); return change(w); };
+  const own = R(M), o = readDspw(own), flat = (n, v) => new Int16Array(n).fill(v);
+  return [
+    ['good', async w => { await w.sounds.put(V, voice, 'suara baru'); await w.sounds.put(C, track, ''); await w.sounds.put(M, song, 'lagu baru'); }],
+    ['put back', async w => { await two(w); await w.sounds.revert(M); await w.sounds.put(V, R(V), ''); await w.sounds.put(C, track, 'trek'); }],
+    ['resync', async w => { await two(w); w.S.edits.delete(MUSIC_TABLES[0]); w.S.notes.delete(MUSIC_TABLES[0]); await w.sounds.resync(); }],
+    ['own song, other loop', async w => { await w.sounds.put(M, writeDspw({ ...o.info, loop: { start: o.info.loop.start + 32000, end: o.info.loop.end }, channels: o.channels }), 'titik ulang'); }],
+    ['own song, cut', async w => { await w.sounds.put(M, writeDspw({ samples: 81000 * 14, rate: o.info.rate, channels: o.channels.map(q => ({ coef: q.coef, data: q.data.slice(8 * 9000, 8 * 90000) })) }), ''); }],
+    ['silent', async w => { await w.sounds.put(ONCE, encodeDspw({ pcm: [flat(4e6, 0), flat(4e6, 0)], rate: 32000 }), ''); }],
+    ['clipped', async w => { const x = wave('square', v0.samples, 1); await w.sounds.put(V, encodeDspw({ pcm: [x], rate: v0.rate }), ''); }],
+    ['no lists', broken(w => { w.S.edits.clear(); w.S.notes.clear(); })], ['one list', broken(w => { w.S.edits.delete(MUSIC_TABLES[1]); w.S.notes.delete(MUSIC_TABLES[1]); })], ['lists alone', broken(w => { w.S.sounds.delete(M); })],
+    ['other length', broken(w => swap(w, V, encodeDspw({ pcm: [flat(9000, 500)], rate: v0.rate })))], ['other rate', broken(w => swap(w, V, encodeDspw({ pcm: [wave('song', v0.samples, 1)], rate: 44100 })))],
+    ['stereo line', broken(w => { const x = decodeDspw(voice).pcm[0]; swap(w, V, encodeDspw({ pcm: [x, x], rate: v0.rate })); })], ['not a sound', broken(w => swap(w, V, Uint8Array.from({ length: 5000 }, (_, i) => (i * 7919) & 255)))],
+    ['cut file', broken(w => swap(w, M, song.slice(0, song.length >> 1)))], ['loop past the end', broken(w => { const d = song.slice(); d.set([0, 0x89, 0x54, 0x40], 0x14); swap(w, M, d); })], ['loop state', broken(w => { const d = song.slice(); d[0x67] ^= 255; swap(w, M, d); })],
+    ['broken list', broken(w => { const m = w.S.edits.get(MUSIC_TABLES[0]).members.find(x => x.type === STRQ_TYPE), d = m.data.slice(); d.set([0, 1, 0x5f, 0x90], 8); m.setData(d); })],
+    ['no game', two, true],
+  ];
+};
+// motions as Mod Studio up to 1.0.3-beta wrote them: some codes below 8 (the Kotlin test does the same to the same bytes)
+function oldCodes(src, doc) {
+  const d = src.slice(), n = be16(d, 6);
+  let hit = 0;
+  for (let i = 0; i < n; i++) {
+    const o = be32(d, 8 + 4 * i);
+    if (!o || !doc.slots[i]) continue;
+    const t = be32(d, o), tc = be32(d, o + 4);
+    for (let k = 0; k < tc; k += 2) {
+      const a = t + 0x24 * k, type = d[a + 3], size = be32(d, a + 8), off = be32(d, a + 12);
+      if (!size) continue;
+      if (type === 4) { d[off] = 0; d[off + 1] = k % 8; hit++; } else if (type === 5) { d[off] = k % 8; hit++; } else if (type === 7) { d[off] &= 0xF0; d[off + 1] = (d[off + 1] & 0x1F) | 0x40; hit++; }
+    }
+  }
+  return hit ? d : null;
+}
+/** a member broken by a recipe of its seed: numbers written over parts of it, or its end cut off */
+function fuzz(src, seed) {
+  let d = src.slice(), x = (seed * 2654435761) >>> 0;
+  const next = () => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x; };
+  const n = 1 + next() % 3, VAL = [0, 0xFFFFFFFF, 0x7FFFFFFF, 0x7FC00000, 1, 0x100, d.length, d.length - 4];
+  const wide = seed % 2 ? d.length : Math.min(d.length, 0x400);
+  for (let i = 0; i < n; i++) {
+    const kind = next() % 5, at = next() % wide;
+    if (kind === 0) d[at] = next() & 255;
+    else if (kind === 1 || kind === 2) { const o = at & ~3; if (o + 4 <= d.length) put32(d, o, VAL[next() % 8]); }
+    else if (kind === 3) { const o = at & ~1; if (o + 2 <= d.length) put16(d, o, next() & 0xFFFF); }
+    else if (i === 0 && seed % 4 === 0) d = d.slice(0, 16 + next() % d.length);
+    else { const o = at & ~3; if (o + 4 <= d.length) put32(d, o, next() % 64); }
+  }
+  // a texture with millions of sizes only makes the web's reader slow; its count is left as it was
+  for (let i = 0; i + 40 <= Math.min(d.length, 0x100); i += 4) if (be32(d, i) === 0x54455830 && be32(d, i + 0x24) > 64) put32(d, i + 0x24, 3);
+  return d;
+}
+/** a DXT1 picture without its pixels' sense */
+function dds(w, h) {
+  const d = new Uint8Array(128 + Math.ceil(w / 4) * Math.ceil(h / 4) * 8), v = new DataView(d.buffer);
+  d.set([0x44, 0x44, 0x53, 0x20]); v.setUint32(4, 124, true); v.setUint32(12, h, true); v.setUint32(16, w, true); v.setUint32(28, 1, true); v.setUint32(76, 32, true); d.set([0x44, 0x58, 0x54, 0x31], 84);
+  return d;
+}
+const manifestOf = b => { try { return JSON.parse(strFromU8(unzipSync(b)['mod.json'])); } catch { return {}; } };
+/** the packages of "verify": [name, make]; the Kotlin test builds the same ones */
+const PACKS = (D, B, EV) => {
+  const one = (p, edit, more = {}) => async ({ buildPackage, game, meta, R, Arc }) => {
+    const arc = Arc.parse(R(p)); edit(arc);
+    let { bytes } = await buildPackage({ meta, edits: new Map([[p, arc]]), game, copies: false, extra: {} });
+    if (more.bytes) bytes = more.bytes(bytes);
+    return { bytes, noGame: more.noGame };
+  };
+  const M = D + 'pl008_model_2p.arc', first = (a, t) => a.members.find(m => m.type === t);
+  const texel = a => { const m = first(a, TYPES.TEX), d = m.data.slice(); d[0x200] ^= 1; m.setData(d); };
+  const rmd = fn => a => { const m = first(a, TYPES.RMD); m.setData(fn(m.data.slice())); };
+  const lmt = fn => a => { const m = first(a, TYPES.LMT); m.setData(fn(m.data.slice())); };
+  return [
+    ['texel', one(M, texel)], ['texel, no game', one(M, texel, { noGame: true })],
+    ['cut off', one(M, texel, { bytes: b => b.slice(0, b.length - 40) })],
+    ['damaged', one(M, texel, { bytes: b => { const c = b.slice(); c[b.length >> 1] ^= 0xFF; return c; } })],
+    ['draw count', one(M, rmd(d => { put32(d, 0x28, be32(d, 0x28) - 1); return d; }))],
+    ['model cut', one(M, rmd(d => d.slice(0, d.length - 0x4000)))],
+    ['joint gone', one(M, rmd(d => { d[0x30 + 5] = 0xFF; return d; }))],
+    ['texture gone', one(M, a => { a.members.splice(a.members.findIndex(m => m.type === TYPES.TEX), 1); })],
+    ['model twice as big', one(M, a => { const m = first(a, TYPES.RMD), d = new Uint8Array(m.data.length * 4 + 200000); d.set(m.data); m.setData(d); })],
+    ['motion cut', one(D + 'pl008_def.arc', lmt(d => d.slice(0, d.length - 0x3000)))],
+    ['motion emptied', one(D + 'pl008_def.arc', lmt(d => { const l = readLmt(d); l.slots[l.slots.findIndex(Boolean)] = null; return writeLmt(l); }))],
+    ['effect gone', one(D + 'pl008_def.arc', a => { a.members.splice(a.members.findIndex(m => m.type === TYPES.EFL), 1); const m = first(a, TYPES.ECO), d = m.data.slice(); d[0x13] = d[0x13]; m.setData(Uint8Array.from([...d, 0])); })],
+    ['added member', one(M, a => { const m = first(a, TYPES.TEX); a.members.push(new Member('model\\baru', TYPES.TEX, m.flags, { data: m.data.slice(0, m.data.length >> 1) })); a.members.push(new Member('aneh/nama', 0x12345678, m.flags, { data: new Uint8Array(20).fill(7) })); })],
+    ['xfs cut', one(EV, a => { const m = a.members.find(q => isXfs(q.data)); m.setData(m.data.slice(0, m.data.length - 9)); })],
+  ];
 };
 // the Peta scene: stage.js load() without the viewer (its own steps, the studio's functions), phone and desktop budgets
 async function mapScene(stageId, mission, touch) {
@@ -1167,6 +1552,12 @@ const { splitTargets, splitPart, splitIslands } = await imp('mdl0edit.js');
 const { exportGlb, readGlb, gltfPrimitives, gltfImage, gltfUnit, decodePng, encodePng } = await imp('gltf.js');
 const { mergeImport, encodeTexture, applyImport } = await imp('m3dmesh.js');
 const { readModel, writeModel, ARRAYS } = await imp('mdl0doc.js');
+const { readLmt, writeLmt, repairLmt } = await imp('lmtdoc.js');
+const { readEfl, readEco, readMef, readEan, ecoOf, mefOf, effectEvents, checkFx } = await imp('fx.js');
+const { MeshEdit, weld, geometryOf } = await imp('objmesh.js');
+const { Lighten, loadSimplifier, heavyFrom, cornersOf } = await imp('m3dlight.js');
+const { checkMember, checkArc, checkPicture, verifyPackage, answerOf, heavyModels, reportText } = await imp('verify.js');
+const { be16, be32, put16, put32 } = await imp('bin.js');
 const { openAsBlob } = await import('node:fs');
 const { readPatchHeader, readTranslationPatch } = await imp('basepatch.js');
 const { uvIslands, uvTris, rasterUV, dilate, colourMask, recolour } = await imp('paint.js');
@@ -1174,6 +1565,15 @@ const { xxh64, dolphinName, mipSampling, mipChain } = await imp('dolphin.js');
 const { vcdiffEncode, vcdiffDecode } = await imp('vcdiff.js');
 const { planSwap, weaponPlan } = await imp('weapons.js');
 const { categoryOf, groupOf, folderOf } = await imp('texindex.js');
+const { dspwInfo, readDspw, writeDspw, encodeDspw, decodeDspw, checkDspw, readStrq, patchStrq, STRQ_TYPE } = await imp('dspw.js');
+const { resample, mix, loudness, loudness16, soundRange, peaks, render } = await imp('pcm.js');
+const { SOUND, MUSIC_DIR, EVENT_DIR, MUSIC_TABLES, voiceDirs, nameSound, soundLine } = await imp('soundlist.js');
+const { initSounds, soundBytes } = await imp('sounds.js');
+const { changeRows } = await imp('history.js');
+const V = SOUND + 'voice/3h001/data/3h001_001.dspw', M = SOUND + 'bgm/data/bgm_bs001_sanada.dspw', C = SOUND + 'event/data/evp000_00.dspw', ONCE = SOUND + 'bgm/data/bgm_etc005_over.dspw';
+const SOUND_FILES = [V, M, C, ONCE];
+const { equalBytes } = await imp('bin.js');
+const CHARS = [.../const CHARS = \[([\s\S]*?)\];/.exec(readFileSync(path.join(JS, 'studio.js'), 'utf8'))[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
 const { buildPackage, readPackage, applyPackages, precheck, riivolutionZip, copyCandidates } = await imp('sb3umod.js');
 const { MapGame } = await imp('game.js');
 const { Member } = await imp('arc.js');

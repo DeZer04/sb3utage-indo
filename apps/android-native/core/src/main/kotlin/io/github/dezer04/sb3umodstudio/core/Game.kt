@@ -11,7 +11,7 @@ typealias HeadRow = Triple<String, Int, Int>      // member name, type, size
 abstract class Game {
     abstract val kind: String                      // "disc", "folder", "test"
     abstract val label: String
-    /** every file under nativeWii/rom (size -1 when unknown), in listing order */
+    /** every file under nativeWii/rom (size -1 when unknown), in listing order; a disc also knows sound/ */
     val sizes = LinkedHashMap<String, Long>()
     /** disc ID, TMD content hash (discs only) */
     var gameId: String = "S3HJ08"
@@ -34,6 +34,7 @@ abstract class Game {
     @Synchronized fun read(path: String): ByteArray? {
         cache[path]?.let { return it }
         val v = readRaw(path) ?: return null
+        if (path.startsWith(SOUND_DIR)) return v              // songs of 10 MB would push every ARC out
         cache.remove(path)?.let { cacheBytes -= it.size }
         cache[path] = v; cacheBytes += v.size
         val it = cache.entries.iterator()
@@ -76,6 +77,15 @@ abstract class Game {
         return seen.entries.map { it.key to it.value }.sortedWith { a, b -> JsCollator.compare(a.first, b.first) }
     }
 
+    /** the names of the files in a folder of sound/ (13,000 files: a folder on the disk is only read when it is wanted) */
+    open fun soundFiles(dir: String): List<String> = list(dir).filter { !it.second }.map { it.first }
+    /** the first n bytes of many files (files that are missing are left out) */
+    open fun peek(paths: List<String>, n: Int): Map<String, ByteArray> {
+        val out = HashMap<String, ByteArray>()
+        for (p in paths) readRange(p, 0, n)?.let { out[p] = it }
+        return out
+    }
+
     open fun close() {}
 
     /** what the studio calls this game (game chip): the dump's name, else the disc ID, else "folder" */
@@ -90,6 +100,7 @@ abstract class Game {
     val originalWarning: String? get() = if (original == false) "Game ini \"${known ?: "bukan dump asli"}\". Ekspor paket butuh dump asli Jepang (RVZ/ISO asli)." else null
 
     companion object {
+        const val SOUND_DIR = "nativeWii/sound/"
         const val ORIGINAL_TMD = "f426aa79058a402be679306b6cfe7baa880dcc71"
         val KNOWN = mapOf(
             "f426aa79058a402be679306b6cfe7baa880dcc71" to "Dump asli S3HJ08 (Jepang)",
@@ -99,6 +110,8 @@ abstract class Game {
             "ed9d6bf6e44bd784dca201e29283bdccef14a0a1" to "ISO Full Patch Indo v1.3.2",
             "968e31819dc27d25a7d1f03fddcf4c77960e3769" to "ISO Full Patch Indo v1.4.1",
             "ba67b0ef43a21a4b257c11a74646356744ae1981" to "ISO English Patch v0.1 (beta)",
+            "c91ef26e17e12cd124c0c698c98ce91bcb0bf691" to "ISO English Patch v1.0",
+            "605c3538ca66518fb7bf96c51fbd7043aad9ae1b" to "ISO English Patch v1.0.1",
         )
     }
 }
@@ -123,10 +136,12 @@ class FolderGame(dir: File, val original0: Boolean? = null) : Game() {
         original = original0
     }
 
-    private fun file(path: String) = File(nat.parentFile, path)
-    override fun readRaw(path: String): ByteArray? = if (has(path)) file(path).takeIf { it.isFile }?.readBytes() else null
+    private fun file(path: String) = File(nat, path.removePrefix("nativeWii/"))
+    private fun there(path: String) = has(path) || (path.startsWith(SOUND_DIR) && file(path).isFile)
+    override fun soundFiles(dir: String): List<String> = (file(dir).listFiles() ?: emptyArray()).filter { it.isFile }.map { it.name }.sortedWith(JsCollator)
+    override fun readRaw(path: String): ByteArray? = if (there(path)) file(path).takeIf { it.isFile }?.readBytes() else null
     override fun readRange(path: String, off: Long, len: Int): ByteArray? {
-        if (!has(path)) return null
+        if (!there(path)) return null
         RandomAccessFile(file(path), "r").use { f ->
             if (off >= f.length()) return ByteArray(0)
             val n = minOf(len.toLong(), f.length() - off).toInt()

@@ -1,0 +1,21 @@
+/* The look of basaraserver.ai.id (server/home/base.css) over the Mod Studio's own: its colours and letters, for the copy
+   on tools.basaraserver.ai.id only. build.py puts it after the studio's stylesheets. */
+@font-face { font-family: Outfit; font-weight: 300 700; font-display: swap; src: url(fonts/outfit-latin.woff2) format("woff2"); }
+@font-face { font-family: "Albert Sans"; font-weight: 400 700; font-display: swap; src: url(fonts/albert-sans-latin.woff2) format("woff2"); }
+:root { --display: Outfit, "Segoe UI", system-ui, sans-serif; --body: "Albert Sans", "Segoe UI", system-ui, Roboto, sans-serif; }
+/* black lacquer, blood red and gold, unless the light theme was chosen with the button */
+:root:not([data-theme="light"]) {
+  color-scheme: dark; --bg: #0c0a0b; --paper: #181315; --surface-2: #241c1e; --ink: #f8ecd2; --muted: #b8aa98; --line: #3a2d25; --line-strong: #6f5a3a;
+  --crimson: #ff8079; --crimson-ink: #2a0709; --crimson-wash: #3d0d11; --gold: #ecd089; --gold-ink: #1f1405; --gold-wash: #35270f; --ok: #7fdcab; --warn: #f0b15c;
+  --hover: rgba(236, 208, 137, .1); --shadow-1: 0 1px 2px rgba(0, 0, 0, .5);
+}
+:root:not([data-theme="light"]) :is(.btn.primary, .btn.crimson) { background: linear-gradient(#c4272e, #9e1b22 60%, #6e1016); color: #fff; border-color: #cfa954; }
+:root[data-theme="light"] {
+  --bg: #f4efe4; --paper: #fffdf7; --surface-2: #ece4d3; --ink: #1c1213; --muted: #5f5348; --line: #d8ccb6; --line-strong: #a98f5c;
+  --crimson: #a51c24; --crimson-ink: #fff; --crimson-wash: #f6dcd8; --gold: #7a5a17; --gold-ink: #fff; --gold-wash: #f1e2ba;
+}
+h1, h2, h3 { font-weight: 600; }
+.eyebrow { letter-spacing: 0; text-transform: none; font-size: 15px; }
+.start .drop { border-width: 1.6px; border-color: var(--ink); background: radial-gradient(var(--line) 1.1px, transparent 1.6px) 0 0 / 16px 16px var(--paper); }
+.start .btn.primary, .start .btn.ghost, .start .btn.quiet { border-radius: 999px; padding-inline: 22px; }
+.start h1 em { font-style: normal; color: inherit; font-weight: 300; }

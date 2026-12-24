@@ -9,13 +9,20 @@ import { rgbaToPngBlob } from './paint.js';
 import { dolphinName, mipSampling, mipChain } from './dolphin.js';
 import { parseTex } from './tex.js';
 import { equalBytes } from './bin.js';
+import { repairArcMotions } from './lmtdoc.js';
 import { zipSync } from '../vendor/fflate-0.8.2/fflate.esm.js';
 import { esc, icon, store, toast, toastErr } from './shell.js';
 import { changeRows } from './history.js';
+import { runVerify } from './verify-run.js';
+import { answerOf, heavyModels } from './verify.js';
+import { isSoundPath } from './soundlist.js';
+import { dspwInfo } from './dspw.js';
+import { soundBytes } from './sounds.js';
 
 const $ = id => document.getElementById(id);
 const STEPS = ['info', 'changes', 'check', 'export'];
-const PREVIEW_W = 640, PREVIEW_H = 360, PREVIEW_MAX = 512 * 1024;
+const PREVIEW_W = 640, PREVIEW_H = 360, PREVIEW_MAX = 512 * 1024, LIBRARY_MAX = 64 << 20;
+const mb = n => (n / 1048576).toLocaleString('id-ID', { maximumFractionDigits: 1 }) + ' MB';
 
 export function initModWizard(ctx) {
   const { S, busy, busyText, download, record, refreshAfterPackage } = ctx;
@@ -48,8 +55,8 @@ export function initModWizard(ctx) {
     const m = Object.fromEntries(new FormData(form));
     $('stepInfoSum').textContent = m.name ? `${m.name} ${m.version || ''}` : 'nama, versi, gambar';
     const files = changeRows(S);
-    $('stepChangesSum').textContent = files.length ? `${files.length} file, ${files.reduce((n, f) => n + f.rows.length, 0)} perubahan` : 'belum ada';
-    $('stepCheckSum').textContent = W.checked && W.checked.stamp === stamp() ? 'lolos' : 'belum';
+    $('stepChangesSum').textContent = files.length ? `${files.length} file, ${files.reduce((n, f) => n + Math.max(1, f.rows.length), 0)} perubahan` : 'belum ada';
+    $('stepCheckSum').textContent = W.checked && W.checked.stamp === stamp() ? (W.checked.verify ? answerOf(W.checked.verify).title.toLowerCase() : 'lolos') : 'belum';
   }
 
   // ---------------------------------------------------------------------------------------------- meta + bases
@@ -212,7 +219,7 @@ export function initModWizard(ctx) {
     const st = stamp();
     if (W.checked && W.checked.stamp === st) return W.checked;
     const mode = $('texMode').value;
-    if (!S.edits.size && !(mode === 'b' && S.hd.size)) throw new Error('Belum ada perubahan untuk diekspor.');
+    if (!S.edits.size && !S.sounds.size && !(mode === 'b' && S.hd.size)) throw new Error('Belum ada perubahan untuk diekspor.');
     if (S.game.original === false) throw new Error(`Game yang dibuka "${S.game.known || 'bukan dump asli'}". Paket .sb3umod berisi selisih dari disc ASLI: buka dump asli Jepang (RVZ/ISO yang belum dipatch).`);
     const meta = readMeta();
     $('modLog').textContent = '';
@@ -242,28 +249,59 @@ export function initModWizard(ctx) {
       if (hdOnly) notes.push(`${hdOnly} tekstur ukuran HD tidak ikut (pilih "Paket tekstur HD" di langkah Perubahan).`);
     }
     if (W.preview) extra['preview.jpg'] = W.preview;
-    const pkg = await buildPackage({ meta, edits, game: S.game, log: t => busyText(t), heads: await copyHeads(edits), extra });
+    const pkg = await buildPackage({ meta, edits, whole: new Map([...S.sounds].map(([p, s]) => [p, s.data])), game: S.game, log: t => busyText(t), heads: () => copyHeads(edits), extra });
+    if (S.sounds.size) notes.push(`Suara: ${S.sounds.size} file, ${mb(soundBytes(S))}.`);
+    if (pkg.bytes.length > LIBRARY_MAX) notes.push(`Mod ini ${mb(pkg.bytes.length)}. Mod Library menerima paling besar ${LIBRARY_MAX >> 20} MB: kurangi atau perpendek lagunya kalau mau dikirim ke sana.`);
     busyText('Memeriksa paket (diterapkan ulang ke game)…');
     const check = await applyPackages(S.game, [await readPackage(pkg.bytes)]);
     if (check.refused.length) throw new Error('Paket gagal diperiksa: ' + check.refused[0][1]);
-    W.checked = { pkg, check, notes, stamp: st };
+    // the same data check a moderator runs (verify.html): what would crash the game is told before the mod is saved
+    let verify = null;
+    try { verify = await runVerify(pkg.bytes, S.game, { onProgress: () => busyText('Memeriksa isi mod…') }); } catch (e) { notes.push('Data mod belum diperiksa: ' + e.message); }
+    W.checked = { pkg, check, notes, verify, stamp: st };
     return W.checked;
   }
+  /** only a mod that will crash the game stops the export with a question; true = save */
+  function crashSeen(r) {
+    const a = r.verify && answerOf(r.verify);
+    if (!a || a.level !== 'crash') return true;
+    return confirm(`${a.title}. ${a.text}\n\n${a.list.map(q => `- ${q.what} ${q.todo}`).join('\n')}\n\nTetap simpan?`);
+  }
+  /** models with far more polygons than the original ones: which, how much, and how to make them lighter ('' = none) */
+  function heavyHtml(r) {
+    const list = heavyModels(r.pkg.manifest), n = x => String(x).replace('.', ',');
+    if (!list.length) return '';
+    return `<div class="w">${icon('triangle-alert')} <b>Modelnya berat.</b> Poligonnya jauh lebih banyak dari aslinya. HP dengan RAM kecil bisa lambat, atau game tertutup sendiri. Mod tetap bisa dibagikan, dan pemain melihat tanda "Model berat".</div>`
+      + `<div class="report">${list.slice(0, 6).map(m => { const p = openable(m); return `<div class="row"><span class="grow"><b class="mono">${esc(m.model)}</b> ${n(m.times)} kali ukuran aslinya.</span>${p ? `<button class="btn quiet sm" type="button" data-lighten="${esc(p)}" data-model="${esc(m.member)}">Ringankan</button>` : ''}</div>`; }).join('')}</div>`
+      + `<details><summary class="muted">Cara lain, di Blender</summary><div class="report">${list.slice(0, 6).map(m => `<div><b class="mono">${esc(m.model)}</b>: tambahkan modifier Decimate dengan Ratio sekitar ${n(m.ratio)}, lalu impor lagi.</div>`).join('')}`
+      + '<div>Kurangi dulu bagian yang jarang terlihat: sisi dalam baju, bagian bawah kaki, dan lekuk kecil yang sudah ada di tekstur.</div></div></details>';
+  }
+  /** the file of the mod to open a heavy model from: the character's own before a stage's copy */
+  const openable = m => m.paths.filter(p => S.edits.has(p)).sort((a, b) => (/\/player\//.test(b) - /\/player\//.test(a)) || (/_model\.arc$/.test(b) - /_model\.arc$/.test(a)))[0];
+  for (const id of ['exportNote', 'checkReport']) $(id).addEventListener('click', e => {
+    const b = e.target.closest('[data-lighten]');
+    if (b) ctx.lighten(b.dataset.lighten, b.dataset.model).catch(err => toastErr(err));
+  });
+  /** the data check in one sentence; everything else stays folded */
   function reportHtml(r) {
-    const m = r.pkg.manifest;
-    return [`<div class="k">${icon('circle-check')} Lolos: paket diterapkan ulang ke game-mu tanpa masalah.</div>`,
+    const m = r.pkg.manifest, a = r.verify && answerOf(r.verify), cls = a ? { crash: 'e', risk: 'w', ok: 'k' }[a.level] : 'k';
+    return [`<div class="${cls}">${icon(cls === 'k' ? 'circle-check' : 'triangle-alert')} ${a ? `<b>${esc(a.title)}.</b> ${esc(a.text)}` : 'Paket bisa dipasang.'}</div>`, heavyHtml(r),
+      '<details><summary class="muted">Rincian</summary><div class="report">',
+      ...(a ? a.list.map(q => `<div><b>${esc(q.what)}</b> ${esc(q.todo)}</div>`) : []),
+      ...r.notes.map(n => `<div class="w">${esc(n)}</div>`),
       `<div><b>${esc(m.name)}</b> ${esc(m.version)} · <span class="mono">${esc(m.id)}</span> · ${m.files.length} file · ${(r.pkg.bytes.length / 1024).toFixed(0)} KB${W.preview ? ' · preview.jpg' : ''}</div>`,
       `<div class="muted">Base: ${m.bases.any ? 'semua' : 'hanya ' + esc(m.bases.tested.join(', '))} · diuji: ${esc(m.bases.tested.join(', ') || '-')}</div>`,
       ...m.files.map(f => `<div class="mono xs">${esc(f.path.replace('nativeWii/rom/', ''))} · ${f.kind === 'arc' ? (f.members || []).length + ' member' : f.op}</div>`),
       ...r.pkg.copies.map(c => `<div class="xs muted">+ salinan: ${esc(c)}</div>`),
-      ...r.notes.map(n => `<div class="w">${esc(n)}</div>`)].join('');
+      ...(r.verify ? r.verify.findings.map(f => `<div class="mono xs">${esc(f.where ? f.where + ': ' : '')}${esc(f.text)}</div>`) : []), '</div></details>'].join('');
   }
   $('checkBtn').onclick = async () => {
     const done = busy('Membuat dan memeriksa paket…');
     try {
       const r = await makePackage();
       $('checkReport').innerHTML = reportHtml(r);
-      toast('Paket lolos pemeriksaan.', { action: { label: 'Ekspor', run: () => show('export') } });
+      const a = r.verify && answerOf(r.verify), next = { action: { label: 'Ekspor', run: () => show('export') } };
+      toast(a ? `${a.title}. ${a.text}` : 'Paket lolos pemeriksaan.', a && a.level === 'crash' ? { kind: 'err' } : next);
     } catch (e) { $('checkReport').innerHTML = `<div class="e">${icon('triangle-alert')} ${esc(e.message)}</div>`; toastErr(e); } finally { done(); summaries(); }
   };
 
@@ -275,8 +313,54 @@ export function initModWizard(ctx) {
       log(`Paket: ${r.pkg.manifest.files.length} file, ${(r.pkg.bytes.length / 1024).toFixed(0)} KB.`);
       for (const c of r.pkg.copies) log('  + salinan: ' + c);
       log('Diperiksa: paket diterapkan ulang ke game-mu tanpa masalah.');
+      if (r.verify) { const a = answerOf(r.verify); log(`${a.title}: ${a.text}`); }
+      $('exportNote').innerHTML = heavyHtml(r);
+      if (!crashSeen(r)) { log('Tidak disimpan.'); return; }
       download(r.pkg.bytes, `${r.pkg.manifest.id}-${r.pkg.manifest.version}.sb3umod`);
       toast(`${r.pkg.manifest.id}-${r.pkg.manifest.version}.sb3umod diunduh.`);
+    } catch (e) { log('Gagal: ' + e.message); toastErr(e); } finally { done(); summaries(); }
+  };
+
+  // On tools.basaraserver.ai.id the mod goes straight to the library's portal (/kreator/studio), which shows it once more
+  // and asks before it is sent: a plain form in a new tab, with the maker's login there. Elsewhere the portal refuses it.
+  // The Windows app (window.SB3UApp, apps/desktop/preload.js) saves the file and opens the portal's page in the browser.
+  const LIBRARY = 'https://basaraserver.ai.id/kreator', app = window.SB3UApp;
+  $('sendCard').hidden = !app && location.hostname !== 'tools.basaraserver.ai.id';
+  if (app) $('sendCard').querySelector('p').textContent = 'Mod baru, atau versi baru dari mod yang sudah ada: nomor versinya naik sendiri. File mod disimpan dulu, lalu halaman Kirim mod terbuka di browser.';
+  async function saveForLibrary(r) {
+    const file = await app.library(r.pkg.bytes, `${r.pkg.manifest.id}-${r.pkg.manifest.version}.sb3umod`);
+    if (!file) { toast('Tidak disimpan.'); return; }
+    $('exportNote').innerHTML = `<div class="k">${icon('circle-check')} File disimpan: <span class="mono">${esc(file)}</span></div>
+      <div>Lanjutkan di browser: masuk ke halaman Kreator, buka <b>Kirim mod</b>, lalu pilih file itu atau seret ke sana.</div>${heavyHtml(r)}
+      <div class="row"><button id="sentShow" class="btn quiet sm" type="button">${icon('folder-open')}Tampilkan file</button>
+        <a class="btn quiet sm" href="${LIBRARY}/kirim" target="_blank">${icon('package')}Buka halaman Kirim mod</a></div>`;
+    $('sentShow').onclick = () => app.showSaved().catch(toastErr);
+    toast('Lanjutkan di browser: halaman Kirim mod.');
+  }
+  function sendToLibrary(r) {
+    const form = document.createElement('form'), input = document.createElement('input'), files = new DataTransfer();
+    files.items.add(new File([r.pkg.bytes], `${r.pkg.manifest.id}-${r.pkg.manifest.version}.sb3umod`, { type: 'application/octet-stream' }));
+    Object.assign(form, { method: 'post', action: LIBRARY + '/studio', enctype: 'multipart/form-data', target: '_blank', hidden: true });
+    Object.assign(input, { type: 'file', name: 'paket' });
+    input.files = files.files;
+    form.append(input);
+    document.body.append(form);
+    form.submit();
+    form.remove();
+    toast('Lanjutkan di tab Kreator.');
+  }
+  $('sendBtn').onclick = async () => {
+    const ready = W.checked && W.checked.stamp === stamp(), done = busy('Menyiapkan mod…');
+    try {
+      const r = await makePackage(), a = r.verify && answerOf(r.verify), crash = a && a.level === 'crash', big = r.pkg.bytes.length > LIBRARY_MAX;
+      if (app && !crash && !big) { busyText('Menyimpan file mod…'); await saveForLibrary(r); return; }
+      if (ready && !crash && !big) { sendToLibrary(r); return; }
+      // a browser opens a new tab only right after a tap: checking took a while, so there is a button for it
+      $('exportNote').innerHTML = (big ? `<div class="e">${icon('triangle-alert')} Mod ini ${(r.pkg.bytes.length / 1048576).toFixed(0)} MB. Library Mod menerima paling besar 64 MB.</div>`
+        : crash ? `<div class="e">${icon('triangle-alert')} <b>${esc(a.title)}.</b> ${esc(a.text)} Perbaiki dulu sebelum dikirim.</div><div class="report">${a.list.map(q => `<div><b>${esc(q.what)}</b> ${esc(q.todo)}</div>`).join('')}</div>`
+          : `<div class="k">${icon('circle-check')} Mod siap dikirim.</div>`) + heavyHtml(r)
+        + (big || crash ? '' : `<div class="row"><button id="sendNow" class="btn primary" type="button">${icon('package')}Lanjut ke halaman Kreator</button></div>`);
+      if ($('sendNow')) { $('sendNow').onclick = () => sendToLibrary(r); $('sendNow').focus(); }
     } catch (e) { log('Gagal: ' + e.message); toastErr(e); } finally { done(); summaries(); }
   };
 
@@ -325,22 +409,42 @@ export function initModWizard(ctx) {
       const p = await readPackage(new Uint8Array(await f.arrayBuffer()));
       const res = await applyPackages(S.game, [p]);
       if (res.refused.length) throw new Error(res.refused[0][1]);
+      // motions written by Mod Studio up to 1.0.3-beta (key codes the game reads differently: joints spin) are
+      // re-quantised to the game's codes here, so the package exported again is fixed
+      const fixedMotions = [];
       await record(`Buka paket ${p.manifest.id} ${p.manifest.version}`, async () => {
         for (const [path, bytes] of res.files) {
-          S.edits.set(path, Arc.parse(bytes));
+          if (isSoundPath(path)) {
+            const info = dspwInfo(bytes);
+            if (!info) throw new Error(path.split('/').pop() + ' di paket ini bukan file suara game.');
+            const orig = await S.game.read(path);
+            if (orig && equalBytes(orig, bytes)) S.sounds.delete(path);
+            else S.sounds.set(path, { data: bytes, info, note: `dari paket ${p.manifest.id} ${p.manifest.version}` });
+            continue;
+          }
+          const arc = Arc.parse(bytes), fixed = repairArcMotions(arc, TYPES.LMT);
+          S.edits.set(path, arc);
           const n = new Map();
           const fe = p.manifest.files.find(x => x.path === path);
           for (const m of (fe && fe.members) || []) n.set(m.member + ':' + parseInt(m.type, 16), `dari paket ${p.manifest.id} ${p.manifest.version}`);
+          for (const f of fixed) {
+            const k = f.member.name + ':' + f.member.type;
+            n.set(k, (n.get(k) || 'diubah') + `; ${f.motions} gerak diperbaiki (kode Mod Studio lama)`);
+            fixedMotions.push(`${f.member.short} (${f.motions} gerak)`);
+          }
           S.notes.set(path, n);
           await ctx.pruneEdits(path);
         }
+        await S.sound.resync();                            // a package that replaces a song but forgot the song lists
       });
+      if (fixedMotions.length) log(`Gerakan dari Mod Studio lama diperbaiki (kode key disesuaikan dengan cara game membacanya): ${fixedMotions.join(', ')}. ` +
+        'Ekspor paket ini lagi dengan versi lebih tinggi. Gerak yang dulu dipercepat, dipotong, atau diubah posenya bisa sedikit meleset; untuk hasil tepat, Kembalikan gerak itu lalu ulangi perubahannya.');
       for (const k of ['id', 'name', 'version', 'author', 'description', 'license']) if (form.elements[k]) form.elements[k].value = p.manifest[k] || '';
       store.set('meta', Object.fromEntries(new FormData(form)));
       if (p.manifest.bases && p.manifest.bases.tested) { store.set('tested', p.manifest.bases.tested); store.set('testedExtra', p.manifest.bases.tested.filter(t => t !== 'jp')); store.set('basesOnly', p.manifest.bases.any === false); renderBases(); }
       if (p.files && p.files['preview.jpg']) await setPreview(new Blob([p.files['preview.jpg']], { type: 'image/jpeg' }), 'dari paket');
       log(`Paket ${p.manifest.name} ${p.manifest.version} dibuka: ${res.files.size} file.`);
-      toast(`Paket ${p.manifest.name} ${p.manifest.version} dibuka: ${res.files.size} file.`);
+      toast(`Paket ${p.manifest.name} ${p.manifest.version} dibuka: ${res.files.size} file.` + (fixedMotions.length ? ` Gerakan dari Mod Studio lama diperbaiki (${fixedMotions.length} file); ekspor lagi.` : ''));
       await refreshAfterPackage();
     } catch (err) { toastErr(err, 'Paket tidak bisa dibuka'); } finally { done(); summaries(); }
   };

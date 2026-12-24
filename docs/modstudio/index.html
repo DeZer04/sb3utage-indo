@@ -37,6 +37,7 @@
       <summary class="iconbtn" aria-label="Menu situs: beranda, panduan, patcher, lapor masalah" title="Menu situs"><svg class="i" aria-hidden="true"><use href="#menu"/></svg></summary>
       <nav class="pop-body" aria-label="Situs SB3Utage">
         <a href="panduan.html"><svg class="i" aria-hidden="true"><use href="#lightbulb"/></svg>Panduan Mod Studio</a>
+        <a href="verify.html"><svg class="i" aria-hidden="true"><use href="#shield-check"/></svg>Periksa mod (.sb3umod)</a>
         <a href="../"><svg class="i" aria-hidden="true"><use href="#house"/></svg>Beranda SB3Utage</a>
         <a href="../patcher/"><svg class="i" aria-hidden="true"><use href="#disc-3"/></svg>Patcher ISO (Dolphin &amp; Wii)</a>
         <a href="../patcher/riivolution.html"><svg class="i" aria-hidden="true"><use href="#folder-open"/></svg>Patcher Riivolution</a>
@@ -87,6 +88,7 @@
     <p class="muted small"><svg class="i" aria-hidden="true"><use href="#shield-check"/></svg> File game tidak diunggah ke mana pun. Paket mod hanya berisi selisih dari disc asli, jadi aman dibagikan.</p>
     <nav class="row start-links" aria-label="Halaman lain">
       <a class="btn primary" href="panduan.html"><svg class="i" aria-hidden="true"><use href="#lightbulb"/></svg>Baca panduan</a>
+      <a class="btn quiet" href="verify.html"><svg class="i" aria-hidden="true"><use href="#shield-check"/></svg>Periksa mod (.sb3umod)</a>
       <a class="btn quiet" href="../"><svg class="i" aria-hidden="true"><use href="#house"/></svg>Beranda</a>
       <a class="btn quiet" href="../patcher/"><svg class="i" aria-hidden="true"><use href="#disc-3"/></svg>Patcher</a>
       <a class="btn quiet" href="https://t.me/deoexp"><svg class="i" aria-hidden="true"><use href="#external-link"/></svg>Lapor masalah</a>
@@ -137,6 +139,8 @@
       <button class="tab" data-tab="wep" type="button" role="tab"><svg class="i" aria-hidden="true"><use href="#sword"/></svg>Senjata</button>
       <button class="tab" data-tab="m3d" type="button" role="tab"><svg class="i" aria-hidden="true"><use href="#box"/></svg>Model 3D</button>
       <button class="tab" data-tab="anim" type="button" role="tab"><svg class="i" aria-hidden="true"><use href="#film"/></svg>Gerakan</button>
+      <button class="tab" data-tab="fx" type="button" role="tab"><svg class="i" aria-hidden="true"><use href="#wand-sparkles"/></svg>Efek</button>
+      <button class="tab" data-tab="suara" type="button" role="tab"><svg class="i" aria-hidden="true"><use href="#volume-2"/></svg>Suara</button>
     </nav>
 
     <div class="tabpane" id="tab-tex" role="tabpanel">
@@ -198,7 +202,62 @@
     </div>
 
     <div class="tabpane" id="tab-m3d" role="tabpanel" hidden>
+      <div class="m3d-state w" id="m3dHeavy" hidden></div>
+      <section class="m3d-sec" aria-labelledby="m3dToolsTitle">
+        <h3 id="m3dToolsTitle">Ubah model ini <button class="tip" type="button" data-tip="Langsung di sini, tanpa Blender. Bisa diurungkan."></button></h3>
+        <div class="m3d-tools">
+          <button class="m3d-tool" type="button" data-tool="light"><svg class="i" aria-hidden="true"><use href="#layers"/></svg><b>Ringankan</b><span class="xs muted">Kurangi segitiga</span></button>
+          <button class="m3d-tool" type="button" data-tool="sculpt"><svg class="i" aria-hidden="true"><use href="#move-3d"/></svg><b>Edit bentuk</b><span class="xs muted">Tarik dan haluskan</span></button>
+          <button class="m3d-tool" type="button" data-tool="weights"><svg class="i" aria-hidden="true"><use href="#bone"/></svg><b>Kuas bobot</b><span class="xs muted">Atur ikut tulang mana</span></button>
+        </div>
+      </section>
+      <section class="m3d-toolpane" data-pane="sculpt" aria-labelledby="sculptTitle" hidden>
+        <header><h3 id="sculptTitle">Edit bentuk <button class="tip" type="button" data-tip="Titik di tempat yang sama bergerak bersama, jadi model tidak robek. Tekstur dan bobot tulangnya tetap. Tiap usapan bisa diurungkan."></button></h3><button class="btn quiet sm" type="button" data-close><svg class="i" aria-hidden="true"><use href="#check"/></svg>Selesai</button></header>
+        <div class="m3d-brushes" role="group" aria-label="Kuas">
+          <button type="button" data-brush="camera" aria-pressed="false">Kamera</button><button type="button" data-brush="pull" aria-pressed="true">Tarik</button><button type="button" data-brush="smooth" aria-pressed="false">Haluskan</button>
+          <button type="button" data-brush="puff" aria-pressed="false">Kembungkan</button><button type="button" data-brush="sink" aria-pressed="false">Kempiskan</button><button type="button" data-brush="cut" aria-pressed="false">Hapus</button>
+        </div>
+        <p id="sculptHint" class="small" aria-live="polite"></p>
+        <div id="sculptCut" class="m3d-sec" hidden>
+          <div class="row"><button id="cutGo" class="btn primary sm" type="button"><svg class="i" aria-hidden="true"><use href="#trash-2"/></svg><span id="cutGoN">Hapus pilihan</span></button><button id="cutNone" class="btn ghost sm" type="button">Batal pilih</button></div>
+          <div class="row seg" role="group" aria-label="Usapan"><button id="cutAdd" class="btn quiet sm" type="button" aria-pressed="true">Pilih</button><button id="cutLess" class="btn quiet sm" type="button" aria-pressed="false">Lepas</button><button id="cutGrow" class="btn quiet sm" type="button">Semua yang tersambung</button></div>
+        </div>
+        <label id="sculptSizeRow">Ukuran kuas <output id="sculptSizeOut" for="sculptSize"></output><input id="sculptSize" type="range" min="1" max="100" value="40"></label>
+        <label id="sculptPowerRow">Kekuatan <output id="sculptPowerOut" for="sculptPower"></output><input id="sculptPower" type="range" min="5" max="100" step="5" value="100"></label>
+        <label id="sculptMirrorRow" class="chk"><input id="sculptMirror" type="checkbox"> Cermin: kiri dan kanan sama</label>
+        <p class="xs muted">Geser di luar model untuk memutar. Di HP: dua jari untuk memutar dan zoom.</p>
+      </section>
+      <section class="m3d-toolpane" data-pane="weights" aria-labelledby="wgTitle" hidden>
+        <header><h3 id="wgTitle">Kuas bobot <button class="tip" type="button" data-tip="Bobot = seberapa kuat satu tulang menggerakkan permukaan. Totalnya selalu 100%, paling banyak 4 tulang per titik. Pilih gerak di bawah tampilan 3D untuk melihat hasilnya."></button></h3><button class="btn quiet sm" type="button" data-close><svg class="i" aria-hidden="true"><use href="#check"/></svg>Selesai</button></header>
+        <label>Tulang <select id="wgBone"></select></label>
+        <div class="m3d-brushes five" role="group" aria-label="Kuas">
+          <button type="button" data-wbrush="camera" aria-pressed="false">Kamera</button><button type="button" data-wbrush="pick" aria-pressed="false">Pilih tulang</button>
+          <button type="button" data-wbrush="add" aria-pressed="true">Tambah</button><button type="button" data-wbrush="take" aria-pressed="false">Kurangi</button><button type="button" data-wbrush="smooth" aria-pressed="false">Haluskan</button>
+        </div>
+        <p id="wgInfo" class="small" aria-live="polite"></p>
+        <label id="wgSizeRow">Ukuran kuas <output id="wgSizeOut" for="wgSize"></output><input id="wgSize" type="range" min="1" max="100" value="40"></label>
+        <label id="wgPowerRow">Kekuatan <output id="wgPowerOut" for="wgPower"></output><input id="wgPower" type="range" min="5" max="100" step="5" value="50"></label>
+        <label id="wgMirrorRow" class="chk"><input id="wgMirror" type="checkbox"> Cermin: kiri dan kanan sama</label>
+        <div class="wg-legend" aria-hidden="true"><span class="xs muted">0%</span><i></i><span class="xs muted">100%</span></div>
+        <label class="chk"><input id="wgHeat" type="checkbox" checked> Warna bobot</label>
+        <p class="xs muted">Geser di luar model untuk memutar. Di HP: dua jari untuk memutar dan zoom.</p>
+      </section>
       <div class="m3d-budget" id="m3dBudget" aria-live="polite"></div>
+      <section class="m3d-toolpane" data-pane="light" aria-labelledby="lightTitle" hidden>
+        <header><h3 id="lightTitle">Ringankan <button class="tip" type="button" data-tip="Titik yang tersisa tidak berubah: tekstur, warna dan bobot tulangnya tetap. Sambungan antar bagian dan tepi tekstur dijaga."></button></h3><button class="iconbtn" type="button" data-close aria-label="Tutup Ringankan" title="Tutup"><svg class="i" aria-hidden="true"><use href="#x"/></svg></button></header>
+        <label>Sisa segitiga <output id="lightKeepOut" for="lightKeep">100%</output><input id="lightKeep" type="range" min="5" max="100" step="1" value="100"></label>
+        <div id="lightNumbers" class="m3d-budget" aria-live="polite"></div>
+        <p id="lightState" class="m3d-state" aria-live="polite"></p>
+        <div class="row">
+          <button id="lightApply" class="btn primary sm" type="button"><svg class="i" aria-hidden="true"><use href="#check"/></svg>Terapkan</button>
+          <button id="lightFit" class="btn quiet sm" type="button" hidden><svg class="i" aria-hidden="true"><use href="#wand-sparkles"/></svg>Cari yang pas</button>
+          <button id="lightHold" class="btn ghost sm" type="button"><svg class="i" aria-hidden="true"><use href="#eye"/></svg>Tahan: sebelum</button>
+        </div>
+        <label>Bagian <select id="lightPart"></select></label>
+        <p class="xs muted">Atau ketuk bagiannya di tampilan 3D.</p>
+        <label class="chk"><input id="lightLines" type="checkbox"> Lihat garis segitiga</label>
+        <label class="chk" id="lightDropRow" hidden><input id="lightDrop" type="checkbox"> Buang juga bagian yang disembunyikan (<span id="lightDropN">0</span> segitiga)</label>
+      </section>
       <section class="m3d-sec" aria-labelledby="m3dExpTitle">
         <h3 id="m3dExpTitle">Ekspor ke Blender <button class="tip" type="button" data-tip="File .glb berisi mesh, UV, tulang dengan nama asli game, bobot skin dan tekstur warna. 1 unit Blender = 1 meter = 100 cm game. Lihat Panduan › Blender."></button></h3>
         <button id="m3dExport" class="btn quiet sm" type="button"><svg class="i" aria-hidden="true"><use href="#download"/></svg>Ekspor .glb</button>
@@ -253,16 +312,18 @@
     </div>
 
     <div class="tabpane" id="tab-anim" role="tabpanel" hidden>
+      <div id="animQuick" class="anim-quick" role="group" aria-label="Gerak yang sering dicari" hidden></div>
       <div id="animInfo" class="anim-info" aria-live="polite"></div>
       <div id="animBody" class="anim-body" hidden>
         <section class="m3d-sec" aria-labelledby="animSwapTitle">
-          <h3 id="animSwapTitle">Ganti gerak <button class="tip" type="button" data-tip="Slot ini memakai gerak lain: dari karakter ini atau karakter lain. Kerangka badan (tulang 0-21) sama di semua karakter; tulang yang tidak cocok (rambut, kain, sarung pedang) dibuang dan ditampilkan di bawah. Suara dan efek karakter lain tidak ikut (nomornya milik karakter itu)."></button></h3>
+          <h3 id="animSwapTitle">Ganti gerak <button class="tip" type="button" data-tip="Slot ini memakai gerak lain: dari karakter ini atau karakter lain. Kerangka badan (tulang 0-21) sama di semua karakter; tulang yang tidak cocok (rambut, kain, sarung pedang) dibuang dan ditampilkan di bawah. Efeknya bisa ikut dibawa; suara karakter lain tidak ikut (nomornya milik karakter itu)."></button></h3>
           <p id="animSwapTarget" class="xs muted"></p>
           <label>Karakter sumber <select id="animSrcChar"></select></label>
           <label>Set <select id="animSrcSet"></select></label>
           <label>Gerak <select id="animSrcMotion"></select></label>
           <label>Event (suara, efek, tanda game) <select id="animSrcEvents">
             <option value="source">Dari gerak sumber (karakter yang sama)</option>
+            <option value="carry">Dari gerak sumber, efeknya ikut dibawa (tanpa suara)</option>
             <option value="flags">Tanda game dari sumber, tanpa suara dan efek</option>
             <option value="target">Milik slot ini (disesuaikan panjangnya)</option>
             <option value="none">Kosong</option>
@@ -270,6 +331,24 @@
           <label class="chk"><input id="animFitLen" type="checkbox"> Samakan panjang dengan gerak slot ini</label>
           <div class="row"><button id="animSwapPreview" class="btn quiet sm" type="button"><svg class="i" aria-hidden="true"><use href="#play"/></svg>Pratinjau</button><button id="animSwapApply" class="btn primary sm" type="button"><svg class="i" aria-hidden="true"><use href="#check"/></svg>Pakai untuk slot ini</button></div>
           <div id="animSwapReport" class="report" aria-live="polite"></div>
+        </section>
+        <section class="m3d-sec" aria-labelledby="animPackTitle">
+          <h3 id="animPackTitle">Ganti sepaket <button class="tip" type="button" data-tip="Nomor gerak sama artinya di semua karakter, jadi satu kelompok gerak bisa diambil sekaligus dari karakter lain, misalnya lari, lari cepat dan berhenti lari. Satu langkah, bisa diurungkan."></button></h3>
+          <label>Paket <select id="animPack"></select></label>
+          <label>Dari karakter <select id="animPackChar"></select></label>
+          <label class="chk"><input id="animPackFx" type="checkbox" checked> Efeknya ikut dibawa</label>
+          <div class="row"><button id="animPackGo" class="btn quiet sm" type="button"><svg class="i" aria-hidden="true"><use href="#check"/></svg>Ganti sepaket</button></div>
+          <p id="animPackMsg" class="xs muted" aria-live="polite"></p>
+        </section>
+        <section class="m3d-sec" id="animFxSec" aria-labelledby="animFxTitle" hidden>
+          <h3 id="animFxTitle">Efek di gerak ini <button class="tip" type="button" data-tip="Efek yang muncul saat gerak ini diputar, dan di frame berapa. Warna dan bentuk efeknya diubah di tab Efek. Satu gerak bisa memakai paling banyak 6 efek berbeda."></button></h3>
+          <div id="animFx"></div>
+          <details><summary class="small">Tambah efek</summary>
+            <div class="fx-ev"><canvas id="animFxPic" width="96" height="72" aria-hidden="true"></canvas><div>
+              <label class="xs">Dari karakter <select id="animFxChar"></select></label>
+              <label class="xs">Efek <select id="animFxCall"></select></label>
+              <button id="animFxAdd" class="btn quiet sm" type="button"><svg class="i" aria-hidden="true"><use href="#plus"/></svg>Tambah di frame ini</button></div></div>
+          </details>
         </section>
         <section class="m3d-sec" aria-labelledby="animTimeTitle">
           <h3 id="animTimeTitle">Waktu <button class="tip" type="button" data-tip="Kecepatan mengubah jumlah frame; event (suara, efek, tanda serangan) ikut bergeser. Potong = sisakan frame A sampai B. Sambungan loop = beda pose frame terakhir dengan frame loop: makin kecil makin mulus."></button></h3>
@@ -317,6 +396,10 @@
         </section>
       </div>
     </div>
+
+    <div class="tabpane" id="tab-fx" role="tabpanel" hidden><div id="fxRoot" class="fx-root"></div></div>
+
+    <div class="tabpane" id="tab-suara" role="tabpanel" hidden><div id="sndRoot"></div></div>
 
     <div class="tabpane only-phone" id="tab-chars" role="tabpanel" hidden></div>
   </aside>
@@ -472,7 +555,7 @@
 
     <section class="wstep" data-step="check" hidden>
       <h2>Periksa paket</h2>
-      <p class="muted small">Paket dibuat lalu diterapkan ulang ke game-mu, persis seperti di aplikasi. Kalau ada masalah, terlihat di sini sebelum dibagikan.</p>
+      <p class="muted small">Paket dibuat lalu diterapkan ulang ke game-mu, persis seperti di aplikasi. Isinya juga dicek untuk data yang bisa membuat game crash. Kalau ada masalah, terlihat di sini sebelum dibagikan.</p>
       <div class="row"><button id="checkBtn" class="btn primary" type="button"><svg class="i" aria-hidden="true"><use href="#shield-check"/></svg>Periksa sekarang</button></div>
       <div id="checkReport" class="report"></div>
     </section>
@@ -482,11 +565,14 @@
       <div class="cards export-cards">
         <section class="card"><h3><svg class="i" aria-hidden="true"><use href="#package"/></svg>.sb3umod</h3><p class="muted small">Untuk menu Mods aplikasi SB3Utage 1.0.8.1 ke atas. Ini yang dibagikan.</p>
           <button id="exportBtn" class="btn primary sm" type="button"><svg class="i" aria-hidden="true"><use href="#download"/></svg>Ekspor .sb3umod</button></section>
+        <section class="card" id="sendCard" hidden><h3><svg class="i" aria-hidden="true"><use href="#package"/></svg>Kirim ke Library Mod</h3><p class="muted small">Mod baru, atau versi baru dari mod yang sudah ada: nomor versinya naik sendiri. Perlu masuk di halaman Kreator.</p>
+          <button id="sendBtn" class="btn primary sm" type="button"><svg class="i" aria-hidden="true"><use href="#package"/></svg>Kirim ke Library</button></section>
         <section class="card"><h3><svg class="i" aria-hidden="true"><use href="#play"/></svg>Tes di Dolphin</h3><p class="muted small">Zip Riivolution: ekstrak ke folder Load/Riivolution Dolphin, lalu Start with Riivolution Patches. Bisa juga untuk Wii, atau disalin ke folder SB3Utage/Riivolution di HP.</p>
           <button id="riivBtn" class="btn quiet sm" type="button"><svg class="i" aria-hidden="true"><use href="#file-archive"/></svg>Zip Riivolution</button></section>
         <section class="card"><h3><svg class="i" aria-hidden="true"><use href="#images"/></svg>Paket tekstur HD</h3><p class="muted small">Zip untuk Load/Textures Dolphin (Load Custom Textures), atau di SB3Utage lewat Pengaturan › Tekstur. Nama mengikuti base yang dipilih di atas.</p>
           <button id="dolphinTexBtn" class="btn quiet sm" type="button"><svg class="i" aria-hidden="true"><use href="#download"/></svg>Zip tekstur Dolphin</button></section>
       </div>
+      <div id="exportNote" class="report" aria-live="polite"></div>
       <pre id="modLog" class="log" aria-live="polite"></pre>
     </section>
 

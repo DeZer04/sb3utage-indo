@@ -2,9 +2,11 @@
 // player's original JP files (member ops, VCDIFF payloads, SHA-1s, copies of shared members), apply a package with
 // the spec's merge, and zip a Riivolution folder for Dolphin. Same rules as tools/sb3umod/modpkg.py.
 import { zipSync, unzipSync, strToU8, strFromU8 } from '../vendor/fflate-0.8.2/fflate.esm.js';
-import { Arc, Member } from './arc.js';
+import { Arc, Member, TYPES } from './arc.js';
 import { sha1Hex, sha256Hex, equalBytes, hex8 } from './bin.js';
 import { vcdiffEncode, vcdiffDecode } from './vcdiff.js';
+import { isTableRow } from './sounds.js';
+import { isSoundPath } from './soundlist.js';
 
 export const ID_RE = /^[a-z0-9_-]{1,40}$/;
 const MTIME = new Date(Date.UTC(2026, 0, 1));
@@ -20,26 +22,53 @@ export function copyCandidates(game) {
 }
 
 /**
- * edits: Map(disc path -> Arc as the modder wants it). meta: {id, name, version, author, description, ...}.
+ * Where a sound file holds the same bytes as the game's own: at(i) = the place in `orig` of the 16 bytes `data` has at
+ * i, or -1; share = how much of `data` is found (silence left out): 0 for a new recording.
+ */
+export function sameSound(orig, data) {
+  let bits = 12;
+  while (1 << bits < orig.length >> 2) bits++;
+  const table = new Int32Array(1 << bits).fill(-1);
+  const hash = (b, i) => {
+    let h = 0, any = 0;
+    for (let k = 0; k < 16; k += 4) { const v = b[i + k] | b[i + k + 1] << 8 | b[i + k + 2] << 16 | b[i + k + 3] << 24; any |= v; h = Math.imul(h ^ v, 0x9e3779b1); h ^= h >>> 15; }
+    return any ? h >>> (32 - bits) : -1;
+  };
+  for (let i = 0; i + 16 <= orig.length; i += 8) { const h = hash(orig, i); if (h >= 0) table[h] = i; }
+  const at = i => {
+    if (i % 8 || i + 16 > data.length) return -1;
+    if (i + 16 <= orig.length && equalBytes(orig.subarray(i, i + 16), data.subarray(i, i + 16))) return i;
+    const h = hash(data, i), p = h < 0 ? -1 : table[h];
+    return p >= 0 && equalBytes(orig.subarray(p, p + 16), data.subarray(i, i + 16)) ? p : -1;
+  };
+  let n = 0, same = 0;
+  for (let i = 0; i + 16 <= data.length; i += 8) if (hash(data, i) >= 0) { n++; if (at(i) >= 0) same++; }
+  return { at, share: n ? same / n : 0 };
+}
+
+/**
+ * edits: Map(disc path -> Arc as the modder wants it). whole: Map(disc path -> bytes) of files that are replaced as they
+ * are (sounds). meta: {id, name, version, author, description, ...}.
+ * heads: the ARC tables to look for copies in (or a function that reads them; only asked for when there is something to find).
  * Returns {bytes, manifest, copies}. The game must be the original JP disc (the payloads are diffs against it).
  */
-export async function buildPackage({ meta, edits, game, copies = true, log = () => {}, heads = null, extra = {} }) {
+export async function buildPackage({ meta, edits, whole = new Map(), game, copies = true, log = () => {}, heads = null, extra = {} }) {
   const files = new Map(), payloads = new Map(), byContent = new Map();
   let n = 0;
-  const putPayload = async (src, dst, op) => {
+  const putPayload = async (src, dst, op, near = null) => {
     const k = (src ? await sha1Hex(src) : '') + ':' + await sha1Hex(dst) + ':' + op;
     if (byContent.has(k)) return byContent.get(k);
     n++;
     let name, data;
     if (op === 'patch') {
-      data = vcdiffEncode(src, dst);
+      data = near ? vcdiffEncode(src, dst, 4, near) : vcdiffEncode(src, dst);
       if (!equalBytes(vcdiffDecode(src, data, dst.length), dst)) throw new Error('VCDIFF round trip failed');
       name = `payload/${String(n).padStart(4, '0')}.vcdiff`;
     } else { data = dst; name = `payload/${String(n).padStart(4, '0')}.bin`; }
     payloads.set(name, data); byContent.set(k, name);
     return name;
   };
-  const memberOps = [];
+  const memberOps = [];                             // members that may have copies in other ARCs
   for (const path of [...edits.keys()].sort()) {
     const mod = edits.get(path);
     log('Membandingkan ' + path.split('/').pop() + '…');
@@ -53,7 +82,7 @@ export async function buildPackage({ meta, edits, game, copies = true, log = () 
       if (om) {
         const o = { member: m.name, type: th, flags: m.flags, op: 'patch', src_size: om.size, src_sha1: await sha1Hex(om.data),
           dst_size: m.size, dst_sha1: await sha1Hex(m.data), payload: await putPayload(om.data, m.data, 'patch') };
-        ops.push(o); memberOps.push({ path, o, flags: om.flags });
+        ops.push(o); if (!isTableRow(path, m.type)) memberOps.push({ path, o, flags: om.flags });
       } else {
         const o = { member: m.name, type: th, flags: m.flags, op: 'add', dst_size: m.size, dst_sha1: await sha1Hex(m.data),
           payload: await putPayload(null, m.data, 'add') };
@@ -70,10 +99,20 @@ export async function buildPackage({ meta, edits, game, copies = true, log = () 
     }
     if (ops.length) files.set(path, { path, kind: 'arc', orig_size: od.length, members: ops });
   }
-  const found = [];
+  for (const [path, data] of [...whole].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+    log('Menambahkan ' + path.split('/').pop() + '…');
+    const od = await game.read(path);
+    if (od && equalBytes(od, data)) continue;
+    const dst = { dst_size: data.length, dst_sha1: await sha1Hex(data) };
+    if (!od) { files.set(path, { path, kind: 'file', op: 'add', ...dst, payload: await putPayload(null, data, 'add') }); continue; }
+    // the game's own sound with something changed travels as a diff; anything new as a whole file
+    const twin = sameSound(od, data), op = twin.share > 0.05 ? 'patch' : 'replace';
+    files.set(path, { path, kind: 'file', op, orig_size: od.length, src_size: od.length, src_sha1: await sha1Hex(od), ...dst, payload: await putPayload(op === 'patch' ? od : null, data, op, twin.at) });
+  }
+  const found = [], lists = [];
   if (copies && memberOps.length) {
     log('Mencari salinan member di ARC lain…');
-    const tables = heads || await game.heads(copyCandidates(game), (i, k) => log(`Mencari salinan member… ${i}/${k}`));
+    const tables = typeof heads === 'function' ? await heads() : heads || await game.heads(copyCandidates(game), (i, k) => log(`Mencari salinan member… ${i}/${k}`));
     for (const { path, o, flags } of memberOps) {
       const type = parseInt(o.type, 16);
       for (const [other, rows] of Object.entries(tables)) {
@@ -88,6 +127,7 @@ export async function buildPackage({ meta, edits, game, copies = true, log = () 
         if (c.op !== 'remove') c.flags = c.flags !== flags ? c.flags : om.flags;
         f.members.push(c);
         found.push(other + ' ' + o.member);
+        if (type === TYPES.ECO && o.op === 'patch') lists.push([path, other, o.member]);
         // a model patched here may name textures the mod ADDS next to it: the copy's ARC gets those members too
         if (o.type === '58a15856' && o.op === 'patch') {
           for (const x of (files.get(path).members || []).filter(y => y.op === 'add' && y.type === '241f5deb')) {
@@ -97,12 +137,27 @@ export async function buildPackage({ meta, edits, game, copies = true, log = () 
       }
     }
   }
+  // a list of effects patched here may name effects the mod ADDS next to it: the copy's ARC (the character as an
+  // opponent) gets those too, pictures before its first effect and effects before the list, as the game has them
+  for (const [path, other, list] of lists) {
+    const f = files.get(other), arc = Arc.parse(await game.read(other)), names = arc.members.map(m => ({ key: m.key, type: m.type }));
+    for (const x of (files.get(path).members || []).filter(y => y.op === 'add' && /^effect\\/i.test(y.member))) {
+      const type = parseInt(x.type, 16), key = x.member + ':' + x.type;
+      if (names.some(m => m.key === key) || f.members.some(y => y.member === x.member && y.type === x.type)) continue;
+      const at = names.findIndex(m => (type === TYPES.EFL || type === TYPES.E2D ? m.key === list + ':' + hex8(TYPES.ECO) : [TYPES.EFL, TYPES.E2D, TYPES.ECO, TYPES.MEF].includes(m.type)));
+      const c = { ...x };
+      if (at > 0) c.after = names[at - 1].key; else delete c.after;
+      names.splice(at < 0 ? names.length : at, 0, { key, type });
+      f.members.push(c); found.push(other + ' + ' + x.member);
+    }
+  }
   const manifest = { format: 'sb3umod', format_version: 1, game: 'S3HJ08', ...meta, requires: meta.requires || [],
     conflicts: meta.conflicts || [], files: [...files.keys()].sort().map(p => files.get(p)) };
   const errs = checkManifest(manifest, new Set([...payloads.keys(), ...Object.keys(extra)]));
   if (errs.length) throw new Error('mod.json: ' + errs.join('; '));
   const z = { 'mod.json': [strToU8(JSON.stringify(manifest, null, 1)), { level: 6, mtime: MTIME }] };
-  for (const [k, v] of [...payloads].sort()) z[k] = [v, { level: 6, mtime: MTIME }];
+  // sound hardly gets smaller, and a silent song would look like a zip bomb to the library: big ones are stored
+  for (const [k, v] of [...payloads].sort()) z[k] = [v, { level: k.endsWith('.bin') && v.length > 1 << 20 ? 0 : 6, mtime: MTIME }];
   for (const [k, v] of Object.entries(extra).sort()) z[k] = [v, { level: 0, mtime: MTIME }];   // PNGs are compressed
   return { bytes: zipSync(z), manifest, copies: found };
 }
@@ -277,6 +332,6 @@ export function riivolutionXml(create = false) {
 /** A zip to extract into Dolphin's Load/Riivolution/: riivolution/zz_sb3umods.xml + sb3umods/<below nativeWii>. */
 export function riivolutionZip(files, create = false) {
   const z = { 'riivolution/zz_sb3umods.xml': [strToU8(riivolutionXml(create)), { level: 6, mtime: MTIME }] };
-  for (const [p, d] of files) z['sb3umods/' + p.slice('nativeWii/'.length)] = [d, { level: 1, mtime: MTIME }];
+  for (const [p, d] of files) z['sb3umods/' + p.slice('nativeWii/'.length)] = [d, { level: isSoundPath(p) ? 0 : 1, mtime: MTIME }];
   return zipSync(z);
 }

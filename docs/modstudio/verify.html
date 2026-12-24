@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<script>/* On GitHub Pages only: the Mod Studio lives at tools.basaraserver.ai.id (?github stays here) */if (location.hostname === 'dezer04.github.io' && !/[?&]github\b/.test(location.search)) location.replace('https://tools.basaraserver.ai.id/modstudio/verify.html' + location.search + location.hash);</script>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Periksa mod · Mod Studio SB3Utage</title>
+<meta name="description" content="Periksa paket mod .sb3umod untuk Sengoku BASARA 3 Utage: taruh filenya, dan lihat apakah mod itu aman, perlu dicek, atau akan membuat game crash.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="../assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../assets/site.css">
+<link rel="stylesheet" href="studio.css">
+<script>try { const t = localStorage.getItem('sb3ums.theme'); if (t === '"light"' || t === '"dark"') document.documentElement.dataset.theme = JSON.parse(t); } catch { /* no storage */ }</script>
+<style>
+/* the mod check page: one file in, one sentence out */
+.verify .page { max-width: 720px; }
+.verify [hidden], .verify .msg:empty, .verify #results:empty { display: none; }
+.verify .drop { cursor: default; }
+.gamebox { border: 1px solid var(--line); border-radius: var(--r-3); background: var(--surface); padding: var(--sp-4) var(--sp-5); display: grid; gap: var(--sp-3); }
+.gamebox.over { background: var(--sel); border-color: var(--crimson); }
+.gamebox h2 { font-size: var(--fs-lg); }
+.result { border: 1px solid var(--line); border-left: 6px solid var(--tone); border-radius: var(--r-3); background: var(--surface); padding: var(--sp-4) var(--sp-5); display: grid; gap: var(--sp-3); min-width: 0; }
+.result.crash { --tone: var(--crimson); } .result.risk { --tone: var(--warn); } .result.ok { --tone: var(--ok); } .result.wait { --tone: var(--line-strong); }
+.result h2 { font: 500 var(--fs-lg)/1.45 var(--body); text-wrap: wrap; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-3); }
+.result h2 .i { color: var(--tone); width: 26px; height: 26px; }
+.result h2 b { color: var(--tone); }
+.result.wait h2 .i { color: var(--muted); }
+.result .who { font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
+.todo { margin: 0; padding-left: 20px; display: grid; gap: var(--sp-2); }
+.todo b { font-weight: 600; }
+.result pre { margin: var(--sp-2) 0 0; padding: var(--sp-3); max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--fs-xs)/1.5 var(--mono); background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-2); }
+.result details { min-width: 0; }
+.result summary { cursor: pointer; font-size: var(--fs-sm); color: var(--muted); min-height: 28px; }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Lewati ke isi</a>
+<div id="icons" hidden></div>
+
+<header class="appbar">
+  <a class="brand" href="./" title="Buka Mod Studio">SB3<span>Utage</span> <small>Periksa mod</small></a>
+  <div class="ctx">
+    <a class="btn quiet sm" href="./"><svg class="i" aria-hidden="true"><use href="#arrow-left"/></svg>Mod Studio</a>
+  </div>
+</header>
+
+<main id="main" class="app" tabindex="-1">
+<section class="view scroll start verify" aria-labelledby="vTitle">
+  <div class="page">
+    <div class="stack">
+      <h1 id="vTitle">Periksa <em>mod</em></h1>
+      <p class="lead muted">Taruh file mod, hasilnya langsung keluar.</p>
+    </div>
+    <div id="modBox" class="drop">
+      <svg class="i xl" aria-hidden="true"><use href="#package"/></svg>
+      <p class="muted">Seret file .sb3umod ke sini, atau:</p>
+      <label class="btn primary file">Pilih file mod<input id="pickMod" type="file" accept=".sb3umod,application/zip,application/octet-stream" multiple></label>
+    </div>
+    <p id="msg" class="msg" role="status"></p>
+    <div id="results" class="stack" aria-live="polite"></div>
+    <section id="gameBox" class="gamebox" aria-labelledby="gTitle" hidden>
+      <h2 id="gTitle">Cek lengkap (opsional)</h2>
+      <p id="gText" class="muted small">Pilih file game asli Jepang milikmu. Isi mod lalu dibandingkan dengannya.</p>
+      <div class="row">
+        <button id="reopenBtn" class="btn primary" type="button" hidden>Pakai <span id="reopenName"></span></button>
+        <label class="btn primary file" id="discLabel">Pilih RVZ/ISO<input id="pickDisc" type="file" accept=".rvz,.iso,.wia,application/octet-stream"></label>
+        <button id="pickFolder" class="btn ghost" type="button">Pilih folder</button>
+        <input id="pickFolderList" type="file" webkitdirectory hidden>
+      </div>
+    </section>
+    <p class="muted small"><svg class="i" aria-hidden="true"><use href="#shield-check"/></svg> Mod dan game tidak diunggah ke mana pun.</p>
+  </div>
+</section>
+</main>
+<script type="module" src="js/verify-page.js"></script>
+</body>
+</html>

@@ -22,6 +22,8 @@ import io.github.dezer04.sb3umodstudio.core.Gltf
 import io.github.dezer04.sb3umodstudio.core.Rgba
 import io.github.dezer04.sb3umodstudio.core.Tex
 import io.github.dezer04.sb3umodstudio.core.Weapons
+import io.github.dezer04.sb3umodstudio.core.idNum
+import io.github.dezer04.sb3umodstudio.core.jsNum
 import io.github.dezer04.sb3umodstudio.core.gl.Hit
 import io.github.dezer04.sb3umodstudio.core.studio.AllTex
 import io.github.dezer04.sb3umodstudio.core.studio.BasePatch
@@ -29,9 +31,13 @@ import io.github.dezer04.sb3umodstudio.core.studio.ChangeRow
 import io.github.dezer04.sb3umodstudio.core.studio.CharTex
 import io.github.dezer04.sb3umodstudio.core.studio.Chars
 import io.github.dezer04.sb3umodstudio.core.studio.Checked
+import io.github.dezer04.sb3umodstudio.core.studio.ImportFile
+import io.github.dezer04.sb3umodstudio.core.studio.ImportForm
+import io.github.dezer04.sb3umodstudio.core.studio.LightTool
 import io.github.dezer04.sb3umodstudio.core.studio.ModForm
 import io.github.dezer04.sb3umodstudio.core.studio.ModOptions
 import io.github.dezer04.sb3umodstudio.core.studio.ModPackage
+import io.github.dezer04.sb3umodstudio.core.studio.Model3d
 import io.github.dezer04.sb3umodstudio.core.studio.ModelEntry
 import io.github.dezer04.sb3umodstudio.core.studio.MotionSet
 import io.github.dezer04.sb3umodstudio.core.studio.OpenedModel
@@ -44,11 +50,18 @@ import io.github.dezer04.sb3umodstudio.core.studio.TexSel
 import io.github.dezer04.sb3umodstudio.disc.DiscGame
 import io.github.dezer04.sb3umodstudio.render.Images
 import io.github.dezer04.sb3umodstudio.render.ModelView
+import io.github.dezer04.sb3umodstudio.sound.Suara
+import io.github.dezer04.sb3umodstudio.sound.soundTrouble
 import io.github.dezer04.sb3umodstudio.ui.AllTexDetailUi
+import io.github.dezer04.sb3umodstudio.ui.CheckUi
 import io.github.dezer04.sb3umodstudio.ui.Confirm
+import io.github.dezer04.sb3umodstudio.ui.HeavyUi
+import io.github.dezer04.sb3umodstudio.ui.ImportUi
+import io.github.dezer04.sb3umodstudio.ui.LightUi
 import io.github.dezer04.sb3umodstudio.ui.MotionGroupUi
 import io.github.dezer04.sb3umodstudio.ui.ReportLine
 import io.github.dezer04.sb3umodstudio.ui.Section
+import io.github.dezer04.sb3umodstudio.ui.SoundActions
 import io.github.dezer04.sb3umodstudio.ui.StudioActions
 import io.github.dezer04.sb3umodstudio.ui.TexRefUi
 import io.github.dezer04.sb3umodstudio.ui.TexSelUi
@@ -73,7 +86,13 @@ interface Host {
     fun openTree(cb: (Uri?) -> Unit)
     fun createDocument(name: String, mime: String, cb: (Uri?) -> Unit)
     fun openUrl(url: String)
+    fun hasMicrophone(): Boolean
+    /** the system's question; (may it, can it be asked again) */
+    fun askMicrophone(cb: (Boolean, Boolean) -> Unit)
+    fun openAppSettings()
 }
+/** Android 10 and later: a file put straight into the phone's Download folder needs no question and no permission */
+val DIRECT_DOWNLOADS = android.os.Build.VERSION.SDK_INT >= 29
 
 class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
     val ui = UiState()
@@ -101,6 +120,10 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
     private var charShot: Bitmap? = null
     private var basePatch: BasePatch? = null
     private var pendingPackage: Uri? = null
+    // Model 3D: the chosen .glb with the picture for "PNG lain", and Ringankan while it is open
+    private var importFile: ImportFile? = null
+    private var importPng: Rgba? = null
+    private var light: LightTool? = null
 
     init {
         ui.theme = prefs.theme
@@ -112,6 +135,27 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
         prefs.patchUri?.let { u -> viewModelScope.launch(worker) { try { setPatch(Uri.parse(u), prefs.patchName, quiet = true) } catch (e: Exception) { Log.w(TAG, "patch", e) } } }
         renderBaseTags()
     }
+
+    // ---------------------------------------------------------------------------------------------- the Suara tab
+    private var sheetBefore: String? = null
+    private val suara: Suara = Suara(app, ui.snd, viewModelScope, object : Suara.Link {
+        override val host get() = this@StudioViewModel.host
+        override val studio get() = this@StudioViewModel.studio
+        override val char get() = this@StudioViewModel.char
+        override fun toast(text: String, err: Boolean) { this@StudioViewModel.toast(text, err) }
+        override fun fail(e: Throwable, prefix: String) = toastErr(e, prefix)
+        override fun displayName(u: Uri) = this@StudioViewModel.displayName(u)
+        override fun change(errPrefix: String, block: suspend () -> Unit) = op(onError = { toastErr(soundTrouble(it), errPrefix) }, block = block)
+        override fun edited(what: String) { afterEditToast(what) }
+        // sounds have nothing to do with the 3D view: the panel gets its height, and gives it back
+        override fun roomy(on: Boolean) {
+            if (on) { if (sheetBefore == null) sheetBefore = ui.sheet; ui.sheet = "full" }
+            else sheetBefore?.let { if (ui.sheet == "full") ui.sheet = it; sheetBefore = null }
+        }
+    })
+    override val sound: SoundActions get() = suara
+    /** the app goes to the background */
+    fun away() = suara.leave()
 
     // ---------------------------------------------------------------------------------------------- the 3D view
     private var view: ModelView? = null
@@ -153,17 +197,19 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
     /** the change list, history, badges, edited markers */
     private suspend fun publish() {
         val s = studio ?: return
-        val files = s.changeRows(); val h = s.history
+        val files = s.changeRows(); val h = s.history; val sounds = suara.mods(s)
         val items = h.items(); val edited = s.edits.keys.toSet() + s.hd.values.map { it.path }
         val atEd = allTex?.index?.let { ix -> HashSet<Int>().also { set -> for (k in s.hd.keys) { val a = k.substringBefore('|'); val n = k.substringAfter('|')
             ix.rows.indices.step(4).forEach { o -> if (ix.names[ix.rows[o + 1]] == n && ix.arcs[ix.rows[o]] == a) set.add(o / 4) } } } } ?: emptySet<Int>()
         onMain {
             ui.changes = files; ui.history = items
             ui.editFiles = files.size; ui.changeCount = files.sumOf { maxOf(1, it.rows.size) }
-            ui.canUndo = h.canUndo; ui.canRedo = h.canRedo
+            ui.canUndo = h.canUndo; ui.canRedo = h.canRedo; ui.snd.mods = sounds
             ui.undoLabel = h.undo.lastOrNull()?.label ?: ""; ui.redoLabel = h.redo.lastOrNull()?.label ?: ""
             ui.editedPaths = edited; ui.atEdited = atEd
-            ui.checked = checked != null && checked!!.stamp == ModPackage.stamp(s, ui.form, options())
+            val c = checked?.takeIf { it.stamp == ModPackage.stamp(s, ui.form, options()) }
+            ui.checked = c != null; ui.checkedSum = c?.let { it.answer?.title?.lowercase() ?: "lolos" } ?: ""
+            if (c == null) { ui.sent = null; ui.exportNote = null }
         }
     }
 
@@ -191,6 +237,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
         if (s != Section.START && studio == null) { toast("Buka file game dulu."); ui.section = Section.START; return }
         val from = ui.section
         viewModelScope.launch {
+            if (from == Section.CHARS && s != Section.CHARS) suara.leave()
             if (from == Section.CHARS && s != Section.CHARS && opened != null) shootChar()
             ui.section = s
             when (s) {
@@ -265,10 +312,12 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
             try {
                 val g: Game = if (kind == "folder") SafFolderGame(ctx, u, label) else DiscGame.open(ctx, u, label)
                 try { g.validate() } catch (e: Exception) { g.close(); throw e }
+                onMain { suara.hidden(); suara.reset() }            // it reads the old game on threads of its own
                 studio?.game?.close()
-                val s = Studio(g); s.base = if (ui.baseUsePatch) basePatch else null
+                val s = Studio(g); s.sound.keep = suara::keep; s.base = if (ui.baseUsePatch) basePatch else null
                 studio = s; allTex = AllTex(s)
                 char = null; opened = null; sel = null; motionSets = emptyList(); detail = null; checked = null; charShot = null
+                importFile = null; importPng = null; light = null; setDrag(false)
                 val chars = Chars.list(s)
                 prefs.last = Prefs.Last(u.toString(), kind, label)
                 renderer.clearModel()
@@ -276,9 +325,12 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
                     ui.hasGame = true; ui.gameName = g.displayName; ui.gameDetail = label
                     ui.chars = chars; ui.openChars.clear(); ui.groups.clear(); ui.model = null; ui.modelLabel = ""; ui.viewMsg = "Pilih karakter, lalu modelnya."
                     ui.texRefs = emptyList(); ui.tex = null; ui.motionGroups = emptyList(); ui.motionKey = ""; ui.motionLabel = "Pose diam"; ui.weaponChoices = emptyList(); ui.wepInfo = ""
+                    ui.imp = null; ui.light = null; ui.lightView = null; ui.m3dResult = ""; ui.m3dBudget = emptyList(); ui.m3dParts = emptyList(); ui.m3dHeavy = null
+                    ui.check = null; ui.checkError = ""; ui.exportNote = null; ui.sent = null
                     ui.wepSlots = emptyList(); ui.wepReport = emptyList(); ui.atRows = IntArray(0); ui.atShown = 0; ui.atThumbs.clear(); ui.atDetail = null; ui.atCount = ""
                     ui.reopenName = label; ui.panelTab = "chars"; ui.sheet = "half"
                     ui.section = Section.CHARS; ui.startProgress = null; ui.busy = null
+                    ui.snd.mods = emptyMap(); suara.hidden(); suara.reset()
                 }
                 status("Game dibuka: ${g.displayName}.")
                 g.originalWarning?.let { toast(it, err = true) }
@@ -328,7 +380,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
     override fun toggleChar(pl: String) {
         val s = studio ?: return
         if (pl in ui.openChars) { ui.openChars.remove(pl); return }
-        ui.openChars.add(pl); char = pl; ui.groupErr.remove(pl)
+        ui.openChars.add(pl); if (char != pl) { char = pl; suara.charChanged() }; ui.groupErr.remove(pl)
         if (ui.groups[pl] == null) ui.groups.remove(pl)
         op {
             try { val g = Chars.groups(s, pl); onMain { ui.groups[pl] = g } }
@@ -340,27 +392,35 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
     override fun openModel(m: ModelEntry) {
         op("Membuka ${m.label}…", onError = { e -> main.post { ui.viewMsg = "Gagal membuka model: ${e.message}" } }) { loadModel(m, keepTab = false) }
     }
+    /** open a model; the one that is shown already keeps its camera, motion and weapons (after an edit, undo, redo) */
     private suspend fun loadModel(m: ModelEntry, keepTab: Boolean) {
         val s = studio ?: return
-        Regex("/player/(pl\\d{3})/").find(m.path)?.let { char = it.groupValues[1] }
+        val same = keepTab && opened?.path == m.path && opened?.rmd == m.rmd
+        val wasMotion = ui.motionKey; val wasFrame = ui.frame.toDouble(); val wasPlaying = ui.playing; val wasWeapons = ui.weaponSel
+        Regex("/player/(pl\\d{3})/").find(m.path)?.let { val pl = it.groupValues[1]; if (char != pl) { char = pl; onMain { suara.charChanged() } } }
         val om = Chars.open(s, m.path, m.rmd, char, maxView)
         opened = om; sel = null
-        renderer.setModel(om.model, om.texMap)
+        renderer.setModel(om.model, om.texMap, fit = !same)
         val refs = refsUi(s, om)
         // weapons in hand (single-costume characters keep them in the model ARC)
         val (choices, first) = Chars.weaponChoices(s, char, m.path, om.model)
         // motions
         motionSets = Chars.motions(s, char, m.path, m.rmd, om.model)
-        val groups = motionSets.mapIndexed { k, ms -> MotionGroupUi(ms.label, ms.motions.map { (r, l) -> "$k:${r.index}" to l }) }
+        val groups = Chars.motionGroups(motionSets, char).map { (label, items) -> MotionGroupUi(label, items) }
+        val weapons = if (same && (wasWeapons.isEmpty() || choices.any { it.value == wasWeapons })) wasWeapons else first
         onMain {
             ui.model = m; ui.modelLabel = om.label; ui.viewMsg = null; ui.texRefs = refs; ui.tex = null; ui.splitInfo = ""
-            ui.weaponChoices = choices.map { it.value to it.label }; ui.weaponSel = first; ui.wepInfo = ""
+            ui.weaponChoices = choices.map { it.value to it.label }; ui.weaponSel = weapons; ui.wepInfo = ""
             ui.motionGroups = groups; ui.motionKey = ""; ui.motionLabel = "Pose diam"; ui.playing = false; ui.frame = 0f; ui.frames = 1f
-            if (!keepTab) { ui.panelTab = "tex"; ui.sheet = "half" }
+            if (!same) { ui.m3dResult = ""; ui.m3dPicked = "" }
+            if (!keepTab) { if (ui.panelTab == "suara") suara.hidden(); ui.panelTab = "tex"; ui.sheet = "half" }
         }
         renderer.setMotion(null); renderer.playing = false
-        showWeaponsNow(first)
-        groups.firstOrNull()?.items?.firstOrNull()?.let { selectMotionNow(it.first) }
+        showWeaponsNow(weapons)
+        val keys = groups.flatMap { it.items }.map { it.first }
+        if (same) { if (wasMotion in keys) selectMotionNow(wasMotion, wasFrame, wasPlaying) }
+        else keys.firstOrNull()?.let { selectMotionNow(it) }
+        modelPanel()
     }
     private fun refsUi(s: Studio, om: OpenedModel) = om.refs.map { r ->
         val t = om.texMap[r.name]
@@ -380,14 +440,14 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
 
     // motions
     override fun selectMotion(key: String) { op { selectMotionNow(key) } }
-    private suspend fun selectMotionNow(key: String) {
+    private suspend fun selectMotionNow(key: String, at: Double = 0.0, play: Boolean = true) {
         if (key.isEmpty()) { renderer.setMotion(null); renderer.playing = false; onMain { ui.motionKey = ""; ui.motionLabel = "Pose diam"; ui.playing = false; ui.frames = 1f; ui.frame = 0f }; return }
         val (k, idx) = key.split(':').map { it.toInt() }
         val ms = motionSets.getOrNull(k) ?: return
         val (ref, label) = ms.motions.firstOrNull { it.first.index == idx } ?: return
         val motion = Chars.readMotion(ms, ref)
-        renderer.setMotion(motion); renderer.playing = true
-        onMain { ui.motionKey = key; ui.motionLabel = label; ui.frames = maxOf(1f, (motion.frames - 1).toFloat()); ui.frame = 0f; ui.playing = true }
+        renderer.setMotion(motion, at); renderer.playing = play
+        onMain { ui.motionKey = key; ui.motionLabel = label; ui.frames = maxOf(1f, (motion.frames - 1).toFloat()); ui.frame = minOf(at.toFloat(), ui.frames); ui.playing = play }
         view?.requestRender()
     }
     override fun setPlaying(on: Boolean) { if (ui.motionKey.isEmpty()) return; ui.playing = on; renderer.playing = on; view?.requestRender() }
@@ -395,7 +455,12 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
     override fun fitCamera() = renderer.fit()
     override fun setDebug(mode: Int) { ui.debugMode = mode; renderer.debugMode = mode; view?.requestRender() }
     override fun setBones(on: Boolean) { ui.bones = on; renderer.showBones = on; view?.requestRender() }
-    override fun showTab(tab: String) { ui.panelTab = tab; if (ui.sheet == "peek") ui.sheet = "half"; if (tab == "wep") op { refreshWeaponTab() } }
+    override fun showTab(tab: String) {
+        if (tab != "m3d") { if (light != null) closeLight(); setImportMode(ui.impMode, false) }
+        val was = ui.panelTab
+        ui.panelTab = tab; if (ui.sheet == "peek") ui.sheet = "half"; if (tab == "wep") op { refreshWeaponTab() }
+        if (tab == "suara" && was != tab) suara.enter() else if (tab != "suara" && was == "suara") suara.hidden()
+    }
     override fun cycleSheet() { ui.sheet = when (ui.sheet) { "peek" -> "half"; "half" -> "full"; else -> "peek" } }
 
     // textures
@@ -540,6 +605,13 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
     private suspend fun onPick(hit: Hit) {
         val om = opened ?: return
         val d = om.draws.getOrNull(hit.draw) ?: return
+        // Model 3D: the part itself is what is picked (Ringankan: the part the slider is about; a second tap: all of them)
+        if (ui.panelTab == "m3d") {
+            val name = d.obj.name
+            if (light != null) { val again = ui.lightPart == name; if (!again) flash(name); onMain { setLight(if (again) LightTool.ALL else name, ui.lightKeep, ui.lightDrop) } }
+            else { flash(name); onMain { ui.m3dPicked = name } }
+            return
+        }
         var T = sel
         if (T == null || !d.uses(T.ref.name)) {
             // the part uses another texture: select its colour texture first
@@ -550,6 +622,206 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
             if (ui.region == Region.ALL) return
         }
         if (CharTex.pick(T, ui.region, om, hit)) updateMaskNow()
+    }
+
+    // ---------------------------------------------------------------------------------------------- Model 3D
+    /** the panel for the model that is open now: size, parts, a waiting import, Ringankan if it is open */
+    private suspend fun modelPanel() {
+        val s = studio ?: return; val om = opened ?: return
+        val budget = Model3d.budget(s, om); val heavy = Model3d.heavy(s, om.path, om.rmd); val parts = Model3d.parts(om.model)
+        onMain { ui.m3dBudget = budget; ui.m3dHeavy = heavy; ui.m3dParts = parts }
+        if (importFile != null) { val f = fitForm(om, ui.impForm); onMain { ui.impForm = f }; importNow(rebuild = true) }
+        if (light != null) startLight()
+    }
+    private fun flash(name: String) {
+        val om = opened ?: return
+        renderer.highlight(om.draws.filter { it.obj.name == name }.map { it.index }.toSet())
+        viewModelScope.launch { delay(700); renderer.highlight(emptySet()) }
+    }
+    override fun flashPart(name: String) { ui.m3dPicked = name; flash(name) }
+    override fun exportGlb() {
+        val s = studio ?: return; val om = opened ?: run { toast("Buka modelnya dulu."); return }
+        op("Menyiapkan .glb…", "Ekspor .glb gagal") {
+            val glb = Model3d.exportGlb(s, om)
+            save("${om.label}.glb", "model/gltf-binary", glb, "${om.label}.glb disimpan (${CharTex.fx(glb.size / 1048576.0, 1)} MB). Buka di Blender: File › Import › glTF 2.0.")
+        }
+    }
+    /** one change of the open model: the mod has it, the view shows it, the toast names it */
+    private fun editPart(fn: (Studio, OpenedModel) -> String) {
+        val s = studio ?: return; val om = opened ?: return
+        op("Mengubah model…", "Model tidak bisa diubah") {
+            val note = fn(s, om)
+            checked = null
+            loadModel(ModelEntry(om.path, om.rmd), keepTab = true)
+            afterEditToast(note)
+        }
+    }
+    override fun togglePart(name: String, hidden: Boolean) = editPart { s, om -> if (hidden) Model3d.showPart(s, om.path, om.rmd, name) else Model3d.hidePart(s, om.path, om.rmd, name) }
+    override fun deletePart(name: String) {
+        ui.confirm = Confirm("Hapus $name?", "Hapus $name dari model? (Bisa diurungkan.)", "Hapus", "Batal", onOk = { editPart { s, om -> Model3d.removePart(s, om.path, om.rmd, name) } })
+    }
+
+    // the import
+    override fun pickGlb(replace: String?) {
+        if (opened == null) { toast("Buka model tujuannya dulu (karakter atau senjata), lalu impor .glb."); return }
+        host?.openDocument(arrayOf("*/*")) { u -> if (u != null) op("Membaca .glb…", "File .glb tidak bisa dibaca") {
+            val om = opened ?: return@op; val name = displayName(u)
+            val bytes = (ctx.contentResolver.openInputStream(u) ?: throw java.io.IOException("file tidak bisa dibuka")).use { it.readBytes() }
+            // the pictures stay small enough for the phone: 1024 is the largest texture the import makes
+            val imp = Model3d.readImport(name, bytes) { b -> shrink(Images.decode(b), 1024) }
+            importFile = imp; importPng = null
+            val f = Model3d.startForm(om.model, imp, replace ?: ui.impForm.target.takeIf { ui.impForm.replace })
+            onMain { ui.impForm = f; ui.impPng = null; ui.impMode = "move"; ui.m3dResult = ""; if (ui.sheet == "peek") ui.sheet = "half" }
+            setDrag(false)
+            importNow(rebuild = true)
+        } }
+    }
+    private fun shrink(img: Rgba, max: Int): Rgba {
+        var r = img.rgba; var w = img.w; var h = img.h
+        while (maxOf(w, h) > max) { r = Tex.downsample(r, w, h); w = maxOf(1, w shr 1); h = maxOf(1, h shr 1) }
+        return Rgba(r, w, h)
+    }
+    /** the fields for another model: joints, parts and materials it has */
+    private fun fitForm(om: OpenedModel, f: ImportForm): ImportForm {
+        val mats = Model3d.materials(om.model); val target = f.target.takeIf { t -> t == "*" || om.model.objects.any { it.name == t } } ?: om.model.objects.firstOrNull()?.name ?: ""
+        return f.copy(target = target, material = if (f.material in mats) f.material else mats.firstOrNull() ?: "", joint = f.joint.coerceIn(0, maxOf(0, om.model.bones.size - 1)))
+    }
+    private suspend fun importNow(rebuild: Boolean) {
+        val s = studio ?: return; val om = opened ?: return; val imp = importFile ?: return; val f = ui.impForm; val m = om.model
+        if (rebuild) {
+            val chk = Model3d.analyse(m, imp, f); val budget = Model3d.budget(s, om, chk)
+            val parts = m.objects.map { it.name to "${it.name} (${idNum(it.tris)} segitiga)" } + if (m.objects.size > 1) listOf("*" to "Semua bagian") else emptyList()
+            onMain {
+                ui.imp = ImportUi(chk.info, chk.warnings, chk.ok, imp.skinned, m.bones.mapIndexed { i, b -> i to b.name }, Model3d.materials(m), parts); ui.m3dBudget = budget
+            }
+            renderer.setPreview(Model3d.preview(m, imp, f), Model3d.transform(imp, f))
+        } else renderer.movePreview(Model3d.transform(imp, f))
+        renderer.previewLook(f.alphaTest, f.doubleSided)
+    }
+    private var importJob: Job? = null
+    private var importDirty = 0                       // 1: moved, 2: the mesh or the warnings change
+    override fun setImport(f: ImportForm) {
+        val old = ui.impForm; val om = opened
+        // another target or way to attach: the part's own material and bone again (as the web studio)
+        val n = if (om != null && f.replace && (f.replace != old.replace || f.target != old.target || f.skin != old.skin)) Model3d.forTarget(om.model, f) else f
+        ui.impForm = n
+        val deep = n.replace != old.replace || n.target != old.target || n.skin != old.skin || n.joint != old.joint || n.maxInf != old.maxInf || n.unit != old.unit
+        importDirty = maxOf(importDirty, if (deep) 2 else 1)
+        if (importJob?.isActive == true) return
+        importJob = viewModelScope.launch { while (importDirty > 0) { val d = importDirty; importDirty = 0; try { withContext(worker) { importNow(d > 1) } } catch (e: CancellationException) { throw e } catch (e: Throwable) { toastErr(e) } } }
+    }
+    override fun resetImport() { setImport(ui.impForm.copy(px = 0.0, py = 0.0, pz = 0.0, rx = 0.0, ry = 0.0, rz = 0.0, scale = 100.0)) }
+    override fun setImportMode(mode: String, drag: Boolean) { ui.impMode = mode; setDrag(drag && ui.imp != null) }
+    /** one finger on the 3D view places the import; what it does follows Geser / Putar / Skala */
+    private fun setDrag(on: Boolean) = main.post {
+        ui.impDrag = on
+        val rest = DoubleArray(3)                      // what the rounded fields did not take yet
+        viewer().onDrag = if (!on) null else { dx, dy ->
+            val f = ui.impForm
+            fun part(k: Int, v: Double, step: Double): Double { rest[k] += v; val whole = Math.round(rest[k] / step) * step; rest[k] -= whole; return whole }
+            fun one(v: Double) = Math.round(v * 10) / 10.0
+            when (ui.impMode) {
+                "move" -> { val d = renderer.camera.screenMove(dx, dy); setImport(f.copy(px = one(f.px + part(0, d[0], 0.1)), py = one(f.py + part(1, d[1], 0.1)), pz = one(f.pz + part(2, d[2], 0.1)))) }
+                "turn" -> setImport(f.copy(ry = turn(f.ry + part(0, dx * 180, 1.0)), rx = turn(f.rx + part(1, dy * 180, 1.0))))
+                else -> setImport(f.copy(scale = maxOf(1.0, one(f.scale + part(0, -dy * 200, 1.0)))))
+            }
+        }
+    }
+    private fun turn(v: Double): Double = if (v > 180) v - 360 else if (v < -180) v + 360 else v
+    override fun pickImportPng() {
+        host?.openDocument(arrayOf("image/*")) { u -> if (u != null) op("Membaca gambar…", "Gambar tidak bisa dibaca") {
+            val name = displayName(u); val img = shrink(Images.decode(ctx.contentResolver.openInputStream(u)!!.use { it.readBytes() }), 1024)
+            importPng = img
+            onMain { ui.impForm = ui.impForm.copy(tex = "png"); ui.impPng = "$name (${img.w}×${img.h})" }
+            toast("Tekstur $name (${img.w}×${img.h}) dipakai untuk mesh ini.")
+        } }
+    }
+    override fun cancelImport() {
+        importFile = null; importPng = null; ui.imp = null; setDrag(false); renderer.setPreview(null, null)
+        op { val s = studio ?: return@op; val om = opened ?: return@op; val b = Model3d.budget(s, om); onMain { ui.m3dBudget = b } }
+    }
+    override fun applyImport() {
+        val s = studio ?: return; val om = opened ?: return; val imp = importFile ?: return; val f = ui.impForm; val png = importPng
+        op("Menambahkan mesh…", "Mesh tidak bisa ditambahkan") {
+            val done = Model3d.applyImport(s, om, imp, f, png, resize = { r, w0, h0, w, h -> Images.resizeFiltered(r, w0, h0, w, h) }) { progress(it) }
+            checked = null; importFile = null; importPng = null
+            onMain { ui.imp = null }
+            setDrag(false)
+            loadModel(ModelEntry(om.path, om.rmd), keepTab = true)
+            onMain { ui.m3dResult = done.line }
+            afterEditToast(done.note)
+        }
+    }
+
+    // Ringankan
+    override fun openLight() {
+        if (opened == null) { toast("Buka modelnya dulu (karakter atau senjata)."); return }
+        if (importFile != null) cancelImport()
+        op("Menyiapkan…", "Alat ini tidak bisa dibuka") { startLight() }
+    }
+    private suspend fun startLight() {
+        val s = studio ?: return; val om = opened ?: return
+        val keep = if (light != null && light!!.rmd == om.rmd) ui.lightPart else LightTool.ALL
+        val t = try { LightTool(s, om.path, om.rmd) } catch (e: Throwable) { light = null; onMain { ui.light = null; ui.lightView = null }; renderer.setWireframe(false); throw e }
+        light = t
+        t.set(keep, 100, false); t.measure()
+        renderer.setWireframe(false); renderer.setShapes(t.shapes())
+        val v = t.view()
+        onMain {
+            ui.light = LightUi(t.parts, t.hiddenTris, t.canDrop, t.canFit); ui.lightPart = t.part; ui.lightKeep = 100; ui.lightDrop = false; ui.lightLines = false; ui.lightView = v
+            ui.panelTab = "m3d"; if (ui.sheet != "half") ui.sheet = "half"
+        }
+    }
+    override fun closeLight() {
+        light = null; lightJob?.cancel(); ui.light = null; ui.lightView = null
+        renderer.setWireframe(false); renderer.setShapes(emptyMap())
+    }
+    private var lightJob: Job? = null
+    private var lightDirty = false
+    /** one plan at a time; the last value of the slider is always shown; the size follows when the finger rests */
+    override fun setLight(part: String, keep: Int, drop: Boolean) {
+        ui.lightPart = part; ui.lightKeep = keep; ui.lightDrop = drop; lightDirty = true
+        if (lightJob?.isActive == true) return
+        lightJob = viewModelScope.launch {
+            val t = light ?: return@launch
+            try {
+                while (light === t && (lightDirty || !t.measured)) {
+                    if (lightDirty) {
+                        lightDirty = false
+                        val p = ui.lightPart; val k = ui.lightKeep; val d = ui.lightDrop
+                        withContext(worker) { t.set(p, k, d); if (light === t) renderer.setShapes(t.shapes()); val v = t.view(); onMain { if (light === t) ui.lightView = v } }
+                        delay(160)
+                    } else withContext(worker) { t.measure(); val v = t.view(); onMain { if (light === t && !lightDirty) ui.lightView = v } }
+                }
+            } catch (e: CancellationException) { throw e } catch (e: Throwable) { toastErr(e) }
+        }
+    }
+    override fun setLightLines(on: Boolean) { ui.lightLines = on; renderer.setWireframe(on) }
+    override fun holdLight(on: Boolean) { val t = light ?: return; viewModelScope.launch(worker) { if (light === t) renderer.setShapes(t.shapes(!on)) } }
+    override fun fitLight() {
+        val t = light ?: return
+        op("Mencari ukuran yang pas…") {
+            t.set(ui.lightPart, ui.lightKeep, ui.lightDrop)
+            if (!t.fit { progress(it) }) { toast(LightTool.NOT_ENOUGH, err = true); return@op }
+            t.measure(); renderer.setShapes(t.shapes())
+            val v = t.view(); onMain { ui.lightKeep = t.keep; ui.lightView = v }
+        }
+    }
+    override fun applyLight() {
+        val t = light ?: return; val om = opened ?: return
+        op("Meringankan model…", "Model tidak bisa diringankan") {
+            t.set(ui.lightPart, ui.lightKeep, ui.lightDrop)
+            val note = t.apply()
+            checked = null
+            onMain { closeLight() }
+            loadModel(ModelEntry(om.path, om.rmd), keepTab = true)
+            afterEditToast("${Studio.short(om.rmd)} $note")
+        }
+    }
+    /** "Ringankan" in the mod check: the model of the mod, opened in Karakter with the tool on it */
+    override fun lighten(path: String, rmd: String) {
+        ui.section = Section.CHARS
+        op("Membuka ${Studio.short(rmd)}…", "Alat ini tidak bisa dibuka") { loadModel(ModelEntry(path, rmd), keepTab = false); startLight() }
     }
 
     // Senjata tab
@@ -776,7 +1048,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
         val s = studio ?: throw IllegalArgumentException("Buka file game dulu.")
         val o = options(); val st = ModPackage.stamp(s, ui.form, o)
         checked?.let { if (it.stamp == st) return it }
-        onMain { ui.modLog = "" }
+        onMain { ui.modLog = ""; ui.exportNote = null; ui.sent = null }
         val c = ModPackage.make(s, ui.form, o, allTex?.index) { progress(it) }
         checked = c
         val w = c.hdWarn
@@ -784,13 +1056,21 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
         return c
     }
     private fun log(t: String) = main.post { ui.modLog += t + "\n" }
+    /** what the check says, for the page: the sentence, heavy models with a way to make them lighter, the rest folded */
+    private fun checkUi(c: Checked, title: String? = null, text: String? = null, kind: Char? = null, details: List<String>? = null, advice: Boolean = true): CheckUi {
+        val edits = studio?.edits?.keys ?: emptySet<String>(); val a = c.answer
+        // the heavy models have their own box with the button: not said twice
+        val todo = if (advice) (a?.list ?: emptyList()).filter { c.heavy.isEmpty() || !it.what.startsWith("Poligon modelnya") }.map { it.what to it.todo } else emptyList()
+        // the file of the mod to open a heavy model from: the character's own before a stage's copy
+        fun openable(paths: List<String>) = paths.filter { it in edits }.sortedWith(compareByDescending<String> { "/player/" in it }.thenByDescending { it.endsWith("_model.arc") }).firstOrNull()
+        val heavy = c.heavy.take(6).map { m -> HeavyUi(m.model, jsNum(m.times).replace('.', ','), jsNum(m.ratio).replace('.', ','), openable(m.paths), m.member) }
+        return CheckUi(kind ?: when (c.level) { "crash" -> 'e'; "risk" -> 'w'; else -> 'k' }, title ?: a?.let { "${it.title}." } ?: "Paket bisa dipasang.", text ?: a?.text ?: "", heavy, details ?: c.details(preview != null).drop(a?.list?.size ?: 0), todo)
+    }
     override fun check() {
-        op("Membuat dan memeriksa paket…", onError = { e -> main.post { ui.checkReport = listOf(ReportLine(e.message ?: e.toString(), 'e')) }; toastErr(e) }) {
-            val c = makePackage()
-            val all = c.report(preview != null); val firstNote = all.size - c.notes.size
-            val lines = all.mapIndexed { i, t -> ReportLine(t, if (i == 0) 'k' else if (i >= firstNote) 'w' else if (t.startsWith("+ salinan")) 'm' else ' ') }
-            onMain { ui.checkReport = lines }
-            toast("Paket lolos pemeriksaan.", action = "Ekspor") { ui.step = 3 }
+        op("Membuat dan memeriksa paket…", onError = { e -> main.post { ui.check = null; ui.checkError = e.message ?: e.toString() }; toastErr(e) }) {
+            val c = makePackage(); val u = checkUi(c)
+            onMain { ui.check = u; ui.checkError = "" }
+            if (c.level == "crash") toast(c.headline, err = true) else toast(c.headline, action = "Ekspor") { ui.step = 3 }
         }
     }
     override fun exportPackage() {
@@ -800,9 +1080,32 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
             @Suppress("UNCHECKED_CAST") log("Paket: ${(c.pkg.manifest["files"] as List<*>).size} file, ${CharTex.fx(c.pkg.bytes.size / 1024.0, 0)} KB.")
             for (cp in c.pkg.copies) log("  + salinan: $cp")
             log("Diperiksa: paket diterapkan ulang ke game-mu tanpa masalah.")
-            save(ModPackage.fileName(c), "application/octet-stream", c.pkg.bytes)
+            c.answer?.let { log("${it.title}: ${it.text}") }
+            if (c.heavy.isNotEmpty()) { val u = checkUi(c, "", "", ' ', emptyList(), advice = false); onMain { ui.exportNote = u } }
+            fun saveIt() = save(ModPackage.fileName(c), "application/octet-stream", c.pkg.bytes)
+            // only a mod that will crash the game stops the export with a question
+            if (c.level != "crash") saveIt()
+            else onMain { ui.confirm = Confirm(c.answer!!.title, c.question!!.substringAfter(". "), "Tetap simpan", "Batal", onOk = { saveIt() }, onCancel = { log("Tidak disimpan.") }) }
         }
     }
+
+    // Kirim ke Library: the browser can't be handed a file, so it is put where its file picker opens (Download), then the
+    // library's own page for makers opens; the login and the last look are there
+    override fun sendToLibrary() {
+        op("Menyiapkan mod…", onError = { e -> log("Gagal: ${e.message}"); toastErr(e) }) {
+            val c = makePackage(); val name = ModPackage.fileName(c); val problem = ModPackage.sendProblem(c)
+            if (problem != null) {
+                val crash = c.level == "crash"
+                val u = checkUi(c, if (crash) "${c.answer!!.title}." else "", if (crash) problem.substringAfter(". ") else problem, 'e', emptyList(), advice = crash)
+                onMain { ui.exportNote = u; ui.sent = null }
+                return@op
+            }
+            fun ready(where: String) = main.post { ui.exportNote = checkUi(c, "Mod siap dikirim.", "", 'k', emptyList(), advice = false); ui.sent = where }
+            if (DIRECT_DOWNLOADS) { val put = Downloads.put(ctx, name, c.pkg.bytes); log("Disimpan: $put"); ready(put) }
+            else main.post { host?.createDocument(name, "application/octet-stream") { u -> if (u != null) op { ctx.contentResolver.openOutputStream(u, "wt")!!.use { it.write(c.pkg.bytes) }; ready(displayName(u)) } } }
+        }
+    }
+    override fun openLibrary() { host?.openUrl(ModPackage.LIBRARY_URL) }
     override fun exportRiivolution() {
         op("Membuat zip Riivolution…", onError = { e -> log("Gagal: ${e.message}"); toastErr(e) }) {
             val c = makePackage()
@@ -838,21 +1141,21 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
             onMain { ui.form = p.form; if (tested != null) { ui.tested = tested; ui.basesOnly = p.basesOnly == true }; ui.section = Section.MOD }
             renderBaseTags()
             p.preview?.let { setPreview(it, "dari paket") }
-            log("Paket ${p.name} dibuka: ${p.files} file.")
-            toast("Paket ${p.name} dibuka: ${p.files} file.")
+            p.log.forEach { log(it) }
+            toast(p.toast)
             opened?.let { m -> loadModel(ModelEntry(m.path, m.rmd), keepTab = true) }
         } catch (e: IllegalArgumentException) { toast("Paket tidak bisa dibuka: ${e.message}", err = true) }
     }
 
     // ---------------------------------------------------------------------------------------------- files out
     /** a file the user saves (CreateDocument); the toast names it */
-    private fun save(name: String, mime: String, bytes: ByteArray) = main.post {
+    private fun save(name: String, mime: String, bytes: ByteArray, done: String = "$name disimpan.") = main.post {
         val h = host ?: return@post
         h.createDocument(name, mime) { u ->
             if (u == null) return@createDocument
             op {
                 ctx.contentResolver.openOutputStream(u, "wt")!!.use { it.write(bytes) }
-                toast("$name disimpan.")
+                toast(done)
             }
         }
     }
@@ -865,6 +1168,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
     }
 
     override fun onCleared() {
+        suara.finish()
         studio?.game?.close()
         worker.close()
     }

@@ -18,7 +18,10 @@
 //   usage: 0 local rotation, 1 local position, 2 local scale, 3 root rotation, 4 root position (root motion), 5 root scale
 //   buffer types: 1 vec3 constant (ref), 2 quat constant (ref), 3 vec3 f32 + u32 frames, 4 vec3 u16 + u16 frames,
 //     5 vec3 u8 + u8 frames, 6 quat 4 x 14 bit (/4096) + 8 bit frames (one u64), 7 quat 4 x 7 bit + 4 bit frames (u32)
-//   Types 4, 5, 7 scale by the extremes (f32 range[4], f32 min[4]): value = min + range * q / qmax.
+//   Types 4, 5, 7 scale by the extremes (f32 range[4], f32 min[4]) with codes biased by 8, as the game decodes them
+//   (main.dol 0x806CCFC8 / 0x806CD844 / 0x806CFA70): value = min + range * (c - 8) / span, span 65520 / 240 / 112,
+//   so c = 8 is the minimum and c = span + 8 the maximum (the game's files use exactly 8..span + 8). Type 7 converts
+//   c - 8 UNSIGNED: a code below 8 is read as ~4.3e9 and the joint spins. See QUANT.
 //   Every key stores the frames to the next key; the last key 0; together they make frames - 1.
 //   ref: the first key unquantised (w of a vector: 1 for positions, 0 for scales).
 // Events: run-length (u32 bits, u32 frames), the runs add up to the motion's frames. A rising bit fires once.
@@ -176,24 +179,59 @@ export function sameMotion(a, b) {
 // ------------------------------------------------------------------------------------------------ key buffers
 const extOf = t => { const v = new DataView(t.ext.buffer, t.ext.byteOffset, 32); return Array.from({ length: 8 }, (_, k) => v.getFloat32(4 * k)); };
 
-/** a track's keys: [[frame, [values]]] (quaternions xyzw, vectors xyz) */
-export function decodeTrack(t) {
+/**
+ * The quantised buffer types as Utage decodes them (main.dol, read 2026-12-19; constants in .sdata2 at r2 0x808FC1C0):
+ *   4: u16 codes, 0x806CCFC8: (c - 8) converted SIGNED (magic 0x808FEDB0), / 65520.0 (0x808FEDB8)
+ *   5: u8 codes,  0x806CD844: (c - 8) converted SIGNED, / 240.0 (0x808FEDBC)
+ *   7: 7-bit,     0x806CFA70: (c - 8) converted UNSIGNED (magic 0x808FEDA8), / 112.0 (0x808FEDD4)
+ *   then value = min + range * that (fmadds; range at extremes +0x00, min at +0x10).
+ * The game's own files use codes BIAS .. span + BIAS only (every LMT of the disc). B4S's v67 files use the same bias.
+ * Mod Studio up to 1.0.3-beta read and wrote c / top instead (`legacy` below): its own round trips looked right,
+ * but in the game a written type-7 code below 8 spins the joint, and every 4/5/7 value is slightly off.
+ */
+export const QBIAS = 8;
+export const QUANT = { 4: { span: 65520, top: 0xFFFF }, 5: { span: 240, top: 0xFF }, 7: { span: 112, top: 0x7F } };
+
+/** the codes of a type 4/5/7 key: [[c per component]] */
+export function trackCodes(t) {
+  const d = t.buf, out = [];
+  if (!QUANT[t.type] || !d) return out;
+  for (let p = 0; p < d.length;) {
+    if (t.type === 4) { out.push([be16(d, p), be16(d, p + 2), be16(d, p + 4)]); p += 8; }
+    else if (t.type === 5) { out.push([d[p], d[p + 1], d[p + 2]]); p += 4; }
+    else { const x = be32(d, p); out.push([(x >>> 21) & 0x7F, (x >>> 14) & 0x7F, (x >>> 7) & 0x7F, x & 0x7F]); p += 4; }
+  }
+  return out;
+}
+
+/** the game's value of code c (type 7's unsigned conversion included) */
+function dequant(type, c, min, range) {
+  const q = c - QBIAS;
+  return min + range * (type === 7 ? q >>> 0 : q) / QUANT[type].span;
+}
+
+/**
+ * a track's keys: [[frame, [values]]] (quaternions xyzw, vectors xyz), as the game reads them.
+ * legacy: read types 4/5/7 the way Mod Studio up to 1.0.3-beta wrote them (c / 65535, 255, 127), for repairTrack.
+ */
+export function decodeTrack(t, { legacy = false } = {}) {
   if (t.type === 1) return [[0, t.ref.slice(0, 3)]];
   if (t.type === 2) return [[0, t.ref.slice(0, 4)]];
   const d = t.buf, out = [], end = d.length, ext = t.ext ? extOf(t) : null;
+  const val = (c, k) => (legacy ? ext[4 + k] + ext[k] * c / QUANT[t.type].top : dequant(t.type, c, ext[4 + k], ext[k]));
   let f = 0, p = 0;
   const step = (v, dur) => { out.push([f, v]); f += dur; };
   while (p < end) {
     if (t.type === 3) { step([f32(d, p), f32(d, p + 4), f32(d, p + 8)], be32(d, p + 12)); p += 16; }
-    else if (t.type === 4) { step([0, 1, 2].map(k => ext[4 + k] + ext[k] * be16(d, p + 2 * k) / 65535), be16(d, p + 6)); p += 8; }
-    else if (t.type === 5) { step([0, 1, 2].map(k => ext[4 + k] + ext[k] * d[p + k] / 255), d[p + 3]); p += 4; }
+    else if (t.type === 4) { step([0, 1, 2].map(k => val(be16(d, p + 2 * k), k)), be16(d, p + 6)); p += 8; }
+    else if (t.type === 5) { step([0, 1, 2].map(k => val(d[p + k], k)), d[p + 3]); p += 4; }
     else if (t.type === 6) {
       const hi = be32(d, p), lo = be32(d, p + 4);
       const c = [(hi >>> 10) & 0x3FFF, ((hi & 0x3FF) << 4) | (lo >>> 28), (lo >>> 14) & 0x3FFF, lo & 0x3FFF];
       step(c.map(x => (x & 0x2000 ? x - 0x4000 : x) / 4096), hi >>> 24); p += 8;
     } else if (t.type === 7) {
       const x = be32(d, p);
-      step([21, 14, 7, 0].map((s, k) => ext[4 + k] + ext[k] * ((x >>> s) & 0x7F) / 127), x >>> 28); p += 4;
+      step([21, 14, 7, 0].map((s, k) => val((x >>> s) & 0x7F, k)), x >>> 28); p += 4;
     } else throw new Error('LMT buffer type ' + t.type);
   }
   return out;
@@ -201,6 +239,49 @@ export function decodeTrack(t) {
 
 /** how many key frames a buffer type can skip at most (the duration field) */
 export const MAX_GAP = { 3: 0xFFFFFFFF, 4: 0xFFFF, 5: 0xFF, 6: 0xFF, 7: 0xF };
+
+/**
+ * keys [[frame, values]] -> {buf, ext} of buffer type 3..7, the exact inverse of decodeTrack: no renormalising, no
+ * gap splitting (every gap must fit the type). Types 4/5/7 use the given extremes (32 bytes: f32 range[4], min[4])
+ * or ones made from the keys, and write c = 8 + round((v - min) / range * span), clamped to 8..span + 8.
+ */
+export function quantizeKeys(type, keys, { ext = null } = {}) {
+  const Q = QUANT[type], n = keys[0][1].length;
+  let range = null, min = null;
+  if (Q) {
+    if (!ext) {
+      const lo = Array(4).fill(0), hi = Array(4).fill(0);
+      for (let k = 0; k < n; k++) { lo[k] = Math.min(...keys.map(([, v]) => v[k])); hi[k] = Math.max(...keys.map(([, v]) => v[k])); }
+      ext = new Uint8Array(32);
+      const ev = new DataView(ext.buffer);
+      for (let k = 0; k < 4; k++) { ev.setFloat32(4 * k, hi[k] - lo[k]); ev.setFloat32(16 + 4 * k, lo[k]); }
+    }
+    // the stored (f32) extremes are what the game decodes with
+    const ev = new DataView(ext.buffer, ext.byteOffset, 32);
+    range = [0, 1, 2, 3].map(k => ev.getFloat32(4 * k)); min = [0, 1, 2, 3].map(k => ev.getFloat32(16 + 4 * k));
+  }
+  // (types 3 and 6 are not scaled: a given ext, which a few of the game's type-6 tracks have, is returned as it is)
+  const q = (v, k) => QBIAS + (range[k] > 0 ? Math.max(0, Math.min(Q.span, Math.round((v - min[k]) / range[k] * Q.span))) : 0);
+  const size = { 3: 16, 4: 8, 5: 4, 6: 8, 7: 4 }[type];
+  if (!size) throw new Error('LMT buffer type ' + type);
+  const buf = new Uint8Array(size * keys.length), bv = new DataView(buf.buffer);
+  keys.forEach(([f, v], i) => {
+    const p = i * size, d = i + 1 < keys.length ? keys[i + 1][0] - f : 0;
+    if (!(d >= 0 && d <= MAX_GAP[type])) throw new Error(`LMT type ${type}: ${d} frames between keys`);
+    if (type === 3) { bv.setFloat32(p, v[0]); bv.setFloat32(p + 4, v[1]); bv.setFloat32(p + 8, v[2]); bv.setUint32(p + 12, d); }
+    else if (type === 4) { for (let k = 0; k < 3; k++) bv.setUint16(p + 2 * k, q(v[k], k)); bv.setUint16(p + 6, d); }
+    else if (type === 5) { for (let k = 0; k < 3; k++) buf[p + k] = q(v[k], k); buf[p + 3] = d; }
+    else if (type === 6) {
+      const c = v.map(x => Math.max(-8192, Math.min(8191, Math.round(x * 4096))) & 0x3FFF);
+      bv.setUint32(p, ((d << 24) | (c[0] << 10) | (c[1] >>> 4)) >>> 0);
+      bv.setUint32(p + 4, (((c[1] & 0xF) << 28) | (c[2] << 14) | c[3]) >>> 0);
+    } else {
+      const c = v.map((x, k) => q(x, k));
+      bv.setUint32(p, ((d << 28) | (c[0] << 21) | (c[1] << 14) | (c[2] << 7) | c[3]) >>> 0);
+    }
+  });
+  return { buf, ext };
+}
 
 /** quaternion keys: same hemisphere as the previous key, unit length */
 function tidyQuats(keys) {
@@ -245,35 +326,55 @@ export function encodeTrack(usage, keys, { type = null, refW = 1 } = {}) {
   if (!quat && ![3, 4, 5].includes(type)) type = 4;
   keys = splitGaps(keys, MAX_GAP[type], quat);
   const first = keys[0][1], ref = quat ? first.slice(0, 4) : [first[0], first[1], first[2], refW];
-  const dur = i => (i + 1 < keys.length ? keys[i + 1][0] - keys[i][0] : 0);
-  let ext = null, range = null, min = null;
-  if (type === 4 || type === 5 || type === 7) {
-    min = Array(n).fill(Infinity); const max = Array(n).fill(-Infinity);
-    for (const [, v] of keys) for (let k = 0; k < n; k++) { min[k] = Math.min(min[k], v[k]); max[k] = Math.max(max[k], v[k]); }
-    range = min.map((m, k) => max[k] - m);
-    ext = new Uint8Array(32);
-    const ev = new DataView(ext.buffer);
-    for (let k = 0; k < 4; k++) { ev.setFloat32(4 * k, range[k] || 0); ev.setFloat32(16 + 4 * k, k < n ? min[k] : 0); }
-    // the stored (f32) extremes are what the game decodes with
-    range = range.map((_, k) => ev.getFloat32(4 * k)); min = min.map((_, k) => ev.getFloat32(16 + 4 * k));
-  }
-  const q = (v, k, top) => (range[k] > 0 ? Math.max(0, Math.min(top, Math.round((v - min[k]) / range[k] * top))) : 0);
-  const size = { 3: 16, 4: 8, 5: 4, 6: 8, 7: 4 }[type], buf = new Uint8Array(size * keys.length), bv = new DataView(buf.buffer);
-  keys.forEach(([, v], i) => {
-    const p = i * size, d = dur(i);
-    if (type === 3) { bv.setFloat32(p, v[0]); bv.setFloat32(p + 4, v[1]); bv.setFloat32(p + 8, v[2]); bv.setUint32(p + 12, d); }
-    else if (type === 4) { for (let k = 0; k < 3; k++) bv.setUint16(p + 2 * k, q(v[k], k, 65535)); bv.setUint16(p + 6, d); }
-    else if (type === 5) { for (let k = 0; k < 3; k++) buf[p + k] = q(v[k], k, 255); buf[p + 3] = d; }
-    else if (type === 6) {
-      const c = v.map(x => Math.max(-8192, Math.min(8191, Math.round(x * 4096))) & 0x3FFF);
-      bv.setUint32(p, ((d << 24) | (c[0] << 10) | (c[1] >>> 4)) >>> 0);
-      bv.setUint32(p + 4, (((c[1] & 0xF) << 28) | (c[2] << 14) | c[3]) >>> 0);
-    } else if (type === 7) {
-      const c = v.map((x, k) => q(x, k, 127));
-      bv.setUint32(p, ((d << 28) | (c[0] << 21) | (c[1] << 14) | (c[2] << 7) | c[3]) >>> 0);
-    }
-  });
+  const { buf, ext } = quantizeKeys(type, keys.map(([f, v]) => [f, v.slice(0, n)]));
   return { type, buf, ext, ref };
+}
+
+// ------------------------------------------------------------------------------------------------ old motions
+/**
+ * A type 4/5/7 track written by Mod Studio up to 1.0.3-beta: it has a code below 8 (its encoder put every
+ * component's minimum at 0). The game's own files never do (they start at 8), so this also tells which motions
+ * of a package need repairTrack.
+ */
+export const legacyCoded = t => !!QUANT[t.type] && !!t.buf && trackCodes(t).some(c => c.some(x => x < QBIAS));
+
+/** a legacyCoded track with the values the old encoder meant, written as the game reads them (same type, frames) */
+export function repairTrack(t) {
+  if (!legacyCoded(t)) return t;
+  const { buf, ext } = quantizeKeys(t.type, decodeTrack(t, { legacy: true }));
+  return { ...t, ref: t.ref.slice(), buf, ext, alias: null };
+}
+
+/**
+ * Every legacyCoded track of an LMT re-quantised (see repairTrack); the rest keeps its bytes.
+ * -> {bytes (null when nothing needed it), tracks, motions}
+ */
+export function repairLmt(d) {
+  const doc = readLmt(d);
+  let tracks = 0, motions = 0;
+  for (const m of doc.slots) {
+    if (!m) continue;
+    let n = 0;
+    m.tracks = m.tracks.map(t => { const r = repairTrack(t); if (r !== t) n++; return r; });
+    if (n) { tracks += n; motions++; }
+  }
+  if (!tracks) return { bytes: null, tracks: 0, motions: 0 };
+  // a track that shared a repaired track's buffer (alias to the replaced object) is written pointing at its own copy
+  const bytes = writeLmt(doc);
+  readLmt(bytes);
+  return { bytes, tracks, motions };
+}
+
+/** repairLmt on every LMT member (type lmtType, arc.js TYPES.LMT) of an ARC, in place: [{member, tracks, motions}] */
+export function repairArcMotions(arc, lmtType) {
+  const out = [];
+  for (const m of arc.members) {
+    if (m.type !== lmtType) continue;
+    let r;
+    try { r = repairLmt(m.data); } catch { continue; }          // not an LMT this code reads: left alone
+    if (r.bytes) { m.setData(r.bytes); out.push({ member: m, tracks: r.tracks, motions: r.motions }); }
+  }
+  return out;
 }
 
 // ------------------------------------------------------------------------------------------------ sampling
@@ -597,9 +698,12 @@ export function eventsFor(src, frames, how, target) {
     return src.groups.map((g, i) => {
       if (i === 3) return empty();
       if (i !== 1) return { remap: g.remap.slice(), events: g.events.map(e => e.slice()) };
-      // group 1 without the effect spawn bits (28-31 name the source character's effect records)
-      const per = eventFrames(g, frames).map(b => (b & 0x0FFFFFFF) >>> 0);
-      return { remap: g.remap.map((v, k) => (k >= 28 ? 0 : v)), events: eventRuns(per) };
+      // group 1 without the bits that start effects: 24-31 with a remap (it names the SOURCE character's effect records;
+      // the same bit without one is a plain mark and stays), 28-31 always
+      let drop = 0xF0000000;
+      g.remap.forEach((v, k) => { if (v && k >= 24) drop |= 1 << k; });
+      const per = eventFrames(g, frames).map(b => (b & ~drop) >>> 0);
+      return { remap: g.remap.map((v, k) => ((drop >>> k) & 1 ? 0 : v)), events: eventRuns(per) };
     });
   }
   return [empty(), empty(), empty(), empty()];
@@ -621,6 +725,7 @@ export function checkMotion(m, skel = null) {
     seen.add(k);
     if (skel && t.joint !== ROOT_JOINT && !skel.has(t.joint)) warn(`tulang ${t.joint} tidak ada di model`);
     if (t.type === 1 || t.type === 2) continue;
+    if (legacyCoded(t)) err(`track tulang ${t.joint}: kode gerak Mod Studio lama (di bawah 8), di game tulang ini ${t.type === 7 ? 'berputar' : 'bergeser'}; buka paketnya lagi di Mod Studio ini agar diperbaiki`);
     try {
       const keys = decodeTrack(t), lastF = keys[keys.length - 1][0];
       if (lastF !== m.frames - 1) err(`track tulang ${t.joint}: key sampai frame ${lastF}, gerak ${m.frames} frame`);

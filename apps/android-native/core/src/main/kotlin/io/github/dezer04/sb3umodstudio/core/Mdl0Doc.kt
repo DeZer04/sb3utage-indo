@@ -357,6 +357,14 @@ object Mdl0Docs {
         head.copyInto(out); b.copyInto(out, bresAt)
         out.put32(0x154, bresAt); out.put32(0x15C, size)
         out.put32(0x08, doc.materials.size)
+        // how many solid and see-through draws there are: the game makes room for that many when the model fades, and
+        // writes all of them (in every one of the disc's models the two counts are exactly these)
+        for ((at, list) in listOf(0x28 to "DrawOpa", 0x2C to "DrawXlu")) {
+            val dd = doc.defs.firstOrNull { it.name == list }?.data
+            var n = 0
+            if (dd != null) while (8 * n < dd.size && dd.u8(8 * n) == 4) n++
+            out.put32(at, n)
+        }
         return out
     }
 }

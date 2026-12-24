@@ -1,5 +1,5 @@
 // The studio's state and its edits, without any UI (port of studio.js S + its helpers and history.js): the edited ARCs,
-// their notes, the pictures kept for the HD pack, undo / redo, the change list. The app's screens call these on one
+// their notes, the pictures kept for the HD pack, the replaced sounds, undo / redo, the change list. The app's screens call these on one
 // worker thread (the JS runs on one thread too) and redraw from the results; the JVM tests drive the same code.
 package io.github.dezer04.sb3umodstudio.core.studio
 
@@ -9,6 +9,7 @@ import io.github.dezer04.sb3umodstudio.core.Basepatch
 import io.github.dezer04.sb3umodstudio.core.Game
 import io.github.dezer04.sb3umodstudio.core.HeadRow
 import io.github.dezer04.sb3umodstudio.core.Member
+import io.github.dezer04.sb3umodstudio.core.SoundList
 import io.github.dezer04.sb3umodstudio.core.jsNum
 import java.io.InputStream
 
@@ -19,7 +20,8 @@ class HdPic(val path: String, val member: String, val rgba: ByteArray, val w: In
 class ChangeRow(val key: String, val name: String, val type: Int, val note: String, val hd: Boolean = false) {
     val short: String get() = name.substringAfterLast('\\')
 }
-class ChangeFile(val path: String, val file: String, val rows: List<ChangeRow>, val hdOnly: Boolean = false)
+/** sound: a whole file, named in words; the text says what it is now */
+class ChangeFile(val path: String, val file: String, val rows: List<ChangeRow>, val hdOnly: Boolean = false, val sound: String? = null)
 
 /** the translation base (JP + a launcher .patch): its header and a way to read the patch again */
 class BasePatch(val fileName: String, val header: Map<String, Any?>, val open: () -> InputStream) {
@@ -43,6 +45,8 @@ class Studio(val game: Game) {
     var edits = LinkedHashMap<String, Arc>(); internal set
     var notes = LinkedHashMap<String, LinkedHashMap<String, String>>(); internal set
     var hd = LinkedHashMap<String, HdPic>(); internal set
+    var sounds = LinkedHashMap<String, SoundEdit>(); internal set
+    val sound = Sounds(this)
     val heads = HashMap<String, List<HeadRow>>()
     var base: BasePatch? = null
         set(v) { field = v; baseCache.clear() }
@@ -109,11 +113,13 @@ class Studio(val game: Game) {
 
     /** revert one member (row) or a whole file (row null) to the original; returns the toast text */
     fun revertChange(path: String, row: ChangeRow?): String {
+        if (sounds.containsKey(path)) { sound.revert(path); return "Suara asli dikembalikan." }
         val label = if (row != null) "Kembalikan ${row.short}" else "Kembalikan ${path.substringAfterLast('/')}"
         record(label) {
             if (row == null) {
                 edits.remove(path); notes.remove(path)
                 hd.keys.filter { it.startsWith("$path|") }.forEach { hd.remove(it) }
+                sound.resync()
                 return@record
             }
             hd.remove("$path|${row.name}")
@@ -130,15 +136,18 @@ class Studio(val game: Game) {
     /** member rows of the current edits (history.js changeRows) */
     fun changeRows(): List<ChangeFile> {
         val out = ArrayList<ChangeFile>()
-        val hdRows = LinkedHashMap<String, MutableList<ChangeRow>>()
+        val hdRows = LinkedHashMap<String, MutableList<ChangeRow>>(); val songs = sounds.keys.any { SoundList.kindOf(it) == "music" }
         for (p in edits.keys.sorted()) {
             val rows = ArrayList<ChangeRow>()
             for ((k, note) in notes[p] ?: emptyMap<String, String>()) {
-                val i = k.lastIndexOf(':')
-                rows.add(ChangeRow(k, k.substring(0, i), java.lang.Long.parseLong(k.substring(i + 1)).toInt(), note.ifEmpty { "diubah" }))
+                val i = k.lastIndexOf(':'); val type = java.lang.Long.parseLong(k.substring(i + 1)).toInt()
+                if (songs && SoundList.isTableRow(p, type)) continue             // follows a replaced song, goes with it
+                rows.add(ChangeRow(k, k.substring(0, i), type, note.ifEmpty { "diubah" }))
             }
+            if (rows.isEmpty() && !notes[p].isNullOrEmpty()) continue
             out.add(ChangeFile(p, p.substringAfterLast('/'), rows)); hdRows[p] = rows
         }
+        for (p in sounds.keys.sorted()) out.add(ChangeFile(p, sound.line(p), emptyList(), sound = sounds.getValue(p).note.ifEmpty { "diganti" }))
         // pictures kept only for the HD pack (their member is unchanged)
         val hdOnly = LinkedHashMap<String, MutableList<ChangeRow>>()
         for (h in hd.values) {
@@ -153,7 +162,7 @@ class Studio(val game: Game) {
     }
     /** the badge (files) and the drawer count (rows, at least one per file) */
     fun changeCounts(): Pair<Int, Int> { val f = changeRows(); return f.size to f.sumOf { maxOf(1, it.rows.size) } }
-    val hasEdits: Boolean get() = edits.isNotEmpty() || hd.isNotEmpty()
+    val hasEdits: Boolean get() = edits.isNotEmpty() || hd.isNotEmpty() || sounds.isNotEmpty()
 
     /** files of the chosen translation base (path -> bytes; only those the patch changes), cached per path */
     fun baseFiles(paths: Collection<String>, onProgress: ((Int, Int) -> Unit)? = null): Map<String, ByteArray> {
@@ -179,7 +188,7 @@ class HistEntry internal constructor(val label: String, internal val before: His
 
 /** undo / redo for every change that goes into the mod (history.js): snapshots of the member lists, not the bytes */
 class History(private val s: Studio) {
-    internal class Snap(val edits: LinkedHashMap<String, Arc>, val notes: LinkedHashMap<String, LinkedHashMap<String, String>>, val hd: LinkedHashMap<String, HdPic>)
+    internal class Snap(val edits: LinkedHashMap<String, Arc>, val notes: LinkedHashMap<String, LinkedHashMap<String, String>>, val hd: LinkedHashMap<String, HdPic>, val sounds: LinkedHashMap<String, SoundEdit>)
     val undo = ArrayList<HistEntry>()
     val redo = ArrayList<HistEntry>()
     private var depth = 0
@@ -189,11 +198,11 @@ class History(private val s: Studio) {
     val canRedo get() = redo.isNotEmpty()
 
     private fun cloneArc(a: Arc) = Arc(a.version, a.members.mapTo(ArrayList()) { it.snapshot() })
-    private fun snap() = Snap(LinkedHashMap(s.edits.mapValues { cloneArc(it.value) }), LinkedHashMap(s.notes.mapValues { LinkedHashMap(it.value) }), LinkedHashMap(s.hd))
+    private fun snap() = Snap(LinkedHashMap(s.edits.mapValues { cloneArc(it.value) }), LinkedHashMap(s.notes.mapValues { LinkedHashMap(it.value) }), LinkedHashMap(s.hd), LinkedHashMap(s.sounds))
     private fun restore(x: Snap) {
         s.edits = LinkedHashMap(x.edits.mapValues { cloneArc(it.value) })
         s.notes = LinkedHashMap(x.notes.mapValues { LinkedHashMap(it.value) })
-        s.hd = LinkedHashMap(x.hd)
+        s.hd = LinkedHashMap(x.hd); s.sounds = LinkedHashMap(x.sounds)
     }
     /** the paths whose content differs between two snapshots */
     private fun diff(a: Snap, b: Snap): Set<String> {
@@ -204,6 +213,7 @@ class History(private val s: Studio) {
                 x.members.indices.any { i -> val m = x.members[i]; val n = y.members[i]; m.name != n.name || m.type != n.type || m.ref !== n.ref }) out.add(p)
         }
         for (k in a.hd.keys + b.hd.keys) if (a.hd[k] !== b.hd[k]) out.add(k.substringBefore('|'))
+        for (k in a.sounds.keys + b.sounds.keys) if (a.sounds[k] !== b.sounds[k]) out.add(k)
         return out
     }
 

@@ -18,29 +18,62 @@ object Sb3umod {
     private class MemberOp(val path: String, val o: LinkedHashMap<String, Any?>, val flags: Int)
 
     /**
-     * edits: disc path -> Arc as the modder wants it; meta: id, name, version, author, description, ... (in order).
-     * The game must be the original JP disc (the payloads are diffs against it).
+     * Where a sound file holds the same bytes as the game's own: at(i) = the place in `orig` of the 16 bytes `data` has at
+     * i, or -1; share = how much of `data` is found (silence left out): 0 for a new recording.
+     */
+    class SameSound(private val orig: ByteArray, private val data: ByteArray) {
+        private var bits = 12
+        private val table: IntArray
+        val share: Double
+        init {
+            while (1 shl bits < orig.size shr 2) bits++
+            table = IntArray(1 shl bits) { -1 }
+            var i = 0
+            while (i + 16 <= orig.size) { val h = hash(orig, i); if (h >= 0) table[h] = i; i += 8 }
+            var n = 0; var same = 0
+            i = 0
+            while (i + 16 <= data.size) { if (hash(data, i) >= 0) { n++; if (at(i) >= 0) same++ }; i += 8 }
+            share = if (n > 0) same.toDouble() / n else 0.0
+        }
+        private fun hash(b: ByteArray, i: Int): Int {
+            var h = 0; var any = 0; var k = 0
+            while (k < 16) { val v = b.u8(i + k) or (b.u8(i + k + 1) shl 8) or (b.u8(i + k + 2) shl 16) or (b.u8(i + k + 3) shl 24); any = any or v; h = (h xor v) * 0x9e3779b1.toInt(); h = h xor (h ushr 15); k += 4 }
+            return if (any != 0) h ushr (32 - bits) else -1
+        }
+        private fun holds(p: Int, i: Int): Boolean { for (k in 0 until 16) if (orig[p + k] != data[i + k]) return false; return true }
+        fun at(i: Int): Int {
+            if (i % 8 != 0 || i + 16 > data.size) return -1
+            if (i + 16 <= orig.size && holds(i, i)) return i
+            val h = hash(data, i); val p = if (h < 0) -1 else table[h]
+            return if (p >= 0 && holds(p, i)) p else -1
+        }
+    }
+
+    /**
+     * edits: disc path -> Arc as the modder wants it; whole: disc path -> bytes of files that are replaced as they are
+     * (sounds); meta: id, name, version, author, description, ... (in order). heads: the ARC tables to look for copies in
+     * (only asked for when there is something to find). The game must be the original JP disc (the payloads are diffs against it).
      */
     fun buildPackage(meta: Map<String, Any?>, edits: Map<String, Arc>, game: Game, copies: Boolean = true, log: (String) -> Unit = {},
-                     heads: Map<String, List<HeadRow>>? = null, extra: Map<String, ByteArray> = emptyMap(),
-                     zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): Built {
+                     heads: (() -> Map<String, List<HeadRow>>)? = null, extra: Map<String, ByteArray> = emptyMap(),
+                     zone: java.time.ZoneId = java.time.ZoneId.systemDefault(), whole: Map<String, () -> ByteArray> = emptyMap()): Built {
         val files = LinkedHashMap<String, LinkedHashMap<String, Any?>>()
         val payloads = LinkedHashMap<String, ByteArray>(); val byContent = HashMap<String, String>()
         var n = 0
-        fun putPayload(src: ByteArray?, dst: ByteArray, op: String): String {
+        fun putPayload(src: ByteArray?, dst: ByteArray, op: String, near: ((Int) -> Int)? = null): String {
             val k = (if (src != null) sha1Hex(src) else "") + ":" + sha1Hex(dst) + ":" + op
             byContent[k]?.let { return it }
             n++
             val name: String; val data: ByteArray
             if (op == "patch") {
-                data = Vcdiff.encode(src!!, dst)
+                data = if (near != null) Vcdiff.encode(src!!, dst, 4, near) else Vcdiff.encode(src!!, dst)
                 if (!Vcdiff.decode(src, data, dst.size).contentEquals(dst)) throw IllegalStateException("VCDIFF round trip failed")
                 name = "payload/${n.toString().padStart(4, '0')}.vcdiff"
             } else { data = dst; name = "payload/${n.toString().padStart(4, '0')}.bin" }
             payloads[name] = data; byContent[k] = name
             return name
         }
-        val memberOps = ArrayList<MemberOp>()
+        val memberOps = ArrayList<MemberOp>()                             // members that may have copies in other ARCs
         for (path in edits.keys.sorted()) {
             val mod = edits.getValue(path)
             log("Membandingkan " + path.substringAfterLast('/') + "…")
@@ -54,7 +87,7 @@ object Sb3umod {
                 if (om != null) {
                     val o = jo("member" to m.name, "type" to th, "flags" to m.flags, "op" to "patch", "src_size" to om.size, "src_sha1" to sha1Hex(om.data),
                         "dst_size" to m.size, "dst_sha1" to sha1Hex(m.data), "payload" to putPayload(om.data, m.data, "patch"))
-                    ops.add(o); memberOps.add(MemberOp(path, o, om.flags))
+                    ops.add(o); if (!SoundList.isTableRow(path, m.type)) memberOps.add(MemberOp(path, o, om.flags))
                 } else {
                     val o = jo("member" to m.name, "type" to th, "flags" to m.flags, "op" to "add", "dst_size" to m.size, "dst_sha1" to sha1Hex(m.data),
                         "payload" to putPayload(null, m.data, "add"))
@@ -71,10 +104,22 @@ object Sb3umod {
             }
             if (ops.isNotEmpty()) files[path] = jo("path" to path, "kind" to "arc", "orig_size" to od.size, "members" to ops)
         }
+        for (path in whole.keys.sorted()) {
+            log("Menambahkan " + path.substringAfterLast('/') + "…")
+            val od = game.read(path); val data = whole.getValue(path)()
+            if (od != null && od.contentEquals(data)) continue
+            val dst = jo("dst_size" to data.size, "dst_sha1" to sha1Hex(data))
+            if (od == null) { files[path] = jo("path" to path, "kind" to "file", "op" to "add").also { it.putAll(dst); it["payload"] = putPayload(null, data, "add") }; continue }
+            // the game's own sound with something changed travels as a diff; anything new as a whole file
+            val twin = SameSound(od, data); val op = if (twin.share > 0.05) "patch" else "replace"
+            files[path] = jo("path" to path, "kind" to "file", "op" to op, "orig_size" to od.size, "src_size" to od.size, "src_sha1" to sha1Hex(od)).also {
+                it.putAll(dst); it["payload"] = putPayload(if (op == "patch") od else null, data, op, twin::at) }
+        }
         val found = ArrayList<String>()
+        val lists = ArrayList<Triple<String, String, String>>()
         if (copies && memberOps.isNotEmpty()) {
             log("Mencari salinan member di ARC lain…")
-            val tables = heads ?: game.heads(copyCandidates(game)) { i, k -> log("Mencari salinan member… $i/$k") }
+            val tables = heads?.invoke() ?: game.heads(copyCandidates(game)) { i, k -> log("Mencari salinan member… $i/$k") }
             for (mo in memberOps) {
                 val o = mo.o
                 val type = java.lang.Long.parseLong(o["type"] as String, 16).toInt()
@@ -95,6 +140,7 @@ object Sb3umod {
                     if (c["op"] != "remove") c["flags"] = if (c["flags"] != mo.flags) c["flags"] else om.flags
                     fm.add(c)
                     found.add("$other ${o["member"]}")
+                    if (type == ArcTypes.ECO && o["op"] == "patch") lists.add(Triple(mo.path, other, o["member"] as String))
                     // a model patched here may name textures the mod ADDS next to it: the copy's ARC gets those members too
                     if (o["type"] == "58a15856" && o["op"] == "patch") {
                         @Suppress("UNCHECKED_CAST") val srcOps = files[mo.path]!!["members"] as List<LinkedHashMap<String, Any?>>
@@ -103,6 +149,23 @@ object Sb3umod {
                         }
                     }
                 }
+            }
+        }
+        // a list of effects patched here may name effects the mod ADDS next to it: the copy's ARC (the character as an
+        // opponent) gets those too, pictures before its first effect and effects before the list, as the game has them
+        for ((path, other, list) in lists) {
+            @Suppress("UNCHECKED_CAST") val fm = files.getValue(other)["members"] as MutableList<LinkedHashMap<String, Any?>>
+            @Suppress("UNCHECKED_CAST") val src = files.getValue(path)["members"] as List<LinkedHashMap<String, Any?>>
+            val names = Arc.parse(game.read(other)!!).members.mapTo(ArrayList()) { it.key to it.type }
+            for (x in src.filter { it["op"] == "add" && Regex("^effect\\\\", RegexOption.IGNORE_CASE).containsMatchIn(it["member"] as String) }) {
+                val type = java.lang.Long.parseLong(x["type"] as String, 16).toInt(); val key = "${x["member"]}:${x["type"]}"
+                if (names.any { it.first == key } || fm.any { it["member"] == x["member"] && it["type"] == x["type"] }) continue
+                val at = names.indexOfFirst { m -> if (type == ArcTypes.EFL || type == ArcTypes.E2D) m.first == list + ":" + hex8(ArcTypes.ECO)
+                    else m.second in setOf(ArcTypes.EFL, ArcTypes.E2D, ArcTypes.ECO, ArcTypes.MEF) }
+                val c = LinkedHashMap(x)
+                if (at > 0) c["after"] = names[at - 1].first else c.remove("after")
+                names.add(if (at < 0) names.size else at, key to type)
+                fm.add(c); found.add("$other + ${x["member"]}")
             }
         }
         val manifest = LinkedHashMap<String, Any?>()
@@ -115,7 +178,8 @@ object Sb3umod {
         if (errs.isNotEmpty()) throw IllegalArgumentException("mod.json: " + errs.joinToString("; "))
         val z = ArrayList<Fflate.ZipEntry>()
         z.add(Fflate.ZipEntry("mod.json", Json.stringify(manifest, 1).toByteArray(Charsets.UTF_8), 6, MTIME))
-        for (k in payloads.keys.sortedWith(jsArraySort)) z.add(Fflate.ZipEntry(k, payloads.getValue(k), 6, MTIME))
+        // sound hardly gets smaller, and a silent song would look like a zip bomb to the library: big ones are stored
+        for (k in payloads.keys.sortedWith(jsArraySort)) z.add(Fflate.ZipEntry(k, payloads.getValue(k), if (k.endsWith(".bin") && payloads.getValue(k).size > 1 shl 20) 0 else 6, MTIME))
         for (k in extra.keys.sortedWith(jsArraySort)) z.add(Fflate.ZipEntry(k, extra.getValue(k), 0, MTIME))      // PNGs are compressed
         return Built(Fflate.zip(z, zone), manifest, found)
     }
@@ -311,7 +375,7 @@ object Sb3umod {
     fun riivolutionZip(files: Map<String, ByteArray>, create: Boolean = false, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): ByteArray {
         val z = ArrayList<Fflate.ZipEntry>()
         z.add(Fflate.ZipEntry("riivolution/zz_sb3umods.xml", riivolutionXml(create).toByteArray(Charsets.UTF_8), 6, MTIME))
-        for ((p, d) in files) z.add(Fflate.ZipEntry("sb3umods/" + p.substring("nativeWii/".length), d, 1, MTIME))
+        for ((p, d) in files) z.add(Fflate.ZipEntry("sb3umods/" + p.substring("nativeWii/".length), d, if (SoundList.isSoundPath(p)) 0 else 1, MTIME))
         return Fflate.zip(z, zone)
     }
 }

@@ -1,20 +1,24 @@
-// Copies the Mod Studio web app into a wrapper's bundle (the Windows and Android apps run it offline):
+// Copies the Mod Studio web app into a wrapper's bundle (the Windows app runs it offline):
 //   node apps/sync-web.mjs <out dir>
 // The out dir mirrors docs/, so every relative link of the studio still resolves:
 //   modstudio/**                    docs/modstudio, as is
 //   patcher/disc/engine.js, vendor  the ISO patcher's disc engine and zstd decoder (js/disc-worker.js imports them)
 //   patcher/patcher-core.js         the launcher .patch reader and VCDIFF decoder (js/vcdiff.js re-exports it)
-//   assets/**                       site.css, site.js, icon.svg and fonts/ (index.html and panduan.html link ../assets/)
+//   assets/**                       site.css, site.js, icon.svg and fonts/ (the pages link ../assets/)
+//   assets/basara/**                apps/theme: the look of tools.basaraserver.ai.id, put after the studio's stylesheets
+// As on that site, links to pages that aren't in the bundle become full addresses: "../" is basaraserver.ai.id, the
+// patchers and downloads stay on the GitHub site. Fails when a file that a page or a script names isn't in the bundle.
 // The site files come from this worktree's docs/assets when it has the site's icon, otherwise from the first git ref
 // of SITE_REF, indo/main, origin/main, main that has docs/assets/icon.svg (the live site's branch).
 // The out dir is emptied first; it is a build output (ignored by git).
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync, readdirSync, statSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, readdirSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DOCS = path.join(ROOT, 'docs');
+const HOME = 'https://basaraserver.ai.id/', MAIN = 'https://dezer04.github.io/sb3utage-indo/';
 const out = process.argv[2] && path.resolve(process.argv[2]);
 if (!out) { console.error('usage: node apps/sync-web.mjs <out dir>'); process.exit(2); }
 
@@ -44,6 +48,29 @@ if (existsSync(path.join(DOCS, 'assets/icon.svg'))) {
   }
   assetsFrom = `${ref}:docs/assets`;
 }
+
+cpSync(path.join(ROOT, 'apps/theme'), path.join(out, 'assets/basara'), { recursive: true });
+for (const f of readdirSync(path.join(out, 'modstudio')).filter(n => n.endsWith('.html'))) {
+  const p = path.join(out, 'modstudio', f);
+  writeFileSync(p, readFileSync(p, 'utf8')
+    .replace(/(href=")\.\.\/([^"]*)"/g, (m, a, to) => (/^(assets|modstudio)\//.test(to) ? m : `${a}${to ? MAIN + to : HOME}"`))
+    .replace('</head>', '<link rel="stylesheet" href="../assets/basara/theme.css">\n</head>'));
+}
+
+// every file named by a page, a script or a stylesheet (relative addresses in quotes) must be in the bundle
+const files = readdirSync(out, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => path.join(e.parentPath, e.name)), missing = [];
+for (const p of files) {
+  if (!/\.(html|js|css)$/.test(p) || /[\\/]vendor[\\/]/.test(p)) continue;
+  const text = readFileSync(p, 'utf8'), all = re => [...text.matchAll(re)].map(m => m[1]);
+  const refs = p.endsWith('.html') ? all(/(?:src|href)="([^"#:?]+)[?#]?[^":]*"/g)
+    : p.endsWith('.css') ? all(/url\(['"]?([^'")#:]+)['"]?\)/g)
+      : all(/(?:from|import\(|import|importScripts\(|new URL\()\s*['"](\.[^'"]+)['"]/g);
+  for (const r of refs) {
+    const to = path.resolve(path.dirname(p), r);
+    if (!existsSync(to) || (statSync(to).isDirectory() && !existsSync(path.join(to, 'index.html')))) missing.push(`${path.relative(out, p)}: ${r}`);
+  }
+}
+if (missing.length) { console.error('Not in the bundle:\n  ' + missing.join('\n  ')); process.exit(1); }
 
 let commit = 'unknown';
 try { commit = git('rev-parse', '--short', 'HEAD').toString().trim(); } catch { /* not a git checkout */ }

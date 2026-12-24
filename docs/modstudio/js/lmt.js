@@ -5,7 +5,12 @@
 //                 u8 buffer type, f32 weight, u32 buffer size, u32 buffer offset, f32 ref[4], u32 extremes offset
 //   buffers: 1 vec3 constant (ref), 2 quat constant (ref), 3 vec3 f32 + u32 frames, 4 vec3 u16 + u16 frames,
 //            5 vec3 u8 + u8 frames, 6 quat 4 x 14 bit + 8 bit frames (u64), 7 quat 4 x 7 bit + 4 bit frames (u32)
+//   types 4/5/7: min + range * (c - 8) / span, as the game reads them (lmtdoc.js QUANT)
 import { be16, be32, f32 } from './bin.js';
+import { QBIAS, QUANT } from './lmtdoc.js';
+
+/** the game's value of code c of a type 4/5/7 key (type 7 converts c - 8 unsigned: below 8 the joint spins, as in the game) */
+const deq = (type, ext, k, c) => ext[4 + k] + ext[k] * (type === 7 ? (c - QBIAS) >>> 0 : c - QBIAS) / QUANT[type].span;
 
 export function listMotions(d) {
   if (!(d[1] === 0x54 && d[2] === 0x4D && d[3] === 0x4C)) throw new Error('not an LMT');
@@ -26,9 +31,9 @@ function vecKeys(d, t) {
   while (p < end) {
     if (t.type === 3) { out.push([f, [f32(d, p), f32(d, p + 4), f32(d, p + 8)]]); f += be32(d, p + 12); p += 16; }
     else if (t.type === 4) {
-      out.push([f, [0, 1, 2].map(k => ext[4 + k] + ext[k] * be16(d, p + 2 * k) / 65535)]); f += be16(d, p + 6); p += 8;
+      out.push([f, [0, 1, 2].map(k => deq(4, ext, k, be16(d, p + 2 * k)))]); f += be16(d, p + 6); p += 8;
     } else if (t.type === 5) {
-      out.push([f, [0, 1, 2].map(k => ext[4 + k] + ext[k] * d[p + k] / 255)]); f += d[p + 3]; p += 4;
+      out.push([f, [0, 1, 2].map(k => deq(5, ext, k, d[p + k]))]); f += d[p + 3]; p += 4;
     } else throw new Error('LMT vector buffer type ' + t.type);
   }
   return out;
@@ -51,7 +56,7 @@ function quatKeys(d, t) {
     const ext = Array.from({ length: 8 }, (_, k) => f32(d, t.ext + 4 * k));
     while (p < end) {
       const v = be32(d, p);
-      out.push([f, [21, 14, 7, 0].map((s, k) => ext[4 + k] + ext[k] * ((v >>> s) & 0x7F) / 127)]);
+      out.push([f, [21, 14, 7, 0].map((s, k) => deq(7, ext, k, (v >>> s) & 0x7F))]);
       f += v >>> 28; p += 4;
     }
   } else throw new Error('LMT rotation buffer type ' + t.type);

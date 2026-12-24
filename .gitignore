@@ -76,3 +76,6 @@ __pycache__/
 *.suo
 .DS_Store
 .aider*
+
+# Release files made in this worktree
+/out/

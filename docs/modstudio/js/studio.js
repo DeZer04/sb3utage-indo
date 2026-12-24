@@ -15,14 +15,17 @@ import { readPatchHeader, readTranslationPatch } from './basepatch.js';
 import { initAllTex } from './alltex.js';
 import { initMapView } from './stage.js';
 import { splitPart, splitIslands } from './mdl0edit.js';
-import { motionLabel, motionSetLabel } from './motions.js';
+import { motionLabel, motionOptions } from './motions.js';
 import { initShell, registerView, go, currentView, busy, busyText, toast, toastErr, clearToasts, status, store, kv, loadIcons, setSheet, openDialog, esc, icon, toggleDrawer } from './shell.js';
-import { createHistory, renderChangeList, renderHistory, changeRows } from './history.js';
+import { createHistory, renderChangeList, renderHistory, changeRows, cloneArc } from './history.js';
 import { initModWizard } from './modwizard.js';
 import { initMenuView } from './menu.js';
 import { initCutsceneView } from './cutscene.js';
 import { initModel3D } from './model3d.js';
 import { initAnim } from './anim.js';
+import { initEffects } from './effects.js';
+import { initSounds } from './sounds.js';
+import { initSuara } from './suara.js';
 
 const $ = id => document.getElementById(id);
 const CHARS = ['Date Masamune', 'Sanada Yukimura', 'Ishida Mitsunari', 'Tokugawa Ieyasu', 'Saika Magoichi', 'Kuroda Kanbei',
@@ -36,7 +39,7 @@ const MAX_VIEW = SMALL_GPU ? 512 : 1024;
 const short = n => n.split('\\').pop();
 
 const S = {
-  game: null, edits: new Map(), notes: new Map(), heads: new Map(), hd: new Map(), char: null, view: null, tex: null,
+  game: null, edits: new Map(), notes: new Map(), heads: new Map(), hd: new Map(), sounds: new Map(), char: null, view: null, tex: null,
   motions: [], basePatch: null, baseHeader: null, viewer: null,
 };
 S.charName = pl => CHARS[+pl.slice(2)] || pl;
@@ -97,6 +100,32 @@ async function pruneEdits(path) {
   }
   if (!changed) { S.edits.delete(path); S.notes.delete(path); }
 }
+/** ARCs to work on before anything goes into the mod: [{path, orig, was, arc}] (arc = a copy that may be changed freely) */
+async function openDraft(paths) {
+  const out = [];
+  for (const path of paths) {
+    const was = await getArc(path);
+    out.push({ path, orig: Arc.parse(await S.game.read(path)), was, arc: cloneArc(was) });
+  }
+  return out;
+}
+/** a draft into the mod as one undo step. note(member, isNew, path) -> the line under "Perubahan" */
+async function saveDraft(files, label, note) {
+  await record(label, async () => {
+    for (const { path, orig, was, arc } of files) {
+      const n = S.notes.get(path) || new Map(), keys = new Set(arc.members.map(m => m.key));
+      for (const m of arc.members) {
+        const w = was.get(m.name, m.type);
+        if (w && ((w.raw && w.raw === m.raw) || equalBytes(w.data, m.data))) continue;
+        n.set(m.name + ':' + m.type, note(m, !orig.get(m.name, m.type), path) || 'diubah');
+      }
+      for (const w of was.members) if (!keys.has(w.key)) n.delete(w.name + ':' + w.type);
+      S.edits.set(path, arc); S.notes.set(path, n);
+      await pruneEdits(path);
+    }
+  });
+  renderEdits();
+}
 /** the current bytes of a member by its resource path, from any edited ARC first (MT shares resources by path) */
 async function findMember(name, type, prefer) {
   for (const p of [prefer, ...S.edits.keys()]) {
@@ -122,14 +151,18 @@ async function afterRestore(paths, how, e) {
   try {
     if (S.view && (paths.has(S.view.path) || S.view.refs.some(r => paths.has(r.path)))) {
       const sel = S.tex && S.tex.ref.name;
-      await openModel(S.view.path, S.view.rmd, { keepTab: true });
-      const r = sel && S.view.refs.find(x => x.name === sel && x.path);
-      if (r) await selectTex(r);
+      if (!await refreshShapes()) {
+        await openModel(S.view.path, S.view.rmd, { keepTab: true });
+        const r = sel && S.view.refs.find(x => x.name === sel && x.path);
+        if (r) await selectTex(r);
+      }
     }
     if (S.allTex.refresh) await S.allTex.refresh(paths);
     if (S.mapView.refresh) await S.mapView.refresh(paths);
     if (S.menuView && S.menuView.refresh) await S.menuView.refresh(paths);
     if (S.anim) await S.anim.refresh(paths);
+    if (S.fx) await S.fx.refresh(paths);
+    if (S.suara) await S.suara.refresh(paths);
   } catch (err) { toastErr(err); } finally { done(); }
   if (e) toast(`${how === 'undo' ? 'Diurungkan' : 'Diulangi'}: ${e.label}`);
 }
@@ -137,11 +170,13 @@ async function undo() { if (!hist.canUndo) { toast('Tidak ada yang bisa diurungk
 async function redo() { if (!hist.canRedo) { toast('Tidak ada yang bisa diulangi.'); return; } await hist.redo(); }
 /** revert one member (row) or a whole file (row null) to the original */
 async function revertChange(path, row) {
+  if (S.sounds.has(path)) { await S.sound.revert(path); await afterRestore(new Set([path])); toast('Suara asli dikembalikan.'); return; }
   const label = row ? `Kembalikan ${short(row.name)}` : `Kembalikan ${path.split('/').pop()}`;
   await record(label, async () => {
     if (!row) {
       S.edits.delete(path); S.notes.delete(path);
       for (const k of [...S.hd.keys()]) if (k.startsWith(path + '|')) S.hd.delete(k);
+      await S.sound.resync();
       return;
     }
     S.hd.delete(path + '|' + row.name);
@@ -307,6 +342,8 @@ async function toggleChar(pl, div) {
   box.hidden = false;
   box.innerHTML = '<span class="muted small">Membaca…</span>';
   S.char = pl;
+  if (S.fx) S.fx.charChanged().catch(e => console.warn(e));
+  if (S.suara) S.suara.charChanged();
   const dir = `nativeWii/rom/player/${pl}/`, f = n => dir + pl + n;
   const groups = [
     ['Kostum 1', [f('_model.arc')]], ['Kostum 2', [f('_model_2p.arc')]],
@@ -371,6 +408,7 @@ function initViewer() {
     if (!down) return;
     const [x, y, t] = down; down = null;
     if (Math.hypot(e.clientX - x, e.clientY - y) < 6 && Date.now() - t < 500) {
+      if (S.m3d && S.m3d.pick(e.clientX, e.clientY)) return;                    // a tool of the Model 3D panel is open
       if (!$('tab-anim').hidden && S.anim) S.anim.pick(e.clientX, e.clientY);    // the Gerakan panel picks joints
       else onPick(e.clientX, e.clientY);
     }
@@ -384,7 +422,7 @@ async function openModel(path, rmdName, { keepTab = false } = {}) {
     const m = arc.get(rmdName, TYPES.RMD);
     const model = parseRmd(m.data);
     const { refs, texMap } = await modelTextures(path, rmdName, model);
-    S.view = { path, rmd: rmdName, model, refs };
+    S.view = { path, rmd: rmdName, model, refs, stamp: await textureStamp(refs) };
     S.viewer.setModel(model, texMap);
     await loadWeaponChoices(path, model);
     $('viewMsg').hidden = true;
@@ -400,6 +438,32 @@ async function openModel(path, rmdName, { keepTab = false } = {}) {
     console.error(e);
     $('viewMsg').hidden = false; $('viewMsg').querySelector('span').textContent = 'Gagal membuka model: ' + e.message;
   } finally { done(); }
+}
+
+/** the open model's textures as they are now, as numbers: the same list later = no texture changed */
+async function textureStamp(refs) {
+  const sum = d => { let h = 0x811c9dc5; for (let i = 0; i < d.length; i++) h = Math.imul(h ^ d[i], 0x01000193); return h; };
+  const arcs = new Map(), out = [];
+  for (const r of refs) {
+    if (r.path && !arcs.has(r.path)) arcs.set(r.path, await getArc(r.path));
+    for (const type of [TYPES.TEX, TYPES.PLT]) { const m = r.path && arcs.get(r.path).get(r.full, type); out.push(m ? sum(m.raw || m._data) : 0); }
+  }
+  return out;
+}
+/**
+ * The open model changed only in the shape of its parts (Ringankan, Edit bentuk, Kuas bobot): shown without opening it
+ * again, so the camera, the motion and the weapons stay. false = it changed more than that: openModel() is needed.
+ */
+async function refreshShapes() {
+  const v = S.view, m = (await getArc(v.path)).get(v.rmd, TYPES.RMD), now = await textureStamp(v.refs);
+  if (!m || !v.stamp || now.length !== v.stamp.length || now.some((x, i) => x !== v.stamp[i])) return false;
+  const model = parseRmd(m.data);
+  if (!S.viewer.updateModel(model)) return false;
+  v.model = model;
+  if (S.tex) { S.tex.islands.clear(); S.tex.pickMesh = null; }
+  markEdited();
+  if (S.m3d) S.m3d.modelOpened();
+  return true;
 }
 
 /** every texture a model's materials name, resolved like the game does (by path, this ARC first) and decoded */
@@ -520,15 +584,9 @@ async function loadMotions(model) {
   for (let k = 0; k < S.motions.length; k++) {
     const mo = S.motions[k], arc = await getArc(mo.path), d = arc.get(mo.name, TYPES.LMT).data;
     mo.data = d;
-    const g = document.createElement('optgroup');
-    g.label = motionSetLabel(short(mo.name), pl);
-    for (const m of listMotions(d)) {
-      const o = document.createElement('option');
-      o.value = k + ':' + m.index; o.textContent = motionLabel(short(mo.name), pl, m);
-      g.appendChild(o);
-      if (!first) first = o.value;
-    }
-    sel.appendChild(g);
+    const list = listMotions(d);
+    sel.insertAdjacentHTML('beforeend', motionOptions(short(mo.name), pl, list, m => k + ':' + m.index, esc));
+    if (!first && list.length) first = k + ':' + list[0].index;
   }
   if (first) { sel.value = first; selectMotion(first); }
 }
@@ -991,6 +1049,9 @@ function showTab(name) {
   document.querySelectorAll('#paneRight .tabpane').forEach(p => { p.hidden = p.id !== 'tab-' + name; });
   if (name === 'wep') refreshWeaponTab();
   if (S.anim) { if (name === 'anim') S.anim.enter(); else S.anim.leave(); }
+  if (S.fx) { if (name === 'fx') S.fx.enter(); else S.fx.leave(); }
+  if (S.suara) { if (name === 'suara') S.suara.enter(); else S.suara.leave(); }
+  if (S.m3d && name !== 'm3d') S.m3d.leave();
   $('pickHint').hidden = name !== 'tex' || !S.tex || $('regionSel').value === 'all';
 }
 document.querySelectorAll('#paneRight .tab').forEach(t => { t.onclick = () => { showTab(t.dataset.tab); if (PHONE.matches && $('paneRight').dataset.size === 'peek') setSheet('half'); }; });
@@ -1003,7 +1064,7 @@ PHONE.addEventListener('change', placeCharPane);
 const placeToolbar = () => { $('tbMore').open = !PHONE.matches; };
 PHONE.addEventListener('change', placeToolbar);
 placeToolbar();
-window.addEventListener('beforeunload', e => { if (S.edits.size || S.hd.size) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', e => { if (S.edits.size || S.hd.size || S.sounds.size) { e.preventDefault(); e.returnValue = ''; } });
 
 // ------------------------------------------------------------------------------------------------ views
 function placeholder(id, iconName, title, text) {
@@ -1012,7 +1073,7 @@ function placeholder(id, iconName, title, text) {
 registerView('start', { needsGame: false });
 registerView('chars', {
   enter: () => { if (S.viewer) S.viewer.setActive(true); },
-  leave: () => { if (S.viewer) S.viewer.setActive(false); },
+  leave: () => { if (S.viewer) S.viewer.setActive(false); if (S.suara) S.suara.quiet(); },
   key: e => {
     if (e.key === ' ' && S.viewer && S.viewer.motion) { e.preventDefault(); setPlaying(!S.viewer.playing); }
     else if (e.key.toLowerCase() === 'f' && S.viewer) S.viewer.fit();
@@ -1029,11 +1090,22 @@ const openInChars = async (path, rmd) => { await go('chars'); await openModel(pa
 S.mapView = initMapView({ S, busy, busyText, registerView, go, toast, toastErr, openInChars });
 S.menuView = initMenuView({ S, busy, busyText, registerView, getArc, toast, toastErr });
 S.cutView = initCutsceneView({ S, busy, busyText, registerView, getArc, toast, toastErr, openInChars });
-S.m3d = initModel3D({ S, busy, busyText, getArc, record, renderEdits, markEdited, openModel, toast, toastErr, download, afterEditToast });
-S.anim = initAnim({ S, busy, getArc, heads, setMember, record, renderEdits, toast, toastErr, afterEditToast, setPlaying, charName: S.charName, download });
+S.m3d = initModel3D({ S, busy, busyText, getArc, record, renderEdits, markEdited, openModel, refreshShapes, setSheet: size => { if (PHONE.matches) setSheet(size); }, toast, toastErr, download, afterEditToast });
+S.fx = initEffects({ S, busy, getArc, heads, openDraft, saveDraft, toast, toastErr, afterEditToast, charName: S.charName, go });
+S.sound = initSounds({ S, getArc, setMember, record, charName: S.charName });
+S.suara = initSuara({ S, sounds: S.sound, toast, toastErr, afterEditToast, charName: S.charName });
+S.anim = initAnim({ S, busy, getArc, heads, openDraft, saveDraft, fx: S.fx, toast, toastErr, afterEditToast, setPlaying, charName: S.charName, download });
 S.wizard = initModWizard({ S, busy, busyText, download, record, pruneEdits, histVersion: () => hist.state.version,
   captureChar: () => (S.view && S.viewer ? S.viewer.snapshot() : null),
   captureMap: () => (S.mapView.state.viewer && S.mapView.state.stage ? S.mapView.state.viewer.snapshot() : null),
+  // from "Modelnya berat": that model with Ringankan open
+  lighten: async (path, rmd) => {
+    const pl = /\/player\/(pl\d{3})\//.exec(path);
+    if (pl) S.char = pl[1];
+    await openInChars(path, rmd);
+    showTab('m3d');
+    await S.m3d.openTool('light');
+  },
   refreshAfterPackage: async () => { renderEdits(); markEdited(); if (S.view) await openModel(S.view.path, S.view.rmd, { keepTab: true }); } });
 for (const [id, view] of [['menuView', 'menu'], ['cutView', 'cut']]) if (!$(id).children.length) {
   registerView(view, {});

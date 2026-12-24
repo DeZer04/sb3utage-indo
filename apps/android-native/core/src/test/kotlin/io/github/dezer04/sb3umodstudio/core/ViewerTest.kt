@@ -110,7 +110,7 @@ class ViewerTest {
         val dir = File(System.getProperty("java.io.tmpdir"), "sb3ums-glsl-all").apply { mkdirs() }
         val texts = LinkedHashMap<String, String>()
         for (inst in listOf(false, true)) for (sk in listOf(false, true)) texts[ShaderGen.esVertex(inst, sk)] = "vert"
-        texts[ShaderGen.ES_SOLID_VERT] = "vert"; texts[ShaderGen.ES_SOLID_FRAG] = "frag"
+        texts[ShaderGen.ES_SOLID_VERT] = "vert"; texts[ShaderGen.ES_SOLID_FRAG] = "frag"; texts[ShaderGen.ES_PREVIEW_FRAG] = "frag"
         var arcs = 0; var models = 0; var draws = 0
         for (pl in Golden.list("nativeWii/rom/player").filter { it.startsWith("pl") }) {
             for (f in Golden.list("nativeWii/rom/player/$pl").filter { it.endsWith(".arc") }) {

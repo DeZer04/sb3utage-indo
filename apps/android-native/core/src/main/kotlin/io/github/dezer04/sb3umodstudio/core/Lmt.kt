@@ -5,6 +5,7 @@
 //                 f32 weight, u32 buffer size, u32 buffer offset, f32 ref[4], u32 extremes offset
 //   buffers: 1 vec3 const, 2 quat const, 3 vec3 f32 + u32 frames, 4 vec3 u16 + u16 frames, 5 vec3 u8 + u8 frames,
 //            6 quat 4 x 14 bit + 8 bit frames (u64), 7 quat 4 x 7 bit + 4 bit frames (u32)
+//   types 4 / 5 / 7: min + range * (c - 8) / span, as the game reads them (LmtDoc.kt)
 package io.github.dezer04.sb3umodstudio.core
 
 class MotionRef(val index: Int, val off: Int, val tracks: Int, val frames: Long, val loop: Long)
@@ -39,8 +40,8 @@ object Lmt {
         while (p < end) {
             when (t.type) {
                 3 -> { out.add(Key(f, doubleArrayOf(d.f32(p).toDouble(), d.f32(p + 4).toDouble(), d.f32(p + 8).toDouble()))); f += d.be32(p + 12); p += 16 }
-                4 -> { val e = ext!!; out.add(Key(f, DoubleArray(3) { k -> e[4 + k] + e[k] * d.be16(p + 2 * k) / 65535 })); f += d.be16(p + 6); p += 8 }
-                5 -> { val e = ext!!; out.add(Key(f, DoubleArray(3) { k -> e[4 + k] + e[k] * d.u8(p + k) / 255 })); f += d.u8(p + 3); p += 4 }
+                4 -> { val e = ext!!; out.add(Key(f, DoubleArray(3) { k -> LmtDoc.dequant(4, d.be16(p + 2 * k), e[4 + k], e[k]) })); f += d.be16(p + 6); p += 8 }
+                5 -> { val e = ext!!; out.add(Key(f, DoubleArray(3) { k -> LmtDoc.dequant(5, d.u8(p + k), e[4 + k], e[k]) })); f += d.u8(p + 3); p += 4 }
                 else -> throw IllegalArgumentException("LMT vector buffer type ${t.type}")
             }
         }
@@ -62,7 +63,7 @@ object Lmt {
                 val e = ext8(d, t.ext)
                 while (p < end) {
                     val v = d.be32(p)
-                    out.add(Key(f, DoubleArray(4) { k -> e[4 + k] + e[k] * ((v ushr (21 - 7 * k)) and 0x7F) / 127 }))
+                    out.add(Key(f, DoubleArray(4) { k -> LmtDoc.dequant(7, ((v ushr (21 - 7 * k)) and 0x7F).toInt(), e[4 + k], e[k]) }))
                     f += v ushr 28; p += 4
                 }
             }
@@ -166,16 +167,34 @@ object Lmt {
         Regex("_enemy$") to "Sebagai musuh", Regex("_friend$") to "Sebagai sekutu", Regex("_id$") to "Adegan khusus", Regex("^pldamage") to "Terkena serangan",
         Regex("_b$") to "Jurus (b)", Regex("_bb$") to "Jurus (bb)", Regex("_lb$") to "Jurus (lb)", Regex("_ab$") to "Jurus (ab)",
     )
-    private val KNOWN = mapOf("battle" to mapOf(0 to "Siaga"))
+    // In the battle set the slot numbers mean the same thing for all 30 characters, so the common ones get a name.
+    private val KNOWN = mapOf(0 to "Siaga", 5 to "Lari", 6 to "Lari cepat", 7 to "Berhenti lari", 10 to "Lompat", 11 to "Di udara", 12 to "Mendarat",
+        13 to "Di udara (jatuh)", 15 to "Tangkis", 16 to "Tangkis: kena serangan", 17 to "Tangkis: terdorong", 18 to "Tangkis: selesai",
+        19 to "Langkah maju", 20 to "Langkah mundur", 21 to "Langkah ke kanan", 22 to "Langkah ke kiri",
+        30 to "Kena pukul 1", 31 to "Kena pukul 2", 32 to "Jatuh telentang", 33 to "Terbaring telentang", 34 to "Bangun dari telentang",
+        35 to "Roboh tengkurap", 36 to "Terbaring tengkurap", 37 to "Bangun dari tengkurap", 38 to "Berlutut", 39 to "Bangun dari berlutut",
+        40 to "Salto pulih di udara", 50 to "Kalah", 51 to "Ejekan", 80 to "Adu senjata", 81 to "Adu senjata 2", 82 to "Adu senjata: selesai",
+        100 to "Kombo 1", 101 to "Kombo 2", 102 to "Kombo 3", 103 to "Kombo 4", 104 to "Kombo 5", 105 to "Kombo 6", 106 to "Kombo 7", 107 to "Kombo 8",
+        130 to "Serangan udara 1", 131 to "Serangan udara 2", 132 to "Serangan udara 3",
+        140 to "Serangan turun: mulai", 141 to "Serangan turun: jatuh", 142 to "Serangan turun: mendarat")
+    val GROUPS: List<Pair<String, (Int) -> Boolean>> = listOf(
+        "Gerak dasar" to { i -> i < 15 || i == 51 }, "Bertahan dan menghindar" to { i -> i < 30 }, "Terkena serangan" to { i -> i <= 50 },
+        "Serangan" to { i -> i in 100..199 }, "Lainnya" to { _ -> true })
+
+    /** "Siaga", "Serangan #110" or "Gerak #64" */
+    fun motionName(file: String, pl: String, index: Int): String =
+        if (file != pl) "Gerak #$index" else KNOWN[index] ?: if (index in 100..199) "Serangan #$index" else "Gerak #$index"
+    /** the name with the slot number when it has a name of its own: "Lari (#5)" */
+    fun motionTitle(file: String, pl: String, index: Int): String = motionName(file, pl, index).let { if ('#' in it) it else "$it (#$index)" }
+    /** the heading a motion stands under in lists (the battle set only) */
+    fun motionGroup(file: String, pl: String, index: Int): String? = if (file == pl) GROUPS.first { it.second(index) }.first else null
 
     fun motionSetLabel(file: String): String = SETS.firstOrNull { it.first.containsMatchIn(file) }?.let { "${it.second} · $file" } ?: file
 
-    /** "Siaga · 80 f · berulang" or "Gerak #12 · 31 f" */
+    /** "Siaga (#0) · 80 f · berulang" or "Gerak #12 · 31 f" */
     fun motionLabel(file: String, pl: String, m: MotionRef): String {
-        val set = if (file == pl) "battle" else file
-        val name = KNOWN[set]?.get(m.index) ?: "Gerak #${m.index}"
         val loop = if (m.loop == 0L) " · berulang" else if (m.loop != 0xFFFFFFFFL && m.loop < m.frames) " · berulang dari ${m.loop}" else ""
-        return "$name · ${m.frames} f$loop"
+        return "${motionTitle(file, pl, m.index)} · ${m.frames} f$loop"
     }
 }
 
@@ -206,7 +225,11 @@ class Poser(val model: RmdModel) {
             val ri = byJoint[t.joint] ?: continue
             val e = tr.getOrPut(ri) { Tr() }
             when (t.usage) {
-                0 -> e.q = Lmt.sampleKeys(t.keys, frame, true)
+                // unit length: a key of the 7-bit type decodes slightly off it, and the game plays it normalised
+                0 -> e.q = Lmt.sampleKeys(t.keys, frame, true).let { q ->
+                    val l = JsMath.hypot(q[0], q[1], q[2], q[3]).let { if (it == 0.0 || it.isNaN()) 1.0 else it }
+                    doubleArrayOf(q[0] / l, q[1] / l, q[2] / l, q[3] / l)
+                }
                 1, 4 -> e.t = Lmt.sampleKeys(t.keys, frame, false)
                 2 -> e.s = Lmt.sampleKeys(t.keys, frame, false)
             }

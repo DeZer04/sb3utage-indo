@@ -196,5 +196,11 @@ object Chars {
             MotionSet(p, name, d, Lmt.motionSetLabel(Studio.short(name)), Lmt.listMotions(d).map { it to Lmt.motionLabel(Studio.short(name), char, it) })
         }
     }
+    /** the Gerakan list: the battle set by kind of motion, the others under their own name (motionOptions); keys "set:index" */
+    fun motionGroups(sets: List<MotionSet>, char: String?): List<Pair<String, List<Pair<String, String>>>> = sets.flatMapIndexed { k, set ->
+        val file = Studio.short(set.name); val by = LinkedHashMap<String, MutableList<Pair<String, String>>>()
+        for ((ref, label) in set.motions) by.getOrPut((if (char != null) Lmt.motionGroup(file, char, ref.index) else null) ?: set.label) { ArrayList() }.add("$k:${ref.index}" to label)
+        by.toList().sortedBy { (g, _) -> Lmt.GROUPS.indexOfFirst { it.first == g } }
+    }
     fun readMotion(set: MotionSet, ref: MotionRef): Motion = Lmt.readMotion(set.data, ref)
 }

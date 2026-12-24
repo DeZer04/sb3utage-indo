@@ -21,7 +21,7 @@ function adler32(b, start, len) {
 const vlen = v => { let n = 1; while (v >= 128) { v = Math.floor(v / 128); n++; } return n; };
 const hash4 = (b, i) => (Math.imul((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3], 0x9E3779B1) >>> (32 - HASH_BITS)) & HMASK;
 
-function encodeWindow(source, tgt, out, chain) {
+function encodeWindow(source, tgt, out, chain, near) {
   const S = source.length, n = S + tgt.length;
   const buf = new Uint8Array(n);
   buf.set(source); buf.set(tgt, S);
@@ -32,6 +32,10 @@ function encodeWindow(source, tgt, out, chain) {
   const longest = pos => {
     bestLen = 0; bestAddr = 0;
     if (pos + MIN_MATCH > n) return;
+    if (near) {                                       // a place the caller knows: taken when it holds
+      const c = near(pos - S);
+      if (c >= 0) { const lim = Math.min(n - pos, S - c); let k = 0; while (k < lim && buf[c + k] === buf[pos + k]) k++; if (k >= 16) { bestLen = k; bestAddr = c; return; } }
+    }
     let cand = head[hash4(buf, pos)], tries = chain;
     const limit = n - pos;
     while (cand >= 0 && tries-- > 0) {
@@ -87,10 +91,13 @@ function encodeWindow(source, tgt, out, chain) {
   out.varint(b.length); out.bytes(b);
 }
 
-/** VCDIFF of `target` against `source` (Uint8Arrays). `chain`: hash chain depth (speed vs size). */
-export function vcdiffEncode(source, target, chain = 24) {
+/**
+ * VCDIFF of `target` against `source` (Uint8Arrays). `chain`: hash chain depth (speed vs size). `near(i)`: a place in
+ * the source that may hold what the target has at i, or -1 (big files of noise-like data, where a short chain misses it).
+ */
+export function vcdiffEncode(source, target, chain = 24, near = null) {
   const out = new ByteWriter(Math.max(1024, target.length >> 1));
   out.bytes([0xD6, 0xC3, 0xC4, 0x00, 0x00]);
-  for (let w = 0; w < target.length; w += WINDOW) encodeWindow(source, target.subarray(w, Math.min(target.length, w + WINDOW)), out, chain);
+  for (let w = 0; w < target.length; w += WINDOW) encodeWindow(source, target.subarray(w, Math.min(target.length, w + WINDOW)), out, chain, near && (i => near(w + i)));
   return out.result();
 }

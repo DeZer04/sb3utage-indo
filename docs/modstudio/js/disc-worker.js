@@ -2,6 +2,7 @@
  * ISO patcher's engine (../../patcher/disc/engine.js: RVZ groups + zstd, ISO AES), nothing written anywhere.
  *   {type:'open', id, file, key}      -> {type:'opened', id, disc: {id, rev, tmd, rvz}, files: [[path, size], ...]}
  *   {type:'read', id, path}           -> {type:'data', id, bytes}            (a whole file below files/)
+ *   {type:'peek', id, paths, n}      -> {type:'peeked', id, bytes: {path: the first n bytes}}
  *   {type:'heads', id, paths}         -> {type:'heads', id, tables: {path: [[name, type, size], ...]}} (ARC tables)
  * An ISO is decrypted one 32 KiB cluster at a time (not 2 MiB groups), so scattered small reads stay cheap. */
 importScripts('../../patcher/disc/engine.js', '../../patcher/disc/vendor/fzstd.js');
@@ -88,6 +89,10 @@ self.onmessage = e => {
     else if (d.type === 'read') {
       const bytes = readFile(d.path);
       self.postMessage({ type: 'data', id: d.id, bytes }, bytes ? [bytes.buffer] : []);
+    } else if (d.type === 'peek') {
+      const bytes = {};
+      for (const p of d.paths) { const f = fst.get(p); if (f) bytes[p] = part(f.off, Math.min(d.n, f.size)); }
+      self.postMessage({ type: 'peeked', id: d.id, bytes });
     } else if (d.type === 'heads') self.postMessage({ type: 'heads', id: d.id, tables: heads(d.paths) });
   } catch (err) {
     self.postMessage({ type: 'error', id: d.id, message: String(err && err.message || err) });

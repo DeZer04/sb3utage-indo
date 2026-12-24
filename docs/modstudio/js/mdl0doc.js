@@ -300,6 +300,14 @@ export function writeModel(doc, opts = {}) {
   out.set(head); out.set(b, bresAt);
   put32(out, 0x154, bresAt); put32(out, 0x15C, size);
   put32(out, 0x08, doc.materials.length);
+  // how many solid and see-through draws there are: the game makes room for that many when the model fades, and writes
+  // all of them (in every one of the disc's models the two counts are exactly these)
+  for (const [at, list] of [[0x28, 'DrawOpa'], [0x2C, 'DrawXlu']]) {
+    const d = (doc.defs.find(x => x.name === list) || { data: [1] }).data;
+    let n = 0;
+    while (d[8 * n] === 4) n++;
+    put32(out, at, n);
+  }
   return out;
 }
 

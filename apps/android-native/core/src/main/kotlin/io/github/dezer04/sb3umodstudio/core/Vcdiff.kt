@@ -27,7 +27,7 @@ object Vcdiff {
         return ((x * 0x9E3779B1.toInt()) ushr (32 - HASH_BITS)) and HMASK
     }
 
-    private fun encodeWindow(source: ByteArray, tgt: ByteArray, tFrom: Int, tTo: Int, out: ByteWriter, chain: Int) {
+    private fun encodeWindow(source: ByteArray, tgt: ByteArray, tFrom: Int, tTo: Int, out: ByteWriter, chain: Int, near: ((Int) -> Int)?) {
         val S = source.size; val tl = tTo - tFrom; val n = S + tl
         val buf = ByteArray(n)
         source.copyInto(buf); tgt.copyInto(buf, S, tFrom, tTo)
@@ -38,6 +38,10 @@ object Vcdiff {
         fun longest(pos: Int) {
             bestLen = 0; bestAddr = 0
             if (pos + MIN_MATCH > n) return
+            if (near != null) {                               // a place the caller knows: taken when it holds
+                val c = near(pos - S + tFrom)
+                if (c >= 0) { val lim = minOf(n - pos, S - c); var k = 0; while (k < lim && buf[c + k] == buf[pos + k]) k++; if (k >= 16) { bestLen = k; bestAddr = c; return } }
+            }
             var cand = head[hash4(buf, pos)]; var tries = chain
             val limit = n - pos
             while (cand >= 0 && tries-- > 0) {
@@ -92,12 +96,15 @@ object Vcdiff {
         out.varint(b.size); out.bytes(b)
     }
 
-    /** VCDIFF of `target` against `source`; `chain`: hash chain depth (speed vs size) */
-    fun encode(source: ByteArray, target: ByteArray, chain: Int = 24): ByteArray {
+    /**
+     * VCDIFF of `target` against `source`; `chain`: hash chain depth (speed vs size); `near(i)`: a place in the source that
+     * may hold what the target has at i, or -1 (big files of noise-like data, where a short chain misses it)
+     */
+    fun encode(source: ByteArray, target: ByteArray, chain: Int = 24, near: ((Int) -> Int)? = null): ByteArray {
         val out = ByteWriter(maxOf(1024, target.size shr 1))
         out.bytes(byteArrayOf(0xD6.toByte(), 0xC3.toByte(), 0xC4.toByte(), 0, 0))
         var w = 0
-        while (w < target.size) { encodeWindow(source, target, w, minOf(target.size, w + WINDOW), out, chain); w += WINDOW }
+        while (w < target.size) { encodeWindow(source, target, w, minOf(target.size, w + WINDOW), out, chain, near); w += WINDOW }
         return out.result()
     }
 

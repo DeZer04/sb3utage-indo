@@ -12,7 +12,11 @@ object ArcTypes {
     const val MEF = 0x052cce4e
     const val XFS = 0x006f4d08
     const val ARCS = 0x73850d05
-    val NAMES = mapOf(RMD to "RMD", TEX to "TEX", PLT to "PLT", LMT to "LMT", EFL to "EFL", MEF to "MEF", XFS to "XFS", ARCS to "ARCS")
+    const val ECO = 0x76042fd2
+    const val EAN = 0x4e397417
+    const val E2D = 0x276de8b7
+    val NAMES = mapOf(RMD to "RMD", TEX to "TEX", PLT to "PLT", LMT to "LMT", EFL to "EFL", MEF to "MEF", XFS to "XFS", ARCS to "ARCS",
+        ECO to "ECO", EAN to "EAN", E2D to "E2D")
 }
 
 class Member(val name: String, type: Int, var flags: Int, data: ByteArray? = null, raw: ByteArray? = null, size: Int = -1) {

@@ -37,6 +37,35 @@ void main() {
   vView = -mv.xyz;
   gl_Position = projectionMatrix * mv;
 }`;
+// how much one bone moves each point: grey = not at all, then blue, green, yellow, red = all of it (Kuas bobot)
+const HEAT_VERT = `
+#include <common>
+#include <skinning_pars_vertex>
+attribute float heat;
+varying float vHeat;
+varying vec3 vNormal;
+void main() {
+  #include <beginnormal_vertex>
+  #include <skinbase_vertex>
+  #include <skinnormal_vertex>
+  #include <begin_vertex>
+  #include <skinning_vertex>
+  vNormal = normalize(normalMatrix * objectNormal);
+  vHeat = heat;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(transformed, 1.0);
+}`;
+const HEAT_FRAG = `
+uniform float highlight;
+varying float vHeat;
+varying vec3 vNormal;
+void main() {
+  vec3 n = normalize(vNormal);
+  if (!gl_FrontFacing) n = -n;
+  float h = clamp(vHeat, 0.0, 1.0), light = 0.55 + 0.45 * max(dot(n, normalize(vec3(-0.3, 0.5, 0.8))), 0.0);
+  vec3 c = h < 0.34 ? mix(vec3(0.16, 0.36, 0.95), vec3(0.10, 0.75, 0.45), h / 0.34) : h < 0.67 ? mix(vec3(0.10, 0.75, 0.45), vec3(0.98, 0.83, 0.20), (h - 0.34) / 0.33) : mix(vec3(0.98, 0.83, 0.20), vec3(0.95, 0.16, 0.14), (h - 0.67) / 0.33);
+  c = mix(vec3(0.42, 0.42, 0.45), c, smoothstep(0.0, 0.05, h));
+  gl_FragColor = vec4(mix(c * light, vec3(1.0), highlight * 0.4), 1.0);
+}`;
 const FRAG = `
 uniform sampler2D tBase;
 uniform sampler2D tMask;
@@ -115,7 +144,7 @@ export class Viewer {
     this.meshes = [];
     this.motion = null; this.frame = 0; this.playing = false; this.speed = 1;
     this.showBones = false;
-    this.onFrame = null;
+    this.onFrame = null; this.onTick = null;
     this.clock = new THREE.Clock();
     const ro = new ResizeObserver(() => this.resize());
     ro.observe(canvas.parentElement || canvas);
@@ -133,7 +162,7 @@ export class Viewer {
 
   clear() {
     this.removeAttachments();
-    for (const m of this.meshes) { m.geometry.dispose(); m.material.dispose(); }
+    for (const m of this.meshes) { m.geometry.dispose(); m.material.dispose(); if (m.userData.look) m.userData.look.dispose(); }
     this.meshes = [];
     for (const t of this.textures.values()) t.dispose();
     this.textures.clear();
@@ -165,21 +194,67 @@ export class Viewer {
     return { bones, root: rig, skeleton: new THREE.Skeleton(bones, invBind.map(m => new THREE.Matrix4().fromArray(m))) };
   }
 
+  /** a part's vertices and triangles (rmd.js, objmesh.js geometryOf) for the graphics card */
+  makeGeometry(g) {
+    const geo = new THREE.BufferGeometry(), n = g.pos.length / 3;
+    geo.setAttribute('position', new THREE.BufferAttribute(g.pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(g.nrm || new Float32Array(3 * n), 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(g.uv || new Float32Array(2 * n), 2));
+    geo.setAttribute('uvB', new THREE.BufferAttribute(g.uv1 || g.uv || new Float32Array(2 * n), 2));
+    geo.setAttribute('color4', new THREE.BufferAttribute(g.col || new Float32Array(4 * n).fill(1), 4));
+    geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(g.skinI, 4));
+    geo.setAttribute('skinWeight', new THREE.BufferAttribute(g.skinW, 4));
+    geo.setIndex(new THREE.BufferAttribute(g.index, 1));
+    return geo;
+  }
+  /** other shapes for the parts named in `shapes` (Map: name -> geometry); bones, materials, motion and camera stay */
+  setShapes(shapes) {
+    const made = new Map();
+    for (const m of this.meshes) {
+      const g = shapes.get(m.userData.object.name);
+      if (!g) continue;
+      if (!made.has(g)) made.set(g, this.makeGeometry(g));
+      m.geometry.dispose();
+      m.geometry = made.get(g);
+      m.userData.object = { ...m.userData.object, geometry: g };
+      m.userData.islands = null;
+    }
+  }
+  /** numbers of these parts were changed in place: what = the vertex attributes */
+  touchShapes(names, what = ['position', 'normal']) {
+    const seen = new Set();
+    for (const m of this.meshes) if (names.has(m.userData.object.name) && !seen.has(m.geometry)) { seen.add(m.geometry); for (const a of what) m.geometry.attributes[a].needsUpdate = true; m.geometry.boundingSphere = null; }
+  }
+  /** the parts coloured by a number per vertex (0..1): heat = Map(name -> Float32Array); null = their own look again */
+  setHeat(heat) {
+    for (const m of this.meshes) {
+      const a = heat && heat.get(m.userData.object.name);
+      if (!a) { if (m.userData.look) { m.material.dispose(); m.material = m.userData.look; m.userData.look = null; } continue; }
+      if (!m.userData.look) {
+        m.userData.look = m.material;
+        m.material = new THREE.ShaderMaterial({ vertexShader: HEAT_VERT, fragmentShader: HEAT_FRAG, uniforms: { highlight: { value: 0 } }, side: m.userData.look.side });
+      }
+      const now = m.geometry.attributes.heat;
+      if (now && now.array === a) now.needsUpdate = true; else m.geometry.setAttribute('heat', new THREE.BufferAttribute(a, 1));
+    }
+  }
+  /** a model that differs from the shown one only in its parts' shapes goes into the view as it is; false = it differs more */
+  updateModel(model) {
+    const build = m => JSON.stringify([m.bones.map(b => [b.name, b.parent, [...b.bind]]), m.draws, m.materials, m.objects.map(o => [o.name, o.index])]);
+    if (!this.model || build(this.model) !== build(model)) return false;
+    this.setShapes(new Map(model.objects.map(o => [o.name, o.geometry])));
+    for (const m of this.meshes) m.userData.object = model.objects.find(o => o.name === m.userData.object.name);
+    this.model = model;
+    return true;
+  }
+
   buildMeshes(model, skeleton, texs, list) {
     const blank = this.blank || (this.blank = this.makeTexture({ rgba: new Uint8Array([255, 255, 255, 255]), w: 1, h: 1 }));
     const draws = model.draws.length ? model.draws : model.objects.map((o, i) => ({ mat: 0, obj: i, xlu: false }));
     for (const dr of draws) {
       const o = model.objects.find(x => x.index === dr.obj), mat = model.materials.find(x => x.index === dr.mat);
       if (!o || !mat) continue;
-      const g = o.geometry, geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(g.pos, 3));
-      geo.setAttribute('normal', new THREE.BufferAttribute(g.nrm || new Float32Array(g.pos.length).fill(0), 3));
-      geo.setAttribute('uv', new THREE.BufferAttribute(g.uv || new Float32Array(g.pos.length / 3 * 2), 2));
-      geo.setAttribute('uvB', new THREE.BufferAttribute(g.uv1 || g.uv || new Float32Array(g.pos.length / 3 * 2), 2));
-      geo.setAttribute('color4', new THREE.BufferAttribute(g.col || new Float32Array(g.pos.length / 3 * 4).fill(1), 4));
-      geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(g.skinI, 4));
-      geo.setAttribute('skinWeight', new THREE.BufferAttribute(g.skinW, 4));
-      geo.setIndex(new THREE.BufferAttribute(g.index, 1));
+      const geo = this.makeGeometry(o.geometry);
       const layers = mat.layers.map(L => ({ ...L, role: role(L.tex) }));
       const material = (mat.gx && this.tevMaterial(mat, dr, layers, blank, texs)) || this.simpleMaterial(mat, dr, layers, blank, texs);
       const base = layers.find(L => L.role === 'base') || layers[0], mask = layers.find(L => L.role === 'mask');
@@ -389,14 +464,14 @@ void main() {
   }
 
   /** a dot on one bone (the Gerakan panel's chosen joint), drawn over the model; -1 = none */
-  setMarker(bone) {
+  setMarker(bone, size = 1) {
     if (!this.marker) {
       this.marker = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffd34d, depthTest: false, transparent: true, opacity: 0.9 }));
       this.marker.renderOrder = 100;
       this.marker.frustumCulled = false;
       this.scene.add(this.marker);
     }
-    this.markerBone = bone;
+    this.markerBone = bone; this.markerSize = size;
     this.updateMarker();
   }
   updateMarker() {
@@ -405,7 +480,7 @@ void main() {
     this.marker.visible = !!w;
     if (!w) return;
     this.marker.position.set(w[12], w[13], w[14]);
-    this.marker.scale.setScalar(Math.max(1.2, this.camera.position.distanceTo(this.controls.target) / 160));
+    this.marker.scale.setScalar(this.markerSize * Math.max(1.2, this.camera.position.distanceTo(this.controls.target) / 160));
   }
 
   buildBoneLines() {
@@ -453,6 +528,7 @@ void main() {
       this.poseAt(f);
       if (this.onFrame) this.onFrame(f);
     }
+    if (this.onTick) this.onTick(dt);                      // a brush that is held down (brush.js)
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
   }

@@ -116,7 +116,7 @@ class PackageTest {
         val meta = jo("id" to "golden-test", "name" to "Golden test", "version" to "1.0", "author" to "test", "description" to "uji ñ ✓", "license" to "CC BY 4.0",
             "app_min" to "1.0.8.1", "bases" to jo("any" to true, "tested" to listOf("jp")))
         val extra = linkedMapOf("preview.jpg" to Golden.synth("random", 2000, 21), "textures/tex1_64x64_0123456789abcdef_14.png" to Golden.synth("random", 500, 22))
-        val built = Sb3umod.buildPackage(meta, edits, game, heads = heads, extra = extra, zone = zone)
+        val built = Sb3umod.buildPackage(meta, edits, game, heads = { heads }, extra = extra, zone = zone)
         val pkg = Sb3umod.readPackage(built.bytes)
         val applied = Sb3umod.applyPackages(game, listOf(pkg))
         jo("candidates" to candidates, "bytes" to Golden.sha(built.bytes), "len" to built.bytes.size, "manifest" to built.manifest, "copies" to built.copies,

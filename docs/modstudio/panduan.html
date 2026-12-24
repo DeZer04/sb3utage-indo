@@ -5,7 +5,7 @@
 <script>/* On GitHub Pages only: the Mod Studio lives at tools.basaraserver.ai.id (?github stays here) */if (location.hostname === 'dezer04.github.io' && !/[?&]github\b/.test(location.search)) location.replace('https://tools.basaraserver.ai.id/modstudio/panduan.html' + location.search + location.hash);</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Panduan Mod Studio SB3Utage</title>
-<meta name="description" content="Panduan singkat Mod Studio SB3Utage (Beta): buka game milikmu, ubah warna dan tekstur karakter, edit tekstur dari peta, menu, dan cutscene, lalu ekspor mod untuk SB3Utage, Dolphin, dan Wii.">
+<meta name="description" content="Panduan singkat Mod Studio SB3Utage (Beta): buka game milikmu, ubah warna, tekstur, dan suara karakter, edit tekstur dari peta, menu, dan cutscene, lalu ekspor mod untuk SB3Utage, Dolphin, dan Wii.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="../assets/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../assets/site.css">
@@ -72,7 +72,7 @@ kbd { font: 13px var(--mono); border: 1px solid var(--line-strong); border-botto
     <div class="wrap">
       <p class="eyebrow">Panduan · Beta</p>
       <h1>Panduan <em>Mod Studio</em></h1>
-      <p class="lead">Mod Studio membuat mod Sengoku BASARA 3 Utage di browser: ubah warna atau ganti tekstur karakter, tambahkan aksesori 3D dari Blender, ganti atau ubah gerakan, tukar senjata, edit tekstur yang kamu lihat di peta, menu, dan cutscene, lalu ekspor modnya. Semuanya dibaca dari file game milikmu, langsung di perangkatmu.</p>
+      <p class="lead">Mod Studio membuat mod Sengoku BASARA 3 Utage di browser: ubah warna atau ganti tekstur karakter, tambahkan aksesori 3D dari Blender, ganti atau ubah gerakan, tukar senjata, ganti suara dan musik, edit tekstur yang kamu lihat di peta, menu, dan cutscene, lalu ekspor modnya. Semuanya dibaca dari file game milikmu, langsung di perangkatmu.</p>
       <div class="actions">
         <a class="btn primary" href="./">Buka Mod Studio</a>
         <a class="btn quiet" href="https://t.me/deoexp">Lapor masalah</a>
@@ -81,8 +81,11 @@ kbd { font: 13px var(--mono); border: 1px solid var(--line-strong); border-botto
         <li><a href="#butuh">Yang dibutuhkan</a></li>
         <li><a href="#buka">Buka game</a></li>
         <li><a href="#karakter">Tekstur karakter</a></li>
+        <li><a href="#ubah-model">Ubah model</a></li>
         <li><a href="#model3d">Model 3D &amp; Blender</a></li>
         <li><a href="#gerakan">Gerakan</a></li>
+        <li><a href="#efek">Efek</a></li>
+        <li><a href="#suara">Suara</a></li>
         <li><a href="#tesgame">Tes di game</a></li>
         <li><a href="#semua">Semua Tekstur</a></li>
         <li><a href="#lihat">Peta, Menu, Cutscene</a></li>
@@ -127,6 +130,35 @@ kbd { font: 13px var(--mono); border: 1px solid var(--line-strong); border-botto
         <p>Panel <b>Senjata</b> memasang model senjata dari set lain ke slot senjata karakter yang sama. Setiap perubahan langsung masuk ke mod: <kbd>Ctrl</kbd>+<kbd>Z</kbd> mengurungkan, <kbd>Ctrl</kbd>+<kbd>Y</kbd> mengulangi, dan daftar lengkapnya ada di <b>Perubahan</b> (kanan bawah).</p>
       </article>
 
+      <article class="tile part" id="ubah-model">
+        <h2>Ubah model tanpa Blender</h2>
+        <p>Buka model karakter atau senjata, lalu panel <b>Model 3D</b> › <b>Ubah model ini</b>. Semua bisa diurungkan.</p>
+        <h3>Ringankan</h3>
+        <ol>
+          <li>Geser <b>Sisa segitiga</b> dan lihat hasilnya di tampilan 3D. <b>Tahan: sebelum</b> menunjukkan model yang lama.</li>
+          <li>Modelmu terkena tanda <b>Model berat</b>? Ketuk <b>Cari yang pas</b>: studio mencari jumlah segitiga terbanyak yang masih di bawah batasnya. Tombol Ringankan juga muncul di Wizard Mod saat modelnya berat.</li>
+          <li>Ingin satu bagian saja? Ketuk bagian itu di tampilan 3D.</li>
+          <li><b>Terapkan.</b> Tekstur, warna, dan bobot tulang titik yang tersisa tidak berubah.</li>
+        </ol>
+        <p class="small muted">Model dari Blender biasanya langsung mengecil sekitar 40% walau segitiganya tetap, karena disimpan dengan cara game.</p>
+        <h3>Edit bentuk</h3>
+        <ul>
+          <li><b>Tarik</b> menggeser permukaan ke arah jarimu, <b>Haluskan</b> meratakan, <b>Kembungkan</b> dan <b>Kempiskan</b> mengubah tebalnya. Atur <b>Ukuran kuas</b> dan <b>Kekuatan</b>.</li>
+          <li><b>Cermin</b> mengerjakan sisi kiri dan kanan sekaligus.</li>
+          <li><b>Hapus:</b> usap segitiga yang mau dibuang, lalu ketuk tombol Hapus. <b>Semua yang tersambung</b> memilih seluruh potongan itu, misalnya satu tanduk helm.</li>
+          <li>Geser di luar model untuk memutar kamera. Di HP, dua jari memutar dan zoom. Tiap usapan langsung masuk ke mod dan bisa diurungkan satu per satu.</li>
+        </ul>
+        <p class="small muted">Selama diedit, model berdiri diam dengan tangan terbuka. Ketuk <b>Selesai</b> untuk melihatnya bergerak lagi.</p>
+        <h3>Kuas bobot</h3>
+        <p>Bobot mengatur bagian mana ikut tulang mana. Pakai ini kalau kain tertinggal, atau baju ikut tertarik saat lengan bergerak.</p>
+        <ol>
+          <li>Pilih gerak di bawah tampilan 3D, supaya hasilnya langsung terlihat.</li>
+          <li>Pilih <b>Tulang</b> dari daftar, atau ketuk <b>Pilih tulang</b> lalu ketuk modelnya. Merah berarti ikut penuh, biru ikut sedikit, abu-abu tidak ikut.</li>
+          <li><b>Tambah</b> membuat bagian itu lebih ikut, <b>Kurangi</b> melepasnya, <b>Haluskan</b> meratakan lipatan yang patah. <b>Cermin</b> mengerjakan sisi kiri dan kanan sekaligus.</li>
+        </ol>
+        <p class="small muted">Gerak berhenti selama kamu mengusap, lalu jalan lagi. Total bobot selalu 100%, paling banyak 4 tulang per titik. Senjata yang kaku tidak punya bobot untuk dicat.</p>
+      </article>
+
       <article class="tile part" id="model3d">
         <h2>Model 3D: aksesori dan bagian baru dari Blender</h2>
         <p>Panel <b>Model 3D</b> (di sebelah Tekstur dan Senjata) mengekspor model ke Blender dan memasukkan model buatanmu kembali ke game: aksesori baru (topi, jubah, sayap), mesh pengganti satu bagian, atau senjata baru.</p>
@@ -142,7 +174,7 @@ kbd { font: 13px var(--mono); border: 1px solid var(--line-strong); border-botto
           <li><b>Aksesori kaku</b> (topi, helm, pelindung): letakkan di tempatnya pada model, lalu jadikan anak tulangnya: pilih objek, <kbd>Shift</kbd>-klik armature, masuk Pose Mode, pilih tulangnya, <kbd>Ctrl</kbd>+<kbd>P</kbd> › <i>Bone</i>. Studio membaca nama tulang itu sendiri.</li>
           <li><b>Aksesori lentur</b> (jubah, rok, rambut): <kbd>Ctrl</kbd>+<kbd>P</kbd> › <i>With Automatic Weights</i> ke armature, lalu rapikan di Weight Paint. Maksimal 4 tulang per titik; lebih dari itu, yang terkecil dibuang. Jangan ganti nama tulang dan jangan tambah tulang baru (belum didukung).</li>
           <li><b>UV dan tekstur:</b> buat UV (<kbd>U</kbd> › <i>Smart UV Project</i>, atau unwrap sendiri), pasang satu gambar PNG di Base Color material. Ukuran kelipatan dua (128, 256, 512) paling baik; studio menyesuaikan ukurannya dan menyandikannya untuk Wii.</li>
-          <li><b>Jumlah segitiga:</b> satu karakter utuh 6.000 sampai 10.000 segitiga. Aksesori sebaiknya ratusan sampai 2.000 (pakai <i>Decimate</i> kalau perlu).</li>
+          <li><b>Jumlah segitiga:</b> satu karakter utuh 6.000 sampai 10.000 segitiga. Aksesori sebaiknya ratusan sampai 2.000. Kalau kebanyakan, kurangi setelah diimpor dengan <a href="#ubah-model">Ringankan</a>.</li>
           <li><b>Arah permukaan:</b> normal harus mengarah keluar (<i>Overlays › Face Orientation</i>: biru di luar). Untuk kain tipis yang terlihat dari dua sisi, centang <b>Dua sisi</b> saat impor.</li>
         </ul>
         <h3>3. Ekspor dari Blender</h3>
@@ -163,13 +195,18 @@ kbd { font: 13px var(--mono); border: 1px solid var(--line-strong); border-botto
       <article class="tile part" id="gerakan">
         <h2>Gerakan: ganti, percepat, dan ubah pose</h2>
         <p>Panel <b>Gerakan</b> (di sebelah Model 3D) mengubah gerak yang sedang diputar di bawah tampilan 3D. Pilih karakter, modelnya, lalu geraknya di daftar <i>Gerakan</i> (bukan "Pose diam"). Setiap perubahan bisa dilihat dulu (Pratinjau), lalu masuk ke mod sebagai satu langkah yang bisa diurungkan.</p>
+        <p>Tombol cepat di atas (<b>Siaga, Lari, Lari cepat, Lompat, Tangkis, Ejekan, Kombo 1</b> dan lainnya) langsung memilih gerak yang paling sering diganti. Nomor gerak pertempuran artinya sama di semua karakter, jadi saat karakter sumber dipilih, gerak yang sama otomatis diusulkan.</p>
         <h3>Ganti gerak</h3>
         <ul>
           <li>Pilih <b>Karakter sumber</b>, <b>Set</b>, dan <b>Gerak</b>, lalu <b>Pratinjau</b> dan <b>Pakai untuk slot ini</b>. Slot (nomor gerak) tetap; isinya diganti.</li>
           <li>Kerangka badan (tulang 0 sampai 21: pinggul, badan, lengan, kaki) sama di semua karakter, jadi gerak karakter lain langsung cocok. Tulang khusus (rambut, kain, sarung pedang, jari) yang tidak cocok dibuang dan ditampilkan dengan alasannya; tulang itu diam di pose awal.</li>
-          <li><b>Event</b>: suara dan efek memakai nomor milik karakter sumber. Dari karakter lain, pilihan bawaannya "Tanda game dari sumber, tanpa suara dan efek". "Milik slot ini" memakai event gerak lama, disesuaikan panjangnya.</li>
+          <li><b>Event</b>: dari karakter lain, pilihan bawaannya membawa tanda game dan <b>efeknya sekalian</b> (tebasan, api, debu); file efek yang dibutuhkan ikut disalin. Suara tidak ikut, karena nomornya milik karakter sumber (suara karakter diganti di tab <a href="#suara">Suara</a>). "Milik slot ini" memakai event gerak lama, disesuaikan panjangnya.</li>
           <li><b>Samakan panjang</b> membuat gerak baru sepanjang gerak lama (lebih aman untuk serangan yang waktunya dipakai game).</li>
         </ul>
+        <h3>Ganti sepaket</h3>
+        <p>Untuk mengganti beberapa gerak yang satu keluarga sekaligus: pilih <b>Paket</b> (misalnya Lari berisi lari, lari cepat, dan berhenti lari), pilih <b>Dari karakter</b>, lalu tekan tombolnya. Semuanya jadi satu langkah yang bisa diurungkan. Mengganti lari sebaiknya sepaket, supaya sambungan antar geraknya tidak patah.</p>
+        <h3>Efek di gerak ini</h3>
+        <p>Daftar efek yang muncul selama gerak ini, dengan frame kemunculannya. Kamu bisa menggantinya, memindah frame-nya, mengubah ukuran dan letaknya, menghapusnya, atau <b>menambah efek</b> dari karakter mana pun di frame slider. Paling banyak 6 efek berbeda per gerak.</p>
         <h3>Waktu</h3>
         <ul>
           <li><b>Kecepatan %</b>: 150 = 1,5 kali lebih cepat (frame lebih sedikit). Event (suara, efek, tanda serangan) dan frame loop ikut bergeser.</li>
@@ -192,6 +229,38 @@ kbd { font: 13px var(--mono); border: 1px solid var(--line-strong); border-botto
         </ol>
         <p>Gerak yang diubah ditandai "diubah"; <b>Kembalikan gerak ini</b> memulihkan gerak asli game. Di daftar Perubahan, setiap file gerak menulis gerak mana saja yang diubah.</p>
         <p class="small muted">Salinan gerak yang sama di file lain (misalnya musuh di mode cerita) ikut diubah otomatis saat ekspor.</p>
+        <p class="small muted">Paket dari Mod Studio sebelum versi ini: gerak yang ditulisnya memakai kode key yang dibaca game sedikit berbeda (pada gerak 7-bit, tulang bisa berputar). <b>Buka paket</b> memperbaikinya otomatis; ekspor lagi dengan versi yang lebih tinggi. Gerak yang dulu dipercepat, dipotong, atau diubah posenya bisa sedikit meleset dari aslinya (biasanya di bawah 1°): untuk hasil tepat, <b>Kembalikan gerak ini</b> lalu ulangi perubahannya.</p>
+      </article>
+
+      <article class="tile part" id="efek">
+        <h2>Efek: warna, ukuran, dan tukar efek karakter</h2>
+        <p>Panel <b>Efek</b> (di sebelah Gerakan) menampilkan semua efek milik karakter: tebasan, api, cahaya, debu, dan di gerak mana efek itu dipakai. Gambarnya perkiraan dari depan; bentuk dan gerakan aslinya baru terlihat di game.</p>
+        <ul>
+          <li><b>Warna</b>: <i>Geser warna</i> memutar semua warna (merah jadi biru, dan seterusnya), <i>Satu warna</i> menyamakan semuanya. <b>Bagian putih ikut</b> mewarnai juga inti yang aslinya putih, asap, dan debu. Jenuh, Terang, dan Pekat mengatur sisanya. <b>Pakai untuk semua efek</b> mengubah seluruh efek karakter dalam satu langkah.</li>
+          <li><b>Satu efek</b>: klik gambarnya untuk <b>Pakai warna ini</b>, <b>Ubah ukuran</b>, atau <b>Matikan efek</b>. <b>Per lapisan</b> membuka bagian-bagiannya: masing-masing punya warna sendiri dan bisa dimatikan. <b>Jejak senjata</b> selalu sepanjang senjatanya, jadi ukurannya tidak ikut berubah.</li>
+          <li><b>Ganti dengan efek lain</b>: isi efek itu ditukar dengan efek karakter lain. Gerak yang memakainya tidak perlu diubah.</li>
+          <li><b>Kembalikan</b> memulihkan efek asli game.</li>
+        </ul>
+        <p class="small muted">Efek umum yang dipakai semua karakter (misalnya percikan saat kena pukul) tidak ada di daftar ini. Kalau karakter itu muncul sebagai lawan, efeknya ikut berubah.</p>
+      </article>
+
+      <article class="tile part" id="suara">
+        <h2>Suara: ganti suara karakter, musik, dan cutscene</h2>
+        <p>Buka tab <b>Suara</b> (di sebelah Efek). Ada tiga kelompok: <b>Suara karakter</b> (karakter yang sedang dibuka), <b>Musik</b> (semua lagu game), dan <b>Cutscene</b>. Tekan tombol putar untuk mendengar aslinya, atau klik namanya untuk menggantinya.</p>
+        <ol>
+          <li><b>Pilih file</b> (MP3, OGG, WAV, M4A, FLAC), seret file ke panel, atau tekan <b>Rekam</b> untuk memakai mikrofon.</li>
+          <li><b>Dengar hasil</b> dan <b>Aslinya</b> bergantian. Geser garis di gambar suara untuk memilih bagian yang dipakai. Volumenya sudah disamakan dengan aslinya; kalau diubah, <b>Samakan volume dengan aslinya</b> mengembalikannya. Suara yang terlalu keras ditahan supaya tidak pecah.</li>
+          <li>Untuk <b>musik</b>, atur <b>Ulang dari</b>: lagu main sampai Akhir, lalu lompat ke titik itu dan terus berulang. <b>Sambungan ulang</b> memutar tepat di lompatannya, jadi kamu bisa mencari titik yang mulus.</li>
+          <li>Tekan <b>Pakai di mod</b>. Suaranya masuk ke daftar Perubahan, bisa diurungkan, dan ikut saat mod diekspor.</li>
+        </ol>
+        <ul>
+          <li><b>Panjang suara karakter dan cutscene selalu sama dengan aslinya</b>, karena satu suara dipakai di banyak tempat di game. Yang lebih pendek ditambah hening di akhir, yang lebih panjang dipotong. Musik boleh lebih pendek atau lebih panjang.</li>
+          <li><b>Dua mod musik sekaligus:</b> mod yang mengubah panjang lagu saling menimpa daftar lagu game. Kalau modmu mau dipakai bareng mod musik lain, centang <b>Panjang dan titik ulang sama dengan lagu asli</b>.</li>
+          <li><b>Ukuran:</b> satu menit musik menambah sekitar 2 MB ke mod. Mod Library menerima mod sampai 64 MB.</li>
+          <li><b>Mungkin tidak dipakai game:</b> suara di kelompok ini ada di disc, tapi kami tidak menemukan bagian game yang memutarnya.</li>
+          <li><b>Belum bisa, menyusul:</b> teriakan pendek saat menyerang, bunyi efek (tebasan, langkah, tombol menu), suara karakter yang lebih panjang dari aslinya, dan suara tambahan baru.</li>
+        </ul>
+        <p class="small muted">Pakai suara dan lagu buatanmu sendiri, atau yang sudah diizinkan pemiliknya. Lagu dan suara orang lain tanpa izin tidak diterima di Mod Library.</p>
       </article>
 
       <article class="tile part" id="tesgame">
@@ -201,7 +270,7 @@ kbd { font: 13px var(--mono); border: 1px solid var(--line-strong); border-botto
           <li>Buka dump asli Jepang (RVZ/ISO) di studio, tekan <b>Tes di game</b> › <b>Pilih SB3Utage.exe…</b>, lalu pilih <span class="mono">SB3Utage.exe</span> di folder SB3Utage PC (SB3UtageLauncher.exe harus ada di folder yang sama).</li>
           <li><b>Mulai game</b>. Game berjalan di jendela dengan profil sendiri dan salinan save-mu; save dan pengaturan aslimu tidak diubah.</li>
           <li><b>Tekstur</b> (ubah warna, cat, impor PNG, tekstur HD) tampil di game 1–2 detik setelah diubah.</li>
-          <li><b>Model, gerakan, senjata, dan file lain:</b> tekan <b>Terapkan model &amp; gerakan</b>, lalu kembali ke pilih karakter (atau layar judul) dan masuk stage lagi. <i>Coba lagi</i> dan <i>kembali ke persiapan</i> masih memakai model lama.</li>
+          <li><b>Model, gerakan, efek, senjata, suara, dan file lain:</b> saat bertarung tekan <b>Muat ulang karakter</b> (pertempuran mulai lagi dari awal; progres hilang, save tidak berubah). Di luar pertempuran tekan <b>Terapkan model &amp; gerakan</b>: file baru dimuat saat pertempuran berikutnya dimulai. <i>Coba lagi</i> dari menu game masih memakai yang lama.</li>
           <li><b>Hentikan</b> menutup game dan menghapus file sementaranya. Kalau sudah pas, ekspor lewat Wizard Mod seperti biasa.</li>
         </ol>
         <p class="small muted">Yang dites hanya mod dari studio, di atas patch yang dipilih di launcher; mod lain di tab Mods tidak ikut, dan progres save di game tes tidak disimpan. Kalau game memakai patch terjemahan, pilih patch yang sama sebagai base di studio (kanan atas) supaya tekstur menu dan nama cocok.</p>
@@ -268,8 +337,9 @@ kbd { font: 13px var(--mono); border: 1px solid var(--line-strong); border-botto
           <li><b>.sb3umod</b> dipasang di SB3Utage 1.0.8.1 ke atas (tab Mod di halaman awal). Di versi lebih lama, pakai zip Riivolution atau paket tekstur HD.</li>
           <li><b>Base JP atau Indonesia.</b> Patch terjemahan mengubah sebagian besar tekstur menu dan HUD. Tekstur UI yang diedit di base JP tidak cocok di game berpatch, dan sebaliknya. Untuk mod UI, pilih base yang dipakai pemainmu, atau di langkah Perubahan pilih nama tekstur untuk <b>JP dan base terjemahan</b>.</li>
           <li>Tekstur yang lebih besar dari aslinya hanya ikut di paket tekstur HD, jadi tidak tampil di Wii asli.</li>
-          <li><b>Gerakan:</b> slot yang dipakai game tetap sama (belum bisa menambah gerak baru). Nama gerak belum diketahui semua ("Gerak #12"). Waktu serangan yang dicatat di luar file gerak (misalnya kotak serangan) tidak ikut bergeser saat kecepatan diubah. Event baru (suara, efek) belum bisa ditambahkan. Gerak pindah (akar) tidak tampil di tampilan 3D.</li>
-          <li><b>Model 3D:</b> belum bisa menambah tulang baru, fisika kain/rambut, dan efek. Aksesori ikut tulang yang sudah ada. Wii asli punya memori terbatas: aksesori besar dengan tekstur besar bisa membuat game kehabisan memori di stage ramai.</li>
+          <li><b>Gerakan:</b> slot yang dipakai game tetap sama (belum bisa menambah gerak baru). Nama gerak belum diketahui semua ("Serangan #112"). Waktu serangan yang dicatat di luar file gerak (misalnya kotak serangan) tidak ikut bergeser saat kecepatan diubah. Gerak pindah (akar) tidak tampil di tampilan 3D.</li>
+          <li><b>Suara:</b> suara karakter dan cutscene tetap sepanjang aslinya. Bunyi efek dan teriakan pendek belum bisa diganti.</li>
+          <li><b>Model 3D:</b> belum bisa menambah tulang baru, dan fisika kain/rambut. Aksesori ikut tulang yang sudah ada. Wii asli punya memori terbatas: aksesori besar dengan tekstur besar bisa membuat game kehabisan memori di stage ramai.</li>
           <li>SB3Utage memakai satu patch sekaligus: selama zip Riivolution dipilih di tab Patch, patch terjemahan tidak aktif. Mod bersama terjemahan menunggu .sb3umod di 1.0.8.1.</li>
           <li>Butuh memori: di HP dengan RAM kecil, browser bisa menutup tab saat membuka peta besar.</li>
         </ul>

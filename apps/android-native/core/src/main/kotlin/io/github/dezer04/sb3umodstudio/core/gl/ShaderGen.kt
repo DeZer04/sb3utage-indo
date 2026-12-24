@@ -240,5 +240,8 @@ void main() {
     const val ES_SOLID_VERT = "#version 300 es\nprecision highp float;\nin vec3 position;\nuniform mat4 mvp;\nvoid main() { gl_Position = mvp * vec4(position, 1.0); }\n"
     /** the same with a placement per instance (the officers' capsules, the start cones) */
     const val ES_SOLID_INST_VERT = "#version 300 es\nprecision highp float;\nin vec3 position;\nin mat4 instanceMatrix;\nuniform mat4 mvp;\nvoid main() { gl_Position = mvp * instanceMatrix * vec4(position, 1.0); }\n"
+    /** an import before it is added (viewer: MeshBasicMaterial of model3d.js): its picture, or the bronze #b08d57, unlit */
+    const val ES_PREVIEW_FRAG = "#version 300 es\nprecision highp float;\nin vec2 vUv;\nuniform sampler2D tBase;\nuniform float hasTex;\nuniform float alphaCut;\nout vec4 fragColor;\n" +
+        "void main() {\n  vec4 c = hasTex > 0.5 ? texture(tBase, vUv) : vec4(0.690, 0.553, 0.341, 1.0);\n  if (c.a < alphaCut) discard;\n  fragColor = vec4(c.rgb, 1.0);\n}\n"
     const val ES_SOLID_FRAG = "#version 300 es\nprecision highp float;\nuniform vec4 color;\nout vec4 fragColor;\nvoid main() { fragColor = color; }\n"
 }

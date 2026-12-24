@@ -63,13 +63,15 @@ import java.util.Date
 import java.util.Locale
 
 const val SITE = "https://dezer04.github.io/sb3utage-indo/"
-const val PANDUAN = SITE + "modstudio/panduan.html"
+/** the web studio: it has every section, and the guide that is kept up to date */
+const val WEB_STUDIO = "https://tools.basaraserver.ai.id/modstudio/"
+const val PANDUAN = WEB_STUDIO + "panduan.html"
 val LINKS = listOf(
     Triple("lightbulb", "Panduan Mod Studio", PANDUAN), Triple("house", "Beranda SB3Utage", SITE),
     Triple("disc-3", "Patcher ISO (Dolphin & Wii)", SITE + "patcher/"), Triple("folder-open", "Patcher Riivolution", SITE + "patcher/riivolution.html"),
     Triple("external-link", "Lapor masalah (Telegram)", "https://t.me/deoexp"), Triple("external-link", "GitHub Issues", "https://github.com/DeZer04/sb3utage-indo/issues"),
 )
-const val LATER_NOTE = "Peta, Menu, Cutscene dan Model 3D menyusul di versi berikutnya; sudah tersedia di Mod Studio untuk Windows."
+const val LATER_NOTE = "Menyusul di aplikasi ini: Gerakan, Efek, Edit bentuk, Kuas bobot, dan tekstur yang terlihat di Peta, Menu dan Cutscene. Semuanya sudah ada di Mod Studio versi web."
 
 @Composable
 fun StudioApp(ui: UiState, a: StudioActions) {
@@ -122,8 +124,8 @@ private fun AppBar(ui: UiState, a: StudioActions) {
             }
         }
         // base chip "JP asli" / "JP + id 1.4.1" -> the base dialog
-        Row(Modifier.clip(RoundedCornerShape(16.dp)).border(1.dp, c.line, RoundedCornerShape(16.dp)).clickable { ui.baseOpen = true }
-            .padding(horizontal = 8.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.clip(RoundedCornerShape(18.dp)).border(1.dp, c.line, RoundedCornerShape(18.dp)).clickable { ui.baseOpen = true }
+            .heightIn(min = 36.dp).padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically) {
             Ico("languages", Modifier.size(14.dp), c.muted); Text(" " + ui.baseLabel, fontSize = 12.sp, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = 96.dp))
         }
@@ -155,7 +157,7 @@ private fun StatusBar(ui: UiState, a: StudioActions) {
         Text(ui.busy ?: ui.status, Modifier.weight(1f), color = if (ui.statusErr && ui.busy == null) c.crimson else c.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         IconBtn("undo-2", if (ui.canUndo) "Urungkan: ${ui.undoLabel}" else "Urungkan", ui.canUndo) { a.undo() }
         IconBtn("redo-2", if (ui.canRedo) "Ulangi: ${ui.redoLabel}" else "Ulangi", ui.canRedo) { a.redo() }
-        Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable { ui.drawerOpen = true }.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable { ui.drawerOpen = true }.heightIn(min = 48.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Ico("history", Modifier.size(16.dp), c.ink); Text(" Perubahan ", fontSize = 13.sp, color = c.ink); Badge(ui.changeCount)
         }
     }
@@ -210,21 +212,21 @@ private fun Toasts(ui: UiState, a: StudioActions, modifier: Modifier) {
 
 // ------------------------------------------------------------------------------------------------ Perubahan drawer
 @Composable
-fun ChangeList(ui: UiState, a: StudioActions, empty: String = "Belum ada perubahan. Edit tekstur, warna atau senjata: semuanya masuk ke sini.") {
+fun ChangeList(ui: UiState, a: StudioActions, empty: String = "Belum ada perubahan. Edit tekstur, warna, senjata atau suara: semuanya masuk ke sini.") {
     val c = LocalStudio.current
     if (ui.changes.isEmpty()) { Txt(empty, size = 13.sp, muted = true); return }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (f in ui.changes) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).border(1.dp, c.line, RoundedCornerShape(10.dp)).background(c.paper).padding(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Txt(f.file, Modifier.weight(1f), bold = true, maxLines = 1)
-                    Ghost("Kembalikan file", "rotate-ccw") { a.revert(f.path, null) }
+                    Txt(f.file, Modifier.weight(1f), bold = true, maxLines = if (f.sound != null) 2 else 1)
+                    Ghost(if (f.sound != null) "Kembalikan asli" else "Kembalikan file", "rotate-ccw") { a.revert(f.path, null) }
                 }
                 for (r in f.rows) Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) { Txt(r.short, bold = true, size = 13.sp); Txt(r.note, size = 12.sp, mono = true, muted = true) }
                     IconBtn("rotate-ccw", "Kembalikan ${r.short}") { a.revert(f.path, r) }
                 }
-                if (f.rows.isEmpty()) Txt("diubah", size = 12.sp, mono = true, muted = true)
+                if (f.rows.isEmpty()) Txt(f.sound ?: "diubah", size = 12.sp, mono = true, muted = true)
             }
         }
     }
@@ -253,7 +255,7 @@ fun DrawerContent(ui: UiState, a: StudioActions) {
                 Row(verticalAlignment = Alignment.CenterVertically) { Txt("Riwayat", bold = true); Tip("Ketuk satu langkah untuk kembali ke keadaan itu. Ctrl+Z mengurungkan, Ctrl+Y mengulangi.") }
                 for (it in ui.history) {
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if (it.now) c.crimsonWash else Color.Transparent)
-                        .clickable { a.gotoHistory(it.n) }.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                        .clickable { a.gotoHistory(it.n) }.heightIn(min = 48.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Txt(it.time?.let { t -> fmt.format(Date(t)) } ?: "·", Modifier.width(48.dp), size = 12.sp, mono = true, muted = true)
                         Txt(it.label, size = 13.sp, color = if (it.future) c.muted else c.ink)
                     }
@@ -281,8 +283,14 @@ fun HelpContent(a: StudioActions) {
                 for ((k, d) in listOf("Ctrl + Z" to "Urungkan perubahan terakhir", "Ctrl + Y / Ctrl + Shift + Z" to "Ulangi", "Alt + 1…3" to "Karakter, Semua Tekstur, Mod"))
                     Row { Txt(k, Modifier.width(150.dp), size = 12.sp, mono = true); Txt(d, size = 12.sp) }
                 Txt("Tanda (i) menjelaskan istilah: ketuk untuk membaca.", size = 13.sp, muted = true)
+                Txt("Di bagian Model 3D: ketuk bagian model untuk melihat namanya di daftar. Saat memasang .glb, nyalakan \"Seret di tampilan 3D\" untuk menggesernya dengan jari.", size = 13.sp)
+                Txt("Suara", bold = true, size = 13.sp)
+                Txt("Buka tab Suara di Karakter: suara karakter yang sedang dibuka, musik, dan cutscene. Tombol putar untuk mendengar aslinya, ketuk namanya untuk menggantinya dengan file (MP3, OGG, WAV, M4A, FLAC) atau rekaman mikrofon. Geser garis di gambar suara untuk memilih bagian yang dipakai.", size = 13.sp)
+                Txt("Panjang suara karakter dan cutscene selalu sama dengan aslinya; musik boleh lebih pendek atau lebih panjang. Satu menit musik menambah sekitar 2 MB, dan Mod Library menerima mod sampai 64 MB. Kalau mod musikmu mau dipakai bareng mod musik lain, centang \"Panjang dan titik ulang sama dengan lagu asli\".", size = 13.sp)
+                Txt("Pakai suara dan lagu buatanmu sendiri, atau yang sudah diizinkan pemiliknya.", size = 13.sp, muted = true)
                 Txt(LATER_NOTE, size = 13.sp, color = LocalStudio.current.warn)
-                Buttons { Quiet("Panduan lengkap", "lightbulb") { a.openLink(PANDUAN) }; Quiet("Lapor masalah", "external-link") { a.openLink("https://t.me/deoexp") } }
+                Buttons { Quiet("Buka versi web", "external-link") { a.openLink(WEB_STUDIO) }; Quiet("Panduan lengkap", "lightbulb") { a.openLink(PANDUAN) }; Quiet("Lapor masalah", "external-link") { a.openLink("https://t.me/deoexp") } }
+                Txt("Memakai meshoptimizer (MIT), Zstandard (BSD), fflate (MIT) dan ikon Lucide (ISC). Teks lisensinya ada di dalam APK, folder assets/licenses.", size = 11.sp, muted = true)
             }
     }
 }

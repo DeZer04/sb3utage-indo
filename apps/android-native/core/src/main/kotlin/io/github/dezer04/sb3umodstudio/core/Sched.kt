@@ -1,10 +1,10 @@
 // Scheduler, 2D layout, camera list and caption formats (ports of lds.js, lsp.js, mcl.js, captions.js).
 package io.github.dezer04.sb3umodstudio.core
 
-/** reads that give 0 past the end of the data, as the JS helpers do on a typed array */
-private fun ByteArray.z8(o: Int) = if (o in indices) this[o].toInt() and 0xFF else 0
+/** reads that give 0 past the end of the data, as the JS helpers do on a typed array (the mod check: they throw) */
+private fun ByteArray.z8(o: Int) = if (o in indices) this[o].toInt() and 0xFF else if (Guard.strict) throw Outside(o.toLong(), 1, size.toLong()) else 0
 private fun ByteArray.zbe32(o: Int): Long = ((z8(o).toLong() shl 24) or (z8(o + 1).toLong() shl 16) or (z8(o + 2).toLong() shl 8) or z8(o + 3).toLong())
-private fun ByteArray.zcstr(o: Int): String = if (o in indices) cstr(o) else ""
+private fun ByteArray.zcstr(o: Int): String = if (o in indices) cstr(o) else if (Guard.strict && o != size) throw Outside(o.toLong(), 0, size.toLong()) else ""
 
 // ------------------------------------------------------------------------------------------------ LDS / SDL
 // MT scheduler ("\0LDS", version 0x13): keyframed properties of named objects (lights, fog, sky, filters, effects).
@@ -44,7 +44,7 @@ object Lds {
             if (kind == 5) { byRec[i] = name(d.zbe32(r + 8)); continue }
             if (kind == 4) continue
             val type = d.z8(r + 1); val cnt = (d.z8(r + 2) shl 8) or d.z8(r + 3); val own = d.zbe32(r + 4).toInt()
-            val pn = name(d.zbe32(r + 8)); val ko = d.zbe32(r + 16).toInt(); val vo = d.zbe32(r + 20).toInt()
+            val pn = name(d.zbe32(r + 8)); val ko = d.zbe32(r + 16); val vo = d.zbe32(r + 20)        // unsigned: a broken offset is far behind the end, not before the start
             var ownerRec = byRec[own]
             var prefix = ""
             if (ownerRec is String) { prefix = "$ownerRec."; ownerRec = objects.lastOrNull() }
@@ -52,8 +52,8 @@ object Lds {
             val sz = SIZE[type] ?: 4
             val keys = ArrayList<LdsKey>()
             for (k in 0 until cnt) {
-                val p = vo + k * sz
-                if (p + sz > d.size) break
+                if (vo + k.toLong() * sz + sz > d.size) break
+                val p = (vo + k * sz).toInt()
                 val value: Any? = when {
                     type == 12 -> d.f32(p)
                     type == 10 -> d.s32(p)
@@ -64,7 +64,7 @@ object Lds {
                     }
                     else -> d.be32(p)
                 }
-                val kv = d.zbe32(ko + 4 * k)
+                val kv = d.zbe32((ko + 4L * k).toInt())
                 keys.add(LdsKey(kv ushr 8, (kv and 0xFF).toInt(), value))
             }
             owner.props[prefix + pn] = LdsProp(type, keys)
@@ -197,6 +197,7 @@ object Captions {
     fun parseMsg(d: ByteArray): List<IntArray?> {
         if (!(d.size > 4 && d[1].toInt() == 0x47 && d[2].toInt() == 0x53 && d[3].toInt() == 0x4D)) throw IllegalArgumentException("bukan MSG")
         val total = d.be32(8); val cnt = d.s32(12); val base = 16 + 8 * cnt
+        if (Guard.strict && 16 + 8L * cnt > d.size) throw Outside(16 + 8L * cnt, 1, d.size.toLong())
         return (0 until cnt).map { i ->
             val off = d.be32(16 + 8 * i); val len = d.be32(20 + 8 * i)
             if (len == 0L || off + len > total) null else IntArray((len - 1).toInt()) { k -> val q = base + 2 * (off.toInt() + k); (d.z8(q) shl 8) or d.z8(q + 1) }
@@ -206,6 +207,7 @@ object Captions {
     fun parseFnt(d: ByteArray): Font {
         if (!(d.size > 4 && d[1].toInt() == 0x54 && d[2].toInt() == 0x4E && d[3].toInt() == 0x46)) throw IllegalArgumentException("bukan FNT")
         val cnt = d.s32(8); val height = d.s32(12)
+        if (Guard.strict && 0x20 + 8L * cnt > d.size) throw Outside(0x20 + 8L * cnt, 1, d.size.toLong())
         return Font(height, (0 until cnt).map { i -> val o = 0x20 + 8 * i; Glyph(d.u8(o), d.be16(o + 2), d.be16(o + 4), d.be16(o + 6)) })
     }
 

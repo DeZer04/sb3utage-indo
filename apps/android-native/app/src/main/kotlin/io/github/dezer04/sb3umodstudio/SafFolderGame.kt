@@ -5,18 +5,23 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import io.github.dezer04.sb3umodstudio.core.Game
+import io.github.dezer04.sb3umodstudio.core.JsCollator
 import java.io.FileInputStream
 import java.nio.ByteBuffer
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * An extracted game folder picked with ACTION_OPEN_DOCUMENT_TREE (game.js HandleGame): the folder holding nativeWii/,
- * files/nativeWii, DATA/files/nativeWii, or nativeWii itself. Only nativeWii/rom is indexed (sound/ and movie/ hold
- * thousands of files the studio never needs). Read-only; the Uri permission is persisted by the caller ("Buka lagi").
+ * files/nativeWii, DATA/files/nativeWii, or nativeWii itself. Only nativeWii/rom is indexed; the folders of sound/
+ * (13,000 files) are listed one by one when something in them is wanted, movie/ never. Read-only; the Uri permission is
+ * persisted by the caller ("Buka lagi").
  */
 class SafFolderGame(context: Context, private val tree: Uri, override val label: String) : Game() {
     override val kind = "folder"
     private val resolver: ContentResolver = context.contentResolver
     private val docs = HashMap<String, String>()
+    private val nat: String
+    private val folders = ConcurrentHashMap<String, Map<String, Child>>()       // a folder of sound/ -> what is in it
 
     private class Child(val name: String, val id: String, val dir: Boolean, val size: Long)
 
@@ -37,7 +42,7 @@ class SafFolderGame(context: Context, private val tree: Uri, override val label:
 
     init {
         val rootId = DocumentsContract.getTreeDocumentId(tree)
-        val nat: String = child(rootId, "nativeWii")?.id
+        nat = child(rootId, "nativeWii")?.id
             ?: child(rootId, "files")?.let { f -> child(f.id, "nativeWii")?.id }
             ?: child(rootId, "DATA")?.let { d -> child(d.id, "files")?.let { f -> child(f.id, "nativeWii")?.id } }
             ?: rootId.takeIf { label == "nativeWii" }
@@ -52,9 +57,18 @@ class SafFolderGame(context: Context, private val tree: Uri, override val label:
         original = null                // unknown for a folder
     }
 
-    private fun uri(path: String): Uri? = docs[path]?.let { DocumentsContract.buildDocumentUriUsingTree(tree, it) }
+    private fun entries(dir: String): Map<String, Child> = folders[dir] ?: synchronized(folders) {
+        folders[dir] ?: run {
+            val id = if (dir == "nativeWii") nat else entries(dir.substringBeforeLast('/'))[dir.substringAfterLast('/')]?.takeIf { it.dir }?.id
+            (if (id == null) emptyMap() else children(id).associateBy { it.name }).also { folders[dir] = it }
+        }
+    }
+    override fun soundFiles(dir: String): List<String> = entries(dir).values.filter { !it.dir }.map { it.name }.sortedWith(JsCollator)
 
-    override fun readRaw(path: String): ByteArray? = uri(path)?.let { u -> resolver.openInputStream(u)?.use { it.readBytes() } }
+    private fun doc(path: String): String? = docs[path] ?: if (path.startsWith(SOUND_DIR)) entries(path.substringBeforeLast('/'))[path.substringAfterLast('/')]?.takeIf { !it.dir }?.id else null
+    private fun uri(path: String): Uri? = doc(path)?.let { DocumentsContract.buildDocumentUriUsingTree(tree, it) }
+
+    override fun readRaw(path: String): ByteArray? = if (path.startsWith(SOUND_DIR)) readRange(path, 0, Int.MAX_VALUE) else uri(path)?.let { u -> resolver.openInputStream(u)?.use { it.readBytes() } }
 
     override fun readRange(path: String, off: Long, len: Int): ByteArray? {
         val u = uri(path) ?: return null
@@ -65,7 +79,7 @@ class SafFolderGame(context: Context, private val tree: Uri, override val label:
                 val buf = ByteBuffer.allocate(minOf(len.toLong(), size - off).toInt())
                 var p = off
                 while (buf.hasRemaining()) { val k = ch.read(buf, p); if (k <= 0) break; p += k }
-                return buf.array().copyOf(buf.position())
+                return if (buf.hasRemaining()) buf.array().copyOf(buf.position()) else buf.array()
             }
         }
         return null

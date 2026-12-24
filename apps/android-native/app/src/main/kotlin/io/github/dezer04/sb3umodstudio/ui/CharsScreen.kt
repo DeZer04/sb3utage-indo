@@ -1,5 +1,5 @@
 // Karakter on a phone (index.html #studio, phone layout): the 3D view with its toolbar on top, the panel below with the
-// tabs Karakter (the list), Tekstur (the model's textures and the tools) and Senjata (weapon swap). The panel's handle
+// tabs Karakter (the list), Tekstur (the model's textures and the tools), Senjata (weapon swap), Model 3D and Suara. The handle
 // switches it between small, half and full.
 package io.github.dezer04.sb3umodstudio.ui
 
@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
@@ -45,6 +46,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,16 +68,17 @@ fun CharsScreen(ui: UiState, a: StudioActions) {
         }
         Column(Modifier.then(if (ui.sheet == "peek") Modifier.height(132.dp) else Modifier.weight(1f)).fillMaxWidth().background(c.paper)) {
             // the sheet handle
-            Box(Modifier.fillMaxWidth().clickable { a.cycleSheet() }.padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().clickable { a.cycleSheet() }.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
                 Box(Modifier.size(44.dp, 5.dp).clip(RoundedCornerShape(3.dp)).background(c.line))
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                for ((t, label, icon) in listOf(Triple("chars", "Karakter", "users"), Triple("tex", "Tekstur", "palette"), Triple("wep", "Senjata", "sword"))) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                for ((t, label, icon) in listOf(Triple("chars", "Karakter", "users"), Triple("tex", "Tekstur", "palette"), Triple("wep", "Senjata", "sword"), Triple("m3d", "Model 3D", "box"), Triple("suara", "Suara", "volume-2"))) {
                     val on = ui.panelTab == t
-                    Row(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (on) c.crimsonWash else Color.Transparent).clickable { a.showTab(t) }
-                        .padding(vertical = 8.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                        Ico(icon, Modifier.size(16.dp), if (on) c.crimson else c.muted); Text(" $label", color = if (on) c.crimson else c.ink, fontSize = 13.sp,
-                            fontWeight = if (on) FontWeight.SemiBold else null)
+                    // the icon over the word: five tabs fit a 360 dp phone
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (on) c.crimsonWash else Color.Transparent).selectable(on, role = Role.Tab) { a.showTab(t) }
+                        .heightIn(min = 50.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
+                        Ico(icon, Modifier.size(18.dp), if (on) c.crimson else c.muted); Text(label, color = if (on) c.crimson else c.ink, fontSize = 12.sp,
+                            fontWeight = if (on) FontWeight.SemiBold else null, maxLines = 1, softWrap = false, lineHeight = 15.sp)
                     }
                 }
             }
@@ -84,6 +87,8 @@ fun CharsScreen(ui: UiState, a: StudioActions) {
                 when (ui.panelTab) {
                     "chars" -> CharList(ui, a)
                     "tex" -> TexPanel(ui, a)
+                    "m3d" -> Model3dPanel(ui, a)
+                    "suara" -> SuaraPanel(ui, a)
                     else -> WeaponPanel(ui, a)
                 }
             }
@@ -102,8 +107,11 @@ private fun Stage(ui: UiState, modifier: Modifier) {
                 Ico("user", Modifier.size(40.dp), c.onStageMuted); Spacer(Modifier.height(8.dp)); Text(m, color = c.onStageMuted, fontSize = 14.sp)
             }
         }
-        if (ui.panelTab == "tex" && ui.tex != null && ui.region != Region.ALL) {
-            Text(ui.region.hint, Modifier.align(Alignment.TopCenter).padding(8.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xCC000000))
+        val hint = if (ui.panelTab == "tex" && ui.tex != null && ui.region != Region.ALL) ui.region.hint
+            else if (ui.panelTab == "m3d" && ui.imp != null && ui.impDrag) when (ui.impMode) { "move" -> "Seret untuk menggeser"; "turn" -> "Seret untuk memutar"; else -> "Seret ke atas atau ke bawah: skala" }
+            else if (ui.panelTab == "m3d" && ui.light != null) "Ketuk bagian yang mau diringankan" else null
+        if (hint != null) {
+            Text(hint, Modifier.align(Alignment.TopCenter).padding(8.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xCC000000))
                 .padding(horizontal = 10.dp, vertical = 4.dp), color = c.highlight, fontSize = 12.sp)
         }
         if (ui.wepInfo.isNotEmpty()) Text(ui.wepInfo, Modifier.align(Alignment.BottomStart).padding(6.dp), color = c.onStageMuted, fontSize = 11.sp, maxLines = 2,
@@ -121,8 +129,8 @@ private fun Toolbar(ui: UiState, a: StudioActions) {
             // Gerakan
             var open by remember { mutableStateOf(false) }
             Box(Modifier.weight(1f)) {
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Color(0x33FFFFFF)).clickable(ui.motionGroups.isNotEmpty()) { open = true }
-                    .padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x33FFFFFF)).clickable(ui.motionGroups.isNotEmpty()) { open = true }
+                    .padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(ui.motionLabel, Modifier.weight(1f), color = c.onStage, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Ico("chevron-down", Modifier.size(14.dp), c.onStageMuted)
                 }
@@ -168,7 +176,7 @@ private fun CharList(ui: UiState, a: StudioActions) {
             items(list, key = { it.pl }) { ch ->
                 val open = ch.pl in ui.openChars
                 Column(Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(10.dp)).background(if (open) c.surface2 else Color.Transparent)) {
-                    Row(Modifier.fillMaxWidth().clickable { a.toggleChar(ch.pl) }.padding(horizontal = 10.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().clickable { a.toggleChar(ch.pl) }.heightIn(min = 48.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(ch.id, color = c.muted, fontSize = 12.sp, modifier = Modifier.width(28.dp))
                         Txt(ch.name, Modifier.weight(1f))
                         Ico(if (open) "chevron-down" else "chevron-right", Modifier.size(16.dp), c.muted)
@@ -184,7 +192,7 @@ private fun CharList(ui: UiState, a: StudioActions) {
                                 for (m in g.models) {
                                     val on = ui.model?.path == m.path && ui.model?.rmd == m.rmd
                                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if (on) c.crimsonWash else Color.Transparent)
-                                        .clickable { a.openModel(m) }.padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        .clickable { a.openModel(m) }.heightIn(min = 48.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Txt(m.label, Modifier.weight(1f), size = 14.sp, color = if (on) c.crimson else c.ink)
                                         if (m.path in ui.editedPaths) Text("● ", color = c.crimson, fontSize = 12.sp)
                                         Txt(m.file(ch.pl), size = 11.sp, muted = true)

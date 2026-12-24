@@ -78,6 +78,12 @@ class ViewerCamera(var fov: Double = 30.0, var aspect: Double = 1.0, var near: D
     fun dolly(scale: Double) {
         for (k in 0..2) position[k] = target[k] + (position[k] - target[k]) * scale.coerceIn(0.05, 20.0)
     }
+    /** a move on the screen (fractions of the view's height, y down) as a move in the scene at the target's distance */
+    fun screenMove(dx: Double, dy: Double): DoubleArray {
+        val v = view(); val dist = Math.sqrt((0..2).sumOf { (position[it] - target[it]) * (position[it] - target[it]) })
+        val h = 2 * dist * Math.tan(Math.PI / 180 * fov / 2)
+        return DoubleArray(3) { k -> (dx * v[k * 4] - dy * v[k * 4 + 1]) * h }
+    }
     /** screen-space pan by a fraction of the view height */
     fun pan(dx: Double, dy: Double) {
         val v = view()

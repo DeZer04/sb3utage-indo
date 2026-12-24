@@ -39,7 +39,7 @@ export function readMix(doc) {
   }
   return { ops };
 }
-function writeMix(doc, mix) {
+export function writeMix(doc, mix) {
   let n = 1;
   for (const o of mix.ops) n += o.op === 5 ? 5 : 4 + 6 * o.w.length;
   const d = new Uint8Array(n);
@@ -52,6 +52,42 @@ function writeMix(doc, mix) {
   }
   d[p] = 1;
   setDef(doc, 'NodeMix', d);
+}
+/**
+ * The envelopes (blends of bones) of a model, looked up by what they blend. w: [[bone matrix, weight]] sorted by the
+ * matrix, summing to 1. idFor() gives the matrix number of one, new when the model has none like it: in a place of
+ * `free` (numbers nothing uses any more) or at the end. Bones a new one needs are computed before every envelope.
+ */
+export class Envelopes {
+  constructor(doc, bones = boneTable(doc)) {
+    this.doc = doc; this.bones = bones; this.mix = readMix(doc); this.made = 0; this.free = [];
+    this.byKey = new Map();
+    for (const o of this.mix.ops) if (o.op === 3) this.byKey.set(this.key(o.w.slice().sort((a, b) => a[0] - b[0])), o.mtx);
+    this.op5 = new Set(this.mix.ops.filter(o => o.op === 5).map(o => o.mtx));
+  }
+  key(w) { return w.map(([m, x]) => `${m}:${x.toFixed(3)}`).join('|'); }
+  find(w) { return this.byKey.get(this.key(w)); }
+  idFor(w) {
+    const key = this.key(w);
+    let id = this.byKey.get(key);
+    if (id !== undefined) { const f = this.free.indexOf(id); if (f >= 0) this.free.splice(f, 1); return id; }
+    const { doc, mix } = this;
+    if (this.free.length) {
+      id = this.free.shift();
+      const o = mix.ops.find(x => x.op === 3 && x.mtx === id);
+      for (const [k, v] of this.byKey) if (v === id) this.byKey.delete(k);
+      o.w = w;
+    } else { id = doc.mtx.length; doc.mtx.push(-1); mix.ops.push({ op: 3, mtx: id, w }); }
+    this.byKey.set(key, id); this.made++;
+    for (const [m] of w) if (!this.op5.has(m)) {
+      const at = mix.ops.findIndex(o => o.op === 3);
+      mix.ops.splice(at < 0 ? mix.ops.length : at, 0, { op: 5, mtx: m, bone: this.bones.find(x => x.mtx === m).index });
+      this.op5.add(m);
+    }
+    return id;
+  }
+  /** into the document, with room for matrix numbers up to `top` */
+  save(top = -1) { if (this.made) writeMix(this.doc, this.mix); if (top >= be32(this.doc.info, 0x1C)) put32(this.doc.info, 0x1C, this.doc.mtx.length); }
 }
 function setDef(doc, name, data) {
   const i = defIndex(doc, name);
@@ -111,7 +147,7 @@ function recount(doc) {
   put32(doc.info, 0x10, v); put32(doc.info, 0x14, f);
 }
 /** grow the MDL0 info box and the DMR bounds (+0x160 sphere, +0x170 / +0x180 box) to hold model-space points */
-function growBounds(doc, min, max) {
+export function growBounds(doc, min, max) {
   const I = doc.info;
   const lo = [0, 1, 2].map(k => Math.min(f32(I, 0x28 + 4 * k), min[k])), hi = [0, 1, 2].map(k => Math.max(f32(I, 0x34 + 4 * k), max[k]));
   lo.forEach((v, k) => putf32(I, 0x28 + 4 * k, v)); hi.forEach((v, k) => putf32(I, 0x34 + 4 * k, v));
@@ -272,13 +308,9 @@ export function addMesh(doc, mesh, opts = {}) {
   }
   // ---- the matrix of every vertex: a bone's own matrix, or an envelope (existing or new)
   const maxInf = Math.max(1, Math.min(4, opts.maxInfluences || 4));
-  const mix = readMix(doc);
-  const envKey = w => w.map(([m, x]) => `${m}:${x.toFixed(3)}`).join('|');
-  const envByKey = new Map();
-  for (const o of mix.ops) if (o.op === 3) envByKey.set(envKey(o.w.slice().sort((a, b) => a[0] - b[0])), o.mtx);
-  const op5 = new Set(mix.ops.filter(o => o.op === 5).map(o => o.mtx));
+  const env = new Envelopes(doc, bones), mix = env.mix;
   const vMtx = new Int32Array(nv);
-  let envNew = 0, rigidBone = -1;
+  let rigidBone = -1;
   if (single) {
     rigidBone = mesh.bone ?? (joints ? joints[0] : bones.findIndex(b => b.mtx === s32(ref.head, 0x08)));
     vMtx.fill(bones[rigidBone] ? bones[rigidBone].mtx : s32(ref.head, 0x08));
@@ -299,22 +331,9 @@ export function addMesh(doc, mesh, opts = {}) {
     const tot = q.reduce((s, x) => s + x[1], 0);
     q[0][1] += 100 - tot;
     if (q.length === 1) { vMtx[v] = bones[q[0][0]].mtx; continue; }
-    const w = q.map(([b, x]) => [bones[b].mtx, x / 100]).sort((a, b) => a[0] - b[0]);
-    const key = envKey(w);
-    let id = envByKey.get(key);
-    if (id === undefined) {
-      id = doc.mtx.length; doc.mtx.push(-1);
-      mix.ops.push({ op: 3, mtx: id, w });
-      envByKey.set(key, id); envNew++;
-      for (const [m] of w) if (!op5.has(m)) {
-        const b = bones.find(x => x.mtx === m);
-        const at = mix.ops.findIndex(o => o.op === 3);
-        mix.ops.splice(at < 0 ? mix.ops.length : at, 0, { op: 5, mtx: m, bone: b.index });
-        op5.add(m);
-      }
-    }
-    vMtx[v] = id;
+    vMtx[v] = env.idFor(q.map(([b, x]) => [bones[b].mtx, x / 100]).sort((a, b) => a[0] - b[0]));
   }
+  const envNew = env.made;
   if (envNew) writeMix(doc, mix);
   // ---- positions / normals in the space of their matrix
   const isEnv = new Set(mix.ops.filter(o => o.op === 3).map(o => o.mtx));

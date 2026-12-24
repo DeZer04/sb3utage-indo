@@ -1,0 +1,4 @@
+# build output and dependencies
+/node_modules/
+/web/
+/dist/

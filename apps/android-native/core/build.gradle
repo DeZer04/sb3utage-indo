@@ -11,10 +11,16 @@ dependencies {
 
 test {
     maxHeapSize = '640m'
+    // the mod check words out-of-bounds errors from their message; HotSpot drops it after many throws, Android does not
+    jvmArgs '-XX:-OmitStackTraceInFastThrow'
     // game files for the golden tests (read-only); the tests skip when they are missing
     systemProperty 'sb3u.files', System.getenv('SB3U_FILES') ?: 'F:/utage/extracted/DATA/files'
     systemProperty 'sb3u.golden', file('src/test/resources/golden').absolutePath
     // the Khronos reference compiler for the GLSL ES 3.00 check of the viewer's shaders (skipped when missing)
     systemProperty 'sb3u.glslang', System.getenv('GLSLANG') ?: 'F:/tools/glslang/16.7.0/bin/glslang.exe'
+    // the simplifier of "Ringankan" built for the PC (disc/src/test/host/build_mesh_dll.sh; its tests are skipped when missing)
+    systemProperty 'sb3u.meshdll', rootProject.file('disc/build/host/sb3ums_mesh.dll').absolutePath
+    // the repository: packages made here are checked by its tools/modstudio/verify_mod.mjs (node; skipped when missing)
+    systemProperty 'sb3u.repo', rootProject.file('../..').absolutePath
     testLogging { events 'failed', 'skipped'; exceptionFormat 'full'; showStandardStreams = false }
 }

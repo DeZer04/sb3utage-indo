@@ -37,7 +37,7 @@ fun StartScreen(ui: UiState, a: StudioActions) {
             append("Mod Studio ")
             withStyle(SpanStyle(color = c.crimson, fontStyle = FontStyle.Italic)) { append("Utage") }
         }, color = c.ink, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-        Txt("Lihat karakter dan semua tekstur Sengoku BASARA 3 Utage, ubah warna atau ganti tekstur, tukar senjata, lalu ekspor paket .sb3umod untuk aplikasi SB3Utage atau Dolphin.", muted = true, size = 15.sp)
+        Txt("Lihat karakter dan semua tekstur Sengoku BASARA 3 Utage, ubah warna atau ganti tekstur, pasang model 3D dari Blender, tukar senjata, ganti suara dan musik, lalu ekspor paket .sb3umod untuk aplikasi SB3Utage atau Dolphin.", muted = true, size = 15.sp)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Ghost("Baru pertama kali? Baca panduannya", "lightbulb") { a.openLink(PANDUAN) }
         }
@@ -66,10 +66,13 @@ fun StartScreen(ui: UiState, a: StudioActions) {
             Txt("• Zip Tes di Dolphin (Riivolution) untuk Dolphin dan Wii, yang juga bisa disalin ke folder SB3Utage/Riivolution di HP.", size = 13.sp)
             Txt("• Paket tekstur HD: untuk folder Load/Textures di Dolphin, atau di SB3Utage lewat Pengaturan › Tekstur.", size = 13.sp)
             Txt("• $LATER_NOTE", size = 13.sp, color = c.warn)
+            Quiet("Buka versi web", "external-link") { a.openLink(WEB_STUDIO) }
         }
         Card("Warna & tekstur", "palette", "Ubah warna per bagian model, atau ekspor tekstur ke PNG, edit di aplikasi gambar, lalu impor lagi.", Modifier.fillMaxWidth())
+        Card("Model 3D", "box", "Aksesori baru atau pengganti satu bagian dari file .glb (Blender), dan Ringankan untuk model yang terlalu berat.", Modifier.fillMaxWidth())
         Card("Tukar senjata", "swords", "Pasang model senjata dari set lain ke slot senjata karakter; teksturnya ikut dipindah.", Modifier.fillMaxWidth())
-        Card("Ekspor mod", "package", "Paket .sb3umod untuk menu Mods aplikasi SB3Utage, zip untuk mencoba di Dolphin, atau paket tekstur HD.", Modifier.fillMaxWidth())
+        Card("Suara & musik", "volume-2", "Dengarkan suara karakter, musik dan cutscene, lalu ganti dengan file atau rekamanmu sendiri.", Modifier.fillMaxWidth())
+        Card("Ekspor mod", "package", "Diperiksa dulu supaya tidak membuat game crash, lalu jadi paket .sb3umod untuk aplikasi SB3Utage dan Library Mod, zip untuk Dolphin, atau paket tekstur HD.", Modifier.fillMaxWidth())
         Row(verticalAlignment = Alignment.Top) {
             Ico("shield-check", Modifier.size(16.dp).padding(top = 2.dp), c.ok)
             Txt("  File game tidak diunggah ke mana pun. Paket mod hanya berisi selisih dari disc asli, jadi aman dibagikan.", size = 13.sp, muted = true)

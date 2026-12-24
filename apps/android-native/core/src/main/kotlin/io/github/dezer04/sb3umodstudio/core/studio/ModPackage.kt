@@ -3,15 +3,23 @@
 // the Dolphin texture zip, and opening a .sb3umod back into the studio.
 package io.github.dezer04.sb3umodstudio.core.studio
 
+import io.github.dezer04.sb3umodstudio.core.Answer
 import io.github.dezer04.sb3umodstudio.core.Arc
 import io.github.dezer04.sb3umodstudio.core.ArcTypes
 import io.github.dezer04.sb3umodstudio.core.Dolphin
 import io.github.dezer04.sb3umodstudio.core.Fflate
 import io.github.dezer04.sb3umodstudio.core.Gltf
 import io.github.dezer04.sb3umodstudio.core.HeadRow
+import io.github.dezer04.sb3umodstudio.core.HeavyModel
+import io.github.dezer04.sb3umodstudio.core.LmtDoc
 import io.github.dezer04.sb3umodstudio.core.Sb3umod
+import io.github.dezer04.sb3umodstudio.core.SoundList
 import io.github.dezer04.sb3umodstudio.core.Tex
 import io.github.dezer04.sb3umodstudio.core.TexIndexData
+import io.github.dezer04.sb3umodstudio.core.Verify
+import io.github.dezer04.sb3umodstudio.core.VerifyResult
+import io.github.dezer04.sb3umodstudio.core.VerifyRun
+import io.github.dezer04.sb3umodstudio.core.idFixed
 
 /** the Info step (the form fields, trimmed when read) */
 data class ModForm(val id: String = "", val name: String = "", val version: String = "1.0", val author: String = "", val description: String = "", val license: String = "")
@@ -26,22 +34,37 @@ class HdReport(val tags: List<String>, val differ: List<Triple<String, String, S
                val conflicts: List<Triple<String, String, String>>, val ui: Int, val mipFiles: Int)
 class HdPack(val files: LinkedHashMap<String, ByteArray>, val report: HdReport)
 
-class Checked(val pkg: Sb3umod.Built, val check: Sb3umod.Applied, val notes: List<String>, val stamp: String, val hdWarn: List<String>?) {
-    /** the Periksa report lines */
+class Checked(val pkg: Sb3umod.Built, val check: Sb3umod.Applied, val notes: List<String>, val stamp: String, val hdWarn: List<String>?, val verify: VerifyResult? = null) {
+    /** the data check in plain words; null when it could not run */
+    val answer: Answer? get() = verify?.answer
+    val level: String get() = answer?.level ?: "ok"
+    /** models with far more polygons than the original ones, the heaviest first */
+    val heavy: List<HeavyModel> get() = Verify.heavyModels(pkg.manifest)
+
+    /** the folded "Rincian" of the report: what to do, the notes, the package, its files, every finding */
     @Suppress("UNCHECKED_CAST")
-    fun report(previewIncluded: Boolean): List<String> {
+    fun details(previewIncluded: Boolean): List<String> {
         val m = pkg.manifest; val b = m["bases"] as Map<String, Any?>; val tested = (b["tested"] as List<Any?>).map { it.toString() }
         val files = m["files"] as List<Map<String, Any?>>
-        return listOf("Lolos: paket diterapkan ulang ke game-mu tanpa masalah.",
-            "${m["name"]} ${m["version"]} · ${m["id"]} · ${files.size} file · ${CharTex.fx(pkg.bytes.size / 1024.0, 0)} KB" + if (previewIncluded) " · preview.jpg" else "",
-            "Base: ${if (b["any"] == true) "semua" else "hanya " + tested.joinToString(", ")} · diuji: ${tested.joinToString(", ").ifEmpty { "-" }}") +
+        return (answer?.list?.map { "${it.what} ${it.todo}" } ?: emptyList()) + notes +
+            listOf("${m["name"]} ${m["version"]} · ${m["id"]} · ${files.size} file · ${CharTex.fx(pkg.bytes.size / 1024.0, 0)} KB" + if (previewIncluded) " · preview.jpg" else "",
+                "Base: ${if (b["any"] == true) "semua" else "hanya " + tested.joinToString(", ")} · diuji: ${tested.joinToString(", ").ifEmpty { "-" }}") +
             files.map { f -> "${(f["path"] as String).removePrefix("nativeWii/rom/")} · ${if (f["kind"] == "arc") "${(f["members"] as? List<*>)?.size ?: 0} member" else f["op"]}" } +
-            pkg.copies.map { "+ salinan: $it" } + notes
+            pkg.copies.map { "+ salinan: $it" } + (verify?.findings?.map { f -> (if (f.where.isNotEmpty()) f.where + ": " else "") + f.text } ?: emptyList())
     }
+    /** the sentence over it */
+    val headline: String get() = answer?.let { "${it.title}. ${it.text}" } ?: "Paket bisa dipasang."
+    /** the question before a mod that will crash the game is saved; null: nothing to ask */
+    val question: String? get() = answer?.takeIf { it.level == "crash" }?.let { a -> "${a.title}. ${a.text}\n\n${a.list.joinToString("\n") { "- ${it.what} ${it.todo}" }}\n\nTetap simpan?" }
 }
 
-class OpenedPackage(val manifest: Map<String, Any?>, val files: Int, val preview: ByteArray?, val form: ModForm, val tested: List<String>?, val basesOnly: Boolean?) {
+class OpenedPackage(val manifest: Map<String, Any?>, val files: Int, val preview: ByteArray?, val form: ModForm, val tested: List<String>?, val basesOnly: Boolean?,
+                    /** motions of an older Mod Studio that were repaired: "pl008 (3 gerak)" */ val repaired: List<String> = emptyList()) {
     val name: String get() = "${manifest["name"]} ${manifest["version"]}"
+    val log: List<String> get() = (if (repaired.isEmpty()) emptyList() else listOf("Gerakan dari Mod Studio lama diperbaiki (kode key disesuaikan dengan cara game membacanya): ${repaired.joinToString(", ")}. " +
+        "Ekspor paket ini lagi dengan versi lebih tinggi. Gerak yang dulu dipercepat, dipotong, atau diubah posenya bisa sedikit meleset; untuk hasil tepat, Kembalikan gerak itu lalu ulangi perubahannya.")) +
+        "Paket $name dibuka: $files file."
+    val toast: String get() = "Paket $name dibuka: $files file." + if (repaired.isNotEmpty()) " Gerakan dari Mod Studio lama diperbaiki (${repaired.size} file); ekspor lagi." else ""
 }
 
 object ModPackage {
@@ -152,10 +175,22 @@ object ModPackage {
         return out
     }
 
-    /** makePackage: built and applied again to the player's game; throws with the studio's messages */
+    /** Library Mod: the biggest package it takes, and the page where the maker picks the file */
+    const val LIBRARY_MAX = 64 shl 20
+    /** 12,3 MB (toLocaleString id-ID, at most one digit) */
+    fun mb(n: Long): String { val v = idFixed(n / 1048576.0, 1).removeSuffix(",0"); return "$v MB" }
+    const val LIBRARY_URL = "https://basaraserver.ai.id/kreator/kirim"
+    /** why a checked mod can't be sent to the library (null: it can) */
+    fun sendProblem(c: Checked): String? {
+        val a = c.answer
+        return if (c.pkg.bytes.size > LIBRARY_MAX) "Mod ini ${CharTex.fx(c.pkg.bytes.size / 1048576.0, 0)} MB. Library Mod menerima paling besar 64 MB."
+            else if (a != null && a.level == "crash") "${a.title}. ${a.text} Perbaiki dulu sebelum dikirim." else null
+    }
+
+    /** makePackage: built, applied again to the player's game and checked; throws with the studio's messages */
     fun make(s: Studio, form: ModForm, o: ModOptions, index: TexIndexData?, progress: (String) -> Unit = {}): Checked {
         val st = stamp(s, form, o)
-        if (s.edits.isEmpty() && !(o.texMode == "b" && s.hd.isNotEmpty())) throw IllegalArgumentException("Belum ada perubahan untuk diekspor.")
+        if (s.edits.isEmpty() && s.sounds.isEmpty() && !(o.texMode == "b" && s.hd.isNotEmpty())) throw IllegalArgumentException("Belum ada perubahan untuk diekspor.")
         if (s.game.original == false) throw IllegalArgumentException("Game yang dibuka \"${s.game.known ?: "bukan dump asli"}\". Paket .sb3umod berisi selisih dari disc ASLI: buka dump asli Jepang (RVZ/ISO yang belum dipatch).")
         val meta = readMeta(form, o)
         var edits: Map<String, Arc> = s.edits
@@ -186,16 +221,20 @@ object ModPackage {
             }
             hdWarn = warns
         } else {
-            val hdOnly = s.hd.values.count { !it.inMember }       // larger pictures kept only for the HD pack
+            val hdOnly = s.hd.values.count { !it.inMember && !it.added }       // larger pictures kept only for the HD pack (a new texture is in the ARC)
             if (hdOnly > 0) notes.add("$hdOnly tekstur ukuran HD tidak ikut (pilih \"Paket tekstur HD\" di langkah Perubahan).")
         }
         o.preview?.let { extra["preview.jpg"] = it }
-        val heads = copyHeads(s, edits, index, progress)
-        val pkg = Sb3umod.buildPackage(meta, edits, s.game, log = progress, heads = heads, extra = extra)
+        val pkg = Sb3umod.buildPackage(meta, edits, s.game, log = progress, heads = { copyHeads(s, edits, index, progress) }, extra = extra, whole = s.sounds.mapValues { (_, e) -> e.data::bytes })
+        if (s.sounds.isNotEmpty()) notes.add("Suara: ${s.sounds.size} file, ${mb(s.sound.bytes)}.")
+        if (pkg.bytes.size > LIBRARY_MAX) notes.add("Mod ini ${mb(pkg.bytes.size.toLong())}. Mod Library menerima paling besar ${LIBRARY_MAX shr 20} MB: kurangi atau perpendek lagunya kalau mau dikirim ke sana.")
         progress("Memeriksa paket (diterapkan ulang ke game)…")
         val check = Sb3umod.applyPackages(s.game, listOf(Sb3umod.readPackage(pkg.bytes)))
         if (check.refused.isNotEmpty()) throw IllegalArgumentException("Paket gagal diperiksa: " + check.refused[0].second)
-        return Checked(pkg, check, notes, st, hdWarn)
+        // the same data check a moderator runs: what would crash the game is told before the mod is saved
+        var verify: VerifyResult? = null
+        try { verify = VerifyRun.run(pkg.bytes, s.game, onProgress = { progress("Memeriksa isi mod…") }) } catch (e: Exception) { notes.add("Data mod belum diperiksa: ${e.message}") }
+        return Checked(pkg, check, notes, st, hdWarn, verify)
     }
 
     /** the .sb3umod's file name */
@@ -241,21 +280,32 @@ object ModPackage {
         val res = Sb3umod.applyPackages(s.game, listOf(p))
         if (res.refused.isNotEmpty()) throw IllegalArgumentException(res.refused[0].second)
         val id = p.manifest["id"]; val ver = p.manifest["version"]
+        // motions written by Mod Studio up to 1.0.3-beta (key codes the game reads differently: joints spin) are
+        // re-quantised to the game's codes here, so the package exported again is fixed
+        val repaired = ArrayList<String>()
         s.record("Buka paket $id $ver") {
             for ((path, b) in res.files) {
-                s.edits[path] = Arc.parse(b)
+                if (SoundList.isSoundPath(path)) { s.sound.opened(path, b, "dari paket $id $ver"); continue }
+                val arc = Arc.parse(b); val fixed = LmtDoc.repairArc(arc)
+                s.edits[path] = arc
                 val n = LinkedHashMap<String, String>()
                 val fe = (p.manifest["files"] as List<Map<String, Any?>>).firstOrNull { it["path"] == path }
                 for (m in (fe?.get("members") as? List<Map<String, Any?>>) ?: emptyList())
                     n[(m["member"] as String) + ":" + java.lang.Long.parseLong(m["type"] as String, 16)] = "dari paket $id $ver"
+                for (f in fixed) {
+                    val k = Studio.key(f.member.name, f.member.type)
+                    n[k] = (n[k] ?: "diubah") + "; ${f.motions} gerak diperbaiki (kode Mod Studio lama)"
+                    repaired.add("${f.member.short} (${f.motions} gerak)")
+                }
                 s.notes[path] = n
                 s.pruneEdits(path)
             }
+            s.sound.resync()                                     // a package that replaces a song but forgot the song lists
         }
         fun str(k: String) = p.manifest[k]?.toString() ?: ""
         val bases = p.manifest["bases"] as? Map<String, Any?>
         val tested = (bases?.get("tested") as? List<Any?>)?.map { it.toString() }
         return OpenedPackage(p.manifest, res.files.size, p.files["preview.jpg"], ModForm(str("id"), str("name"), str("version"), str("author"), str("description"), str("license")),
-            tested, bases?.let { it["any"] == false })
+            tested, bases?.let { it["any"] == false }, repaired)
     }
 }

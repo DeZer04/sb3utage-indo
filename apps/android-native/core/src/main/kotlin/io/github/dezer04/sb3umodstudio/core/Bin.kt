@@ -23,6 +23,7 @@ fun ByteArray.putf32(o: Int, v: Double) = putf32(o, v.toFloat())
 
 /** zero-terminated latin-1 string at o */
 fun ByteArray.cstr(o: Int, end: Int = size): String {
+    if (o > size && Guard.strict) throw Outside(o.toLong(), 0, size.toLong())
     var e = o
     while (e < end && this[e].toInt() != 0) e++
     val sb = StringBuilder(e - o)

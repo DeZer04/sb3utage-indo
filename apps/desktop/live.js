@@ -8,7 +8,8 @@
 //     session.json      protocol 1, the profile folder, copy_saves, lang
 //     requests\         <n>.sb3umod (the mod's files now) or <n>.none (no files), stop     -> the launcher
 //     textures\         the live texture pack (Dolphin names), first of the game's packs
-//     live\cmd\s<n>.cmd "op=textures": the game indexes the pack again (runtime live_preview.cpp)
+//     live\cmd\s<n>.cmd "op=textures": the game indexes the pack again (runtime live_preview.cpp); "op=reload": the
+//                       game makes its battle again, which loads the swapped files ("Muat ulang karakter")
 //     launcher.json, live\status.txt                                                  <- read twice a second
 // The profile is %LOCALAPPDATA%\SB3Utage Mod Studio\live-profile (kept: its shader cache makes the next start quick).
 // A session ends when the game is closed, on Hentikan, or when the app quits; its folder is deleted then, and stale
@@ -99,10 +100,18 @@ function writeTextures(files, removed, reload) {
   if (reload && (names.length || (removed || []).length)) writeWhole(inSession('live', 'cmd', 's' + seq() + '.cmd'), 'op=textures\n');
 }
 
+/** the request's name (launcher.json shows it as "request" once the launcher takes it) */
 function writeRequest(bytes) {
-  if (bytes == null) { fs.writeFileSync(inSession('requests', seq() + '.none'), ''); return; }
+  const name = seq();
+  if (bytes == null) { fs.writeFileSync(inSession('requests', name + '.none'), ''); return name; }
   if (!ArrayBuffer.isView(bytes) || bytes.byteLength > MAX_PACKAGE) throw new Error('Paket tidak sah.');
-  writeWhole(inSession('requests', seq() + '.sb3umod'), bytes);
+  writeWhole(inSession('requests', name + '.sb3umod'), bytes);
+  return name;
+}
+
+/** "Muat ulang karakter": the game makes its battle again, which loads the swapped files (runtime live_preview.cpp) */
+function writeReload() {
+  writeWhole(inSession('live', 'cmd', 's' + seq() + '.cmd'), 'op=reload\n');
 }
 
 function readKv(file) {
@@ -220,7 +229,11 @@ function init(getWindow) {
   });
   handle('live:apply', bytes => {
     if (!S || S.ended) throw new Error('Game pratinjau tidak berjalan.');
-    writeRequest(bytes);
+    return writeRequest(bytes);
+  });
+  handle('live:reload', () => {
+    if (!S || S.ended) throw new Error('Game pratinjau tidak berjalan.');
+    writeReload();
     return true;
   });
   handle('live:stop', () => stop());

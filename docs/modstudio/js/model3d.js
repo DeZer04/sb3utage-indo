@@ -12,6 +12,8 @@ import { readDraws, writeDraws, hideObject, removeObject, objIndex, matIndex } f
 import { mergeImport, encodeTexture, applyImport } from './m3dmesh.js';
 import { exportGlb, readGlb, gltfPrimitives, gltfImage, gltfUnit } from './gltf.js';
 import { fileToRgba } from './paint.js';
+import { initTools } from './m3dtools.js';
+import { heavyFrom } from './m3dlight.js';
 import { esc, icon } from './shell.js';
 
 const $ = id => document.getElementById(id);
@@ -21,6 +23,7 @@ const LIMIT_VERTS = 65535;
 export function initModel3D(ctx) {
   const { S, busy, busyText, getArc, record, renderEdits, markEdited, openModel, toast, toastErr, download, afterEditToast } = ctx;
   const M = { imp: null, preview: null, gizmo: null, helper: null, base: null };
+  const tools = initTools(ctx);
 
   // ---------------------------------------------------------------------------------------------- model opened
   function modelOpened() {
@@ -29,6 +32,17 @@ export function initModel3D(ctx) {
     if (!v) return;
     renderParts(); renderBudget(); fillSelects();
     if (M.imp) { analyse(); buildPreview(); }
+    tools.modelOpened();
+  }
+  /** a model of the mod that the studio and the mod library call heavy: said here, with the way out */
+  async function renderHeavy(size) {
+    const v = S.view, box = $('m3dHeavy');
+    box.hidden = true;
+    const orig = size ? (await tools.original()).size : 0;
+    if (S.view !== v || !orig || size < heavyFrom(orig)) return;
+    box.hidden = false;
+    box.innerHTML = `${icon('triangle-alert')}<span class="grow"><b>Model berat:</b> ${(size / orig).toFixed(1).replace('.', ',')} kali ukuran aslinya. Di HP dengan RAM kecil bisa lambat.</span><button class="btn quiet sm" type="button">Ringankan</button>`;
+    box.querySelector('button').onclick = () => tools.openTool('light');
   }
 
   function renderBudget(extra = null) {
@@ -39,6 +53,7 @@ export function initModel3D(ctx) {
     for (const o of m.objects) { tris += o.tris; verts += o.geometry.pos.length / 3; }
     const arc = S.edits.get(v.path), cur = arc ? arc.get(v.rmd, TYPES.RMD) : null;
     const size = cur ? cur.size : null;
+    renderHeavy(size).catch(e => console.warn(e));
     const add = extra ? ` <span class="m3d-plus">+${extra.tris} segitiga</span>` : '';
     const meter = (label, val, max, unit, warnAt) => {
       const pct = Math.min(100, Math.round(val / max * 100));
@@ -230,7 +245,7 @@ export function initModel3D(ctx) {
     if (noUV) out.push(['w', `${noUV} mesh tanpa UV: teksturnya akan tampil satu warna. Buat UV di Blender (U › Smart UV Project).`]);
     if (noN) out.push(['i', 'Normal tidak ada: dihitung otomatis.']);
     if (verts > LIMIT_VERTS) out.push(['e', `${verts.toLocaleString('id-ID')} titik: lebih dari ${LIMIT_VERTS.toLocaleString('id-ID')} per objek tidak bisa. Kurangi (Decimate di Blender).`]);
-    else if (tris > 6000) out.push(['w', `${tris.toLocaleString('id-ID')} segitiga: berat untuk Wii (seluruh karakter ±6.000–10.000). Pertimbangkan Decimate.`]);
+    else if (tris > 6000) out.push(['w', `${tris.toLocaleString('id-ID')} segitiga: berat untuk Wii (seluruh karakter ±6.000–10.000). Setelah masuk, kurangi dengan Ringankan.`]);
     if ($('m3dAttach').value === 'skin' && isSingleModel()) out.push(['w', 'Model ini (senjata) hanya punya satu matriks: semua titik ikut satu tulang.']);
     $('m3dFileInfo').innerHTML = `<b>${esc(imp.file)}</b> · ${imp.prims.length} mesh · ${verts.toLocaleString('id-ID')} titik · ${tris.toLocaleString('id-ID')} segitiga · ±${Math.round(size)} cm` +
       (imp.prims.some(p => p.joints) ? ' · punya skin' : '') + (imp.prims.some(p => p.parentJoint || (p.ancestors || []).length) ? ` · anak dari ${esc(imp.prims.map(p => p.parentJoint || (p.ancestors || [])[0]).find(Boolean))}` : '');
@@ -388,6 +403,6 @@ export function initModel3D(ctx) {
     try { M.png = await fileToRgba(f); $('m3dTex').value = 'png'; toast(`Tekstur ${f.name} (${M.png.w}×${M.png.h}) dipakai untuk mesh ini.`); } catch (err) { toastErr(err, 'Gambar tidak bisa dibaca'); }
   };
 
-  return { modelOpened, state: M };
+  return { modelOpened, openTool: tools.openTool, leave: tools.leave, pick: tools.pick, tools: tools.state, state: M };
 }
 

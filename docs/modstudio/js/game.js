@@ -25,6 +25,15 @@ class Cache {
   }
 }
 
+const SOUND_DIR = /^nativeWii\/sound\//;
+async function peekFiles(paths, n, fileOf) {
+  const out = {};
+  for (let i = 0; i < paths.length; i += 16) {
+    await Promise.all(paths.slice(i, i + 16).map(async p => { const f = await fileOf(p); if (f) out[p] = new Uint8Array(await f.slice(0, n).arrayBuffer()); }));
+  }
+  return out;
+}
+
 class BaseGame {
   constructor() { this.cache = new Cache(); this.sizes = new Map(); }
   /** names in a directory: [{name, dir: bool}] */
@@ -43,8 +52,16 @@ class BaseGame {
     let v = this.cache.get(path);
     if (v) return v;
     v = await this.readRaw(path);
-    if (v) this.cache.set(path, v);
+    if (v && !SOUND_DIR.test(path)) this.cache.set(path, v);      // songs of 10 MB would push every ARC out
     return v;
+  }
+  /** makes the files of a sound folder known to list() (a folder on the disk is only read when it is needed) */
+  async indexDir() { }
+  /** the first n bytes of many files: {path: Uint8Array} (files that are missing are left out) */
+  async peek(paths, n) {
+    const out = {};
+    for (const p of paths) { const d = await this.read(p); if (d) out[p] = d.subarray(0, n); }
+    return out;
   }
   /** ARC entry tables of many files: {path: [[name, type, size]]} */
   async heads(paths, onProgress) {
@@ -91,6 +108,7 @@ export class DiscGame extends BaseGame {
     }
     return out;
   }
+  async peek(paths, n) { return (await this.call({ type: 'peek', paths, n })).bytes; }
   close() { this.worker.terminate(); }
 }
 
@@ -119,7 +137,7 @@ export class HandleGame extends BaseGame {
     if (!nat) { const dd = await child(root, 'DATA'); const f = dd && await child(dd, 'files'); if (f) nat = await child(f, 'nativeWii'); }
     if (!nat) throw new Error('Folder ini tidak berisi nativeWii/. Pilih folder "files" hasil Extract Entire Disc dari Dolphin.');
     g.nat = nat;
-    // index rom/ (not sound/ or movie/: thousands of files the studio never needs)
+    // index rom/ alone (sound/ has 13,000 files: indexDir() reads a folder of it when it is opened)
     const rom = await child(nat, 'rom');
     if (!rom) throw new Error('nativeWii/rom tidak ditemukan.');
     g.handles = new Map();
@@ -134,8 +152,23 @@ export class HandleGame extends BaseGame {
     g.original = null;              // unknown for a folder
     return g;
   }
+  /** sound/ is indexed one folder at a time, when something in it is wanted */
+  indexDir(dir) {
+    if (!this.dirs) this.dirs = new Map();
+    if (!this.dirs.has(dir)) this.dirs.set(dir, (async () => {
+      let h = this.nat;
+      try { for (const part of dir.split('/').slice(1)) h = await h.getDirectoryHandle(part); } catch { return; }     // not in this folder
+      for await (const [name, e] of h.entries()) if (e.kind === 'file') { const p = dir + '/' + name; if (!this.sizes.has(p)) this.sizes.set(p, -1); this.handles.set(p, e); }
+    })());
+    return this.dirs.get(dir);
+  }
+  async handleOf(path) {
+    if (!this.handles.has(path) && SOUND_DIR.test(path)) await this.indexDir(path.slice(0, path.lastIndexOf('/')));
+    return this.handles.get(path);
+  }
+  async peek(paths, n) { return peekFiles(paths, n, async p => { const h = await this.handleOf(p); return h && h.getFile(); }); }
   async readRaw(path) {
-    const h = this.handles.get(path);
+    const h = await this.handleOf(path);
     return h ? new Uint8Array(await (await h.getFile()).arrayBuffer()) : null;
   }
   async head(path) {
@@ -166,6 +199,7 @@ export class ListGame extends BaseGame {
     return g;
   }
   async readRaw(path) { const f = this.files.get(path); return f ? new Uint8Array(await f.arrayBuffer()) : null; }
+  async peek(paths, n) { return peekFiles(paths, n, async p => this.files.get(p)); }
   async head(path) {
     const f = this.files.get(path);
     if (!f) return null;
@@ -183,6 +217,7 @@ export class MapGame extends BaseGame {
     this.kind = 'test'; this.disc = { id: 'S3HJ08' }; this.original = true;
   }
   readRaw(path) { return this.reader(path); }
+  peek(paths, n) { return this.peekReader ? this.peekReader(paths, n) : super.peek(paths, n); }
   async head(path) {
     const d = this.headReader ? await this.headReader(path) : await this.read(path);
     if (!d) return null;

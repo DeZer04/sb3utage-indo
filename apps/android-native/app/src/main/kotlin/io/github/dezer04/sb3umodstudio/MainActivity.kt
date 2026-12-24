@@ -2,10 +2,12 @@ package io.github.dezer04.sb3umodstudio
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.KeyEvent
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
@@ -19,6 +21,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import io.github.dezer04.sb3umodstudio.ui.LocalViewer
 import io.github.dezer04.sb3umodstudio.ui.Section
 import io.github.dezer04.sb3umodstudio.ui.StudioApp
@@ -35,7 +38,12 @@ class MainActivity : ComponentActivity(), Host {
     private val openTree = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u -> onTree?.invoke(u); onTree = null }
     private val savePng = registerForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { u -> onSave?.invoke(u); onSave = null }
     private val saveZip = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { u -> onSave?.invoke(u); onSave = null }
+    private val saveGlb = registerForActivityResult(ActivityResultContracts.CreateDocument("model/gltf-binary")) { u -> onSave?.invoke(u); onSave = null }
     private val saveBin = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { u -> onSave?.invoke(u); onSave = null }
+
+    // the microphone, asked for when "Rekam" is pressed
+    private var onMic: ((Boolean, Boolean) -> Unit)? = null
+    private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> onMic?.invoke(ok, shouldShowRequestPermissionRationale(MIC)); onMic = null }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -61,6 +69,9 @@ class MainActivity : ComponentActivity(), Host {
                         ui.confirm != null -> ui.confirm = null
                         ui.drawerOpen -> ui.drawerOpen = false
                         ui.atDetail != null -> vm.atClose()
+                        ui.section == Section.CHARS && ui.light != null -> vm.closeLight()
+                        ui.section == Section.CHARS && ui.imp != null -> vm.cancelImport()
+                        ui.section == Section.CHARS && ui.panelTab == "suara" && ui.snd.open != null -> vm.sound.close()
                         ui.section == Section.ALLTEX || ui.section == Section.MOD || (ui.section == Section.START && ui.hasGame) -> vm.go(Section.CHARS)
                         else -> vm.confirmExit { finish() }
                     }
@@ -83,6 +94,8 @@ class MainActivity : ComponentActivity(), Host {
         if (u != null) vm.openPackageUri(u)
     }
 
+    /** nothing plays and nothing records behind another app or a dark screen */
+    override fun onStop() { vm.away(); super.onStop() }
     override fun onDestroy() { if (vm.host === this) vm.host = null; super.onDestroy() }
 
     // hardware keyboards: Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z), Alt+1..3
@@ -106,10 +119,15 @@ class MainActivity : ComponentActivity(), Host {
     override fun openTree(cb: (Uri?) -> Unit) { onTree = cb; launch { openTree.launch(null) } }
     override fun createDocument(name: String, mime: String, cb: (Uri?) -> Unit) {
         onSave = cb
-        launch { when (mime) { "image/png" -> savePng.launch(name); "application/zip" -> saveZip.launch(name); else -> saveBin.launch(name) } }
+        launch { when (mime) { "image/png" -> savePng.launch(name); "application/zip" -> saveZip.launch(name); "model/gltf-binary" -> saveGlb.launch(name); else -> saveBin.launch(name) } }
     }
     override fun openUrl(url: String) { launch { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
+    override fun hasMicrophone() = ContextCompat.checkSelfPermission(this, MIC) == PackageManager.PERMISSION_GRANTED
+    override fun askMicrophone(cb: (Boolean, Boolean) -> Unit) { if (hasMicrophone()) cb(true, true) else { onMic = cb; askMic.launch(MIC) } }
+    override fun openAppSettings() { launch { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))) } }
     private fun launch(f: () -> Unit) {
         try { f() } catch (e: ActivityNotFoundException) { vm.toast("Tidak ada aplikasi untuk membuka ini di HP.", err = true) }
     }
+
+    private companion object { const val MIC = android.Manifest.permission.RECORD_AUDIO }
 }

@@ -2,11 +2,13 @@
 // run SB3Utage for PC:
 //   node test/live_e2e.mjs <SB3Utage.exe or WiiCompiled.exe> <RVZ/ISO (original JP)> <out dir> [--app <exe> | --app dev]
 //        [--keys <console.log of an earlier run that drew pl021>] [--package <.sb3umod to open as the mod's files>]
+//        [--reload]
 // Steps: the exe is remembered as live.json would be after "Pilih SB3Utage.exe" -> the RVZ opened with the Windows
 // dialog -> Matsunaga (pl028, the character select's first cursor) -> his body texture coloured -> Tes di game: Mulai
 // game -> the PNGs the studio wrote are checked against the game's own texture names (--keys) -> the game is driven to
 // a battle as Matsunaga (vpad.txt) -> a second colour shows live -> [--package: opened, Terapkan, the game swaps the
-// files] -> Hentikan: the session folder goes.
+// files] or [--reload (with --package: opened first): Muat ulang karakter sends the files and the battle starts again
+// with them] -> Hentikan: the session folder goes.
 // Game frames: <out>/frames (BASARA_STATE_SHOTS, every 2 s); app shots: <out>/*.png. Needs PLAYWRIGHT_CORE.
 import { createRequire } from 'node:module';
 import { execFile } from 'node:child_process';
@@ -18,6 +20,8 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url)), APPDIR = path.resolve(HERE, '..');
 const args = process.argv.slice(2), flag = k => { const i = args.indexOf(k); return i >= 0 ? args.splice(i, 2)[1] : null; };
 const exeArg = flag('--app'), keysLog = flag('--keys'), pkgFile = flag('--package');
+const reloadRun = args.includes('--reload');
+if (reloadRun) args.splice(args.indexOf('--reload'), 1);
 const [gameExe, disc, out] = args;
 if (!gameExe || !disc || !out) { console.error('usage: node test/live_e2e.mjs <SB3Utage.exe> <RVZ/ISO> <out dir> [--app ...] [--keys log] [--package file]'); process.exit(2); }
 const require = createRequire(import.meta.url);
@@ -136,7 +140,7 @@ try {
   });
   await shot('live-04-second-recolour');
 
-  if (pkgFile) await step('model: a package opened, Terapkan, the game swaps the files', async () => {
+  if (pkgFile && !reloadRun) await step('model: a package opened, Terapkan, the game swaps the files', async () => {
     await page.evaluate(() => window.__studio.go('mod'));
     await page.setInputFiles('#openPkg', pkgFile);
     await idle();
@@ -150,7 +154,34 @@ try {
     console.log('    launcher:', s.launcher.state, s.launcher.result, 'files', JSON.stringify(s.launcher.files), 'failed', JSON.stringify(s.launcher.failed), s.launcher.message || '');
     if (!(s.launcher.files || []).length) throw new Error('no file swapped');
   });
-  if (pkgFile) await shot('live-05-model');
+  if (pkgFile && !reloadRun) await shot('live-05-model');
+
+  // --reload: "Muat ulang karakter", one click: the package's files are sent first (as Terapkan), then the game starts
+  // the battle again and loads them from the disc
+  if (reloadRun) await step('Muat ulang karakter: the files sent, the battle started again with them', async () => {
+    if (pkgFile) {
+      await page.evaluate(() => window.__studio.go('mod'));
+      await page.setInputFiles('#openPkg', pkgFile);
+      await idle();
+    }
+    if (await page.isHidden('#livePanel')) await page.click('#liveChip');
+    // the menus are slower on some runs: A again until the game's status shows a mission (pressing A in a battle attacks)
+    for (let k = 0; k < 8 && !/aMission/.test(((await liveState()).game || {}).areas || ''); k++) { await press(A); await sleep(8000); }
+    await page.waitForFunction(() => { const b = document.getElementById('liveReload'); return b && !b.hidden && !b.disabled; }, null, { timeout: 60000 });
+    await shot('live-05-reload-button');
+    const g0 = (await liveState()).game;
+    console.log('    before: areas', g0.areas, '| files_shown', g0.files_shown, '| reload', g0.reload);
+    await page.click('#liveReload');
+    await page.waitForFunction(() => { const g = window.__studio.S.live.state.status.game; return g && (g.reload === 'running' || g.reload === 'refused'); }, null, { timeout: 180000 });
+    const l = (await liveState()).launcher;
+    console.log('    launcher:', l.state, l.result, 'files', JSON.stringify(l.files), 'failed', JSON.stringify(l.failed));
+    await page.waitForFunction(() => { const g = window.__studio.S.live.state.status.game; return g && (g.reload === 'done' || g.reload === 'refused'); }, null, { timeout: 180000 });
+    const s = await liveState();
+    console.log('    after: reload', s.game.reload, '|', s.game.reload_detail, '| files_shown', s.game.files_shown, '| log:', JSON.stringify(s.log.slice(0, 5)));
+    if (s.game.reload !== 'done') throw new Error('reload ' + s.game.reload + ': ' + s.game.reload_detail);
+    if (pkgFile && !(l.files || []).length) throw new Error('no file swapped before the reload');
+  });
+  if (reloadRun) await shot('live-06-reloaded');
 
   await step('Hentikan: the game ends, the session folder goes', async () => {
     await page.click('#liveStop');

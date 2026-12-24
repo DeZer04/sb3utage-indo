@@ -41,7 +41,7 @@ object Tex {
         if (BLOCK[fmt] == null) throw IllegalArgumentException("GX format $fmt")
         val levels = ArrayList<TexLevel>()
         var off = dataOff; var w = width; var h = height
-        for (k in 0 until mips) {
+        for (k in 0 until if (Guard.strict) minOf(mips, 32) else mips) {      // the mod check: a wrong count is a finding, not a long wait
             val size = levelSize(fmt, w, h)
             levels.add(TexLevel(w, h, off, size))
             off += size; w = maxOf(1, w shr 1); h = maxOf(1, h shr 1)

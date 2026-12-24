@@ -105,7 +105,7 @@ object Rmd {
     }
     private fun readColorArray(d: ByteArray, o: Int) = CArray(d.s32(o + 0x10), d.s32(o + 0x14), d.s32(o + 0x18), d.u8(o + 0x1C), d.be16(o + 0x1E), o + d.s32(o + 8))
 
-    private fun readColor(d: ByteArray, a: CArray, i: Int, out: FloatArray, o: Int) {
+    fun readColor(d: ByteArray, a: CArray, i: Int, out: FloatArray, o: Int) {
         val p = a.dataOff + i * a.stride
         var r: Double; var g: Double; var b: Double; var al = 255.0
         when (a.fmt) {

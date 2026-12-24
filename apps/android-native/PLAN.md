@@ -1,17 +1,23 @@
 # SB3Utage Mod Studio, native Android: plan and progress
 
-The web Mod Studio (`docs/modstudio`, live at https://dezer04.github.io/sb3utage-indo/modstudio/) rebuilt as a native
+The web Mod Studio (`docs/modstudio`, live at https://tools.basaraserver.ai.id/modstudio/) rebuilt as a native
 Android app: Kotlin + Jetpack Compose (Material 3), OpenGL ES 3.0, the format code in pure Kotlin (tested on the PC
 against the JS), the SB3Utage app's C++ disc reader through JNI. Owner's decisions: native, not a WebView; the WebView
 APK (`apps/android`) is dropped. applicationId `io.github.dezer04.sb3umodstudio`, minSdk 26, targetSdk 35. UI strings are
 the web studio's Indonesian wording.
 
-**Release scope (owner, 2026-12-07: "native beta, smaller scope"; replaces "full parity before the first release")**:
-1.0.0-beta ships Shell, Start, Karakter (viewer, textures, weapon swap), Semua Tekstur, the Mod wizard, Perubahan +
-history, the base dialog and the guide. **Deferred to later updates (not dropped)**: Peta (P*), Menu (U*), Cutscene (C*),
-Model 3D panel and glTF (M1-M9). The app hides their nav items and says once (start page, help):
-"Peta, Menu, Cutscene dan Model 3D menyusul di versi berikutnya; sudah tersedia di Mod Studio untuk Windows."
-Their :core data is ported and golden-tested already (M1), so the later updates are UI + GL work.
+**Stages (owner, 2026-12-24: stay native, follow the web step by step)**:
+1. 1.0.0-beta (12-07): Shell, Start, Karakter (viewer, textures, weapon swap), Semua Tekstur, the Mod wizard, Perubahan +
+   history, base dialog, guide.
+2. 1.1.0-beta (12-24, stage 1): the core brought up to the web of 12-24 (commit d89754b4), Model 3D (M1-M9),
+   Ringankan (L1), the mod check (D5) and Kirim ke Library (D10).
+3. **1.2.0-beta (this version)**: the **Suara** tab (voices, music, cutscene tracks: listen, replace, record, trim, volume,
+   loop), asked for by the owner before the other stages; the core follows the web's 2888cb7f.
+4. Next: **Gerakan + Efek**; then **Edit bentuk + Kuas bobot**; then **Peta, Menu, Cutscene**.
+
+The app hides what it does not have and says it once (start page and help): "Menyusul di aplikasi ini: Gerakan, Efek, Edit
+bentuk, Kuas bobot, dan tekstur yang terlihat di Peta, Menu dan Cutscene. Semuanya sudah ada di Mod Studio versi web.",
+with a button to the web studio.
 
 This file is how the next session continues: keep the status columns, "Next" and "Known gaps" current.
 
@@ -26,10 +32,12 @@ cd apps/android-native
 F:/gradle/gradle-8.10.2/bin/gradle --no-daemon :core:test          # JVM golden tests (needs the game files)
 F:/gradle/gradle-8.10.2/bin/gradle --no-daemon :app:recordPaparazziDebug  # screenshot tests -> app/src/test/snapshots/images
 F:/gradle/gradle-8.10.2/bin/gradle --no-daemon :app:assembleRelease # APK (signing: F:/basara_work/app/keystore/keystore.properties)
-#   -> app/build/outputs/apk/release/app-release.apk; release copies go to D:/basara_scratch/modtool/native/ as
+#   -> app/build/outputs/apk/release/app-release.apk; release copies go to <repo>/out/ (ignored by git) as
 #   SB3Utage-Mod-Studio-<version>-android.apk (never ending in -android-arm64.apk: the game app's updater keys on it)
 # golden outputs from the web studio's JS (re-run when the JS or the chosen cases change):
-node golden/make_golden.mjs F:/utage/extracted/DATA/files
+node golden/make_golden.mjs F:/utage/extracted/DATA/files [suite ...]
+# the simplifier for the PC tests of Ringankan (the same C++ as the app's libsb3ums_mesh.so; llvm-mingw of U3Wii-Android):
+sh disc/src/test/host/build_mesh_dll.sh      # -> disc/build/host/sb3ums_mesh.dll; without it LightTest / Model3dTest are skipped
 ```
 
 - `local.properties` (not in git) holds `sdk.dir=F\:/android-sdk`. NDK 28.2.13676358 and CMake 3.22.1 are installed
@@ -37,8 +45,8 @@ node golden/make_golden.mjs F:/utage/extracted/DATA/files
   native libs and ships 9 MB of debug info).
 - glslang (`F:/tools/glslang/16.7.0/bin/glslang.exe`, override with `GLSLANG`): ViewerTest compiles the viewer's
   shaders; `shadersEveryCharacterModel` writes `core/build/glslang-characters.txt`.
-- Screenshot tests: `ScreensTest` (Pixel 5, 393 dp) and `NarrowScreensTest` (Nexus 5, 360 dp), light + dark, state
-  filled by hand (no game, no GL). Copies of the PNGs: `D:/basara_scratch/modtool/native/shots/`.
+- Screenshot tests: `ScreensTest` (Pixel 5, 393 dp), `NarrowScreensTest` (Nexus 5, 360 dp) and `LongScreensTest` (long
+  panels in one picture), light + dark, state filled by hand (no game, no GL).
 - Game files for tests: `F:/utage/extracted/DATA/files` (holds `nativeWii/`; override with `SB3U_FILES`), RVZ
   `F:/utage/original/Sengoku Basara 3 - Utage (Japan).rvz`. Tests that need them are skipped when they are missing.
 - Golden tests: `golden/make_golden.mjs` runs the web studio's own modules (`docs/modstudio/js`) on chosen game files
@@ -55,11 +63,12 @@ node golden/make_golden.mjs F:/utage/extracted/DATA/files
 
 | Module | What | Status |
 |---|---|---|
-| `:core` | pure Kotlin formats + JVM golden tests | ok (27 suites, 2948 cases; Peta / Menu / Cutscene data ported for the later updates) |
-| `:disc` | JNI over `runtime/disc/disc_extract.{h,cpp}` (U3Wii-Android dev/1.0.8 copy) + zstd; `DiscImage` (open fd, TMD hash, list, read); `DiscGame` (core `Game` over it) | ok* (builds for arm64-v8a + armeabi-v7a; the same reader TU checked on the PC against the extracted folder, see M2; no device test) |
-| `:core` `studio/` | the studio's state and edits without UI (studio.js S, history.js, alltex.js, modwizard.js logic): `Studio` (edits, notes, HD pictures, undo/redo, change rows, base files), `Chars` (characters, model groups, open model + textures, weapons in hand, motions, draw list), `CharTex` (selection, region masks, recolour, commit, revert, sizes, split, UV guide, weapon swap), `AllTex` (index + cache file, filters, detail, commits), `ModPackage` (meta checks, HD pack, make + check, Riivolution, Dolphin zip, open .sb3umod) | ok (JVM: studioflow golden = web output byte for byte) |
+| `:core` | pure Kotlin formats + JVM golden tests | ok (36 suites, 3259 cases; Peta / Menu / Cutscene data ported for the later updates) |
+| `:disc` | JNI over `runtime/disc/disc_extract.{h,cpp}` (U3Wii-Android dev/1.0.8 copy) + zstd; `DiscImage` (open fd, TMD hash, list, read); `DiscGame` (core `Game` over it); `meshopt/`: meshoptimizer 1.3's simplifier as libsb3ums_mesh.so | ok* (builds for arm64-v8a + armeabi-v7a; the same reader TU checked on the PC against the extracted folder, see M2; no device test) |
+| `:core` `studio/` | the studio's state and edits without UI (studio.js S, history.js, alltex.js, modwizard.js logic): `Studio` (edits, notes, HD pictures, undo/redo, change rows, base files), `Chars` (characters, model groups, open model + textures, weapons in hand, motions, draw list), `CharTex` (selection, region masks, recolour, commit, revert, sizes, split, UV guide, weapon swap), `AllTex` (index + cache file, filters, detail, commits), `Model3d` (Model 3D panel), `LightTool` (Ringankan), `ModPackage` (meta checks, HD pack, make + mod check, Riivolution, Dolphin zip, open .sb3umod with motion repair) | ok (JVM: studioflow and m3dflow goldens = web output byte for byte) |
 | `:render` | GLES 3.0 character viewer (`ModelRenderer`, `ModelView`); map / cutscene / menu viewers deferred | ok* (character viewer; every shader it can build for rom/player compiles with glslang; never run on a device) |
-| `:app` | Compose UI (phone-first), `StudioViewModel` (one worker thread over `:core` studio), SAF pickers / saves, open-with / share of .sb3umod, `SafFolderGame`, prefs, screenshot tests (Paparazzi) | ok* (1.0.0-beta scope; never run on a device) |
+| `:core` sounds | `Dspw` (DSP-ADPCM files, STRQ song lists), `Pcm` (resampling, mixing, loudness, limiter, loop seam), `SoundList` (names, groups), `studio/Sounds` (the mod's sounds, song lists in step), `studio/SoundPanel` (the panel's list, filter, settings, hints), `Samples` (samples in mapped files, sound that comes in pieces), `WavIn` | ok (bit-equal with the web, see "Suara") |
+| `:app` | Compose UI (phone-first), `StudioViewModel` (one worker thread over `:core` studio), SAF pickers / saves, open-with / share of .sb3umod, `SafFolderGame`, prefs, screenshot tests (Paparazzi); `sound/`: `Suara` (the panel at work, a thread of its own), `SoundPlayer` (AudioTrack), `SoundFiles` (MediaExtractor / MediaCodec), `SoundRecorder` (AudioRecord), `SoundKeep` | ok* (1.2.0-beta scope; no report from a device yet) |
 
 ## M2 disc reader on the PC (2026-12-06)
 - `disc/src/test/host/build_host_test.sh` builds `disc_host_test.exe` with U3Wii-Android's llvm-mingw: the same
@@ -98,6 +107,14 @@ node golden/make_golden.mjs F:/utage/extracted/DATA/files
 | MDL0 builder (addMesh, cloneMaterial, hide/remove, colourLayer, envelopes) | mdl0build.js | Mdl0Build.kt | mdl0build (6) | ok |
 | split part / split UV islands | mdl0edit.js | Mdl0Edit.kt | mdl0edit (5) | ok |
 | import path (mergeImport, encodeTexture, applyImport) | m3dmesh.js | M3dMesh.kt | m3dmesh (3) | ok |
+| LMT document (read / write, old Mod Studio key codes repaired) | lmtdoc.js, lmtrepair.js | LmtDoc.kt | lmtdoc (45) | ok (the Gerakan panel's edits are not ported yet) |
+| effects: EFL / ECO / MEF / EAN readers, the check of a character's effects | fx.js | Fx.kt | fx (4), fxcopy (1: new effect files carried into the copies) | ok (edits not ported yet) |
+| indexed meshes, Ringankan (weld, simplify, heavy limits) | objmesh.js, m3dlight.js, vendor/meshoptimizer | ObjMesh.kt, M3dLight.kt, `:disc` libsb3ums_mesh | light (12) | ok (same triangles and bytes as the web's WASM) |
+| the mod check (members, ARCs, pictures, packages, answers) | verify.js, guard.js | Verify.kt, Guard.kt | verify (39: every member of 9 ARCs, 950 broken members, whole packages) | ok |
+| streamed sounds: DSPW read / encode / check, STRQ tables, names and groups | dspw.js, soundlist.js | Dspw.kt, SoundList.kt | suara (145: made-up sounds, every start of broken headers, the game's own files, the names of all 12,408 voice files + music + cutscenes) | ok |
+| sound editing: resampling, mixing, loudness, trimming, limiter, loop seam | pcm.js | Pcm.kt | suaraedit (45) | ok |
+| sounds in packages, song lists, the check's sound rules | sounds.js, sb3umod.js, verify.js, history.js | studio/Sounds.kt, Sb3umod.kt, Verify.kt | suarapaket (19 whole mods, good and broken: package bytes, findings, answers) + `verify_mod.mjs` on a package made here | ok |
+| Model 3D panel's logic + Ringankan as used, package, check | model3d.js, m3dtools.js | studio/Model3d.kt, studio/LightTool.kt | m3dflow (3) + `verify_mod.mjs` on the package | ok |
 | glTF export / import, PNG encode / decode | gltf.js | Gltf.kt | gltf (12) | ok |
 | recolour, UV islands, UV tris, raster masks, dilate, colour masks | paint.js | Paint.kt | paint (19) | ok |
 | base patch (SB3UPAT1 reader) | basepatch.js | Basepatch.kt | basepatch (2, Full v1.3.2 .patch) | ok |
@@ -106,7 +123,7 @@ node golden/make_golden.mjs F:/utage/extracted/DATA/files
 | Menu data (layout list, draw commands, pick) and Cutscene data (scenes, actors, cuts, frames, CPU poses) | menu.js, cutscene.js | SceneData.kt | menu (19), cutscene (9) | ok |
 | String.prototype.localeCompare for the game's names | (ICU) | SceneData.kt JsCollator | menu, cutscene | ok |
 
-## Feature inventory (web studio; 1.0.0-beta scope: everything not marked deferred)
+## Feature inventory (web studio; what the app has: everything not marked "next" or "later")
 
 IDs follow the inventory made from index.html, studio.js, panduan.html and the view modules (2026-12-06).
 
@@ -160,13 +177,24 @@ IDs follow the inventory made from index.html, studio.js, panduan.html and the v
 | T8 | Pisahkan bagian / pulau UV (new `<tex>_p<k>` TEX + cloned material) | ok* (core Mdl0Edit golden) |
 | T9 | Panduan UV (PNG) | ok* |
 | W1 | Senjata tab: Kostum, Ambil dari set, Pasang di slot, Cek, Tukar (planSwap), errors / warnings | ok* (core: ok, golden studioflow) |
-| M1 | Model 3D budget meters | deferred |
-| M2 | Ekspor .glb (bones, weights, embedded PNG, 0.01 scale) | deferred |
-| M3 | Bagian model: hide / replace / delete | deferred |
-| M4-M6 | Impor .glb: analyse warnings, Jadikan, Pasang, Tulang, influences, Satuan file | deferred |
-| M7 | Posisi: gizmo Geser/Putar/Skala/Reset + number fields | deferred |
-| M8 | Material: Salin dari, Tekstur (glb / material / PNG), size, env map, alpha test, Dua sisi | deferred |
-| M9 | Tambahkan ke mod / Batal, result line | deferred |
+| M1 | Model 3D budget meters, "Model berat" | ok* (core: ok) |
+| M2 | Ekspor .glb (bones, weights, embedded PNG, 0.01 scale) | ok* (core: gltf golden) |
+| M3 | Bagian model: hide / show / replace / delete; a tap on the model marks the part | ok* (core: ok) |
+| M4-M6 | Impor .glb: analyse warnings, Jadikan, Pasang, Tulang, influences, Satuan file | ok* (core: ok) |
+| M7 | Posisi: Geser / Putar / Skala, Reset, number fields with steps | ok* (one finger on the 3D view with "Seret di tampilan 3D" instead of the web's gizmo handles) |
+| M8 | Material: Salin dari, Tekstur (glb / material / PNG), size, env map, alpha test, Dua sisi | ok* (core: ok) |
+| M9 | Tambahkan ke mod / Batal, result line | ok* (core: golden m3dflow) |
+| L1 | Ringankan: slider, Cari yang pas, per part, wireframe, hold to compare, drop hidden parts | ok* (core: golden light, m3dflow) |
+| L2 | Edit bentuk | later |
+| L3 | Kuas bobot | later |
+| Q1 | Suara tab: Suara karakter / Musik / Cutscene, search ("001" = the line), group menu with "Cerita <char>" and "Yang diganti", lengths, "diganti", count and size line, 64 MB warning | ok* (core: ok) |
+| Q2 | Play / stop the game's own, the mod's, the result, the original, "Sambungan ulang"; one at a time | ok* (audio focus, headphones pulled out and leaving the tab / app stop it) |
+| Q3 | Pilih file (MP3, OGG, WAV, M4A, FLAC, up to 200 MB / 15 min) | ok* (WAV by our own reader, the rest by the phone's codecs) |
+| Q4 | Rekam: permission asked at the first press, refusal explained (with "Buka setelan izin" when Android no longer asks) | ok* (AudioRecord; stops with the tab / the app) |
+| Q5 | The drawing with the marks Mulai / Akhir / Ulang dari, number fields, Buang hening, Volume, Samakan volume, loop, Haluskan, "sama dengan lagu asli", hints, size | ok* (core: ok) |
+| Q6 | Pakai di mod (progress, Batal), Kembalikan asli, undo / redo, rows in Perubahan | ok* (core: tested) |
+| G* | Gerakan (ganti gerak, sepaket, waktu, pose, .glb) | next |
+| E* | Efek | next |
 
 ### 3. Semua Tekstur
 | ID | Feature | Status |
@@ -184,33 +212,33 @@ IDs follow the inventory made from index.html, studio.js, panduan.html and the v
 ### 4. Peta
 | ID | Feature | Status |
 |---|---|---|
-| P1 | Stage + mission select, Muat, Start pemain, Atas peta | deferred |
-| P2 | Opsi: Langit, Objek, Prajurit & perwira, Cahaya & kabut, Kerangka, Jarak pandang, Laju terbang | deferred |
-| P3 | Map RMDs, props (TSS, all missions), gimmick motions, sky | deferred |
-| P4 | Soldiers / officers (XFS battalions, rom/enemy mNNN + aNN textures), LOD1, caps (150 on touch) | deferred |
-| P5 | SDL lights and fog | deferred |
-| P6 | Touch fly controls (one finger look, two-finger pinch/slide) | deferred |
-| P7 | HUD stats + position | deferred |
-| P8 | Tap info panel (model, ARC, material, soldier detail, Edit <tex>, Buka di Karakter) | deferred |
-| P9 | Summary panel (legend, lists, fly to) | deferred |
-| P10 | Live texture updates; snapshot for the mod preview | deferred |
+| P1 | Stage + mission select, Muat, Start pemain, Atas peta | later |
+| P2 | Opsi: Langit, Objek, Prajurit & perwira, Cahaya & kabut, Kerangka, Jarak pandang, Laju terbang | later |
+| P3 | Map RMDs, props (TSS, all missions), gimmick motions, sky | later |
+| P4 | Soldiers / officers (XFS battalions, rom/enemy mNNN + aNN textures), LOD1, caps (150 on touch) | later |
+| P5 | SDL lights and fog | later |
+| P6 | Touch fly controls (one finger look, two-finger pinch/slide) | later |
+| P7 | HUD stats + position | later |
+| P8 | Tap info panel (model, ARC, material, soldier detail, Edit <tex>, Buka di Karakter) | later |
+| P9 | Summary panel (legend, lists, fly to) | later |
+| P10 | Live texture updates; snapshot for the mod preview | later |
 
 ### 5. Menu
 | ID | Feature | Status |
 |---|---|---|
-| U1 | LSP list (rom/jpn/**, battle HUD in st001/m001), search, default title/pause | deferred |
-| U2 | Layar 16:9 / 4:3 (safe area), Bingkai pane, Tampilkan placeholder, Terjemahan (with a base) | deferred |
-| U3 | 2D render of panes (rect/shape/picture/corner colours/mask) | deferred |
-| U4 | Tap a pane: info, texture window, Edit tekstur, Warna sudut, Lepas pilihan, pane tree | deferred |
+| U1 | LSP list (rom/jpn/**, battle HUD in st001/m001), search, default title/pause | later |
+| U2 | Layar 16:9 / 4:3 (safe area), Bingkai pane, Tampilkan placeholder, Terjemahan (with a base) | later |
+| U3 | 2D render of panes (rect/shape/picture/corner colours/mask) | later |
+| U4 | Tap a pane: info, texture window, Edit tekstur, Warna sudut, Lepas pilihan, pane tree | later |
 
 ### 6. Cutscene
 | ID | Feature | Status |
 |---|---|---|
-| C1 | Scene list rom/demo/<group>, default evp000_00 | deferred |
-| C2 | Latar (stage), Kamera adegan / free camera | deferred |
-| C3 | Playback: letterbox 2.35, actors posed, lights from obj_*, timeline with cut marks | deferred |
-| C4 | Captions from the game font atlas (base patch: translated set from rom/battle.arc), fallback "Teks adegan #id" | deferred |
-| C5 | Info panel, tap an actor → Edit <tex> / Buka di Karakter | deferred |
+| C1 | Scene list rom/demo/<group>, default evp000_00 | later |
+| C2 | Latar (stage), Kamera adegan / free camera | later |
+| C3 | Playback: letterbox 2.35, actors posed, lights from obj_*, timeline with cut marks | later |
+| C4 | Captions from the game font atlas (base patch: translated set from rom/battle.arc), fallback "Teks adegan #id" | later |
+| C5 | Info panel, tap an actor → Edit <tex> / Buka di Karakter | later |
 
 ### 7. Mod wizard
 | ID | Feature | Status |
@@ -219,11 +247,14 @@ IDs follow the inventory made from index.html, studio.js, panduan.html and the v
 | D2 | Info fields (ID, Nama, Versi, Pembuat, Deskripsi, Lisensi; stored), "Sudah diuji di", "Hanya boleh dimainkan di base yang dicentang", validation | ok* |
 | D3 | Gambar pratinjau (Dari Karakter / Dari Peta / Pilih gambar / Hapus; 640×360 JPEG ≤512 KB) | ok* (Dari Karakter = the last picture of the 3D view, taken when leaving Karakter; Pilih gambar; Hapus; no Dari Peta) |
 | D4 | Perubahan step: list + texMode (a: ganti di file game / b: paket HD), HD names (base / JP + base), mips, hdWarnings | ok* |
-| D5 | Periksa: build + re-apply, report | ok* (core: ok) |
+| D5 | Periksa: build + re-apply + the web's check for what crashes the game; "Model berat" with Ringankan and the Blender advice; Rincian | ok* (core: golden verify) |
 | D6 | Ekspor .sb3umod (`<id>-<version>.sb3umod`) | ok* (core: golden) |
 | D7 | Zip Riivolution (`sb3umods-<id>-riivolution.zip`) | ok* (core: golden) |
 | D8 | Zip tekstur Dolphin (`S3HJ08-tekstur.zip`, `_mipN`) | ok* (PNG names/pixels golden; PNG bytes differ from the browser's encoder) |
 | D9 | Buka .sb3umod (apply as one undo step, fill the form); also from a share / "open with" intent | ok* (also VIEW / SEND intents) |
+| D10 | Kirim ke Library: the package into Download/SB3Utage Mod Studio, then basaraserver.ai.id/kreator/kirim in the browser | ok* (the file is chosen there by hand: a browser can't be handed a file; Android 8-9 asks where to save) |
+| D11 | Export asks first when the mod will crash the game | ok* |
+| D12 | "Periksa mod (.sb3umod)" page for someone else's mod (verify.html) | later (open the mod with "Buka .sb3umod", then Periksa) |
 
 ### 8. Perubahan + history
 | ID | Feature | Status |
@@ -252,14 +283,41 @@ IDs follow the inventory made from index.html, studio.js, panduan.html and the v
 | IndexedDB lastHandle | persisted SAF Uri permission (+ the base .patch Uri) | ok* |
 | IndexedDB texindex | cache file in filesDir/texindex keyed by TMD (TexIndexCache) | ok* |
 
-## M5 release checklist (1.0.0-beta, reduced scope)
-- [x] JVM tests green: 35 tests in 15 classes, 27 golden suites / 2948 cases, StudioFlowTest (.sb3umod bytes,
-  re-applied files, Riivolution zip, HD pack names + pictures = the web studio's for a recolour + a weapon swap)
-- [x] Compose screenshot tests (Paparazzi) for every in-scope screen, light + dark, 393 dp and 360 dp (64 PNGs)
-- [x] shaders: every variant the character viewer builds (rom/player: 971 ARCs, 946 models, 2618 draws -> 103
-  distinct GLSL ES 3.00 shaders) compiles with glslang, 0 failed
-- [x] signed release APK in `D:\basara_scratch\modtool\native\` + `SHA256SUMS.txt` (values in the session log)
-- [x] no adb / emulator use (owner's phone busy, RAM too tight)
+## Suara (1.2.0-beta)
+How it is built, and what was measured:
+- **Same bytes as the web.** The encoder, the limiter, the loop seam, the song lists and the packages are compared with
+  today's JS from the samples on (suites suara, suaraedit, suarapaket). What comes before differs by nature: every phone
+  and every browser decodes an MP3 a little differently. The resampler works its weights out once per place between two
+  samples instead of for every sample (`exact = true` is the web's formula, golden-tested; the quick one is within 1.2e-7).
+- **Kotlin is fast enough**, no C++: 100 s of stereo from 44.1 kHz on this PC: bring in 1.1 s, render 0.4 s, encode 0.5 s
+  (two threads, one for each channel); the web needs 5.5 s for the same in Edge. 5 minutes: 10.4 s for everything.
+- **Memory.** Samples are mapped files (`SampleStore`, in filesDir/suara/sampel), never on the Java heap; decoding,
+  resampling, rendering and encoding work in pieces. SoundPanelTest runs 5 minutes of stereo through all of it in a
+  program of its own with a 64 MB heap (57 MB used at the most, by the 11 MB result and garbage). The files get real space
+  first (posix_fallocate): writing to a mapped file on a full disk would end the app. Replaced sounds are files too
+  (`SoundKeep`, emptied at the start), because every undo step keeps its version.
+- **Threads.** `Suara` decodes, renders and encodes on a thread of its own; only the finished file goes to the studio's
+  worker, as one undo step. Progress and "Batal" work through the `step` callback that every long loop calls.
+- **sound/ is read late.** A disc knows its list anyway; `SafFolderGame.soundFiles` lists one folder of sound/ when it is
+  wanted, the lengths come from the first 80h bytes, 48 files at a time.
+- **Playing** is an AudioTrack fed by a thread, so a loop goes round on its sample. AUDIOFOCUS_LOSS(_TRANSIENT),
+  ACTION_AUDIO_BECOMING_NOISY, another tab or section, and onStop all stop it; the screen stays on while something plays,
+  records or is being encoded.
+- **Recording** is an AudioRecord (48, 44.1 or 16 kHz mono, the phone's noise suppressor and gain control when it has
+  them). All-zero samples = Android's microphone switch is off, which gets words of its own.
+- Different from the web on purpose: the panel opens a sound at full height; one refusal text for "ask again" and one for
+  the phone's settings; a typed number counts when a button is pressed; 5 tabs with the icon over the word.
+
+## Release checklist (1.2.0-beta)
+- [x] golden files made again from the web of 12-24 with Suara (2888cb7f); JVM tests: 61 tests (60 pass, 1 skipped:
+  BasepatchTest, the Full v1.3.2 .patch is not on this PC), 36 golden suites / 3259 cases compared, 0 failed
+- [x] a package with a song and a voice line made here (SoundPanelTest.webCheckerSaysSafe): `verify_mod.mjs` "Aman" with the
+  same findings, `sb3umod.py verify --orig` OK, the library's `validate.py` without errors or holds (one warning: no
+  preview.jpg)
+- [x] 70 screenshot tests, 140 PNGs: light + dark, 393 and 360 dp, long ones for the two sound editors
+- [x] signed release APK in `<repo>/out/` with SHA256SUMS (values in the session log); no game data, no keys inside; no call
+  that Android 8 lacks (every platform method in the DEX compared with the SDK's api-versions.xml)
+- [x] no adb / emulator (phones are used by other sessions)
 - [ ] first run on a phone (see "Next": the short manual test)
 
 ## Notes, decisions, known gaps
@@ -278,9 +336,24 @@ IDs follow the inventory made from index.html, studio.js, panduan.html and the v
   GL task is skipped and shown as a toast ("Galat tampilan 3D: ...") instead of crashing the GL thread.
 - Additions over the web studio (phone needs): "Buka game lain" in the site menu (the web reloads the page), a confirm
   before another game replaces unexported edits, Back closes dialogs / goes to Karakter / asks before leaving with edits.
+- 2026-12-24: Ringankan uses meshoptimizer 1.3's C++ (`disc/src/main/cpp/meshopt`, unchanged) instead of the web's WASM
+  build of the same version; `sb3ums_mesh` is a library of its own, so the PC tests load the same code as a DLL.
+- 2026-12-24: the mod check reads every member under `Guard.strict` (a ThreadLocal): the parsers, which answer 0 for reads
+  behind the end like the JS, throw `Outside` with the web's words instead. HotSpot drops exception messages after many
+  throws, so the tests run with -XX:-OmitStackTraceInFastThrow (Android keeps them).
+- 2026-12-24: "tekstur ukuran HD tidak ikut" no longer counts textures a Model 3D import ADDED (they are in the package);
+  the web still counts them (modwizard.js, worth the same fix there).
+- 2026-12-24: Kirim ke Library writes to Download/SB3Utage Mod Studio through MediaStore (Android 10+, no permission) and
+  opens the site; the portal's /kreator/studio takes posts from the web studio only, so the file is picked by hand there.
 
-### Known gaps (1.0.0-beta)
-- Nothing has run on a device yet: GL viewer, SAF folder walk, JNI disc reader on Android, pickers, intents.
+### Known gaps (1.2.0-beta)
+- Not in the app: Gerakan, Efek, Edit bentuk, Kuas bobot, Peta, Menu, Cutscene, the "Periksa mod" page for a file
+  (verify.html), and Tes di game (Windows app only).
+- Suara: as on the web not yet: sound effects and short shouts (other formats), voice lines longer than the original, new
+  extra sounds. Codecs, microphone, audio focus and Bluetooth delay are only known from the documentation (no device test).
+- An encoding that runs while Android ends the app in the background is lost (no foreground service).
+- Nothing has been reported from a device yet: GL viewer, SAF folder walk, JNI disc reader and simplifier on Android, pickers, intents,
+  MediaStore.
 - Edits are not kept across process death (Android may kill the app in the background); Back asks before leaving.
 - Hardware keyboard: only Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z / Alt+1..3 (no Space / F / slash like the web).
 - D8: the Dolphin zip's PNG bytes come from the core encoder, not the browser's (names and pixels are the same).
@@ -303,18 +376,51 @@ IDs follow the inventory made from index.html, studio.js, panduan.html and the v
    5. Senjata tab: Cek then Tukar (set 0 -> slot 1): the weapon shows, Perubahan lists the ARC.
    6. Tekstur (bottom nav): the index builds ("Mengindeks ..."), thumbnails appear while scrolling; open one, Ekspor
       PNG saves through the system picker.
-   7. Mod: fill Info, Lanjut to Periksa -> "Lolos"; Ekspor .sb3umod saves; install it in the SB3Utage app (1.0.8.1+)
+   7. Mod: fill Info, Lanjut to Periksa -> "Aman."; Ekspor .sb3umod saves; install it in the SB3Utage app (1.0.8.1+)
       and check the recolour / swap in game. Also Zip Riivolution in Dolphin.
    8. Open the saved .sb3umod from a file manager / Telegram ("Buka dengan"): it opens into the studio.
    9. "Pilih folder" with an extracted game folder (files/ or DATA/files): same as 2.
    10. Back with edits asks; kill and reopen: "Buka lagi" opens the same game.
-2. After the device run: fix what it finds, then 1.0.0 (or 1.0.1-beta), R8 if the size matters.
-3. Later updates (deferred; their data is in :core and golden-tested): Peta (P*: MapViewer over core gl/MapBuild +
-   MapCamera, touch fly controls, info / summary panels, "Dari Peta" preview), Model 3D (M1-M9: Mdl0Build / Mdl0Edit /
-   Gltf / M3dMesh are ported), Menu (U*: MenuCanvas over SceneData.drawList), Cutscene (C*: CutscenePlayer over
-   SceneData.frame + captions). Keeping edits across process death (Studio.edits / notes / hd saved to filesDir).
+   11. Karakter > Model 3D: hide a part (eye), undo; "Pilih file .glb" with a small hat: it shows on the model, "Seret di
+       tampilan 3D" moves it with one finger, "Tambahkan ke mod" puts it in. Tekstur of the hat visible = the preview's GL.
+   12. Ringankan: the slider changes the model within a moment, "Lihat garis segitiga", "Tahan: sebelum", Terapkan.
+   13. Mod > Periksa, then Ekspor > "Kirim ke Library": the file is in Download/SB3Utage Mod Studio, the browser opens the
+       makers' page, its file button finds the file. (Don't press send for a test mod.)
+   14. Suara: open Date Masamune, tab Suara: the list with lengths appears within a few seconds (longer the first time from a
+       folder); play and stop a line; Musik: play a song, let the phone's screen alone for a minute (it stays on), pull out the
+       headphones (it stops), press Home (it stops).
+   15. Open a voice line, Rekam: Android asks for the microphone; speak, Selesai: the drawing shows the words, "Dengar hasil"
+       and "Aslinya" are about as loud. Refuse the permission once on purpose: the text says what to do.
+   16. Musik: pick an MP3 of 3 to 5 minutes: how long "Membaca suara…" and "Menyimpan suara…" take; drag "Ulang dari",
+       "Sambungan ulang"; Pakai di mod; Batal once in between.
+   17. Export, install in the SB3Utage app, hear the voice line and the song (with its loop) in a stage.
+2. After the device run: fix what it finds; R8 if the size matters.
+3. Later stages, in the owner's order (2026-12-24):
+   1. **Gerakan + Efek**: LmtDoc.kt and Fx.kt read and write already; to port: motionedit.js, animgltf.js, the edits of
+      fx.js (recolourEfl, setMasks, importEffect, dropUnused) and the two panels.
+   2. **Edit bentuk + Kuas bobot**: ObjMesh.kt (MeshEdit) is ported and golden-tested; to port: the brushes (sculpt,
+      weights) and one-finger painting in ModelView.
+   3. **Peta** (P*: MapViewer over core gl/MapBuild + MapCamera, touch fly controls, panels, "Dari Peta"), **Menu** (U*:
+      MenuCanvas over SceneData.drawList), **Cutscene** (C*: CutscenePlayer over SceneData.frame + captions).
+   Also open: keeping edits across process death (Studio.edits / notes / hd saved to filesDir).
 
 ## Session log
+- 2026-12-24 (session 6): the Suara tab. The core of the web's 2888cb7f in Kotlin (Dspw, Pcm, SoundList, Sounds,
+  SoundPanel, Samples, WavIn), new suites suara, suaraedit, suarapaket; the panel, player, recorder and decoders in `:app`.
+  Found from the screenshots and the review: marks at the very ends could not be seen, the search hint broke into two
+  lines, the "getting it" icon was missing, headings shared a key, opening a second game while lengths were read showed
+  "disc closed". Changed for 1.1.0-beta too: the Perubahan step counted 0 for files without rows. Signed release APK:
+  `<repo>/out/SB3Utage-Mod-Studio-1.2.0-beta-android.apk`, versionCode 120, 8819613 bytes, sha256
+  6e2d2b3fe74905e9fa3b9f151b19c7718cf4b50ee386febbb7a1b7683a8ff063, the same certificate as before (11950a29...ee637f), new
+  permission RECORD_AUDIO. Not run on a device.
+- 2026-12-24 (session 5, branch feature/modstudio-native from d89754b4): stage 1. The core brought up to the web of today
+  (draw counts at RMD +0x28/+0x2C, texture sizes, motion repair in "Buka paket", effects in the copies, bases fields,
+  package checks); goldens renewed, new suites lmtdoc, fx, fxcopy, light, verify, m3dflow; Model 3D, Ringankan, the mod
+  check, Kirim ke Library; motions grouped by kind; 48 dp controls. Signed release APK:
+  `<repo>/out/SB3Utage-Mod-Studio-1.1.0-beta-android.apk`, versionCode 110, 8672089 bytes, sha256
+  2091f62fb4fb0b108a75c535c1a3e32999d42cc97ce5d9c5d040fb28f9426919, APK Signature Scheme v2, the same certificate as 1.0.0-beta
+  (11950a29...ee637f), arm64-v8a + armeabi-v7a (libsb3ums_disc.so, libsb3ums_mesh.so, 16 KB pages, zipalign -P 16 OK),
+  no game data inside. Not run on a device: no emulator image on this PC, phones not touched.
 - 2026-12-07 (session 4, after session 3 was stopped by mistake at 08:43): session 3's work (core studio/, the app's
   screens, StudioFlowTest + golden, Paparazzi, every-character glslang check) built and tested green, then committed in
   pieces. Fixed from the screenshots: the app bar on 360 dp (two-line title), the Mod badge shifting its label, the

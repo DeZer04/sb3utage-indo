@@ -113,13 +113,13 @@ fun <T> Select(label: String?, options: List<Pair<T, String>>, value: T, modifie
     Column(modifier) {
         if (label != null) Txt(label, size = 13.sp, muted = true)
         Box {
-            Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, c.line, RoundedCornerShape(8.dp))
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, c.line, RoundedCornerShape(8.dp))
                 .background(c.paper).clickable(enabled) { open = true }.padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Txt(options.firstOrNull { it.first == value }?.second ?: "", Modifier.weight(1f), maxLines = 1, color = if (enabled) c.ink else c.muted)
                 Ico("chevron-down", Modifier.size(16.dp), c.muted)
             }
-            DropdownMenu(open, { open = false }) {
+            DropdownMenu(open, { open = false }, Modifier.heightIn(max = 420.dp)) {
                 for ((v, t) in options) DropdownMenuItem(text = { Text(t, color = if (v == value) c.crimson else c.ink) }, onClick = { open = false; onChange(v) })
             }
         }
@@ -133,7 +133,7 @@ fun SliderRow(label: String, value: Int, range: IntRange, out: String, enabled: 
     Column(Modifier.fillMaxWidth()) {
         Row { Txt(label, Modifier.weight(1f), size = 13.sp); Txt(out, size = 13.sp, mono = true, muted = true) }
         Slider(value.toFloat(), { onChange(it.toInt()) }, enabled = enabled, valueRange = range.first.toFloat()..range.last.toFloat(),
-            colors = SliderDefaults.colors(thumbColor = c.crimson, activeTrackColor = c.crimson, inactiveTrackColor = c.line), modifier = Modifier.heightIn(max = 36.dp))
+            colors = SliderDefaults.colors(thumbColor = c.crimson, activeTrackColor = c.crimson, inactiveTrackColor = c.line), modifier = Modifier.heightIn(max = 48.dp))
     }
 }
 
@@ -216,7 +216,7 @@ fun Field(label: String, value: String, placeholder: String = "", tip: String? =
         androidx.compose.foundation.text.BasicTextField(value, onChange, singleLine = lines == 1, minLines = lines,
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = c.ink, fontSize = 15.sp),
             cursorBrush = androidx.compose.ui.graphics.SolidColor(c.crimson),
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).border(1.dp, c.line, RoundedCornerShape(8.dp)).background(c.paper).padding(10.dp),
-            decorationBox = { inner -> Box { if (value.isEmpty() && placeholder.isNotEmpty()) Text(placeholder, color = c.muted, fontSize = 15.sp); inner() } })
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).border(1.dp, c.line, RoundedCornerShape(8.dp)).background(c.paper).heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 13.dp),
+            decorationBox = { inner -> Box { if (value.isEmpty() && placeholder.isNotEmpty()) Text(placeholder, color = c.muted, fontSize = 15.sp, maxLines = lines, overflow = TextOverflow.Ellipsis); inner() } })
     }
 }

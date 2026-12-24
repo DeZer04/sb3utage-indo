@@ -27,6 +27,8 @@ class ModelView(context: Context, val onTap: ((Float, Float) -> Unit)? = null) :
         preserveEGLContextOnPause = true
     }
 
+    /** set while an import is placed by hand: one finger moves it (fractions of the view's height) instead of turning the camera */
+    @Volatile var onDrag: ((Double, Double) -> Unit)? = null
     private var lastX = 0f; private var lastY = 0f; private var fingers = 0
     private val scale = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(d: ScaleGestureDetector): Boolean { val f = d.scaleFactor.toDouble(); queueEvent { renderer.camera.dolly(1 / f) }; requestRender(); return true }
@@ -44,7 +46,9 @@ class ModelView(context: Context, val onTap: ((Float, Float) -> Unit)? = null) :
         if (e.actionMasked == MotionEvent.ACTION_MOVE) {
             val dx = x - lastX; val dy = y - lastY; lastX = x; lastY = y
             val h = height.coerceAtLeast(1).toDouble()
-            if (fingers == 1) queueEvent { renderer.camera.orbit(2 * Math.PI * dx / h, 2 * Math.PI * dy / h) }
+            val drag = onDrag
+            if (fingers == 1 && drag != null) drag(dx / h, dy / h)
+            else if (fingers == 1) queueEvent { renderer.camera.orbit(2 * Math.PI * dx / h, 2 * Math.PI * dy / h) }
             else queueEvent { renderer.camera.pan(dx / h, dy / h) }
             requestRender()
         }

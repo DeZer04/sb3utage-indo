@@ -3,7 +3,7 @@ package io.github.dezer04.sb3umodstudio.render
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import android.os.SystemClock
-import io.github.dezer04.sb3umodstudio.core.Draw
+import io.github.dezer04.sb3umodstudio.core.Geometry
 import io.github.dezer04.sb3umodstudio.core.Lmt
 import io.github.dezer04.sb3umodstudio.core.Motion
 import io.github.dezer04.sb3umodstudio.core.Poser
@@ -16,6 +16,9 @@ import io.github.dezer04.sb3umodstudio.core.gl.Picking
 import io.github.dezer04.sb3umodstudio.core.gl.ShaderGen
 import io.github.dezer04.sb3umodstudio.core.gl.ViewerCamera
 import io.github.dezer04.sb3umodstudio.core.gl.ViewerMaterial
+import io.github.dezer04.sb3umodstudio.core.gl.Wires
+import io.github.dezer04.sb3umodstudio.core.studio.Model3d
+import io.github.dezer04.sb3umodstudio.core.studio.ViewDraw
 import io.github.dezer04.sb3umodstudio.core.studio.viewDraws
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -48,8 +51,10 @@ class ModelRenderer(private val view: GLSurfaceView) : GLSurfaceView.Renderer {
         if (msg != lastError) { lastError = msg; onError?.invoke(msg) }
     }
 
-    private class DrawMesh(val index: Int, val draw: Draw, val objIndex: Int, val material: ViewerMaterial, val program: Gl.Program, val vao: Int, val count: Int,
-                           val buffers: IntArray, val textures: List<Pair<Int, Int>>, var highlight: Float = 0f)
+    private class DrawMesh(val index: Int, val part: ViewDraw, val geometry: Geometry, val material: ViewerMaterial, val program: Gl.Program, val vao: Int, val count: Int,
+                           val lines: Boolean, val buffers: IntArray, val textures: List<Pair<Int, Int>>, var highlight: Float = 0f)
+    /** a mesh of an import, before it is in the model: on the model's bones, in its file's picture, unlit */
+    private class PreviewMesh(val source: Model3d.PreviewMesh, val vao: Int, val position: Int, val buffers: IntArray, val texture: Int)
     private class Attachment(val model: RmdModel, val meshes: MutableList<DrawMesh>, val bind: List<DoubleArray>, val inv: List<DoubleArray>, val follow: IntArray, val attach: Int)
 
     private var model: RmdModel? = null
@@ -69,6 +74,12 @@ class ModelRenderer(private val view: GLSurfaceView) : GLSurfaceView.Renderer {
     private var solid: Gl.Program? = null
     private var floorVao = 0; private var floorCount = 0
     private var lineVao = 0; private var lineVbo = 0
+    private var shapes: Map<String, Geometry> = emptyMap()              // part name -> shown instead of the model's own (Ringankan)
+    private var wireframe = false
+    private val preview = ArrayList<PreviewMesh>()
+    private var previewSource: List<Model3d.PreviewMesh> = emptyList(); private var previewT: DoubleArray? = null
+    @Volatile private var previewCut = 0f; @Volatile private var previewTwoSided = false
+    private var previewProgram: Gl.Program? = null
     private var width = 1; private var height = 1
     private var last = 0L
 
@@ -130,7 +141,28 @@ class ModelRenderer(private val view: GLSurfaceView) : GLSurfaceView.Renderer {
         } catch (e: Throwable) { android.util.Log.w(Gl.TAG, "snapshot", e); null }
         result(bmp)
     }
-    fun setMotion(m: Motion?) = post { motion = m; frame = 0.0; if (m == null) poser?.let { applyPose(it.bind) } else poseAt(0.0); view.requestRender() }
+    fun setMotion(m: Motion?, at: Double = 0.0) = post { motion = m; frame = 0.0; if (m == null) poser?.let { applyPose(it.bind) } else poseAt(minOf(at, maxOf(0.0, m.frames - 1.0))); view.requestRender() }
+    /** other shapes for the model's parts (by name) while a tool is open; empty = the model's own */
+    fun setShapes(s: Map<String, Geometry>) = post {
+        shapes = s
+        for (i in meshes.indices) { val dm = meshes[i]; val g = shapeOf(dm.part); if (g !== dm.geometry) rebuild(i, dm) }
+        view.requestRender()
+    }
+    /** the triangles as lines */
+    fun setWireframe(on: Boolean) = post { if (on != wireframe) { wireframe = on; for (i in meshes.indices) rebuild(i, meshes[i]) }; view.requestRender() }
+
+    /** an import shown on the model before it is added (null: none); T = where it goes (Model3d.transform) */
+    fun setPreview(list: List<Model3d.PreviewMesh>?, T: DoubleArray?) = post {
+        freePreview(); previewSource = list ?: emptyList(); previewT = T
+        for (p in previewSource) buildPreview(p)
+        view.requestRender()
+    }
+    fun movePreview(T: DoubleArray) = post {
+        previewT = T
+        for (p in preview) { val a = moved(p.source.geometry.pos, T); GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, p.position); GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, a.size * 4, Gl.floats(a), GLES30.GL_DYNAMIC_DRAW) }
+        view.requestRender()
+    }
+    fun previewLook(alphaTest: Boolean, twoSided: Boolean) { previewCut = if (alphaTest) 0.5f else 0f; previewTwoSided = twoSided; view.requestRender() }
     fun seek(f: Double) = post { poseAt(f); view.requestRender() }
     /** replace a texture's pixels (live recolour preview) */
     fun updateTexture(name: String, t: Rgba) = post {
@@ -149,7 +181,7 @@ class ModelRenderer(private val view: GLSurfaceView) : GLSurfaceView.Renderer {
         val m = model
         val boneMats = world?.let { w -> poser?.let { p -> w.mapIndexed { i, wi -> Lmt.mul(wi, p.invBind[i]) } } }
         val list = if (m == null) emptyList() else meshes.map { dm ->
-            val g = m.objects.first { it.index == dm.objIndex }.geometry
+            val g = dm.geometry
             PickMesh(dm.index, Picking.skinned(g, boneMats), g.index, g.uv, dm.material.state.side)
         }
         result(Picking.pick(o, d, list))
@@ -158,7 +190,7 @@ class ModelRenderer(private val view: GLSurfaceView) : GLSurfaceView.Renderer {
     // ------------------------------------------------------------------------------------------------ GL thread
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         val keep = attachments.toList()
-        programs.clear(); textures.clear(); samplers.clear(); meshes.clear(); attachments.clear()
+        programs.clear(); textures.clear(); samplers.clear(); meshes.clear(); attachments.clear(); preview.clear(); previewProgram = null
         blank = Gl.texture(byteArrayOf(-1, -1, -1, -1), 1, 1)
         val t = IntArray(1); GLES30.glGenTextures(1, t, 0); boneTex = t[0]
         try {
@@ -170,6 +202,7 @@ class ModelRenderer(private val view: GLSurfaceView) : GLSurfaceView.Renderer {
                 val list = ArrayList<DrawMesh>(); buildMeshes(a.model, list)
                 attachments.add(Attachment(a.model, list, a.bind, a.inv, a.follow, a.attach))
             }
+            for (p in previewSource) buildPreview(p)
         } catch (e: Throwable) { report("3D", e) }
         last = SystemClock.uptimeMillis()
     }
@@ -205,6 +238,7 @@ class ModelRenderer(private val view: GLSurfaceView) : GLSurfaceView.Renderer {
                 uploadBones(if (ai < 0) skinMatrices() else attachmentMatrices(attachments[ai]))
                 drawMesh(dm, proj, vm, nm)
             }
+            drawPreview(proj, vm, nm)
             if (showBones) drawBones(proj, viewM)
         } catch (e: Throwable) { report("3D", e) }
         if (playing && motion != null) view.requestRender()
@@ -216,45 +250,96 @@ class ModelRenderer(private val view: GLSurfaceView) : GLSurfaceView.Renderer {
 
     private fun program(frag: String): Gl.Program = programs.getOrPut(frag) { Gl.Program(ShaderGen.esVertex(false, true), ShaderGen.esFragment(frag)) }
 
-    private fun buildMeshes(m: RmdModel, out: MutableList<DrawMesh>) {
-        for (vd in viewDraws(m)) {
-            val dr = vd.draw; val o = vd.obj; val mat = vd.mat
-            val vmat = ShaderGen.materialFor(mat, dr) { textures.containsKey(it) }
-            // the program first: a driver that refuses this material's shader skips the part (reported), not the app
-            val prog = try { program(vmat.fragment) } catch (e: Throwable) { report("Shader ${mat.name}", e); continue }
-            val g = o.geometry; val nv = g.pos.size / 3
-            val vao = IntArray(1); GLES30.glGenVertexArrays(1, vao, 0); GLES30.glBindVertexArray(vao[0])
-            val bufs = ArrayList<Int>()
-            fun attr(slot: Int, data: FloatArray, n: Int) {
-                bufs.add(Gl.buffer(GLES30.GL_ARRAY_BUFFER, Gl.floats(data), data.size * 4))
-                GLES30.glEnableVertexAttribArray(slot); GLES30.glVertexAttribPointer(slot, n, GLES30.GL_FLOAT, false, 0, 0)
-            }
-            attr(Gl.A_POSITION, g.pos, 3)
-            attr(Gl.A_NORMAL, g.nrm ?: FloatArray(nv * 3), 3)
-            attr(Gl.A_UV, g.uv ?: FloatArray(nv * 2), 2)
-            attr(Gl.A_UVB, g.uv1 ?: g.uv ?: FloatArray(nv * 2), 2)
-            attr(Gl.A_COLOR, g.col ?: FloatArray(nv * 4) { 1f }, 4)
-            attr(Gl.A_SKIN_INDEX, FloatArray(g.skinI.size) { g.skinI[it].toFloat() }, 4)
-            attr(Gl.A_SKIN_WEIGHT, g.skinW, 4)
-            bufs.add(Gl.buffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, Gl.ints(g.index), g.index.size * 4))
-            GLES30.glBindVertexArray(0)
-            // texture units: the TEV's texmaps 0..7, or the simple material's base / mask / env / alpha
-            val tex = ArrayList<Pair<Int, Int>>()          // texture id, sampler id per unit
-            fun bind(name: String?, wrapS: Int, wrapT: Int): Pair<Int, Int> {
-                val t = name?.let { textures[it] }
-                return if (t == null) blank to sampler(1000, 1000, false) else t.first to sampler(wrapS, wrapT, t.second)
-            }
-            if (vmat.tev) for (i in 0 until 8) {
-                val L = vmat.layers.firstOrNull { it.map == i }
-                tex.add(bind(L?.tex, vmat.wrap(L?.layer?.wrapS ?: 1), vmat.wrap(L?.layer?.wrapT ?: 1)))
-            } else {
-                fun pick(r: String) = vmat.layers.firstOrNull { it.role == r }
-                var base = pick("base"); var mask = pick("mask")
-                if (base == null && mask != null) { base = mask; mask = null }
-                for (L in listOf(base, mask, pick("env"), pick("alpha"))) tex.add(bind(L?.tex, 1000, 1000))
-            }
-            out.add(DrawMesh(vd.index, dr, o.index, vmat, prog, vao[0], g.index.size, bufs.toIntArray(), tex))
+    private fun shapeOf(vd: ViewDraw): Geometry = shapes[vd.obj.name] ?: vd.obj.geometry
+    private fun buildMeshes(m: RmdModel, out: MutableList<DrawMesh>) { for (vd in viewDraws(m)) buildMesh(vd, if (out === meshes) shapeOf(vd) else vd.obj.geometry, out === meshes && wireframe)?.let { out.add(it) } }
+    private fun rebuild(i: Int, old: DrawMesh) { val n = buildMesh(old.part, shapeOf(old.part), wireframe) ?: return; n.highlight = old.highlight; meshes[i] = n; free(old) }
+
+    /** the seven vertex arrays every skinned program reads; returns their buffers, the position's first */
+    private fun vertexArrays(g: Geometry, pos: FloatArray, usage: Int = GLES30.GL_STATIC_DRAW): ArrayList<Int> {
+        val nv = g.pos.size / 3; val bufs = ArrayList<Int>()
+        fun attr(slot: Int, data: FloatArray, n: Int, use: Int = GLES30.GL_STATIC_DRAW) {
+            bufs.add(Gl.buffer(GLES30.GL_ARRAY_BUFFER, Gl.floats(data), data.size * 4, use))
+            GLES30.glEnableVertexAttribArray(slot); GLES30.glVertexAttribPointer(slot, n, GLES30.GL_FLOAT, false, 0, 0)
         }
+        attr(Gl.A_POSITION, pos, 3, usage)
+        attr(Gl.A_NORMAL, g.nrm ?: FloatArray(nv * 3), 3)
+        attr(Gl.A_UV, g.uv ?: FloatArray(nv * 2), 2)
+        attr(Gl.A_UVB, g.uv1 ?: g.uv ?: FloatArray(nv * 2), 2)
+        attr(Gl.A_COLOR, g.col ?: FloatArray(nv * 4) { 1f }, 4)
+        attr(Gl.A_SKIN_INDEX, FloatArray(g.skinI.size) { g.skinI[it].toFloat() }, 4)
+        attr(Gl.A_SKIN_WEIGHT, g.skinW, 4)
+        return bufs
+    }
+    private fun buildMesh(vd: ViewDraw, g: Geometry, lines: Boolean): DrawMesh? {
+        val mat = vd.mat
+        val vmat = ShaderGen.materialFor(mat, vd.draw) { textures.containsKey(it) }
+        // the program first: a driver that refuses this material's shader skips the part (reported), not the app
+        val prog = try { program(vmat.fragment) } catch (e: Throwable) { report("Shader ${mat.name}", e); return null }
+        val vao = IntArray(1); GLES30.glGenVertexArrays(1, vao, 0); GLES30.glBindVertexArray(vao[0])
+        val bufs = vertexArrays(g, g.pos)
+        val index = if (lines) Wires.of(g.index) else g.index
+        bufs.add(Gl.buffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, Gl.ints(index), index.size * 4))
+        GLES30.glBindVertexArray(0)
+        // texture units: the TEV's texmaps 0..7, or the simple material's base / mask / env / alpha
+        val tex = ArrayList<Pair<Int, Int>>()          // texture id, sampler id per unit
+        fun bind(name: String?, wrapS: Int, wrapT: Int): Pair<Int, Int> {
+            val t = name?.let { textures[it] }
+            return if (t == null) blank to sampler(1000, 1000, false) else t.first to sampler(wrapS, wrapT, t.second)
+        }
+        if (vmat.tev) for (i in 0 until 8) {
+            val L = vmat.layers.firstOrNull { it.map == i }
+            tex.add(bind(L?.tex, vmat.wrap(L?.layer?.wrapS ?: 1), vmat.wrap(L?.layer?.wrapT ?: 1)))
+        } else {
+            fun pick(r: String) = vmat.layers.firstOrNull { it.role == r }
+            var base = pick("base"); var mask = pick("mask")
+            if (base == null && mask != null) { base = mask; mask = null }
+            for (L in listOf(base, mask, pick("env"), pick("alpha"))) tex.add(bind(L?.tex, 1000, 1000))
+        }
+        return DrawMesh(vd.index, vd, g, vmat, prog, vao[0], index.size, lines, bufs.toIntArray(), tex)
+    }
+
+    // ------------------------------------------------------------------------------------------------ an import before it is added
+    private fun moved(pos: FloatArray, T: DoubleArray?): FloatArray {
+        val e = T ?: return pos
+        val o = FloatArray(pos.size)
+        for (i in 0 until pos.size - 2 step 3) {
+            val x = pos[i]; val y = pos[i + 1]; val z = pos[i + 2]
+            o[i] = (e[0] * x + e[4] * y + e[8] * z + e[12]).toFloat(); o[i + 1] = (e[1] * x + e[5] * y + e[9] * z + e[13]).toFloat(); o[i + 2] = (e[2] * x + e[6] * y + e[10] * z + e[14]).toFloat()
+        }
+        return o
+    }
+    private fun buildPreview(p: Model3d.PreviewMesh) {
+        val g = p.geometry; val vao = IntArray(1); GLES30.glGenVertexArrays(1, vao, 0); GLES30.glBindVertexArray(vao[0])
+        val bufs = vertexArrays(g, moved(g.pos, previewT), GLES30.GL_DYNAMIC_DRAW)
+        bufs.add(Gl.buffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, Gl.ints(g.index), g.index.size * 4))
+        GLES30.glBindVertexArray(0)
+        val t = p.texture
+        preview.add(PreviewMesh(p, vao[0], bufs[0], bufs.toIntArray(), if (t != null) Gl.texture(t.rgba, t.w, t.h) else 0))
+    }
+    private fun freePreview() {
+        for (p in preview) {
+            GLES30.glDeleteVertexArrays(1, intArrayOf(p.vao), 0); GLES30.glDeleteBuffers(p.buffers.size, p.buffers, 0)
+            if (p.texture != 0) GLES30.glDeleteTextures(1, intArrayOf(p.texture), 0)
+        }
+        preview.clear()
+    }
+    private fun drawPreview(proj: FloatArray, vm: FloatArray, nm: FloatArray) {
+        if (preview.isEmpty() || model == null) return
+        val p = previewProgram ?: Gl.Program(ShaderGen.esVertex(false, true), ShaderGen.ES_PREVIEW_FRAG).also { previewProgram = it }
+        uploadBones(skinMatrices())
+        GLES30.glUseProgram(p.id)
+        GLES30.glUniformMatrix4fv(p.u("projectionMatrix"), 1, false, proj, 0); GLES30.glUniformMatrix4fv(p.u("modelViewMatrix"), 1, false, vm, 0)
+        GLES30.glUniformMatrix3fv(p.u("normalMatrix"), 1, false, nm, 0)
+        GLES30.glUniform1f(p.u("alphaCut"), previewCut); GLES30.glUniform1i(p.u("tBase"), 0); GLES30.glUniform1i(p.u("boneTexture"), 8)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE8); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, boneTex); GLES30.glBindSampler(8, 0)
+        GLES30.glDisable(GLES30.GL_BLEND); GLES30.glEnable(GLES30.GL_DEPTH_TEST); GLES30.glDepthFunc(GLES30.GL_LEQUAL); GLES30.glDepthMask(true)
+        if (previewTwoSided) GLES30.glDisable(GLES30.GL_CULL_FACE) else { GLES30.glEnable(GLES30.GL_CULL_FACE); GLES30.glCullFace(GLES30.GL_BACK) }
+        for (m in preview) {
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, if (m.texture != 0) m.texture else blank); GLES30.glBindSampler(0, 0)
+            GLES30.glUniform1f(p.u("hasTex"), if (m.texture != 0) 1f else 0f)
+            GLES30.glBindVertexArray(m.vao); GLES30.glDrawElements(GLES30.GL_TRIANGLES, m.source.geometry.index.size, GLES30.GL_UNSIGNED_INT, 0)
+        }
+        GLES30.glBindVertexArray(0)
     }
     private fun sampler(s: Int, t: Int, mip: Boolean) = samplers.getOrPut("$s/$t/$mip") { Gl.sampler(s, t, mip) }
 
@@ -268,6 +353,8 @@ class ModelRenderer(private val view: GLSurfaceView) : GLSurfaceView.Renderer {
         for ((id) in textures.values) GLES30.glDeleteTextures(1, intArrayOf(id), 0)
         textures.clear(); texData.clear(); attachTex.clear()
         model = null; poser = null; motion = null; world = null
+        shapes = emptyMap(); wireframe = false
+        freePreview(); previewSource = emptyList(); previewT = null
     }
 
     private fun drawMesh(dm: DrawMesh, proj: FloatArray, vm: FloatArray, nm: FloatArray) {
@@ -303,7 +390,7 @@ class ModelRenderer(private val view: GLSurfaceView) : GLSurfaceView.Renderer {
         if (st.depthTest) { GLES30.glEnable(GLES30.GL_DEPTH_TEST); GLES30.glDepthFunc(st.glDepthFunc) } else GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthMask(st.depthWrite)
         GLES30.glBindVertexArray(dm.vao)
-        GLES30.glDrawElements(GLES30.GL_TRIANGLES, dm.count, GLES30.GL_UNSIGNED_INT, 0)
+        GLES30.glDrawElements(if (dm.lines) GLES30.GL_LINES else GLES30.GL_TRIANGLES, dm.count, GLES30.GL_UNSIGNED_INT, 0)
         GLES30.glBindVertexArray(0)
     }
 
@@ -329,7 +416,7 @@ class ModelRenderer(private val view: GLSurfaceView) : GLSurfaceView.Renderer {
 
     private fun fitCamera() {
         val m = model ?: return
-        val boxes = meshes.map { dm -> Box3().ofPositions(m.objects.first { it.index == dm.objIndex }.geometry.pos) }
+        val boxes = meshes.map { dm -> Box3().ofPositions(dm.part.obj.geometry.pos) }
         camera.fit(boxes, m.wrapper.joints, if (motion != null) world else null, m.bones.size)
     }
 

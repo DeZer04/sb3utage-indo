@@ -5,7 +5,7 @@ import { be16, be32, cstr, inflateZlib, deflateZlib, put32, put16, latin1, hex8 
 
 export const TYPES = {
   RMD: 0x58a15856, TEX: 0x241f5deb, PLT: 0x619cf7e7, LMT: 0x76820d81, EFL: 0x6d5ae854, MEF: 0x052cce4e,
-  XFS: 0x006f4d08, ARCS: 0x73850d05,
+  XFS: 0x006f4d08, ARCS: 0x73850d05, ECO: 0x76042fd2, EAN: 0x4e397417, E2D: 0x276de8b7,
 };
 export const TYPE_NAMES = Object.fromEntries(Object.entries(TYPES).map(([k, v]) => [v, k]));
 

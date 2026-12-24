@@ -92,7 +92,7 @@ function readArray(d, o, kind) {
   return { index, n, count, data: out };
 }
 
-function readColor(d, a, i, out, o) {
+export function readColor(d, a, i, out, o) {
   let p = a.dataOff + i * a.stride, r, g, b, al = 255;
   switch (a.fmt) {
     case 0: { const v = be16(d, p); r = (v >> 11) * 255 / 31; g = ((v >> 5) & 63) * 255 / 63; b = (v & 31) * 255 / 31; break; }

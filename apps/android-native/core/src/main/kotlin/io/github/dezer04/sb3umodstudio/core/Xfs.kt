@@ -42,6 +42,7 @@ object Xfs {
     fun schema(d: ByteArray): XfsSchema {
         if (!isXfs(d)) throw IllegalArgumentException("not an XFS")
         val n = d.s32(8)
+        if (Guard.strict && 0x10 + 4L * n > d.size) throw Outside(0x10 + 4L * n, 1, d.size.toLong())
         val classes = (0 until n).map { i ->
             val c = 0x10 + d.s32(0x10 + 4 * i); val cnt = d.be16(c + 4) shr 1
             XfsClass(d.be32(c), (0 until cnt).map { k ->
@@ -69,17 +70,20 @@ object Xfs {
                 while (e < d.size && d[e].toInt() != 0) e++
                 var e2 = e + 1
                 while (e2 < d.size && d[e2].toInt() != 0) e2++
+                if (Guard.strict && e2 >= d.size) throw Outside(d.size.toLong(), 1, d.size.toLong())
                 val t = d.cstr(p + 1); val path = if (e + 1 < d.size) d.cstr(e + 1) else ""
                 (if (t == "null") null else XfsResource(t, path)) to (e2 + 1 - p)
             }
         }
         else -> if (type in FLOATS && size % 4 == 0) List(size / 4) { d.f32(p + 4 * it) } to size
+        else if (Guard.strict && p + size > d.size) throw Outside(p.toLong(), size.toLong(), d.size.toLong())
         else d.copyOfRange(p, minOf(d.size, p + size)) to size
     }
 
     /** the object tree; strict: throw when an object's size does not match its fields */
     fun parse(d: ByteArray, strict: Boolean = true): XfsResult {
         val sch = schema(d); val cls = sch.classes; val warnings = ArrayList<String>()
+        var steps = 0L; val most = 2L * d.size + 2_000_000                // values without bytes of their own never end the data
         fun obj(p: Int): Pair<XfsObject?, Int> {
             val head = d.be16(p)
             if (head and 0x8000 == 0) return null to 4
@@ -92,6 +96,7 @@ object Xfs {
                 if (n > 1_000_000) throw IllegalArgumentException("XFS: ${pr.name}: $n nilai")
                 val vals = ArrayList<Any?>()
                 for (k in 0 until n.toInt()) {
+                    if (Guard.strict && ++steps > most) throw Stuck()
                     if (pr.type == 1 || pr.type == 2) { val (v, len) = obj(q); vals.add(v); q += len }
                     else { val (v, len) = value(d, q, pr.type, pr.size); vals.add(v); q += len }
                 }

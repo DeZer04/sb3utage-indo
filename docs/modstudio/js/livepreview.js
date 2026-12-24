@@ -3,9 +3,11 @@
 //   - Textures travel as a Dolphin-named texture pack (as the wizard's "Paket tekstur HD"): every edited texture is
 //     written under the name of the game's own texture a moment after the edit, and the game reloads its packs at once.
 //     Their ARC members stay the game's, so the names keep matching what the game loads.
-//   - Everything else (models, motions, weapons, new textures) goes as a .sb3umod of the mod's files, built like the
+//   - Everything else (models, motions, weapons, sounds, new textures) goes as a .sb3umod of the mod's files, built like the
 //     export (copies included). "Terapkan" sends it: the launcher merges it as Play merges mods and the game swaps the
-//     files at a quiet moment; they show the next time the game loads them (a stage started again).
+//     files at a quiet moment; they show the next time the game loads them. "Muat ulang karakter" (a bridge with
+//     reload(), SB3Utage PC 1.0.9 with its live reload) makes that happen at once: unapplied changes are sent first,
+//     then the game starts its battle again from the beginning (its own area jump), which loads them from the disc.
 // The game runs with a profile of its own and a copy of the player's saves; their own saves and settings stay as they are.
 import { Arc, TYPES } from './arc.js';
 import { parseTex } from './tex.js';
@@ -17,6 +19,15 @@ import { equalBytes } from './bin.js';
 import { esc, icon, store, toast, toastErr } from './shell.js';
 
 const TICK_MS = 600;
+// the game's reasons to wait before a reload (runtime live_preview.cpp, status.txt reload_detail=)
+const WAIT_TEXT = {
+  'a scene is playing': 'Menunggu adegan selesai (+ di game melewati cutscene)…',
+  'the battle is still loading': 'Menunggu pertempuran selesai dimuat…',
+  'the game is saving': 'Menunggu game selesai menyimpan…',
+  "an attack's camera is playing": 'Menunggu serangan BASARA selesai…',
+  'a movie is playing': 'Menunggu video selesai…',
+  'the game is changing scene': 'Menunggu pergantian layar…',
+};
 const STATE_TEXT = {
   starting: 'Menyiapkan game…', building: 'Menggabungkan mod ke game…', running: 'Game berjalan',
   applying: 'Menggabungkan perubahan…', waiting: 'Menunggu game selesai loading…', ended: 'Game ditutup', failed: 'Gagal',
@@ -46,7 +57,7 @@ export function initLivePreview({ S, histVersion, busy, busyText }) {
     names: new Map(),       // S.hd key -> [{name, mips}] (the game's texture: never changes)
     orig: new Map(),        // path -> Arc of the JP file
     base: new Map(),        // path -> Arc of the translation patch's file, or null
-    appliedSig: null, pendingSig: false, syncing: false, applying: false, lastReloads: -1, lastApplied: 0, log: [],
+    appliedSig: null, pendingSig: false, syncing: false, applying: false, reloading: false, waitNoted: new Set(), lastReloads: -1, lastApplied: 0, log: [],
   };
 
   // ---------------------------------------------------------------------------------------------- the UI
@@ -75,13 +86,19 @@ export function initLivePreview({ S, histVersion, busy, busyText }) {
     <div class="row">
       <button class="btn primary sm" type="button" id="liveStart">${icon('play')}Mulai game</button>
       <button class="btn quiet sm" type="button" id="liveApply" disabled>${icon('refresh-cw')}Terapkan model &amp; gerakan</button>
+      <button class="btn quiet sm" type="button" id="liveReload" disabled hidden>${icon('rotate-ccw')}Muat ulang karakter</button>
       <button class="btn danger sm" type="button" id="liveStop" disabled>${icon('square')}Hentikan</button>
     </div>
-    <p class="xs muted">Tekstur tampil di game 1–2 detik setelah diubah. Model, gerakan, senjata dan file lain: tekan
+    <p class="xs muted" id="liveHelp"></p>
+    <ol class="live-log xs" id="liveLog" aria-label="Riwayat"></ol>`;
+  // the help line: with "Muat ulang karakter" when the game has it (its status.txt says "areas="), else the old way
+  const HELP_OLD = `Tekstur tampil di game 1–2 detik setelah diubah. Model, gerakan, efek, senjata, suara dan file lain: tekan
       <b>Terapkan</b>, lalu kembali ke pilih karakter (atau judul) dan masuk stage lagi: game memuat file itu lagi.
       <i>Coba lagi</i> dan <i>kembali ke persiapan</i> masih memakai model lama. Game memakai profil sendiri; save dan
-      pengaturan aslimu tidak diubah.</p>
-    <ol class="live-log xs" id="liveLog" aria-label="Riwayat"></ol>`;
+      pengaturan aslimu tidak diubah.`;
+  const HELP_RELOAD = `Tekstur tampil 1–2 detik setelah diubah. Model, gerakan, efek, senjata, suara: saat bertarung tekan
+      <b>Muat ulang karakter</b>, pertempuran dimulai lagi dengan file baru (<b>progresnya hilang</b>). Di luar
+      pertempuran cukup <b>Terapkan</b>. Save dan pengaturan aslimu tidak diubah.`;
   document.body.appendChild(panel);
   const $ = id => document.getElementById(id);
   $('liveSaves').checked = store.get('liveSaves', true);
@@ -98,6 +115,7 @@ export function initLivePreview({ S, histVersion, busy, busyText }) {
   $('livePick').onclick = async () => { try { const c = await bridge.pickGame(); if (c) { L.cfg = c; render(); } } catch (e) { toastErr(e); } };
   $('liveStart').onclick = () => start().catch(e => { L.starting = false; render(); note(e.message, 'err'); toastErr(e); });
   $('liveApply').onclick = () => applyFiles().catch(e => { L.applying = false; render(); note(e.message, 'err'); toastErr(e); });
+  $('liveReload').onclick = () => reloadCharacter().catch(e => { L.reloading = false; render(); note(e.message, 'err'); toastErr(e); });
   $('liveStop').onclick = () => bridge.stop().catch(e => toastErr(e));
 
   function note(text, kind = '') {
@@ -132,6 +150,17 @@ export function initLivePreview({ S, histVersion, busy, busyText }) {
     $('liveStop').disabled = !L.running || st.stopping;
     $('liveApply').disabled = !L.running || L.applying || la.state === 'applying' || !S.game;
     $('liveApply').classList.toggle('pending', L.running && L.pendingSig);
+    // "Muat ulang karakter": while the game's status says nothing against it (a game without it has no "areas"),
+    // usable in a battle (a mission area: the battle and its preparation screen)
+    const canReload = typeof bridge.reload === 'function' && (!game || game.areas !== undefined);
+    const inBattle = canReload && !!game && /aMission/.test(game.areas || '');
+    const gameReloading = !!game && (game.reload === 'waiting' || game.reload === 'running');
+    $('liveReload').hidden = !canReload;
+    $('liveReload').disabled = !L.running || !inBattle || L.reloading || gameReloading || !S.game;
+    $('liveReload').title = !L.running ? '' : !inBattle ? 'Hanya saat bertarung. Di luar pertempuran cukup Terapkan: pertempuran berikutnya memuat file baru.'
+      : 'Kirim perubahan, lalu pertempuran dimulai lagi dari awal dengan file baru: progres pertempuran hilang, save tidak berubah. Cutscene pembuka bisa dilewati dengan +. (Coba lagi dari menu game masih memakai file lama.)';
+    $('liveReload').classList.toggle('pending', inBattle && L.pendingSig);
+    $('liveHelp').innerHTML = canReload ? HELP_RELOAD : HELP_OLD;
     $('livePick').disabled = L.running;
     chip.dataset.on = L.running ? '1' : '0';
   }
@@ -222,6 +251,7 @@ export function initLivePreview({ S, histVersion, busy, busyText }) {
       parts.push(path + '#' + arc.members.length);
       for (const m of arc.members) parts.push(m.name + ':' + m.type + ':' + (viaPng(path, m) ? 'png' : idOf(m.raw || m._data)));
     }
+    for (const [path, s] of S.sounds) parts.push(path + '#' + idOf(s.data));
     return parts.join('\n');
   }
   async function liveEdits() {
@@ -245,22 +275,51 @@ export function initLivePreview({ S, histVersion, busy, busyText }) {
   /** the .sb3umod of the mod's files now, or null when it changes no file */
   async function livePackage() {
     const edits = await liveEdits();
-    if (!edits.size) return null;
-    if (S.game.original === false) throw new Error(`Game yang dibuka "${S.game.known || 'bukan dump asli'}": model dan gerakan butuh dump asli Jepang (RVZ/ISO yang belum dipatch). Tekstur tetap terkirim.`);
+    if (!edits.size && !S.sounds.size) return null;
+    if (S.game.original === false) throw new Error(`Game yang dibuka "${S.game.known || 'bukan dump asli'}": model, gerakan dan suara butuh dump asli Jepang (RVZ/ISO yang belum dipatch). Tekstur tetap terkirim.`);
     const meta = { id: 'mod-studio-live', name: 'Tes di game (Mod Studio)', version: String(Date.now()), author: 'Mod Studio', description: '', bases: { any: true, tested: [] } };
-    const pkg = await buildPackage({ meta, edits, game: S.game, log: t => busyText(t), heads: await heads() });
+    const pkg = await buildPackage({ meta, edits, whole: new Map([...S.sounds].map(([p, s]) => [p, s.data])), game: S.game, log: t => busyText(t), heads });
     return pkg.bytes;
   }
+  /** the request's name the launcher will show (a bridge before the live reload answers true), or undefined */
   async function applyFiles() {
     if (!L.running || L.applying) return;
     L.applying = true; render();
     const done = busy('Menyiapkan file mod untuk game…');
     try {
       const sig = fileSig(), bytes = await livePackage();
-      await bridge.apply(bytes);
+      const id = await bridge.apply(bytes);
       L.appliedSig = sig; L.pendingSig = false;
       note(bytes ? `File mod dikirim (${(bytes.length / 1024).toFixed(0)} KB): game menggabungkannya.` : 'Tidak ada file yang diubah: file game dikembalikan.');
+      return id;
     } finally { done(); L.applying = false; render(); }
+  }
+
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  /** until the launcher has merged request `id` and the game has swapped its files (the launcher is "running" again) */
+  async function appliedInGame(id) {
+    const t0 = Date.now();
+    while (L.running && Date.now() - t0 < 120000) {
+      const la = (L.status || {}).launcher || {};
+      if (la.request === id && la.state === 'running') return;
+      await sleep(250);
+    }
+    throw new Error('Game belum selesai menerima perubahan: tekan Muat ulang karakter lagi sebentar lagi.');
+  }
+  /** "Muat ulang karakter": the changes not sent yet go first (merged by the launcher, swapped by the game), then the
+   *  game starts its battle again from the beginning, which loads every swapped file from the disc */
+  async function reloadCharacter() {
+    if (!L.running || L.reloading || !S.game) return;
+    L.reloading = true; render();
+    try {
+      while (L.applying) await sleep(200);
+      if (fileSig() !== L.appliedSig) {
+        const id = await applyFiles();
+        if (typeof id === 'string') await appliedInGame(id);
+      }
+      await bridge.reload();
+      note('Muat ulang karakter: pertempuran dimulai lagi dengan file baru…');
+    } finally { L.reloading = false; render(); }
   }
 
   // ---------------------------------------------------------------------------------------------- start / status
@@ -294,8 +353,24 @@ export function initLivePreview({ S, histVersion, busy, busyText }) {
     if (la.message && la.message !== pla.message) note(la.message, 'warn');
     if ((la.applied || 0) > L.lastApplied) {
       L.lastApplied = la.applied;
-      if ((la.files || []).length) note(`${la.files.length} file diperbarui di game: kembali ke pilih karakter (atau judul) lalu masuk stage lagi untuk melihatnya.`, 'ok');
+      const canReload = typeof bridge.reload === 'function' && game.areas !== undefined;
+      if ((la.files || []).length) {
+        note(L.reloading ? `${la.files.length} file diperbarui di game.`
+          : canReload ? `${la.files.length} file diperbarui di game: tekan Muat ulang karakter di pertempuran (atau masuk pertempuran berikutnya) untuk melihatnya.`
+            : `${la.files.length} file diperbarui di game: kembali ke pilih karakter (atau judul) lalu masuk stage lagi untuk melihatnya.`, 'ok');
+      }
       for (const f of la.failed || []) note('Tidak bisa diganti saat bermain: ' + f + ' (mulai ulang game).', 'err');
+    }
+    // the game's "Muat ulang karakter" (status.txt reload= and reload_detail=)
+    const gr = game.reload, pgr = (prev.game || {}).reload, d = game.reload_detail || '';
+    if (gr === 'waiting' && pgr !== 'waiting') L.waitNoted = new Set();
+    if (gr === 'waiting' && WAIT_TEXT[d] && !L.waitNoted.has(d)) { L.waitNoted.add(d); note(WAIT_TEXT[d]); }
+    if (gr && gr !== pgr && pgr !== undefined) {
+      const m = /^(\d+)\/(\d+)/.exec(d);
+      if (gr === 'running') note('Game memulai pertempuran lagi…');
+      else if (gr === 'done') note(m ? `Karakter dimuat ulang: game memuat lagi ${m[1]} file yang diubah.` : 'Karakter dimuat ulang.', 'ok');
+      else if (gr === 'refused') note(/not in a battle/.test(d) ? 'Tidak sedang bertarung: file baru dimuat saat pertempuran berikutnya dimulai.'
+        : 'Game masih sibuk (cutscene, loading atau menyimpan): tekan Muat ulang karakter lagi sebentar lagi.', 'warn');
     }
     if (la.result === 'same' && pla.result !== 'same') note('File game sudah sama dengan mod.');
     const reloads = +game.texture_reloads || 0;
@@ -315,5 +390,5 @@ export function initLivePreview({ S, histVersion, busy, busyText }) {
 
   bridge.status().then(s => { if (s && s.running) { L.running = true; onStatus(s); } }).catch(() => {});
   refreshConfig();
-  return { state: L, start, applyFiles, syncTextures, show };
+  return { state: L, start, applyFiles, reloadCharacter, syncTextures, show };
 }

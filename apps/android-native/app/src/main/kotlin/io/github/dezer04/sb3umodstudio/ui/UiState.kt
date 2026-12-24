@@ -2,6 +2,7 @@
 // the studio's worker thread; the screenshot tests fill it by hand and pass no-op actions.
 package io.github.dezer04.sb3umodstudio.ui
 
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -12,11 +13,21 @@ import io.github.dezer04.sb3umodstudio.core.studio.History
 import io.github.dezer04.sb3umodstudio.core.studio.ChangeFile
 import io.github.dezer04.sb3umodstudio.core.studio.ChangeRow
 import io.github.dezer04.sb3umodstudio.core.studio.CharEntry
+import io.github.dezer04.sb3umodstudio.core.studio.ImportForm
+import io.github.dezer04.sb3umodstudio.core.studio.ImportWarning
+import io.github.dezer04.sb3umodstudio.core.studio.LightPart
+import io.github.dezer04.sb3umodstudio.core.studio.LightView
+import io.github.dezer04.sb3umodstudio.core.studio.Meter
 import io.github.dezer04.sb3umodstudio.core.studio.ModForm
+import io.github.dezer04.sb3umodstudio.core.studio.ModelPart
 import io.github.dezer04.sb3umodstudio.core.studio.ModelEntry
 import io.github.dezer04.sb3umodstudio.core.studio.ModelGroup
 import io.github.dezer04.sb3umodstudio.core.studio.Recolour
 import io.github.dezer04.sb3umodstudio.core.studio.Region
+import io.github.dezer04.sb3umodstudio.core.studio.SoundHint
+import io.github.dezer04.sb3umodstudio.core.studio.SoundParams
+import io.github.dezer04.sb3umodstudio.core.studio.SoundRow
+import io.github.dezer04.sb3umodstudio.core.studio.SoundWork
 import io.github.dezer04.sb3umodstudio.core.studio.TexFilter
 
 enum class Section(val label: String) { START("Mulai"), CHARS("Karakter"), ALLTEX("Tekstur"), MOD("Mod") }
@@ -29,10 +40,79 @@ class TexSelUi(val name: String, val header: String, val sizes: List<Pair<Int, I
 class MotionGroupUi(val label: String, val items: List<Pair<String, String>>)       // (key "k:index", label)
 class ReportLine(val text: String, val kind: Char = ' ')                            // 'e' error, 'w' warning, 'k' ok, ' ' plain, 'm' muted
 
+/** what is known about a chosen .glb for the open model */
+class ImportUi(val info: String, val warnings: List<ImportWarning>, val ok: Boolean, val skinned: Boolean, val joints: List<Pair<Int, String>>, val materials: List<String>, val parts: List<Pair<String, String>>)
+class LightUi(val parts: List<LightPart>, val hiddenTris: Int, val canDrop: Boolean, val canFit: Boolean)
+/** a model with far more polygons than the original; path / member: where "Ringankan" opens it (null: only in the package) */
+class HeavyUi(val name: String, val times: String, val ratio: String, val path: String?, val member: String)
+/** the result of the mod check: a sentence, what is wrong with what to do about it, the heavy models, everything else folded */
+class CheckUi(val kind: Char, val title: String, val text: String, val heavy: List<HeavyUi>, val details: List<String>, val advice: List<Pair<String, String>> = emptyList())
+
 class AllTexDetailUi(val i: Int, val name: String, val info: String, val arc: String, val dolphin: String, val edited: String?, val copies: String,
                      val hasCopies: Boolean, val image: ImageBitmap?, val w: Int, val h: Int)
 
+// ------------------------------------------------------------------------------------------------ Suara
+/** a sound the mod replaces */
+class SoundMod(val note: String, val size: Long, val seconds: Double)
+class SoundOpenUi(val path: String, val title: String, val about: String, val music: Boolean, val unused: Boolean, val rule: String, val ready: Boolean)
+class SoundSrcUi(val work: SoundWork, val peaks: FloatArray)
+class SoundUi {
+    // the list
+    var kind by mutableStateOf("voice")               // voice / music / event
+    var query by mutableStateOf("")
+    var group by mutableStateOf("")
+    var char by mutableStateOf<String?>(null)
+    var rows by mutableStateOf<List<SoundRow>?>(null) // null: being read
+    var groups by mutableStateOf<List<Pair<String, String>>>(listOf("" to "Semua"))
+    var empty by mutableStateOf("")                   // why there is nothing in the list
+    var list by mutableStateOf(LazyListState())       // where the list is scrolled to; a new list starts at its top
+    val lengths = mutableStateMapOf<String, Double>()
+    var mods by mutableStateOf<Map<String, SoundMod>>(emptyMap())
+    // playing: "row:<path>", "orig", "mod", "result", "seam"
+    var playing by mutableStateOf<String?>(null)
+    var waiting by mutableStateOf<String?>(null)
+    // one sound
+    var open by mutableStateOf<SoundOpenUi?>(null)
+    var orig by mutableStateOf<FloatArray?>(null)     // the drawing of the original
+    var pick by mutableStateOf("")
+    var pickErr by mutableStateOf(false)
+    var micSettings by mutableStateOf(false)          // refused for good: only the phone's settings help
+    var reading by mutableStateOf(false)
+    var recording by mutableStateOf(false)
+    var src by mutableStateOf<SoundSrcUi?>(null)
+    var p by mutableStateOf<SoundParams?>(null)
+    var hints by mutableStateOf<List<SoundHint>>(emptyList())
+    var progress by mutableStateOf<Float?>(null)      // being encoded
+}
+/** what the Suara panel asks for */
+interface SoundActions {
+    fun setKind(k: String) {}
+    fun setQuery(q: String) {}
+    fun setGroup(g: String) {}
+    fun playRow(path: String) {}
+    fun open(path: String) {}
+    fun close() {}
+    fun playOriginal() {}
+    fun playMod() {}
+    fun playResult() {}
+    fun playSeam() {}
+    fun playFrom(sample: Int) {}
+    /** the sample of the result that plays now, -1 when it is quiet */
+    fun place(): Int = -1
+    fun pickFile() {}
+    fun record() {}
+    fun openSettings() {}
+    fun other() {}
+    fun set(p: SoundParams) {}
+    fun match() {}
+    fun apply() {}
+    fun cancel() {}
+    fun revert() {}
+}
+private object NoSound : SoundActions
+
 class UiState {
+    val snd = SoundUi()
     // ---------------------------------------------------------------------------------------------- shell
     var section by mutableStateOf(Section.START)
     var hasGame by mutableStateOf(false)
@@ -102,6 +182,23 @@ class UiState {
     var bones by mutableStateOf(false)
     var panelTab by mutableStateOf("chars")
     var sheet by mutableStateOf("half")              // peek / half / full
+    // Model 3D tab
+    var m3dHeavy by mutableStateOf<String?>(null)
+    var m3dBudget by mutableStateOf<List<Meter>>(emptyList())
+    var m3dParts by mutableStateOf<List<ModelPart>>(emptyList())
+    var m3dPicked by mutableStateOf("")
+    var m3dResult by mutableStateOf("")
+    var imp by mutableStateOf<ImportUi?>(null)
+    var impForm by mutableStateOf(ImportForm())
+    var impMode by mutableStateOf("move")             // move / turn / scale
+    var impDrag by mutableStateOf(false)              // one finger on the 3D view moves the import
+    var impPng by mutableStateOf<String?>(null)
+    var light by mutableStateOf<LightUi?>(null)       // Ringankan is open
+    var lightPart by mutableStateOf("*")
+    var lightKeep by mutableStateOf(100)
+    var lightDrop by mutableStateOf(false)
+    var lightLines by mutableStateOf(false)
+    var lightView by mutableStateOf<LightView?>(null)
     // Senjata tab
     var wepCostume by mutableStateOf(1)
     var wepSlots by mutableStateOf<List<Pair<String, String>>>(emptyList())         // (path, label)
@@ -140,13 +237,18 @@ class UiState {
     var hdBoth by mutableStateOf(false)
     var hdMips by mutableStateOf(true)
     var hdWarn by mutableStateOf<List<ReportLine>>(emptyList())
-    var checkReport by mutableStateOf<List<ReportLine>>(emptyList())
+    var check by mutableStateOf<CheckUi?>(null)
+    var checkError by mutableStateOf("")
     var checked by mutableStateOf(false)
+    var checkedSum by mutableStateOf("")                                            // the check's answer in the step box
+    var exportNote by mutableStateOf<CheckUi?>(null)                                // heavy models / why it can't be sent, at Ekspor
+    var sent by mutableStateOf<String?>(null)                                       // "Kirim ke Library": where the file is
     var modLog by mutableStateOf("")
 }
 
 /** what the screens ask for; every method has a no-op default (screenshot tests) */
 interface StudioActions {
+    val sound: SoundActions get() = NoSound
     // shell
     fun go(s: Section) {}
     fun cycleTheme() {}
@@ -195,6 +297,28 @@ interface StudioActions {
     fun setWepDst(p: String) {}
     fun wepCheck() {}
     fun wepApply() {}
+    // Model 3D
+    fun exportGlb() {}
+    fun flashPart(name: String) {}
+    fun togglePart(name: String, hidden: Boolean) {}
+    fun deletePart(name: String) {}
+    /** choose a .glb; replace = the part it is meant for */
+    fun pickGlb(replace: String?) {}
+    fun setImport(f: ImportForm) {}
+    fun setImportMode(mode: String, drag: Boolean) {}
+    fun resetImport() {}
+    fun pickImportPng() {}
+    fun cancelImport() {}
+    fun applyImport() {}
+    fun openLight() {}
+    fun closeLight() {}
+    fun setLight(part: String, keep: Int, drop: Boolean) {}
+    fun setLightLines(on: Boolean) {}
+    fun holdLight(on: Boolean) {}
+    fun fitLight() {}
+    fun applyLight() {}
+    /** from the mod check: open this model in Ringankan */
+    fun lighten(path: String, rmd: String) {}
     // Semua Tekstur
     fun setAtFilter(f: TexFilter) {}
     fun atMore() {}
@@ -227,6 +351,8 @@ interface StudioActions {
     fun setHdMips(on: Boolean) {}
     fun check() {}
     fun exportPackage() {}
+    fun sendToLibrary() {}
+    fun openLibrary() {}
     fun exportRiivolution() {}
     fun exportDolphin() {}
     fun openPackage() {}
