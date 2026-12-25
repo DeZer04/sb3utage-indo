@@ -2150,6 +2150,23 @@ extern "C" void UtageSaveBusy_HLE_8010ea8c(CpuContext* ctx)
     if (busy && (caller == 0x8010E77Cu || caller == 0x8010E7DCu)) {
         VIWaitForRetrace_HLE_801b99ec(cpu);  // the spin loops: give the worker a frame
     }
+    // The save page's step that waits for the save (uSaveMain 0x804EC234, r29 = the page, r30 = 1: it shows the step's message
+    // itself). When the job ended with an error (a full storage, a refused save) the game leaves the page's +0x2C (0 saved, 1 not
+    // saved, else stay here for good) as it was, -1 on a new page: "saving" for ever. Now it does what it does for a save that
+    // can't even start: 1 and its message 0x1A, and the page goes on to its own "not saved" and back to the menu.
+    if (!busy && caller == 0x804EC318u) {
+        const int32_t result = static_cast<int32_t>(::Memory::Read32(::Memory::Read32(0x808F40D4u) + 0xF310u));  // the job's (0x807F18F4)
+        const uint32_t page = static_cast<uint32_t>(cpu->gpr[29]);
+        if (result != 0 && ::Memory::Read32(page) == 0x808AD6B4u) {
+            RT_LOGF(RT_TAG_NAND, "the game's save failed (%d): its page says so and goes back\n", result);
+            ::Memory::Write32(page + 0x2Cu, 1u);
+            if (cpu->gpr[30] == 1u) {
+                cpu->gpr[3] = page;
+                cpu->gpr[4] = 0x1Au;
+                InvokeIndirectCpu(0x804EB36Cu, cpu);
+            }
+        }
+    }
     ViSetR3(cpu, busy);
 }
 PPC_NATIVE_OVERRIDE_VOID(8010EA8C, UtageSaveBusy_HLE_8010ea8c, (CpuContext* ctx), (ctx));

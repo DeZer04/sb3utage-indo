@@ -130,6 +130,79 @@ constexpr int kAxisSource = 100;
 constexpr int kJoySource = 200;
 std::array<std::atomic<int>, kMapCount> g_map{};
 std::atomic<bool> g_mapOn{false};
+// The PC layout without a map (aurora's PAD defaults through PadIntent): the PC menu's test view uses it.
+constexpr std::array<int, kMapCount> kDefaultSources = {
+    SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_NORTH, SDL_GAMEPAD_BUTTON_WEST,
+    kAxisSource + SDL_GAMEPAD_AXIS_LEFT_TRIGGER, kAxisSource + SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,
+    SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, SDL_GAMEPAD_BUTTON_START,
+    SDL_GAMEPAD_BUTTON_BACK, SDL_GAMEPAD_BUTTON_GUIDE, SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_DPAD_DOWN,
+    SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT,
+};
+// Which gamepad stick plays each Classic stick (gamepad_map lstick= / rstick=): 0 the left, 1 the right, -1 none.
+std::array<std::atomic<int>, 2> g_stickSource{0, 1};
+// StickTuning per stick, and whether anything differs from the PAD's own sticks (then they come from SDL).
+std::mutex g_tuningMutex;
+std::array<StickTuning, 2> g_tuning{};
+std::atomic<bool> g_tuningActive{false};
+
+void UpdateTuningActive() {
+    bool active = g_stickSource[0].load(std::memory_order_relaxed) != 0 || g_stickSource[1].load(std::memory_order_relaxed) != 1;
+    {
+        std::lock_guard<std::mutex> lock(g_tuningMutex);
+        for (const StickTuning& t : g_tuning) {
+            active = active || t.deadzone >= 0 || t.sensitivity != 100 || t.invertX || t.invertY;
+        }
+    }
+    g_tuningActive.store(active, std::memory_order_relaxed);
+}
+
+// A gamepad stick read from SDL, -1..1 with +y up (SDL's y grows downward): no movement inside the deadzone, the
+// rest stretched over the whole way out, times the sensitivity, kept on the unit circle, axes turned as asked.
+void TunedStick(SDL_Gamepad* gamepad, int source, const StickTuning& tuning, float* out) {
+    out[0] = out[1] = 0.0f;
+    if (gamepad == nullptr || source < 0) return;
+    const SDL_GamepadAxis ax = source == 0 ? SDL_GAMEPAD_AXIS_LEFTX : SDL_GAMEPAD_AXIS_RIGHTX;
+    const SDL_GamepadAxis ay = source == 0 ? SDL_GAMEPAD_AXIS_LEFTY : SDL_GAMEPAD_AXIS_RIGHTY;
+    float x = std::clamp(SDL_GetGamepadAxis(gamepad, ax) / 32767.0f, -1.0f, 1.0f);
+    float y = std::clamp(-SDL_GetGamepadAxis(gamepad, ay) / 32767.0f, -1.0f, 1.0f);
+    const float dead = tuning.deadzone < 0 ? 8000.0f / 32767.0f : std::clamp(tuning.deadzone, 0, 90) / 100.0f;
+    const float mag = std::sqrt(x * x + y * y);
+    if (mag <= dead || mag <= 0.0f) return;
+    const float scaled = std::min(1.0f, (std::min(mag, 1.0f) - dead) / std::max(0.01f, 1.0f - dead) *
+                                            (std::clamp(tuning.sensitivity, 25, 300) / 100.0f));
+    x = x / mag * scaled;
+    y = y / mag * scaled;
+    out[0] = tuning.invertX ? -x : x;
+    out[1] = tuning.invertY ? -y : y;
+}
+
+void TunedSticks(SDL_Gamepad* gamepad, float* left, float* right) {
+    std::array<StickTuning, 2> tuning;
+    {
+        std::lock_guard<std::mutex> lock(g_tuningMutex);
+        tuning = g_tuning;
+    }
+    TunedStick(gamepad, g_stickSource[0].load(std::memory_order_relaxed), tuning[0], left);
+    TunedStick(gamepad, g_stickSource[1].load(std::memory_order_relaxed), tuning[1], right);
+}
+
+// Config.toml [input] left_stick_* / right_stick_* (runtime_config.h), once at the first read.
+void LoadStickTuning() {
+    StickTuning left, right;
+    left.deadzone = RuntimeConfigFile::StickDeadzone(false);
+    left.sensitivity = RuntimeConfigFile::StickSensitivity(false);
+    left.invertX = RuntimeConfigFile::StickInvertX(false);
+    left.invertY = RuntimeConfigFile::StickInvertY(false);
+    right.deadzone = RuntimeConfigFile::StickDeadzone(true);
+    right.sensitivity = RuntimeConfigFile::StickSensitivity(true);
+    right.invertX = RuntimeConfigFile::StickInvertX(true);
+    right.invertY = RuntimeConfigFile::StickInvertY(true);
+    {
+        std::lock_guard<std::mutex> lock(g_tuningMutex);
+        g_tuning = {left, right};
+    }
+    UpdateTuningActive();
+}
 
 std::mutex g_mutex;
 std::array<PADStatus, PAD_MAX_CONTROLLERS> g_pads{};
@@ -411,12 +484,13 @@ uint8_t TriggerLevel(uint32_t chan, SDL_Gamepad* gamepad, SDL_GamepadAxis trigge
 
 // The player's own gamepad buttons (SetGamepadMap) in place of the layout below; the sticks stay.
 // L and R carry how far their source is pulled, as the Classic triggers do.
-void ApplyGamepadMap(uint32_t chan, SDL_Gamepad* gamepad, Intent& intent) {
+void ApplyGamepadMap(uint32_t chan, SDL_Gamepad* gamepad, Intent& intent,
+                     const std::array<int, kMapCount>* fixed = nullptr) {
     intent.cl = 0;
     intent.triggerL = 0;
     intent.triggerR = 0;
     for (size_t i = 0; i < kMapCount; ++i) {
-        const int source = g_map[i].load(std::memory_order_relaxed);
+        const int source = fixed != nullptr ? (*fixed)[i] : g_map[i].load(std::memory_order_relaxed);
         if (source < 0) {
             continue;
         }
@@ -479,6 +553,12 @@ Intent PadIntent(uint32_t chan, const PADStatus& pad) {
     intent.lStick[1] = std::clamp(pad.stickY / 127.0f, -1.0f, 1.0f);
     intent.rStick[0] = std::clamp(pad.substickX / 127.0f, -1.0f, 1.0f);
     intent.rStick[1] = std::clamp(pad.substickY / 127.0f, -1.0f, 1.0f);
+    // The player's stick settings (Controls): the sticks from SDL, tuned, instead of the PAD's.
+    if (g_tuningActive.load(std::memory_order_relaxed)) {
+        if (gamepad != nullptr) {
+            TunedSticks(gamepad, intent.lStick, intent.rStick);
+        }
+    }
     if (g_mapOn.load(std::memory_order_relaxed)) {
         if (gamepad != nullptr) {
             ApplyGamepadMap(chan, gamepad, intent);
@@ -547,6 +627,7 @@ void SetTouchSticks(float leftX, float leftY, float rightX, float rightY) {
 void SetGamepadMap(const char* map) {
     std::array<int, kMapCount> sources;
     sources.fill(-1);
+    std::array<int, 2> sticks{0, 1};
     size_t found = 0;
     const std::string text = map != nullptr ? map : "";
     size_t start = 0;
@@ -566,6 +647,11 @@ void SetGamepadMap(const char* map) {
         };
         const std::string key = trim(entry.substr(0, eq));
         const std::string value = trim(entry.substr(eq + 1));
+        // Which gamepad stick plays each Classic stick (the PC Controls): leftstick, rightstick or none.
+        if (key == "lstick" || key == "rstick") {
+            sticks[key == "lstick" ? 0 : 1] = value == "leftstick" ? 0 : value == "rightstick" ? 1 : -1;
+            continue;
+        }
         for (size_t i = 0; i < kMapCount; ++i) {
             if (key != kMapButtons[i].name) {
                 continue;
@@ -589,6 +675,9 @@ void SetGamepadMap(const char* map) {
     for (size_t i = 0; i < kMapCount; ++i) {
         g_map[i].store(sources[i], std::memory_order_relaxed);
     }
+    g_stickSource[0].store(sticks[0], std::memory_order_relaxed);
+    g_stickSource[1].store(sticks[1], std::memory_order_relaxed);
+    UpdateTuningActive();
     const bool on = !text.empty();
     if (g_mapOn.exchange(on) != on || on) {
         static std::string s_last;
@@ -630,6 +719,7 @@ bool Sample(uint32_t chan, WiiRemoteInput::KpadSample& sample) {
     Intent intent;
     static const bool s_configMap = [] {
         SetGamepadMap(RuntimeConfigFile::GamepadMap().c_str());
+        LoadStickTuning();
         return true;
     }();
     (void)s_configMap;
@@ -723,5 +813,58 @@ void SetTouchPlusPad(bool on) {
 }
 
 int PadPortFor(uint32_t chan) { return chan < PAD_MAX_CONTROLLERS ? PadPortForChannel(chan) : -1; }
+
+void SetStickTuning(int stick, const StickTuning& tuning) {
+    if (stick < 0 || stick > 1) return;
+    {
+        std::lock_guard<std::mutex> lock(g_tuningMutex);
+        g_tuning[static_cast<size_t>(stick)] = tuning;
+    }
+    UpdateTuningActive();
+}
+
+StickTuning GetStickTuning(int stick) {
+    std::lock_guard<std::mutex> lock(g_tuningMutex);
+    return stick >= 0 && stick <= 1 ? g_tuning[static_cast<size_t>(stick)] : StickTuning{};
+}
+
+bool PreviewState(uint32_t chan, Preview& out) {
+    out = {};
+    if (chan >= PAD_MAX_CONTROLLERS) return false;
+    std::lock_guard<std::mutex> lock(g_mutex);
+    RefreshPadsLocked();
+    const int port = PadPortForChannel(chan);
+    const s32 index = port >= 0 ? PADGetIndexForPort(static_cast<u32>(port)) : -1;
+    SDL_Gamepad* gamepad = index >= 0 ? PADGetSDLGamepadForIndex(static_cast<u32>(index)) : nullptr;
+    Intent intent;
+    if (gamepad != nullptr) {
+        out.pad = true;
+        // From SDL, not the PAD (which reads nothing while the menu holds the controls): the map or the PC layout.
+        if (g_mapOn.load(std::memory_order_relaxed)) {
+            ApplyGamepadMap(static_cast<uint32_t>(port), gamepad, intent);
+        } else {
+            ApplyGamepadMap(static_cast<uint32_t>(port), gamepad, intent, &kDefaultSources);
+        }
+        TunedSticks(gamepad, intent.lStick, intent.rStick);
+    }
+    if (chan == 0 && !g_keyboardOnAPort) {
+        const Intent keys = KeyboardIntent();
+        intent.cl |= keys.cl;
+        for (int axis = 0; axis < 2; ++axis) {
+            if (keys.lStick[axis] != 0.0f) intent.lStick[axis] = keys.lStick[axis];
+            if (keys.rStick[axis] != 0.0f) intent.rStick[axis] = keys.rStick[axis];
+        }
+        intent.triggerL = std::max(intent.triggerL, keys.triggerL);
+        intent.triggerR = std::max(intent.triggerR, keys.triggerR);
+    }
+    out.cl = intent.cl;
+    for (int axis = 0; axis < 2; ++axis) {
+        out.lStick[axis] = intent.lStick[axis];
+        out.rStick[axis] = intent.rStick[axis];
+    }
+    out.triggerL = intent.triggerL;
+    out.triggerR = intent.triggerR;
+    return out.pad || chan == 0;
+}
 
 } // namespace VirtualRemote

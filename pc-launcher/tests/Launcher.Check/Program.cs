@@ -7,6 +7,26 @@
 //   Launcher.Check header PATCH                        what the .patch says about itself
 //   Launcher.Check game PATH                           what the runtime would read for PATH, and why it can't play
 //   Launcher.Check layout EXE                          where that program keeps its data
+//   Launcher.Check mods JP_FILES FULL_ROOT FUMA_DIR WORK [--python EXE] [--repo DIR] [--game PATH]
+//                                                      mods (.sb3umod): the Android harness's cases, the Fuma packages
+//                                                      against tools/sb3umod's layers, every scenario applied again by
+//                                                      tools/sb3umod (--python) and compared, the launcher's mod flow
+//                                                      (ModChecks.cs; JP_FILES = an extracted disc's files folder,
+//                                                      FULL_ROOT = an installed Full patch, GAME = the game to choose)
+//   Launcher.Check characters JP_FILES WORK PYTHON REPO PKG... [--base FULL_ROOT --base-label ID@VERSION]
+//                                                      extra characters: the launcher's layer of these packages against
+//                                                      tools/sb3umod's (Python), the same files with the same bytes
+//   Launcher.Check layer JP_FILES LAYERS_DIR PKG... [--base FULL_ROOT --base-label ID@VERSION]
+//                                                      only makes the layer of these packages (the last one on top) in
+//                                                      LAYERS_DIR/<key> and keeps it, for a run of the game by hand
+//   Launcher.Check discs JP_FILES DISCS_DIR WORK PKG... packages with discs.json on the released translated discs
+//                                                      (tools/sb3umod/discs.py --discs), against the patch in the launcher
+//   Launcher.Check order DIR                           the order mods are merged in against the app's: DIR/N/*.sb3umod and
+//                                                      orders.txt ("player's order merged order key" a line, over jp)
+//   Launcher.Check library URL                         the mod library at URL (…/mods/) as the Mods tab reads it: the
+//                                                      index, every package's size and SHA-256, the previews, the ETag
+//   Launcher.Check early INDEX_URL CODE WORK_DIR       a member's early access mods of a test library, installed into WORK_DIR
+//                                                      (ModChecks.Early; give it a code of the test library only)
 // Exit code 0 when every check passed.
 using System.Buffers.Binary;
 using System.Diagnostics;
@@ -64,6 +84,75 @@ switch (args[0])
             Console.WriteLine($"exe {layout.GameExe}\ninstall {layout.InstallDir}\nportable {layout.PortableRoot ?? "-"}\ndata {layout.DataDir} ({layout.DataDirReason})\nbeside game {layout.BesideGame() ?? "-"}");
             break;
         }
+    case "library":
+        {
+            Environment.SetEnvironmentVariable("SB3UTAGE_MOD_LIBRARY", args[1]);
+            var cache = Path.Combine(Path.GetTempPath(), "sb3utage-launcher-check", "library");
+            if (Directory.Exists(cache)) Directory.Delete(cache, true);
+            var listing = await ModLibrary.Load(cache, null);
+            Check(listing.Error == null && listing.Mods.Count > 0, $"library read: {listing.Mods.Count} mods from {listing.Source} {listing.Error}");
+            foreach (var m in listing.Mods)
+            {
+                var bytes = await Net.Client.GetByteArrayAsync(m.Url);
+                var sha = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+                Check(bytes.Length == m.Size && sha == m.Sha256, $"{m.Id} v{m.Version}: {bytes.Length} bytes, sha256 {sha[..16]} as the index says");
+                if (m.Preview != null) Check((await ModLibrary.Preview(cache, m.Preview))?.Length > 0, $"{m.Id}: preview");
+            }
+            var again = await ModLibrary.Load(cache, null);
+            Check(again.Mods.Count == listing.Mods.Count && !again.Stale, "read again (ETag: unchanged or new)");
+            Environment.SetEnvironmentVariable("SB3UTAGE_MOD_LIBRARY", "http://127.0.0.1:9/mods/");
+            var offline = await ModLibrary.Load(cache, null);
+            Check(offline.Error != null && offline.Mods.Count == 0, "an unreachable library: an error, nothing shown (the saved copy is another URL's)");
+            break;
+        }
+    case "mods":
+        {
+            string? Option(string name) => args.Contains(name) ? args[Array.IndexOf(args, name) + 1] : null;
+            var repo = Option("--repo") ?? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", ".."));
+            ModChecks.Run(args[1], args[2], args[3], args[4], Option("--python"), repo,
+                Option("--game") ?? Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(args[1]))!);
+            break;
+        }
+    case "characters":
+        {
+            string? Option(string name) => args.Contains(name) ? args[Array.IndexOf(args, name) + 1] : null;
+            ModChecks.Characters(args[1], Option("--base"), Option("--base-label"), args[2], args[3], args[4],
+                args.Skip(5).TakeWhile(a => !a.StartsWith("--")).ToList());
+            break;
+        }
+    case "layer":
+        {
+            string? Option(string name) => args.Contains(name) ? args[Array.IndexOf(args, name) + 1] : null;
+            ModChecks.Layer(args[1], Option("--base"), Option("--base-label"), args[2], args.Skip(3).TakeWhile(a => !a.StartsWith("--")).ToList());
+            break;
+        }
+    case "discs":
+        ModChecks.RealDiscs(args[1], args[2], args[3], args.Skip(4).ToList());
+        break;
+    case "order":
+        ModChecks.Order(args[1]);
+        break;
+    case "skincases":
+        ModChecks.SkinCases(args[1], TempDir("skincases"));
+        break;
+    case "early":
+        await ModChecks.Early(args[1], args[2], args[3]);
+        break;
+    case "modinstall":
+        {
+            // modinstall DATA_DIR GAME PKG...: a data folder with the game chosen and these mods installed, on, in order
+            // (the last one on top), as the Mods tab leaves it.
+            var layout = RuntimeLayout.Find(Path.GetFullPath(args[1]), null, Path.GetFullPath(args[1]));
+            var setup = new GameSetup(layout, LauncherSettings.Load(layout.SettingsPath));
+            Console.WriteLine("game: " + setup.ChooseGame(args[2]));
+            foreach (var package in args.Skip(3))
+            {
+                var mod = setup.Mods.Install(package);
+                setup.Mods.AddOnTop(mod.Id);
+                Console.WriteLine($"installed {mod.Id} {mod.Version} ({mod.Sha256[..12]})");
+            }
+            break;
+        }
     case "launch":
         Launch(args[1], args[2], args.Length > 3 && args[3] != "-" ? args[3] : null, args.Length > 4 ? int.Parse(args[4]) : 45,
             args.Length > 5 ? args[5] : null);
@@ -108,6 +197,7 @@ void Launch(string exe, string game, string? patch, int seconds, string? dataDir
     Console.WriteLine(exited ? $"the game ended by itself after <{seconds} s, code 0x{process.ExitCode:X8}" : $"the game ran {seconds} s (closed by the check)");
     Check(!exited, "the game kept running");
 }
+failures += ModChecks.Failures;
 Console.WriteLine(failures == 0 ? "all checks passed" : failures + " check(s) failed");
 return failures == 0 ? 0 : 1;
 
@@ -130,11 +220,46 @@ void Unit(string? catalogJson)
     Check(Net.IsNewer("1.0.7", "1.0.7-dev3"), "1.0.7 > 1.0.7-dev3");
     Check(!Net.IsNewer("1.0.7-dev3", "1.0.7"), "1.0.7-dev3 < 1.0.7");
     Check(Net.IsNewer("1.10", "1.9"), "1.10 > 1.9");
+    Check(Net.IsNewer("1.0.9", "1.0.9-rc6") && !Net.IsNewer("1.0.9-rc6", "1.0.9") && !Net.IsNewer("1.0.9-rc6", "1.0.9-rc6"), "1.0.9 > 1.0.9-rc6");
 
     ConfigChecks();
+    ControllerChecks();
     LaunchConfigChecks();
     HeaderChecks();
+    DamagedFileChecks();
+    ModChecks.Unit(TempDir("mods"));
+    ModChecks.FormerIds(TempDir("former"));
+    ModChecks.TranslatedDiscs(TempDir("discs"));
+    ModChecks.DiscPieces(TempDir("pieces"));
+    ModChecks.OwnStorage(TempDir("own"));
+    ModChecks.LibrarySoon();
+    ModChecks.MembershipCode(TempDir("membership"));
     if (catalogJson != null) CatalogChecks(File.ReadAllText(catalogJson));
+}
+
+// The game's note on a game file it couldn't read (runtime dvd.cpp FailDamagedGameFile), as the launcher reads it.
+void DamagedFileChecks()
+{
+    const string patchDir = @"D:\My Files\SB3Utage\Riivolution";
+    var image = DamagedFile.Parse("file: files/nativeWii/rom/battle.arc\nhost: F:\\Games\\utage.rvz\\files\\nativeWii\\rom\\battle.arc\n" +
+                                  "source: image\nerror: RVZ chunk looks damaged [D-RVZ-3 @0x80000000]\nimage size: 4294967296\n", patchDir);
+    Check(image != null && image.Where == DamagedFile.Source.Image && image.Percent == 50 && image.File == "files/nativeWii/rom/battle.arc",
+        "damaged note: an ISO/RVZ read in place, half way in");
+    var patch = DamagedFile.Parse("file: files/nativeWii/msg/a.arc\nhost: D:\\My Files\\SB3Utage\\Riivolution\\full\\S3HJ08\\a.arc\n" +
+                                  "source: folder\nerror: the file is shorter than listed\n", patchDir);
+    Check(patch != null && patch.Where == DamagedFile.Source.Patch && patch.Percent == -1, "damaged note: a patch's file");
+    var folder = DamagedFile.Parse("file: files/x.arc\nhost: D:\\Game\\files\\x.arc\nsource: folder\nerror: missing\n", patchDir);
+    Check(folder != null && folder.Where == DamagedFile.Source.GameFolder, "damaged note: an extracted game's file");
+    Check(DamagedFile.Parse("", patchDir) == null, "damaged note: an empty note is none");
+    // As the PC build wrote it (2026-12-05, a patch file removed while the game ran): the host path mixes / and \.
+    var real = DamagedFile.Parse("file: /nativeWii/rom/jpn/select/story_00.arc\n" +
+                                 "host: E:/Games/SB3Utage Data/Riivolution/full/S3HJ08/nativeWii\\rom\\jpn\\select\\story_00.arc\n" +
+                                 "source: folder\nerror: host file is missing or cannot be opened\n",
+                                 @"E:\Games\SB3Utage Data\Riivolution");
+    Check(real != null && real.Where == DamagedFile.Source.Patch, "damaged note: the PC build's own note (a patch file, / and \\ mixed)");
+    Tr.Init(Tr.Language.Indonesian);
+    Check(image!.Body().Contains("Letaknya di 50% dari file.") && patch!.Body().Contains("tab Patch"), "damaged note: Indonesian advice");
+    Tr.Init(Tr.Language.English);
 }
 
 void ConfigChecks()
@@ -222,45 +347,56 @@ void LaunchConfigChecks()
     Check(roots.Count == 2 && roots[0] == Path.GetFullPath(setup.Patches.Root("full")), "switching: full replaces full-sn");
     Check(config.GetBool("video", "texture_replacements") == false && config.GetBool("video", "texture_dumps") == true,
         "the player's texture settings are back");
-    Check(env.Count == 0 && settings.Restore.Count == 0, "no texture environment, nothing left to restore");
+    Check(!env.ContainsKey("BASARA_TEXTURE_PACKS") && settings.Restore.Count == 0, "no texture environment, nothing left to restore");
+    Check(env.TryGetValue("BASARA_STATE_PATCH", out var statePatch) && statePatch.StartsWith("full ", StringComparison.Ordinal),
+        "save states belong to the patch in use (\"<id> <version>\")");
+    Check(env.TryGetValue("SB3UTAGE_LANG", out var lang) && (lang == "id" || lang == "en"), "the game's menu gets the launcher's language");
 
     setup.UsePatch("");
     setup.WriteLaunchConfig();
     roots = ConfigToml.Load(layout.ConfigPath).GetStringList("paths", "overlay_roots");
     Check(roots.SequenceEqual(new[] { @"D:\MyMod" }), "no patch: only the player's root stays");
 
-    // the player had texture replacement on: their folder stays indexed after the patch's
+    // the player had texture replacement on: their folder plays ahead of the patch's (the player's choices win, as the
+    // Android app orders them since 1.0.8.1)
     config = ConfigToml.Load(layout.ConfigPath);
     config.Set("video", "texture_replacements", "true");
     config.Save();
     setup.UsePatch("full-sn");
     env = setup.WriteLaunchConfig();
-    Check(env["BASARA_TEXTURE_PACKS"] == setup.Patches.Textures("full-sn") + "\n" + layout.TextureDir + "\n", "the player's own textures after the patch's");
+    Check(env["BASARA_TEXTURE_PACKS"] == layout.TextureDir + "\n" + setup.Patches.Textures("full-sn") + "\n", "the player's own textures before the patch's");
     Check(ConfigToml.Load(layout.ConfigPath).GetBool("video", "texture_dumps") == true, "their dumps stay on (their choice)");
 
     // a not-installed active patch plays the original game
     setup.Patches.Remove("full-sn");
     env = setup.WriteLaunchConfig();
-    Check(ConfigToml.Load(layout.ConfigPath).GetStringList("paths", "overlay_roots").SequenceEqual(new[] { @"D:\MyMod" }) && env.Count == 0,
-        "a removed patch is not laid over the game");
+    Check(ConfigToml.Load(layout.ConfigPath).GetStringList("paths", "overlay_roots").SequenceEqual(new[] { @"D:\MyMod" }) &&
+          !env.ContainsKey("BASARA_TEXTURE_PACKS") && env.GetValueOrDefault("BASARA_STATE_PATCH") == "none",
+        "a removed patch is not laid over the game (its save states are the original game's)");
     Check(!Directory.Exists(setup.Patches.Root("full-sn")), "Remove deletes the patch's folder");
 
     // display options: the defaults read from the first-start file, and only changed keys written
     var options = setup.ReadDisplayOptions();
     Check(options.DisplayMode == "windowed" && options.GraphicsApi == "auto" && options.ResolutionScale == 1f && options.Aspect == 2
-          && !options.ShowFps && !options.VSync, "display options as the first-start Config.toml has them");
+          && options.WiderView && !options.UnstretchedHud && !options.ShowFps && !options.VSync && !options.OwnOugi, "display options as the first-start Config.toml has them");
     options.DisplayMode = "borderless";
     options.ResolutionScale = 1.5f;
     options.Aspect = 1;
     options.VSync = true;
+    options.OwnOugi = true;
+    setup.WriteDisplayOptions(options);
+    Check(ConfigToml.Load(layout.ConfigPath).GetRaw("video", "real_widescreen") == null, "Wider View left as it is: nothing written (the runtime has it on)");
+    options.WiderView = false;
+    options.UnstretchedHud = true;
     setup.WriteDisplayOptions(options);
     var written = ConfigToml.Load(layout.ConfigPath);
     Check(written.GetRaw("video", "display_mode") == "\"borderless\"" && written.GetRaw("video", "resolution_multiplier") == "1.5"
-          && written.GetRaw("video", "aspect_mode") == "1" && written.GetRaw("video", "vsync") == "true"
+          && written.GetRaw("video", "aspect_mode") == "1" && written.GetRaw("video", "vsync") == "true" && written.GetRaw("video", "own_ougi") == "true"
+          && written.GetRaw("video", "real_widescreen") == "false" && written.GetRaw("video", "fill_2d") == "true"
           && written.GetRaw("video", "graphics_api") == "\"auto\"" && written.GetRaw("video", "show_fps") == "false",
         "display options written as the game writes them, the others untouched");
     var back = setup.ReadDisplayOptions();
-    Check(back.DisplayMode == "borderless" && back.ResolutionScale == 1.5f && back.Aspect == 1 && back.VSync, "display options read back");
+    Check(back.DisplayMode == "borderless" && back.ResolutionScale == 1.5f && back.Aspect == 1 && back.VSync && back.OwnOugi && !back.WiderView && back.UnstretchedHud, "display options read back");
 
     // first start: the runtime's own Config.toml text, with a pc/release build's Discord default
     var fresh = RuntimeLayout.Find(dir, null, Path.Combine(dir, "fresh"));
@@ -437,6 +573,121 @@ void Verify(string patch, string patchDir)
         Check(File.ReadAllText(Path.Combine(root, "patch.json")) == PatchStore.MarkerJson(info, false), "patch.json as the app writes it");
     }
     Check(!files.Any(f => f.EndsWith(".part", StringComparison.Ordinal)), "no .part files left");
+}
+
+void ControllerChecks()
+{
+    // gamepad_map as pc_menu.cpp reads and writes it
+    var xbox = ControllerMap.Parse("");
+    Check(xbox.SameAs(ControllerMap.Parse(ControllerMap.PresetXbox)), "an empty gamepad_map is the PC layout (the Xbox preset)");
+    Check(xbox.Source[0] == "b" && xbox.Source[3] == "x" && xbox.Source[4] == "lefttrigger", "PC layout: Classic A on b, Y on x, L on LT");
+    var map = ControllerMap.Parse("a=a,b=b,y=rightshoulder,zr=rightshoulder,home=guide,rstick=none");
+    Check(map.Source[2] == "" && map.Source[8] == "", "a map's unnamed buttons are not on the gamepad");
+    Check(map.Stick[0] == 0 && map.Stick[1] == -1, "rstick=none read");
+    Check(ControllerMap.Format(map) == "a=a,b=b,y=rightshoulder,zr=rightshoulder,home=guide,rstick=none", "map written back the same");
+    var conflicts = ControllerMap.Conflicts(map);
+    Check(conflicts.Count == 1 && conflicts[0].First == 3 && conflicts[0].Second == 7 && conflicts[0].Source == "rightshoulder", "Y and ZR on RB: one conflict");
+    var swapped = ControllerMap.Parse("lstick=rightstick,rstick=leftstick," + ControllerMap.PresetPlayStation);
+    Check(swapped.Stick[0] == 1 && swapped.Stick[1] == 0 && swapped.Source[4] == "leftshoulder", "swapped sticks and the PS layout read");
+    Check(ControllerMap.Format(swapped).EndsWith(",lstick=rightstick,rstick=leftstick", StringComparison.Ordinal), "swapped sticks written after the buttons");
+    var none = new ControllerMap.PadMap { Home = "" };
+    Check(ControllerMap.Format(none) == "none=none", "an empty map is written as none=none (never as the PC layout)");
+
+    // [keyboard] as Keybinds reads it
+    Check(ControllerMap.ParseKeys("X,Space").SequenceEqual(new[] { "X", "Space" }), "keys: X,Space");
+    Check(ControllerMap.ParseKeys("None").Count == 0, "keys: None is nothing");
+    Check(ControllerMap.ParseKeys(",,X").SequenceEqual(new[] { ",", "X" }), "keys: a comma key first");
+    Check(ControllerMap.ParseKeys("Keypad ,,left shift").SequenceEqual(new[] { "Keypad ,", "Left Shift" }), "keys: 'Keypad ,' and a name in another case");
+    Check(ControllerMap.ParseKeys("Nope,Q").SequenceEqual(new[] { "Q" }), "keys: an unknown name left out");
+    var keys = new ControllerMap.Keyboard();
+    Check(keys.Value(4) == "X,Space" && keys.Value(13) == "-,Tab", "default keys as keybinds.cpp has them");
+    Check(keys.BindOnly(6, "Space") == 4 && keys.Value(6) == "Space" && keys.Value(4) == "X", "a key bound to X leaves A");
+    keys.Clear(7);
+    Check(keys.Value(7) == "None", "a cleared action is written as None");
+    var text = keys.Text();
+    var back = new ControllerMap.Keyboard();
+    back.ApplyText(text);
+    Check(Enumerable.Range(0, ControllerMap.ActionCount).All(i => back.Value(i) == keys.Value(i)), "a preset's keys round trip: " + text[..40]);
+
+    // Config.toml: only what differs is written, read back the same
+    var dir = TempDir("controls");
+    var path = Path.Combine(dir, "Config.toml");
+    File.WriteAllText(path, "[input]\nmotion_controls = true\n\n[keyboard]\nclassic_a = \"X,Space\"\n");
+    var config = ConfigToml.Load(path);
+    var settings = ControllerMap.Settings.Read(config);
+    Check(!settings.PadCustom && settings.Keys.Value(4) == "X,Space" && settings.Sticks[1].IsDefault, "a Config.toml without controls reads as the defaults");
+    Check(!settings.Clone().Write(config), "nothing changed, nothing written");
+    settings.Pad = ControllerMap.Parse(ControllerMap.PresetPlayStation);
+    settings.PadCustom = true;
+    settings.Keys.BindOnly(6, "G");
+    settings.Sticks[1].InvertY = true;
+    settings.Sticks[0].Deadzone = 30;
+    Check(settings.Write(config), "changes written");
+    config.Save();
+    var saved = File.ReadAllText(path);
+    var savedOk = saved.Contains("gamepad_map = \"" + ControllerMap.Format(ControllerMap.Parse(ControllerMap.PresetPlayStation)) + "\"")
+                  && saved.Contains("classic_x = \"G\"") && saved.Contains("right_stick_invert_y = true") && saved.Contains("left_stick_deadzone = 30")
+                  && saved.Contains("right_stick_deadzone = -1");
+    Check(savedOk, "Config.toml holds the map, the key and the sticks as the PC menu writes them" + (savedOk ? "" : Environment.NewLine + saved));
+    Check(!saved.Contains("classic_b") && saved.Contains("motion_controls = true"), "untouched keys and settings stay as they were");
+    var reread = ControllerMap.Settings.Read(ConfigToml.Load(path));
+    Check(reread.PadCustom && reread.Pad.SameAs(settings.Pad) && reread.Keys.Value(6) == "G" && reread.Sticks[1].InvertY && reread.Sticks[0].Deadzone == 30
+          && reread.Sticks[1].Deadzone == -1, "read back the same");
+    reread.PadCustom = false;
+    reread.Pad = ControllerMap.Parse("");
+    reread.Write(config = ConfigToml.Load(path));
+    Check(config.GetString("input", "gamepad_map") == "", "Reset All: gamepad_map empty (the PC layout), as the PC menu writes it");
+    File.WriteAllText(path, "[input]\nleft_stick_deadzone = 95\nleft_stick_sensitivity = 10\n");
+    var bad = ControllerMap.ReadStick(ConfigToml.Load(path), 0);
+    Check(bad.Deadzone == -1 && bad.Sensitivity == 100, "out-of-range stick values are the defaults (as runtime_config.h)");
+
+    // presets and the players' pads
+    var presetsPath = ControllerMap.PresetsPath(dir);
+    ControllerMap.WritePresets(presetsPath, new[] { new ControllerMap.Preset("Mine", ControllerMap.PresetNintendo, keys.Text()) });
+    File.AppendAllText(presetsPath, "Game's own\ta=b,b=a\t\n");
+    var presets = ControllerMap.ReadPresets(presetsPath);
+    Check(presets.Count == 2 && presets[0].Name == "Mine" && presets[0].Map == ControllerMap.PresetNintendo && presets[1].Keys == "", "controller_presets.txt round trip");
+    Check(ControllerMap.CleanPresetName(" a\tb\n ") == "ab", "a preset's name loses tabs and line breaks");
+    var portsPath = ControllerMap.PortsPath(dir);
+    ControllerMap.WritePorts(portsPath, new[]
+    {
+        new ControllerMap.Port { State = ControllerMap.PortState.Controller, Guid = "030000005e0400008e02000000007200", Serial = "" },
+        new ControllerMap.Port { State = ControllerMap.PortState.None },
+    });
+    var bytes = File.ReadAllBytes(portsPath);
+    Check(Encoding.ASCII.GetString(bytes, 0, 4) == "CPRT" && BitConverter.ToUInt32(bytes, 4) == 2 && bytes[8] == 2 && BitConverter.ToUInt32(bytes, 9) == 32,
+        "controller_ports.dat as aurora writes it (CPRT, version 2, state, GUID)");
+    var ports = ControllerMap.ReadPorts(portsPath);
+    Check(ports[0].Guid == "030000005e0400008e02000000007200" && ports[1].State == ControllerMap.PortState.None && ports[2].State == ControllerMap.PortState.Unset,
+        "controller_ports.dat read back");
+    File.WriteAllBytes(portsPath, bytes[..20]);
+    Check(ControllerMap.ReadPorts(portsPath).All(p => p.State == ControllerMap.PortState.Unset), "a cut-off controller_ports.dat is ignored");
+    Check(ControllerMap.NormalizeSerial("AA:BB-cc") == "aabbcc", "serial normalized as aurora does");
+
+    // names and sticks
+    Check(ControllerMap.SourceLabel("a", ControllerMap.StyleOf(5)) == "✕ Cross (bottom)" && ControllerMap.SourceLabel("lefttrigger", ControllerMap.StyleOf(7)) == "ZL"
+          && ControllerMap.SourceLabel("righttrigger", ControllerMap.StyleOf(2)) == "RT", "button names for PS4, Switch Pro and Xbox pads");
+    Tr.Init(Tr.Language.Indonesian);
+    Check(ControllerMap.SourceLabel("b", ControllerMap.PadStyle.PlayStation) == "○ Lingkaran (kanan)" && Tr.T("Controls") == "Kontrol", "Indonesian: button names and the tab");
+    Tr.Init(Tr.Language.English);
+    var (x0, y0) = ControllerMap.Tune(9830, 0, new ControllerMap.Stick());
+    Check(Math.Abs(x0 - 0.074f) < 0.01f && y0 == 0, "stick: 0.3 with the PAD's deadzone is 0.07 (as the game showed)");
+    var (x1, y1) = ControllerMap.Tune(0, -32767, new ControllerMap.Stick { InvertY = true });
+    Check(x1 == 0 && Math.Abs(y1 + 1) < 0.001f, "stick: up, inverted, is down");
+    var (x2, _) = ControllerMap.Tune(9830, 0, new ControllerMap.Stick { Deadzone = 35 });
+    Check(x2 == 0, "stick: inside a 35% deadzone is nothing");
+    var (x3, _) = ControllerMap.Tune(16384, 0, new ControllerMap.Stick { Deadzone = 0, Sensitivity = 300 });
+    Check(Math.Abs(x3 - 1) < 0.001f, "stick: half way at 300% is all the way");
+
+    // Windows keys as SDL names them
+    long Lp(int scan, bool extended) => 1 | ((long)scan << 16) | (extended ? 1L << 24 : 0);
+    Check(KeyNames.Name(KeyNames.FromWindows(Lp(0x2A, false), 0x10)) == "Left Shift" && KeyNames.Name(KeyNames.FromWindows(Lp(0x36, false), 0x10)) == "Right Shift",
+        "Windows scan codes: left and right Shift");
+    Check(KeyNames.Name(KeyNames.FromWindows(Lp(0x1D, true), 0x11)) == "Right Ctrl" && KeyNames.Name(KeyNames.FromWindows(Lp(0x48, true), 0x26)) == "Up"
+          && KeyNames.Name(KeyNames.FromWindows(Lp(0x48, false), 0x68)) == "Keypad 8", "Windows scan codes: right Ctrl, Up, keypad 8");
+    Check(KeyNames.Name(KeyNames.FromWindows(Lp(0x22, false), 0x47)) == "G" && KeyNames.Name(KeyNames.FromWindows(Lp(0x0C, false), 0xBD)) == "-",
+        "Windows scan codes: G and -");
+    Check(KeyNames.ToWindows(KeyNames.Code("Right Ctrl")) == 0xE01D && KeyNames.ToWindows(KeyNames.Code("Space")) == 0x39, "SDL names back to scan codes");
 }
 
 // --- helpers ------------------------------------------------------------------------------------------

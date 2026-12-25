@@ -321,6 +321,28 @@ bool IsHostPathOpen(const std::filesystem::path& hostPath) {
     return false;
 }
 
+bool NandTestNoSpace(NoSpaceStep step, const std::filesystem::path& file) {
+    static const int s_saves = []() { const char* e = std::getenv("BASARA_NAND_TEST_NOSPACE"); return e ? std::atoi(e) : 0; }();
+    static int s_save = 0;  // the game's saves so far: each creates the file once, all on the save job's thread
+    if (s_saves <= 0 || file.filename().string().rfind("save_h.bin", 0) != 0) return false;  // (or its shadow)
+    if (step == NoSpaceStep::Create) ++s_save;
+    constexpr NoSpaceStep kOrder[3] = {NoSpaceStep::Close, NoSpaceStep::Write, NoSpaceStep::Create};
+    return s_save >= 1 && s_save <= s_saves && kOrder[s_save % 3] == step;
+}
+
+// Files that didn't come to the disk whole when they were closed. The game's save job doesn't look at what closing says and
+// would put the file in the good save's place: nand_isfs.cpp asks here before the rename.
+static std::set<std::filesystem::path> g_cutShort;  // under g_fdMutex
+bool NandWrittenWhole(const std::filesystem::path& file) {
+    std::lock_guard<std::mutex> lock(g_fdMutex);
+    return g_cutShort.count(file) == 0;
+}
+static void NoteWritten(const std::filesystem::path& file, bool whole) {
+    std::lock_guard<std::mutex> lock(g_fdMutex);
+    if (whole) g_cutShort.erase(file);
+    else g_cutShort.insert(file);
+}
+
 // Retire a handle: flush writable handles all the way to disk and, when the handle is a
 // shadow, atomically publish it over its commit target. On any failure the shadow is
 // dropped and the original is left exactly as it was, and the error is returned so the
@@ -353,30 +375,33 @@ int32_t CommitAndCloseFd(const char* who, int32_t fd, bool missingFdIsError) {
 
     // Only writable handles get the fsync: _commit/FlushFileBuffers fails on a handle that
     // was opened read-only.
-    const bool flushed = writable ? FlushFileToDisk(file) : true;
+    const bool flushed = writable ? FlushFileToDisk(file) && !NandTestNoSpace(NoSpaceStep::Close, tempPath) : true;
     if (file) {
         std::fclose(file);
     }
 
     if (!needsCommit) {
+        if (writable) NoteWritten(tempPath, flushed);
         if (!flushed) {
             LogNandError(who, "ERROR: flush of '%s' failed", HostPathText(tempPath).c_str());
-            return NAND_RESULT_UNKNOWN;
+            return NAND_RESULT_MAXBLOCKS;
         }
         return NAND_RESULT_OK;
     }
 
+    NoteWritten(commitPath, false);  // until the shadow is in its place: the game created the file empty, and it stays that way
     if (!flushed) {
         LogNandError(who, "ERROR: flush of '%s' failed, discarding it and leaving '%s' untouched",
                 HostPathText(tempPath).c_str(), HostPathText(commitPath).c_str());
         NandRemove(tempPath);
-        return NAND_RESULT_UNKNOWN;
+        return NAND_RESULT_MAXBLOCKS;
     }
 
     if (!AtomicReplaceHostFile(who, tempPath, commitPath)) {
         NandRemove(tempPath);
-        return NAND_RESULT_UNKNOWN;
+        return NAND_RESULT_MAXBLOCKS;
     }
+    NoteWritten(commitPath, true);
 
     return NAND_RESULT_OK;
 }

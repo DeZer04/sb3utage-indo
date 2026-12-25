@@ -396,8 +396,9 @@ std::string OwnLine(const Stash& s) {
     return text;
 }
 
-// The pair comes in: a place each. The extra characters must be out of the general's place (SwapOutAll).
-void OwnIn(int base) {
+// The pair comes in: a place each. The extra characters must be out of the general's place (SwapOutAll). `again`: the two are in
+// play already, what is loaded is theirs.
+void OwnIn(int base, bool again = false) {
     const uint32_t save = Guest32(kSavePtr);
     if (save == 0 || !g_stash.empty()) return;
     g_own = {};
@@ -424,7 +425,7 @@ void OwnIn(int base) {
     for (int slot = 0; slot < 2; ++slot) {
         RT_LOGF(RT_TAG_MOD, "roster: own records in: %s, general %d: %s\n", OwnName(slot), base, OwnLine(g_own.of[slot]).c_str());
     }
-    PairMenusLoaded();
+    if (!again) PairMenusLoaded();
 }
 
 // Home: an extra character's into the side file's entry; returned are the general's for his place. Only when the last guard has
@@ -483,11 +484,11 @@ void OwnOut(const char* why) {
 }
 
 // Records for the picks: a place each for a pair, else each extra character into his base's place (one per base).
-void RecordsIn() {
+void RecordsIn(bool again = false) {
     SideAgain();
     const int pair = PairBase();
     if (pair >= 0) {
-        OwnIn(pair);
+        OwnIn(pair, again);
         return;
     }
     bool baseUsed[kBaseCount] = {};

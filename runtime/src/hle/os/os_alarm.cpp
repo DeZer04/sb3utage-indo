@@ -22,6 +22,7 @@ extern "C" void func_805B9990(CpuContext* ctx);
 // Alarm queue helpers
 // ============================================================================
 extern bool NandProcessPendingCallbacks(CpuContext* cpu, int maxToProcess);
+bool DVD_HLE_ProcessCompletions(CpuContext* cpu);  // dvd.cpp: asynchronous reads done
 
 namespace {
 // OSAlarm link layout matches InsertAlarm in the original RVL OS:
@@ -239,6 +240,11 @@ bool ProcessAlarmQueue(CpuContext* cpu, int maxToProcess)
         completionNeedsReschedule = true;
     }
 
+    // Asynchronous DVD reads (dvd.cpp, BASARA_DVD_ASYNC): the bytes and the callback of each finished one.
+    if (DVD_HLE_ProcessCompletions(cpu)) {
+        handledAny = true;
+        completionNeedsReschedule = true;
+    }
     if (NandProcessPendingCallbacks(cpu, maxToProcess)) {
         handledAny = true;
         completionNeedsReschedule = true;

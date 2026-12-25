@@ -3,18 +3,23 @@
 # run: game files through the junction game -> assets/basara-heroes, logs in UserData (portable.txt), console.log
 # copied live to generated/b/console-live.txt (read by tools/b-logwindow.ps1).
 # -Seconds 0 = run until the window is closed.
+# -BuildDir: another build folder beside generated\win-build (tools\b-pgo-win.ps1:win-build-pgogen, win-build-pgouse);
+# -Extra: more CMake arguments at configure (-DMKW_PGO=generate ...).
 param(
     [ValidateSet('configure', 'build', 'run', 'cycle')][string]$Mode = 'cycle',
     [int]$Jobs = 12,
     [int]$TranslatedJobs = 6,
     [int]$Seconds = 30,
+    [string]$BuildDir = 'generated\win-build',
+    [string[]]$Extra = @(),
     [string]$LlvmMingw = (Join-Path $PSScriptRoot '..\third_party\llvm-mingw')
 )
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $ws = $root
 $tp = Join-Path $root 'third_party'
-$bd = Join-Path $root 'generated\win-build'
+$bd = if ([IO.Path]::IsPathRooted($BuildDir)) { $BuildDir } else { Join-Path $root $BuildDir }
+$tag = Split-Path -Leaf $bd  # log names: win-build.log for generated\win-build, win-build-pgogen.log ...
 $logs = Join-Path $root 'generated\b'
 $cmake = Join-Path $tp 'cmake\bin\cmake.exe'
 $ninja = Join-Path $tp 'ninja\ninja.exe'
@@ -29,21 +34,21 @@ if ($Mode -eq 'configure') {
         -CxxCompiler (Join-Path $bin 'x86_64-w64-mingw32-clang++.exe') `
         -ResourceCompiler (Join-Path $bin 'x86_64-w64-mingw32-windres.exe') `
         -DependenciesDirectory (Join-Path $tp 'deps') `
-        -AdditionalArguments @("-DMKW_TRANSLATED_COMPILE_JOBS=$TranslatedJobs",
-            '-DCMAKE_C_FLAGS=-gline-tables-only', '-DCMAKE_CXX_FLAGS=-gline-tables-only')
+        -AdditionalArguments (@("-DMKW_TRANSLATED_COMPILE_JOBS=$TranslatedJobs",
+            '-DCMAKE_C_FLAGS=-gline-tables-only', '-DCMAKE_CXX_FLAGS=-gline-tables-only') + $Extra)
     $ErrorActionPreference = 'Continue'
-    & $cmake @a 2>&1 | ForEach-Object { "$_" } | Out-File (Join-Path $logs 'win-configure.log') -Encoding utf8
+    & $cmake @a 2>&1 | ForEach-Object { "$_" } | Out-File (Join-Path $logs "$($tag -replace '^win-build','win-configure').log") -Encoding utf8
     "configure exit $LASTEXITCODE"; exit $LASTEXITCODE
 }
 
 if ($Mode -in 'build', 'cycle') {
     $ErrorActionPreference = 'Continue'
     & $cmake --build $bd --target WiiCompiled --parallel $Jobs -- -k 0 2>&1 |
-        ForEach-Object { "$_" } | Out-File (Join-Path $logs 'win-build.log') -Encoding utf8
+        ForEach-Object { "$_" } | Out-File (Join-Path $logs "$tag.log") -Encoding utf8
     $code = $LASTEXITCODE
     "build exit $code"
     if ($code -ne 0) {
-        Select-String -Path (Join-Path $logs 'win-build.log') -Pattern 'error:|undefined symbol' |
+        Select-String -Path (Join-Path $logs "$tag.log") -Pattern 'error:|undefined symbol' |
             Select-Object -First 5 | ForEach-Object { $_.Line.Substring(0, [Math]::Min(240, $_.Line.Length)) }
         exit $code
     }

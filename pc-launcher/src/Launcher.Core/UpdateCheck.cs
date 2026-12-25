@@ -13,6 +13,12 @@ public static class UpdateCheck
     public const string Releases = "https://api.github.com/repos/DeZer04/sb3utage-indo/releases?per_page=20";
     public const string ZipSuffix = "-windows-x64.zip";
 
+    /// <summary>
+    /// Started by RecompLauncher (RECOMPLAUNCHER=1, recomplauncher.json): it installs and updates SB3Utage itself, so
+    /// nothing here looks for a new version then (its rule: no update check or self-update under the launcher).
+    /// </summary>
+    public static bool ByRecompLauncher => Environment.GetEnvironmentVariable("RECOMPLAUNCHER") == "1";
+
     public sealed class Release
     {
         public string Version = "";
@@ -37,9 +43,10 @@ public static class UpdateCheck
         }
     }
 
-    /// <summary>The newest release with a Windows download, or null when there is none yet.</summary>
+    /// <summary>The newest release with a Windows download, or null when there is none yet (or RecompLauncher updates it).</summary>
     public static async Task<Release?> Latest(CancellationToken cancel = default)
     {
+        if (ByRecompLauncher) return null;
         var url = Environment.GetEnvironmentVariable("SB3UTAGE_UPDATE_URL");
         var text = await Net.GetText(string.IsNullOrEmpty(url) ? Releases : url, "application/vnd.github+json", cancel).ConfigureAwait(false);
         if (text == null) return null;
@@ -53,9 +60,11 @@ public static class UpdateCheck
             if (json.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True) continue;
             var tag = PatchStore.OptString(json, "tag_name", null);
             if (tag == null) continue;
+            // PC releases are tagged pc-v<version> (the Android app reads a tag it can't parse as 0.x and leaves it).
+            var version = tag.StartsWith("pc-", StringComparison.OrdinalIgnoreCase) ? tag[3..] : tag;
             var release = new Release
             {
-                Version = tag.TrimStart('v', 'V'),
+                Version = version.TrimStart('v', 'V'),
                 Page = PatchStore.OptString(json, "html_url", "") ?? "",
             };
             if (json.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)

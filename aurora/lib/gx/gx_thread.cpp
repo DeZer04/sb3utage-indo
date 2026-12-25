@@ -143,6 +143,8 @@ bool thread_tp_check() noexcept {
 void thread_main() {
 #if defined(__linux__)
   pthread_setname_np(pthread_self(), "GxThread");
+#elif defined(_WIN32)
+  set_current_thread_name(L"GxThread");
 #endif
 #if AURORA_GX_THREAD_TP_CHECK
   // Before any item runs: from here on, on_gx_thread() is one register read and a compare.

@@ -56,9 +56,15 @@ inline void Flush(bool force = false) {
 // fiber re-enters runtime teardown and can fault while the fiber machinery is
 // still active.  A window close is an intentional successful exit, so end the
 // process directly and do not run the crash/atexit paths.
+#if defined(MKW_PGO_GENERATE) && defined(_WIN32)
+void PgoDumpFinal();  // pgo_dump_win.cpp: the PGO recorder's last write (ExitProcess runs no atexit handler)
+#endif
 [[noreturn]] inline void ExitForAuroraWindowClose() noexcept {
     settings_overlay::ReleaseControllers();
     WindowPlacementPersistence::Flush(true);
+#if defined(MKW_PGO_GENERATE) && defined(_WIN32)
+    PgoDumpFinal();
+#endif
 #if defined(_WIN32)
     ::ExitProcess(0);
 #else

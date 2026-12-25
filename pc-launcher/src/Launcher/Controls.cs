@@ -270,7 +270,8 @@ internal sealed class Dropdown : ComboBox
 
     protected override void OnDrawItem(DrawItemEventArgs e)
     {
-        if (e.Index < 0) return;
+        // A list emptied while it is drawn (the Kontrol tab's presets) still asks for its old items.
+        if (e.Index < 0 || e.Index >= Items.Count) return;
         var selected = (e.State & DrawItemState.Selected) != 0 && (e.State & DrawItemState.ComboBoxEdit) == 0;
         using (var back = new SolidBrush(selected ? Theme.Hover : Theme.Raised)) e.Graphics.FillRectangle(back, e.Bounds);
         var text = GetItemText(Items[e.Index]);

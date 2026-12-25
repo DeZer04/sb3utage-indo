@@ -11,6 +11,8 @@ void InitializeRuntimeSettings() noexcept;
 void HandleEvents(const AuroraEvent* events) noexcept;
 void Draw() noexcept;
 bool StartupScreenVisible() noexcept;
+// The bottom edge of the FPS bar at the top centre, 0 while it does not show: what else is drawn there goes under it.
+float FpsBarBottom() noexcept;
 // The boot shader precompile screen: total pipelines to build (0 hides it); progress is read live.
 void SetBootShaderProgress(uint32_t total) noexcept;
 bool BootShaderProgressVisible() noexcept;

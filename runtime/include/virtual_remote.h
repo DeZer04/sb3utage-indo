@@ -47,6 +47,32 @@ void SetTouchSticks(float leftX, float leftY, float rightX, float rightY);
 // Applies to every gamepad; the sticks stay as they are. May be called from any thread.
 void SetGamepadMap(const char* map);
 
+// The sticks (Config.toml [input] left_stick_* / right_stick_*, the PC menu's and the launcher's Controls):
+// deadzone 0-90 % of the way out (-1: the PAD's own, about 24 %), sensitivity 25-300 %, each axis turned around.
+// Which gamepad stick plays each Classic stick is gamepad_map's lstick= / rstick= (leftstick, rightstick, none).
+// With all of it as it comes, the sticks are the PAD's; otherwise they are read from SDL. Any thread.
+struct StickTuning {
+    int deadzone = -1;
+    int sensitivity = 100;
+    bool invertX = false;
+    bool invertY = false;
+};
+void SetStickTuning(int stick, const StickTuning& tuning);  // stick 0 the left, 1 the right (camera)
+StickTuning GetStickTuning(int stick);
+
+// The PC menu's test view: what player `chan`'s virtual remote reads now from its gamepad (straight from SDL,
+// through the player's map, also while the menu holds the game's controls) and from the keyboard: WPAD_CL_BUTTON_*
+// bits, sticks -1..1 with +y up, triggers 0-255.
+struct Preview {
+    uint32_t cl = 0;
+    float lStick[2] = {};
+    float rStick[2] = {};
+    uint8_t triggerL = 0;
+    uint8_t triggerR = 0;
+    bool pad = false;
+};
+bool PreviewState(uint32_t chan, Preview& out);
+
 // Two players on one phone (Settings > Controls > Two Players (Touch + Gamepad)): the touch controls
 // play player 1 alone and the first gamepad plays player 2. Off: a gamepad plays player 1 with them.
 void SetTouchPlusPad(bool on);

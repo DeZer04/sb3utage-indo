@@ -4,13 +4,14 @@ namespace SB3Utage.Launcher;
 
 /// <summary>
 /// The launcher's window, laid out as the Android launcher: a title card (the logo, the turning disc, the game's and the
-/// patch's state), tabs (Patch, Game, Settings, About) and Play at the bottom. Patch is HomePage.java's list: No Patch,
-/// Full Patch Indo, Full Indo + Sin-Nohara Textures, Descriptions Only and any other the online list or this PC has, to
-/// install, update, switch, remove, or a .patch file of the player's own.
+/// patch's state), tabs (Patch, Mods, Game, Kontrol, Settings, About) and Play at the bottom. Patch is HomePage.java's list:
+/// No Patch, Full Patch Indo, Full Indo + Sin-Nohara Textures, Descriptions Only and any other the online list or this PC
+/// has, to install, update, switch, remove, or a .patch file of the player's own. Mods is ModsPage.java's (.sb3umod),
+/// merged before the game starts (PrepareMods); a .sb3umod dropped on the window is installed.
 /// </summary>
 internal sealed class MainForm : Form
 {
-    private const int PatchTab = 0, GameTab = 1, SettingsTab = 2, AboutTab = 3;
+    private const int PatchTab = 0, ModsTab = 1, GameTab = 2, ControlsTab = 3, SettingsTab = 4, AboutTab = 5;
 
     private readonly GameSetup setup;
     private readonly PatchCatalog catalog;
@@ -33,11 +34,12 @@ internal sealed class MainForm : Form
     private readonly Header header = new();
     private readonly Segments tabs = new();
     private readonly Panel content = new();
-    private readonly Panel[] pages = { new(), new(), new(), new() };
+    private readonly Panel[] pages = { new(), new(), new(), new(), new(), new() };
     private readonly Panel footer = new();
     private readonly ProgressStrip progress = new();
     private readonly Label status = new(), statusDetail = new();
     private readonly FlatButton play = new("", FlatButton.Kind.Primary, Theme.IconPlay);
+    private readonly FlatButton coop = new("", FlatButton.Kind.Plain, Theme.IconGamepad);
     private readonly FlatButton cancel = new("", FlatButton.Kind.Plain, Theme.IconCancel);
 
     // Patch
@@ -60,11 +62,23 @@ internal sealed class MainForm : Form
     private readonly FlatButton openLogs = new("", FlatButton.Kind.Plain, Theme.IconDocument);
     private readonly FlatButton openPatches = new("", FlatButton.Kind.Plain, Theme.IconPackage);
 
+    // Mods (.sb3umod)
+    private ModsPage modsPage = null!;
+    /// <summary>A Cancel that stops the work (false: the work can't be stopped, the button stays hidden).</summary>
+    private bool workCancellable = true;
+    /// <summary>A short note for the line above Play (a mod installed), until `noticeUntil`.</summary>
+    private string? notice;
+    private long noticeUntil;
+    private readonly System.Windows.Forms.Timer noticeTimer = new() { Interval = 8000 };
+
+    // Kontrol (the controller mapping, as the game's F9 menu has it)
+    private ControlsPage controlsPage = null!;
+
     // Settings
     private readonly Card settingsCard = new();
     private readonly Label settingsTitle = new(), settingsHint = new();
     private readonly Dropdown language = new(), displayMode = new(), graphicsApi = new(), resolution = new(), aspect = new();
-    private readonly Toggle showFps = new(), vsync = new();
+    private readonly Toggle widerView = new(), unstretchedHud = new(), showFps = new(), vsync = new(), ownOugi = new();
     private readonly List<(Label Title, Label About)> settingLabels = new();
 
     // About
@@ -74,13 +88,22 @@ internal sealed class MainForm : Form
     private readonly FlatButton projectButton = new("", FlatButton.Kind.Plain, Theme.IconGlobe);
     private readonly FlatButton releasesButton = new("", FlatButton.Kind.Plain, Theme.IconDownload);
 
-    public MainForm(GameSetup setup)
+    /// <summary>The tabs by name, for --tab (patch, mods, game, controls, settings, about).</summary>
+    public static readonly string[] TabNames = { "patch", "mods", "game", "controls", "settings", "about" };
+
+    /// <summary>`startTab`: the tab to open first (an index into TabNames), or -1 for the usual one.</summary>
+    public MainForm(GameSetup setup, int startTab = -1)
     {
         this.setup = setup;
         catalog = new PatchCatalog(setup.Patches, setup.Layout.DownloadDir);
         BuildWindow();
         ApplyTexts();
         LoadOptions();
+        if (startTab >= 0 && startTab < pages.Length)
+        {
+            ShowTab(startTab);
+            firstShow = false;
+        }
         Shown += (_, _) =>
         {
             Theme.DarkTitleBar(this);
@@ -94,16 +117,56 @@ internal sealed class MainForm : Form
             if (onlineFailed && !onlineAsked && !busy && Environment.TickCount64 - lastOnlineAsk > 5000) Reload();
         };
         Resize += (_, _) => header.Pause(WindowState == FormWindowState.Minimized || GameIsRunning());
-        // Ctrl+1..4: the tabs.
+        // Ctrl+1..6: the tabs.
         KeyDown += (_, e) =>
         {
-            if (e.Control && e.KeyCode is >= Keys.D1 and <= Keys.D4)
+            if (e.Control && e.KeyCode is >= Keys.D1 and <= Keys.D6)
             {
                 ShowTab(e.KeyCode - Keys.D1);
                 e.Handled = true;
             }
         };
         FormClosing += OnClosing;
+        noticeTimer.Tick += (_, _) =>
+        {
+            noticeTimer.Stop();
+            UpdateStatus();
+        };
+        // A .sb3umod dropped anywhere on the window: the Mods tab installs it.
+        EnableDrop(this);
+    }
+
+    private void EnableDrop(Control control)
+    {
+        control.AllowDrop = true;
+        control.DragEnter += OnDragEnter;
+        control.DragDrop += OnDragDrop;
+        foreach (Control child in control.Controls) EnableDrop(child);
+        control.ControlAdded += (_, e) =>
+        {
+            if (e.Control != null) EnableDrop(e.Control);
+        };
+    }
+
+    private static string[] DroppedMods(DragEventArgs e) =>
+        e.Data?.GetData(DataFormats.FileDrop) is string[] files
+            ? files.Where(f => f.EndsWith(ModStore.Extension, StringComparison.OrdinalIgnoreCase) && File.Exists(f)).ToArray()
+            : Array.Empty<string>();
+
+    private void OnDragEnter(object? sender, DragEventArgs e) =>
+        e.Effect = !busy && DroppedMods(e).Length > 0 ? DragDropEffects.Copy : DragDropEffects.None;
+
+    private void OnDragDrop(object? sender, DragEventArgs e)
+    {
+        var files = DroppedMods(e);
+        if (files.Length == 0 || busy) return;
+        // After the drop has ended: Explorer is not kept waiting on the questions.
+        BeginInvoke(() =>
+        {
+            ShowTab(ModsTab);
+            Activate();
+            _ = modsPage.InstallFiles(files);
+        });
     }
 
     // --- building the window -------------------------------------------------------------------------
@@ -157,6 +220,7 @@ internal sealed class MainForm : Form
         Controls.Add(footer);
         tabs.Dock = DockStyle.Top;
         tabs.Height = 44;
+        tabs.Name = "tabs";
         tabs.SelectedChanged += (_, _) => ShowTab(tabs.Selected);
         Controls.Add(tabs);
         var gap = new Panel { Dock = DockStyle.Top, Height = 12 };
@@ -166,7 +230,11 @@ internal sealed class MainForm : Form
         Controls.Add(header);
 
         BuildPatchPage();
+        modsPage = new ModsPage(setup, this) { Dock = DockStyle.Fill };
+        pages[ModsTab].Controls.Add(modsPage);
         BuildGamePage();
+        controlsPage = new ControlsPage(setup, GameIsRunning) { Dock = DockStyle.Fill };
+        pages[ControlsTab].Controls.Add(controlsPage);
         BuildSettingsPage();
         BuildAboutPage();
         ShowTab(PatchTab);
@@ -176,8 +244,9 @@ internal sealed class MainForm : Form
     {
         footer.Dock = DockStyle.Bottom;
         footer.Height = 64;
-        var grid = Stack(3);
+        var grid = Stack(4);
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -215,9 +284,14 @@ internal sealed class MainForm : Form
         play.GlyphSize = 13f;
         play.Margin = new Padding(0, 4, 0, 0);
         play.Click += (_, _) => Play();
+        coop.AutoSize = false;
+        coop.Size = new Size(150, 52);
+        coop.Margin = new Padding(0, 4, 10, 0);
+        coop.Click += (_, _) => Play(coop: true);
         grid.Controls.Add(left, 0, 0);
         grid.Controls.Add(cancel, 1, 0);
-        grid.Controls.Add(play, 2, 0);
+        grid.Controls.Add(coop, 2, 0);
+        grid.Controls.Add(play, 3, 0);
         footer.Controls.Add(grid);
     }
 
@@ -364,7 +438,7 @@ internal sealed class MainForm : Form
         grid.Controls.Add(settingsHint, 0, 1);
         grid.SetColumnSpan(settingsHint, 2);
         var row = 2;
-        var settings = new Control[] { language, displayMode, graphicsApi, resolution, aspect, showFps, vsync };
+        var settings = new Control[] { language, displayMode, graphicsApi, resolution, aspect, widerView, unstretchedHud, showFps, vsync, ownOugi };
         foreach (var control in settings)
         {
             var text = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Dock = DockStyle.Fill, Margin = new Padding(0, 8, 16, 8) };
@@ -390,7 +464,8 @@ internal sealed class MainForm : Form
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         language.SelectedIndexChanged += (_, _) => ChangeLanguage();
         foreach (var dropdown in new[] { displayMode, graphicsApi, resolution, aspect }) dropdown.SelectedIndexChanged += (_, _) => SaveOptions();
-        foreach (var toggle in new[] { showFps, vsync }) toggle.CheckedChanged += (_, _) => SaveOptions();
+        aspect.SelectedIndexChanged += (_, _) => ShowWideRows();
+        foreach (var toggle in new[] { widerView, unstretchedHud, showFps, vsync, ownOugi }) toggle.CheckedChanged += (_, _) => SaveOptions();
         settingsCard.Controls.Add(grid);
         page.Controls.Add(settingsCard);
     }
@@ -423,18 +498,21 @@ internal sealed class MainForm : Form
     {
         for (var i = 0; i < pages.Length; ++i) pages[i].Visible = i == index;
         if (tabs.Selected != index) tabs.Selected = index;
+        controlsPage.SetActive(index == ControlsTab);
     }
 
     /// <summary>Every fixed text in the chosen language (again after a language change).</summary>
     private void ApplyTexts()
     {
         header.Caption = "Sengoku Basara 3 Utage  ·  Wii  ·  S3HJ08 (" + Tr.T("Japan") + ")";
+        tabs.AccessibleName = Tr.T("Tabs");
         tabs.SetItems(new[]
         {
-            (Theme.IconPackage, Tr.T("Patch")), (Theme.IconPlay, Tr.T("Game")),
+            (Theme.IconPackage, Tr.T("Patch")), (Theme.IconPuzzle, Tr.T("Mods")), (Theme.IconPlay, Tr.T("Game")), (Theme.IconGamepad, Tr.T("Controls")),
             (Theme.IconSettings, Tr.T("Settings")), (Theme.IconInfo, Tr.T("About")),
         });
         play.Text = GameIsRunning() ? Tr.T("Playing…") : Tr.T("Play");
+        coop.Text = Tr.T("Co-op");
         cancel.Text = Tr.T("Cancel");
 
         patchTitle.Text = Tr.T("Translation Patch");
@@ -467,8 +545,15 @@ internal sealed class MainForm : Form
             (Tr.T("Graphics API"), Tr.T("Automatic picks what suits this PC. Try the other one if the game shows wrong pictures or won't start.")),
             (Tr.T("Resolution"), Tr.T("How sharp the game is drawn. Higher needs a stronger graphics card.")),
             (Tr.T("Aspect Ratio"), Tr.T("Fill uses the whole window; 4:3 is how the Wii showed it.")),
+            (Tr.T("Wider View (Hor+)"), ""),  // ShowWideRows
+            (Tr.T("Unstretched HUD (Experimental)"), ""),
             (Tr.T("Show FPS"), Tr.T("The frame rate in a corner of the game.")),
             (Tr.T("VSync"), Tr.T("Waits for the display: no tearing, a little more delay.")),
+            (Tr.T("All 固有奥義 in Battle (Experimental)"),
+             Tr.T("The game's own characters carry every 固有奥義 they have learned into battle, as the extra "
+                  + "characters do. Press L1+R2 to pick the next one; the touch button and the D-pad option work "
+                  + "too. Characters with only one 固有奥義 don't change, and Tadakatsu still switches in his own way. "
+                  + "In co-op, player 1's choice counts on both phones. Takes effect the next time the game starts.")),
         };
         for (var i = 0; i < settingLabels.Count && i < texts.Length; ++i)
         {
@@ -481,18 +566,26 @@ internal sealed class MainForm : Form
         Fill(resolution, GameSetup.ResolutionScales.Select(s => Tr.Printf("%sx", s.ToString(System.Globalization.CultureInfo.InvariantCulture))
             + (s == 1f ? " (" + Tr.T("Wii") + ")" : "")).ToArray());
         Fill(aspect, new[] { Tr.T("4:3 (original)"), "16:9", Tr.T("Fill the window") });
+        ShowWideRows();
 
         aboutTitle.Text = Header.AppName;
         var installed = UpdateCheck.InstalledVersion(setup.Layout);
         aboutVersion.Text = Tr.T("Version") + " " + Net.Version + (installed != null ? "   ·   SB3Utage " + installed : "");
         aboutText.Text = Tr.T("SB3Utage Launcher sets up and starts SB3Utage, which plays your own Sengoku Basara 3 Utage on this PC, with the Indonesian translation if you want it. It chooses the game file, installs and switches the translation patches as the Android app does, and starts the game.")
                          + "\n\n" + Tr.T("Sengoku Basara belongs to Capcom. Nothing of the game comes with SB3Utage: it needs your own disc image.");
-        updateButton.Text = newer != null ? Tr.F("SB3Utage %s is available", newer.Version) : Tr.T("Check for Updates");
+        updateButton.Text = UpdateCheck.ByRecompLauncher ? Tr.T("Updated by RecompLauncher")
+            : newer != null ? Tr.F("SB3Utage %s is available", newer.Version) : Tr.T("Check for Updates");
         projectButton.Text = Tr.T("Project Page");
         releasesButton.Text = Tr.T("Releases");
+        controlsPage.ApplyTexts();
+        modsPage.ApplyTexts();
         if (gameInfo.Name != null) ShowGame(gameInfo);
         UpdateStatus();
     }
+
+    /// <summary>A key being bound on the Kontrol tab takes every key (arrows, Tab, Enter, Esc too).</summary>
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData) =>
+        controlsPage.HandleKey(ref msg, keyData) || base.ProcessCmdKey(ref msg, keyData);
 
     /// <summary>A drop-down's items, keeping which one is chosen.</summary>
     private void Fill(Dropdown dropdown, string[] items)
@@ -531,9 +624,31 @@ internal sealed class MainForm : Form
         graphicsApi.SelectedIndex = Array.IndexOf(GameSetup.GraphicsApis, o.GraphicsApi);
         resolution.SelectedIndex = Array.IndexOf(GameSetup.ResolutionScales, o.ResolutionScale);
         aspect.SelectedIndex = o.Aspect;
+        widerView.Checked = o.WiderView;
+        unstretchedHud.Checked = o.UnstretchedHud;
         showFps.Checked = o.ShowFps;
         vsync.Checked = o.VSync;
+        ownOugi.Checked = o.OwnOugi;
+        ShowWideRows();
         loadingOptions = false;
+    }
+
+    /// <summary>Wider View and Unstretched HUD, which only Fill has, with the app's texts (SettingsMenu.showDisplay).</summary>
+    private void ShowWideRows()
+    {
+        const int First = 5;  // their place in BuildSettingsPage's list
+        if (settingLabels.Count < First + 2) return;
+        var fill = aspect.SelectedIndex == 2;
+        widerView.Enabled = unstretchedHud.Enabled = fill;
+        settingLabels[First].About.Text = fill
+            ? Tr.T("Fill Screen shows more of the battlefield at the sides instead of stretching the 3D picture, "
+                   + "as Dolphin's widescreen does. From the next start of the game.")
+            : Tr.T("Choose Fill Screen to use it.");
+        settingLabels[First + 1].About.Text = fill
+            ? Tr.T("Fill Screen keeps the HUD, text, menus and movies in their own shape instead of stretching "
+                   + "them; bars, fades and screen effects still reach the edges. Off: everything 2D stretches "
+                   + "to the screen, as in Dolphin. From the next start of the game.")
+            : Tr.T("Choose Fill Screen to use it.");
     }
 
     private void SaveOptions()
@@ -545,8 +660,11 @@ internal sealed class MainForm : Form
             GraphicsApi = GameSetup.GraphicsApis[Math.Max(0, graphicsApi.SelectedIndex)],
             ResolutionScale = GameSetup.ResolutionScales[Math.Max(0, resolution.SelectedIndex)],
             Aspect = Math.Max(0, aspect.SelectedIndex),
+            WiderView = widerView.Checked,
+            UnstretchedHud = unstretchedHud.Checked,
             ShowFps = showFps.Checked,
             VSync = vsync.Checked,
+            OwnOugi = ownOugi.Checked,
         };
         // Off the window's thread: a first Config.toml is written by the game's program (--write-default-config).
         Task.Run(() => setup.WriteDisplayOptions(o)).ContinueWith(t =>
@@ -564,6 +682,7 @@ internal sealed class MainForm : Form
         var askOnline = !onlineAsked;
         onlineAsked = true;
         if (askOnline) lastOnlineAsk = Environment.TickCount64;
+        modsPage.Reload(rescan: askOnline);
         var local = await Task.Run(() => catalog.Local());
         var info = await Task.Run(DescribeGame);
         if (IsDisposed) return;
@@ -611,8 +730,58 @@ internal sealed class MainForm : Form
         PatchCatalog.Merge(found, online);
         choices = found;
         ShowPatches();
+        // The online list has mods too.
+        modsPage.SetOnline(online, onlineFailed, onlineDone);
         UpdateStatus();
         UpdateEnabled();
+    }
+
+    // --- what the Mods tab asks of the window ---------------------------------------------------------
+
+    /// <summary>The online list asked again (the Mods tab's Refresh), with everything on this PC.</summary>
+    internal void RefreshOnline()
+    {
+        if (busy) return;
+        onlineAsked = false;
+        Reload();
+    }
+
+    /// <summary>The mods' list changed or was read again: the line above Play says how many are on.</summary>
+    internal void ModsChanged() => UpdateStatus();
+
+    /// <summary>Work the Mods tab starts (installing, removing): the window is busy, Play waits. Its token, for Cancel.</summary>
+    internal CancellationToken StartWork(string title, bool cancellable)
+    {
+        work = new CancellationTokenSource();
+        workCancellable = cancellable;
+        SetBusy(true);
+        status.Text = title;
+        ShowProgress(-1, "");
+        return work.Token;
+    }
+
+    /// <summary>The work's progress (0..1000, -1 unknown) and what it is doing now; any thread.</summary>
+    internal void WorkProgress(int permille, string text)
+    {
+        if (InvokeRequired)
+        {
+            BeginInvoke(() => WorkProgress(permille, text));
+            return;
+        }
+        if (!busy || work == null || work.IsCancellationRequested) return;
+        ShowProgress(permille, text);
+    }
+
+    internal void EndWork() => SetBusy(false);
+
+    /// <summary>A short note above Play for a few seconds (a mod was installed).</summary>
+    internal void Notice(string text)
+    {
+        notice = text;
+        noticeUntil = Environment.TickCount64 + noticeTimer.Interval;
+        noticeTimer.Stop();
+        noticeTimer.Start();
+        UpdateStatus();
     }
 
     /// <summary>What the Game tab shows: off the UI thread (opening an RVZ to read its header takes a moment).</summary>
@@ -671,6 +840,12 @@ internal sealed class MainForm : Form
         {
             status.Text = Tr.T("Ready to play");
             statusDetail.Text = active != null ? Tr.T("With ") + active.Installed!.Label : Tr.T("The original Japanese game.");
+            var mods = modsPage.OnCount;
+            if (mods > 0) statusDetail.Text += "  ·  " + Tr.F("%d mods on", mods);
+            if (notice != null && Environment.TickCount64 < noticeUntil)
+            {
+                status.Text = notice;
+            }
         }
     }
 
@@ -813,15 +988,16 @@ internal sealed class MainForm : Form
         list.Enabled = !busy;
         refresh.Enabled = !busy;
         chooseFile.Enabled = chooseFolder.Enabled = !busy && !running;
-        play.Enabled = !busy && !running && setup.Layout.GameExe != null;
+        play.Enabled = coop.Enabled = !busy && !running && setup.Layout.GameExe != null;
         play.Text = running ? Tr.T("Playing…") : Tr.T("Play");
         language.Enabled = !busy;
+        modsPage.SetState(busy, running);
     }
 
     // --- actions -------------------------------------------------------------------------------------
 
     /// <summary>The game's files are in use while it runs: say so instead of changing them.</summary>
-    private bool GameInTheWay()
+    internal bool GameInTheWay()
     {
         if (!GameIsRunning() && !setup.GameRunning()) return false;
         Ui.Message(this, Tr.T("Close the game first"), Tr.T("The game reads these files while it runs."));
@@ -836,6 +1012,8 @@ internal sealed class MainForm : Form
         selected = null;
         ShowPatches();
         UpdateStatus();
+        // The mods' warnings and their textures' base follow the patch in use.
+        modsPage.Reload();
     }
 
     private void Remove(PatchCatalog.Choice c)
@@ -991,13 +1169,15 @@ internal sealed class MainForm : Form
     private void SetBusy(bool value)
     {
         busy = value;
-        cancel.Visible = value && work != null;
+        cancel.Visible = value && work != null && workCancellable;
         cancel.Enabled = value;
         if (!value)
         {
             progress.Visible = false;
             work?.Dispose();
             work = null;
+            workCancellable = true;
+            cancel.Text = Tr.T("Cancel");
         }
         UpdateEnabled();
         UpdateStatus();
@@ -1048,7 +1228,8 @@ internal sealed class MainForm : Form
 
     // --- Play ----------------------------------------------------------------------------------------
 
-    private async void Play()
+    /// <summary>Starts the game; `coop`: straight on its co-op screen (F9 > Co-op), to make or join a room.</summary>
+    private async void Play(bool coop = false)
     {
         if (busy || GameIsRunning()) return;
         if (!gameReady)
@@ -1058,9 +1239,12 @@ internal sealed class MainForm : Form
             return;
         }
         Process started;
+        controlsPage.Flush();
+        // The ticked mods merged first when their layer isn't made yet (the first start after a change).
+        if (!await PrepareMods()) return;
         try
         {
-            started = await Task.Run(() => setup.Launch(process => BeginInvoke(() => GameExited(process))));
+            started = await Task.Run(() => setup.Launch(process => BeginInvoke(() => GameExited(process)), coop));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException)
         {
@@ -1080,11 +1264,76 @@ internal sealed class MainForm : Form
         WindowState = FormWindowState.Minimized;
     }
 
+    /// <summary>
+    /// Merges the ticked mods when their layer isn't made yet (ModsPage.prepare on Android), with progress; Cancel is
+    /// Start Without Mods. A failure says why and the game starts with the patch alone: Config.toml then names no
+    /// layer (GameSetup lays only a finished one over the patch). False: the player chose to look at the Mods tab.
+    /// </summary>
+    private async Task<bool> PrepareMods()
+    {
+        bool needed;
+        try
+        {
+            needed = await Task.Run(setup.Mods.NeedsBuild);
+        }
+        catch (Exception)
+        {
+            return true;  // the mods can't even be read: the game starts without them
+        }
+        if (!needed) return true;
+        var token = StartWork(Tr.T("Preparing mods"), cancellable: true);
+        cancel.Text = Tr.T("Start Without Mods");
+        ShowProgress(-1, Tr.T("Checking your game file…"));
+        ModLayer.Result? made = null;
+        string? failure = null;
+        Exception? cause = null;
+        try
+        {
+            made = await Task.Run(() => setup.Mods.Build((done, total, _) =>
+                WorkProgress(done * 1000 / Math.Max(1, total), Tr.F("Merging… %d of %d files", done, total)), token));
+        }
+        catch (Exception e)
+        {
+            // Whatever it is (a damaged game file, no space, a bug): never a game that can't start.
+            failure = e.Message;
+            cause = e;
+        }
+        var skipped = token.IsCancellationRequested;
+        EndWork();
+        modsPage.Reload();
+        if (skipped) return true;
+        if (failure != null)
+        {
+            Ui.Error(this, Tr.T("Mods are off for this start"), failure + "\n\n" + Tr.T("The game starts with the patch alone."), cause?.ToString());
+            return true;
+        }
+        if (made != null && made.Refused.Count > 0)
+        {
+            var names = setup.Mods.InstalledAll().ToDictionary(m => m.Id, m => m.Name);
+            var why = string.Join("\n", made.RefusedOrder.Select(id => "• " + names.GetValueOrDefault(id, id) + ": " + made.Refused[id]));
+            if (!Ui.Confirm(this, Tr.F("%d mods are off: see why in the Mods tab.", made.Refused.Count), why, Tr.T("Play")))
+            {
+                ShowTab(ModsTab);
+                return false;
+            }
+        }
+        return true;
+    }
+
     private void GameExited(Process process)
     {
         var mine = game == null || game == process;
         if (game == process) game = null;
         if (!mine) return;
+        // Into or out of a co-op session the game starts itself again: still playing.
+        if (setup.Restarted(next => BeginInvoke(() => GameExited(next))) is { } again)
+        {
+            process.Dispose();
+            game = again;
+            gameStarted = Environment.TickCount64;
+            return;
+        }
+        controlsPage.Reload();  // the game's F9 menu may have changed the controls
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         header.Pause(false);
         UpdateEnabled();
@@ -1099,6 +1348,24 @@ internal sealed class MainForm : Form
             code = 0;
         }
         process.Dispose();
+        // The game stopped on a game file it couldn't read: what to do, and the tab to do it in.
+        if (DamagedFile.Take(setup.Layout) is { } damage)
+        {
+            // The mods' merged files are made again from the packages at the next start.
+            if (damage.Where == DamagedFile.Source.Mods)
+            {
+                setup.Mods.DropLayers();
+                modsPage.Reload();
+            }
+            ShowTab(damage.Where switch
+            {
+                DamagedFile.Source.Patch => PatchTab,
+                DamagedFile.Source.Mods => ModsTab,
+                _ => GameTab,
+            });
+            Ui.Error(this, Tr.T("Damaged game file"), damage.Body(), damage.Host + "\n" + damage.Error);
+            return;
+        }
         // A start that ends at once with an error (a missing DLL: 0xC0000135) shows nothing of its own.
         if (code != 0 && Environment.TickCount64 - gameStarted < 15000)
         {
@@ -1112,6 +1379,12 @@ internal sealed class MainForm : Form
 
     private async Task CheckForUpdate(bool quiet)
     {
+        // Under RecompLauncher no check at all, at start or from the button: the launcher brings every release.
+        if (UpdateCheck.ByRecompLauncher)
+        {
+            if (!quiet) Ui.Message(this, Tr.T("Updated by RecompLauncher"), Tr.T("RecompLauncher installs each new SB3Utage release itself. Update the game there."));
+            return;
+        }
         var installed = UpdateCheck.InstalledVersion(setup.Layout);
         try
         {
@@ -1148,6 +1421,7 @@ internal sealed class MainForm : Form
 
     private void OnClosing(object? sender, FormClosingEventArgs e)
     {
+        controlsPage.Flush();
         if (!busy || work == null) return;
         if (!Ui.Confirm(this, Tr.T("Stop installing?"), Tr.T("What was done is kept: Install again carries on from there."), Tr.T("Stop and Close"), danger: true))
         {

@@ -293,8 +293,9 @@ extern "C" int32_t NANDWrite_HLE(uint32_t fileInfoPtr, uint32_t bufferPtr, uint3
     }
 
     std::fseek(handle->file, 0, SEEK_CUR);  // required between a read and a write on one stream
+    if (NandTestNoSpace(NoSpaceStep::Write, handle->path)) length /= 2;
     size_t bytesWritten = std::fwrite(buffer, 1, length, handle->file);
-    std::fflush(handle->file);
+    if (std::fflush(handle->file) != 0) return NAND_RESULT_MAXBLOCKS;  // (a second fflush, at closing, may say all is well)
     return static_cast<int32_t>(bytesWritten);
 }
 PPC_NATIVE_OVERRIDE(805B5370, NANDWrite_HLE, int32_t, (uint32_t fileInfoPtr, uint32_t bufferPtr, uint32_t length), (fileInfoPtr, bufferPtr, length));
@@ -347,9 +348,10 @@ extern "C" int32_t NANDCreate_HLE(uint32_t pathPtr, uint32_t perm, uint32_t attr
     }
     
     // Create empty file
-    FILE* f = NandFopen(hostPath, "wb");
+    FILE* f = NandTestNoSpace(NoSpaceStep::Create, hostPath) ? nullptr : NandFopen(hostPath, "wb");
     if (!f) {
-        return NAND_RESULT_UNKNOWN;
+        LogNandError("NANDCreate", "FAILED to create '%s'", HostPathText(hostPath).c_str());
+        return NAND_RESULT_MAXBLOCKS;
     }
     std::fclose(f);
     
@@ -374,7 +376,8 @@ extern "C" int32_t NANDDelete_HLE(uint32_t pathPtr) {
         return NAND_RESULT_OK;
     }
     
-    return NAND_RESULT_UNKNOWN;
+    LogNandError("NANDDelete", "FAILED to remove '%s'", HostPathText(hostPath).c_str());
+    return NAND_RESULT_MAXBLOCKS;
 }
 PPC_NATIVE_OVERRIDE(805B5070, NANDDelete_HLE, int32_t, (uint32_t pathPtr), (pathPtr));
 
@@ -398,7 +401,7 @@ extern "C" int32_t NANDCreateDir_HLE(uint32_t pathPtr, uint32_t perm, uint32_t a
         return NAND_RESULT_OK;
     }
     
-    return NAND_RESULT_UNKNOWN;
+    return NAND_RESULT_MAXBLOCKS;
 }
 
 extern "C" int32_t NANDMove_HLE(uint32_t srcPathPtr, uint32_t dstPathPtr) {

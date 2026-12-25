@@ -7,6 +7,7 @@
 #include "netplay_lobby.h"
 #include "netplay_session.h"
 #include "netplay_start.h"
+#include "pc_menu.h"
 #include "runtime_log.h"
 
 #include "aurora_events.h"
@@ -1639,25 +1640,25 @@ void DrawSession(ImDrawList* list) {
     // wrong when something is. Drawn with ImGui's font: the NSMBW menu graphics are not on Utage's disc.
     const int other = status.localSlot == 0 ? 1 : 0;
     const uint32_t ping = status.pingMs[status.localSlot == 0 ? 1 : 0];
-    char line[160];
+    char line[200];
     ImU32 color = IM_COL32(20, 24, 32, 200);
     if (status.leftSlot >= 0) {
-        std::snprintf(line, sizeof(line), "Co-op: player %d left. Back to your own game in a moment.", status.leftSlot + 1);
+        std::snprintf(line, sizeof(line), PcMenu::Text("Co-op: player %d left. Back to your own game in a moment."), status.leftSlot + 1);
         color = IM_COL32(120, 30, 30, 220);
     } else if (status.lostSlot >= 0) {
-        std::snprintf(line, sizeof(line), "Co-op: lost the connection to player %d. Back to your own game in a moment.",
+        std::snprintf(line, sizeof(line), PcMenu::Text("Co-op: lost the connection to player %d. Back to your own game in a moment."),
                       status.lostSlot + 1);
         color = IM_COL32(120, 30, 30, 220);
     } else if (status.desyncFrame != 0) {
-        std::snprintf(line, sizeof(line), "Co-op: out of sync (frame %u). Leave, and send the logs of both devices.",
+        std::snprintf(line, sizeof(line), PcMenu::Text("Co-op: out of sync (frame %u). Leave, and send the logs of both devices."),
                       status.desyncFrame);
         color = IM_COL32(120, 80, 20, 220);
     } else if (status.waitingForSlot >= 0 && status.awaySlot == status.waitingForSlot) {
-        std::snprintf(line, sizeof(line), "P%d  ·  player %d has left the app for a moment", status.localSlot + 1,
-                      status.awaySlot + 1);
+        std::snprintf(line, sizeof(line), PcMenu::Text("P%d  -  player %d has left the app for a moment"),
+                      status.localSlot + 1, status.awaySlot + 1);
         color = IM_COL32(40, 60, 110, 220);
     } else if (status.waitingForSlot >= 0 && status.waitedMs > 700) {
-        std::snprintf(line, sizeof(line), "P%d  ·  waiting for player %d...", status.localSlot + 1, other + 1);
+        std::snprintf(line, sizeof(line), PcMenu::Text("P%d  -  waiting for player %d..."), status.localSlot + 1, other + 1);
         color = IM_COL32(40, 60, 110, 220);
     } else {
         std::snprintf(line, sizeof(line), "P%d  ·  %u ms", status.localSlot + 1, ping);
@@ -1666,7 +1667,8 @@ void DrawSession(ImDrawList* list) {
     const float size = ImGui::GetFontSize();
     const ImVec2 text = font->CalcTextSizeA(size, 10000.0f, 0.0f, line);
     const ImVec2 screen = ImGui::GetMainViewport()->Size;
-    const ImVec2 at(std::floor((screen.x - text.x) * 0.5f), 6.0f);
+    const float bar = settings_overlay::FpsBarBottom();
+    const ImVec2 at(std::floor((screen.x - text.x) * 0.5f), bar > 0.0f ? bar + 7.0f : 6.0f);
     ImDrawList* top = ImGui::GetForegroundDrawList();
     top->AddRectFilled(ImVec2(at.x - 10, at.y - 3), ImVec2(at.x + text.x + 10, at.y + text.y + 3), color, 8.0f);
     top->AddText(font, size, at, IM_COL32(240, 242, 245, 255), line);

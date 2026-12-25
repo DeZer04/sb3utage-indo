@@ -4,6 +4,7 @@
 #include <imgui_internal.h>
 
 #include <cstddef>
+#include <cstdlib>
 #include <cmath>
 #include <filesystem>
 #include <string>
@@ -55,8 +56,32 @@ void remove_legacy_ini_file(const char* basePath) noexcept {
 // The runtime's performance overlay fonts (settings_overlay.cpp finds them by name): Roboto Medium from
 // the app's assets (SDL reads the APK there), baked large so the overlay draws it scaled down and sharp.
 // The default font stays first, so every other window is unchanged. Without the file nothing is added.
+#ifdef _WIN32
+// The PC menu writes 固有奥義 as the game does: these four characters from a font Windows brings along, into the font
+// added last. Without one (Wine) the menu writes the word in letters (pc_menu.cpp Kanji).
+static void add_kanji(ImGuiIO& io, float pixels, float density) noexcept {
+  static const ImWchar kSkill[] = {0x56FA, 0x56FA, 0x6709, 0x6709, 0x5965, 0x5965, 0x7FA9, 0x7FA9, 0};
+  const char* windows = std::getenv("SystemRoot");
+  if (windows == nullptr) return;
+  for (const char* file : {"YuGothM.ttc", "meiryo.ttc", "msgothic.ttc"}) {
+    size_t size = 0;
+    void* data = ImFileLoadToMemory((std::string{windows} + "\\Fonts\\" + file).c_str(), "rb", &size);
+    if (data == nullptr) continue;
+    ImFontConfig config;
+    config.FontDataOwnedByAtlas = true;
+    config.MergeMode = true;
+    config.RasterizerDensity = density;
+    io.Fonts->AddFontFromMemoryTTF(data, static_cast<int>(size), pixels, &config, kSkill);
+    return;
+  }
+}
+#else
+static void add_kanji(ImGuiIO&, float, float) noexcept {}
+#endif
+
 static void add_overlay_fonts(ImGuiIO& io) noexcept {
   io.Fonts->AddFontDefault();
+  add_kanji(io, 13.0f, 3.0f);  // drawn up to about three times as large
   static const ImWchar kDigits[] = {0x0020, 0x0020, 0x002D, 0x002D, 0x0030, 0x0039, 0x0046, 0x0046,
                                     0x0050, 0x0050, 0x0053, 0x0053, 0};
   const auto add = [&io](const char* name, float pixels, const ImWchar* ranges) {
@@ -74,6 +99,7 @@ static void add_overlay_fonts(ImGuiIO& io) noexcept {
     return io.Fonts->AddFontFromMemoryTTF(data, static_cast<int>(size), pixels, &config, ranges) != nullptr;
   };
   if (add("BasaraOverlay", 40.0f, io.Fonts->GetGlyphRangesDefault())) {
+    add_kanji(io, 40.0f, 1.0f);
     add("BasaraOverlayDigits", 96.0f, kDigits);
   }
 }

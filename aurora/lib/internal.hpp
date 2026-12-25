@@ -126,6 +126,9 @@ namespace wgpu { class CommandBuffer; }
 
 namespace aurora {
 void submit_staging_commands(const wgpu::CommandBuffer& commands);
+// Windows: the calling thread's name (SetThreadDescription, Windows 10 1607 and later; nothing before), seen by
+// debuggers, ETW and the perf sampler (runtime perf_sampler.cpp). Linux names threads with pthread_setname_np.
+void set_current_thread_name(const wchar_t* name) noexcept;
 extern AuroraConfig g_config;
 extern uint32_t g_sdlCustomEventsStart;
 extern char g_gameName[4];

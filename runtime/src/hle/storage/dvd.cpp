@@ -16,6 +16,7 @@ extern "C" void GxNotifyGuestRamDmaWrite(uint32_t addr, uint32_t size);
 #include "runtime_config.h"
 #include "runtime_log.h"
 #include "runtime_product.h"
+#include "det_clock.h"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -45,6 +46,8 @@ extern "C" void GxNotifyGuestRamDmaWrite(uint32_t addr, uint32_t size);
 #include <mutex>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <deque>
 #include <memory>
 #include <thread>
 #include <unordered_map>
@@ -74,6 +77,9 @@ static std::unique_ptr<disc::GameDisc> g_discImage;
 static std::unordered_map<fs::path::string_type, ImageFile> g_imageFiles;
 // Why this thread's last read of the image failed (the reader's message and trace code), for FailDamagedGameFile.
 static thread_local std::string tl_imageReadError;
+// For the image read line: DVDReadPrio calls (the game thread waits for each) and asynchronous reads issued and
+// delivered (DvdAsync below).
+static std::atomic<uint64_t> g_dvdSyncReads{0}, g_dvdAsyncIssued{0}, g_dvdAsyncDone{0};
 
 static fs::path ImageHostPath(const fs::path& image, const std::string& discPath) {
     return image / fs::path(discPath).make_preferred();
@@ -128,6 +134,9 @@ struct FstFileEntry {
 
 // Global State
 static std::vector<DVDFileEntry> g_fileEntries;
+// When the game last read each entry (steady clock, ns; game thread): the live preview swaps a file only once the
+// game has left it alone for a moment, never between two reads of one load.
+static std::vector<int64_t> g_entryLastReadNs;
 
 // ============================================================================
 // Host read cache
@@ -260,7 +269,8 @@ void LogImageReads() {
     const uint64_t decoded = s.decoded - s_last.decoded, hits = s.hits - s_last.hits;
     RT_LOGF(RT_TAG_DVD,
             "image reads: %llu reads %.1f MiB in %.0f ms (%.0f ms waiting); file %llu reads %.1f MiB in %.0f ms, "
-            "decode %.0f ms; pieces %llu decoded, %llu found (%.0f%%), %llu read ahead (%llu used)\n",
+            "decode %.0f ms; pieces %llu decoded, %llu found (%.0f%%), %llu read ahead (%llu used); DVDRead %llu, "
+            "async %llu issued %llu done\n",
             static_cast<unsigned long long>(s.reads - s_last.reads), mib(s.bytes - s_last.bytes),
             ms(s.readNanos - s_last.readNanos), ms(s.waitNanos - s_last.waitNanos),
             static_cast<unsigned long long>(s.ioCalls - s_last.ioCalls), mib(s.ioBytes - s_last.ioBytes),
@@ -268,7 +278,10 @@ void LogImageReads() {
             static_cast<unsigned long long>(decoded), static_cast<unsigned long long>(hits),
             decoded + hits != 0 ? 100.0 * static_cast<double>(hits) / static_cast<double>(decoded + hits) : 0.0,
             static_cast<unsigned long long>(s.ahead - s_last.ahead),
-            static_cast<unsigned long long>(s.aheadUsed - s_last.aheadUsed));
+            static_cast<unsigned long long>(s.aheadUsed - s_last.aheadUsed),
+            static_cast<unsigned long long>(g_dvdSyncReads.exchange(0, std::memory_order_relaxed)),
+            static_cast<unsigned long long>(g_dvdAsyncIssued.exchange(0, std::memory_order_relaxed)),
+            static_cast<unsigned long long>(g_dvdAsyncDone.exchange(0, std::memory_order_relaxed)));
     s_last = s;
 }
 
@@ -330,6 +343,14 @@ bool ReadHostFile(const fs::path& path, uint64_t offset, uint32_t length, std::v
 // An entry's bytes: its host file, then entry.zeroTail zero bytes past the file's end.
 static bool ReadEntryBytes(const DVDFileEntry& entry, uint64_t offset, uint32_t length,
                            std::vector<uint8_t>& destination, DvdReadContract::HostReadFailure& failure) {
+    if (!g_entryLastReadNs.empty() && &entry >= g_fileEntries.data() && &entry < g_fileEntries.data() + g_fileEntries.size()) {
+        const size_t index = static_cast<size_t>(&entry - g_fileEntries.data());
+        if (index < g_entryLastReadNs.size()) {
+            g_entryLastReadNs[index] = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                           std::chrono::steady_clock::now().time_since_epoch())
+                                           .count();
+        }
+    }
     if (entry.zeroTail == 0) {
         return ReadHostFile(entry.hostPath, offset, length, destination, failure);
     }
@@ -1217,6 +1238,9 @@ static void BuildAndPublishRuntimeFst() {
         }
     }
     g_fileEntries = std::move(indexedEntries);
+    if (const char* live = std::getenv("BASARA_LIVE_DIR"); live != nullptr && *live != '\0') {
+        g_entryLastReadNs.assign(g_fileEntries.size(), 0);  // only a live preview looks at them
+    }
     g_pathToEntry = std::move(image.pathToEntry);
 
     g_publishedExtents.clear();
@@ -1287,6 +1311,93 @@ extern "C" const char* DVDResolveHostPathForTest(const char* dvdPath)
 
     resolved = HostPathText(g_fileEntries[it->second].hostPath);
     return resolved.c_str();
+}
+
+// Mod Studio live preview: milliseconds since the game last read `dvdPath` (INT64_MAX when it never did), -1 when the
+// disc has no such file. Game thread.
+int64_t DvdMillisSinceRead(const std::string& dvdPath) {
+    const auto it = g_pathToEntry.find(NormalizePath(DvdFstContract::CanonicalizePath(dvdPath)));
+    if (it == g_pathToEntry.end() || it->second <= 0 || it->second >= static_cast<int32_t>(g_fileEntries.size())) {
+        return -1;
+    }
+    const size_t index = static_cast<size_t>(it->second);
+    if (index >= g_entryLastReadNs.size() || g_entryLastReadNs[index] == 0) return INT64_MAX;
+    const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch())
+                            .count();
+    return (now - g_entryLastReadNs[index]) / 1000000;
+}
+
+// Mod Studio live preview (live_preview.cpp, the game thread at sMain's frame head, never inside a read): the disc
+// file `dvdPath` is read from `hostPath` from now on. Only a file the disc already has, and not a movie (their entries
+// carry an end marker). The size may change: the published FST's entry is written again in place, so the game's next
+// DVDOpen gets the new length, and a file that grew past the room before the next file's extent moves to a new extent
+// after the last one (its old extent still leads to it, for a handle the game may still hold). False with `why`.
+bool DvdLiveReplaceFile(const std::string& dvdPath, const fs::path& hostPath, std::string& why) {
+    if (!g_dvdInitialized) {
+        why = "the disc is not ready yet";
+        return false;
+    }
+    const auto it = g_pathToEntry.find(NormalizePath(DvdFstContract::CanonicalizePath(dvdPath)));
+    if (it == g_pathToEntry.end() || it->second <= 0 || it->second >= static_cast<int32_t>(g_fileEntries.size()) ||
+        g_fileEntries[it->second].isDirectory) {
+        why = "not a file of the disc (new files need a restart)";
+        return false;
+    }
+    const int32_t index = it->second;
+    DVDFileEntry& entry = g_fileEntries[index];
+    if (entry.zeroTail != 0) {
+        why = "a movie";
+        return false;
+    }
+    std::error_code ec;
+    const uint64_t size = fs::file_size(hostPath, ec);
+    if (ec || size == 0 || size > 0x7FFFFFF0ull) {
+        why = ec ? "can't be read: " + ec.message() : "empty or too large";
+        return false;
+    }
+    const uint64_t start = static_cast<uint64_t>(entry.discOffsetWords) * 4ull;
+    PublishedExtent* own = nullptr;
+    uint64_t room = UINT64_MAX, last = 0;
+    for (PublishedExtent& extent : g_publishedExtents) {
+        last = std::max(last, extent.endBytes);
+        if (extent.entryIndex == index && extent.startBytes == start) own = &extent;
+        if (extent.startBytes > start) room = std::min(room, extent.startBytes - start);
+    }
+    if (own == nullptr || entry.discOffsetWords == 0) {
+        why = "has no disc extent";
+        return false;
+    }
+    const bool moves = size > room;
+    if (moves) {
+        const uint64_t moved = (last + 31ull) & ~31ull;
+        if ((moved + size) / 4ull > 0xFFFFFFFFull) {
+            why = "no room left in the disc's address space";
+            return false;
+        }
+        entry.discOffsetWords = static_cast<uint32_t>(moved / 4ull);
+        g_publishedExtents.push_back({moved, moved + size, index});
+        std::sort(g_publishedExtents.begin(), g_publishedExtents.end(),
+                  [](const PublishedExtent& a, const PublishedExtent& b) { return a.startBytes < b.startBytes; });
+    } else {
+        own->endBytes = start + size;
+    }
+    const fs::path old = entry.hostPath;
+    entry.hostPath = hostPath;
+    entry.size = static_cast<uint32_t>(size);
+    {
+        std::lock_guard lock(g_readCacheMutex);
+        g_readCache.erase(old.native());
+        g_readCache.erase(hostPath.native());
+    }
+    const uint32_t fstEntry = g_dvdFstReservedBase + static_cast<uint32_t>(index) * 12u;
+    if (!Memory::TryWrite32(fstEntry + 4u, entry.discOffsetWords) || !Memory::TryWrite32(fstEntry + 8u, entry.size)) {
+        why = "the published FST can't be written";
+        return false;
+    }
+    RT_LOG(RT_TAG_DVD) << "live preview: " << dvdPath << " <- " << HostPathText(hostPath) << " (" << size
+                       << " bytes" << (moves ? ", new extent" : "") << ")" << std::endl;
+    return true;
 }
 
 // ============================================================================
@@ -1406,34 +1517,38 @@ PPC_NATIVE_OVERRIDE_VOID(80590720, DVDInit_8015EA1C, (), ());
 // FST-only DVD functions run translated so mods can override them safely.
 
 // 0x801CAB20 -> DVDReadPrio
-extern "C" int32_t DVDReadPrio_8015E834(uint32_t fileInfoPtr, uint32_t bufferPtr, int32_t length, int32_t offset, int32_t prio)
+// DVDReadPrio's checks (the file info, the range, the destination), shared with the asynchronous read: true and
+// the entry, offset and length to read, or false and DvdReadFatal's result in `error`.
+static bool ResolveFileRead(uint32_t fileInfoPtr, uint32_t bufferPtr, int32_t length, int32_t offset,
+                            const DVDFileEntry*& entryOut, uint32_t& offsetOut, uint32_t& lengthOut, int32_t& error)
 {
-    (void)prio;
-
     uint32_t startWords = 0;
     try {
         startWords = Memory::Read32(fileInfoPtr + DVD_FILEINFO_OFFSET_ADDR);
     } catch (const Memory::AccessViolation&) {
-        return DvdReadFatal(fileInfoPtr, "<invalid DVD file info>", offset,
+        error = DvdReadFatal(fileInfoPtr, "<invalid DVD file info>", offset,
                             length > 0 ? static_cast<uint32_t>(length) : 0,
                             "DVD file info is outside guest memory");
+        return false;
     }
 
     // Treat startAddr as an FST offset, including offsets inside a file.
     const uint64_t startBytes = static_cast<uint64_t>(startWords) * 4ull;
     const PublishedExtent* extent = FindPublishedExtentForByteOffset(startBytes);
     if (!extent) {
-        return DvdReadFatal(fileInfoPtr, "<unresolved DVD file handle>", offset,
+        error = DvdReadFatal(fileInfoPtr, "<unresolved DVD file handle>", offset,
                             length > 0 ? static_cast<uint32_t>(length) : 0,
                             "DVD file info does not reference a published FST extent");
+        return false;
     }
 
     const DVDFileEntry& entry = g_fileEntries[extent->entryIndex];
 
     if (offset < 0 || length < 0) {
-        return DvdReadFatal(fileInfoPtr, HostPathText(entry.hostPath), offset,
+        error = DvdReadFatal(fileInfoPtr, HostPathText(entry.hostPath), offset,
                             length > 0 ? static_cast<uint32_t>(length) : 0,
                             "negative DVD read offset or length");
+        return false;
     }
 
     const uint64_t extentBias = startBytes - extent->startBytes;
@@ -1441,8 +1556,9 @@ extern "C" int32_t DVDReadPrio_8015E834(uint32_t fileInfoPtr, uint32_t bufferPtr
     uint32_t uLength = (uint32_t)length;
 
     if (requestedOffset >= entry.size) {
-        return DvdReadFatal(fileInfoPtr, HostPathText(entry.hostPath), offset, uLength,
+        error = DvdReadFatal(fileInfoPtr, HostPathText(entry.hostPath), offset, uLength,
                             "read offset is outside the indexed DVD file");
+        return false;
     }
     const uint32_t uOffset = static_cast<uint32_t>(requestedOffset);
 
@@ -1451,9 +1567,28 @@ extern "C" int32_t DVDReadPrio_8015E834(uint32_t fileInfoPtr, uint32_t bufferPtr
     }
 
     if (uLength != 0 && !Memory::Contains(bufferPtr, uLength)) {
-        return DvdReadFatal(fileInfoPtr, HostPathText(entry.hostPath), offset, uLength,
+        error = DvdReadFatal(fileInfoPtr, HostPathText(entry.hostPath), offset, uLength,
                             "DVD read destination is outside guest memory");
+        return false;
     }
+    entryOut = &entry;
+    offsetOut = uOffset;
+    lengthOut = uLength;
+    return true;
+}
+
+extern "C" int32_t DVDReadPrio_8015E834(uint32_t fileInfoPtr, uint32_t bufferPtr, int32_t length, int32_t offset, int32_t prio)
+{
+    (void)prio;
+
+    const DVDFileEntry* found = nullptr;
+    uint32_t uOffset = 0, uLength = 0;
+    int32_t error = 0;
+    if (!ResolveFileRead(fileInfoPtr, bufferPtr, length, offset, found, uOffset, uLength, error)) {
+        return error;
+    }
+    const DVDFileEntry& entry = *found;
+    g_dvdSyncReads.fetch_add(1, std::memory_order_relaxed);
 
     std::vector<uint8_t> tempBuf;
     DvdReadContract::HostReadFailure failure;
@@ -1472,8 +1607,161 @@ extern "C" int32_t DVDReadPrio_8015E834(uint32_t fileInfoPtr, uint32_t bufferPtr
 }
 PPC_NATIVE_OVERRIDE(80590350, DVDReadPrio_8015E834, int32_t, (uint32_t f, uint32_t b, int32_t l, int32_t o, int32_t p), (f, b, l, o, p));
 
+// ---------------------------------------------------------------------------------------------------
+// Asynchronous reads (BASARA_DVD_ASYNC=1; never in deterministic play, whose timeline must not depend on the disk).
+// Off by default: a battle's reads (the CRI streams, 55-86 every 30 s) all come through DVDReadPrio, which waits
+// in place, and only a few boot reads are asynchronous (the image read line counts both, PC 1.0.9 tests). DVDReadAsyncPrio and DVDReadAbsAsyncPrio check the request on the game thread, mark the command block
+// busy and hand the read to one host thread; the alarm pump (os_alarm.cpp ProcessAlarmQueue, reached from the idle
+// loop and the interrupt pumps) copies the bytes into guest memory, marks the block done and runs the game's callback
+// on a private register copy, in the order the reads were issued, as the drive's interrupt would. Before, the read
+// and the callback ran inside the call: CRI's stream reads in a battle held the game thread 45-490 ms on a hard
+// disk (PC 1.0.8.1). A save state waits until no read is in flight (savestate.cpp HostBusy).
+namespace DvdAsync {
+struct Job {
+    DVDFileEntry entry;  // a copy: the read thread never touches the index
+    uint64_t offset = 0;
+    uint32_t length = 0;
+    uint32_t bufferPtr = 0;
+    uint32_t blockPtr = 0;
+    uint32_t callbackPtr = 0;
+    std::vector<uint8_t> data;
+    DvdReadContract::HostReadFailure failure = DvdReadContract::HostReadFailure::None;
+    bool ok = false;
+    std::chrono::steady_clock::time_point issued;
+    uint64_t readNanos = 0;
+    std::atomic<bool> done{false};
+};
+
+std::mutex g_mutex;
+std::condition_variable g_cv;
+std::deque<std::shared_ptr<Job>> g_todo;    // for the read thread
+std::deque<std::shared_ptr<Job>> g_issued;  // not yet delivered, in issue order (game thread only)
+std::atomic<size_t> g_pending{0};
+std::once_flag g_workerOnce;
+// For the 30 s log line: reads, bytes, the longest time a read took on the disk and the longest from issue to the
+// callback.
+uint64_t g_statReads = 0, g_statBytes = 0, g_statMaxReadNanos = 0, g_statMaxLatencyNanos = 0;
+std::chrono::steady_clock::time_point g_statSince{};
+
+bool Enabled() {
+    static const bool on = [] {
+        const char* v = std::getenv("BASARA_DVD_ASYNC");
+        const bool enabled = v != nullptr && v[0] == '1';
+        RT_LOGF(RT_TAG_DVD, "async reads: %s\n", enabled ? "on (BASARA_DVD_ASYNC=1, a host thread)" : "off");
+        return enabled;
+    }();
+    return on && !DetClock::Enabled();
+}
+
+void Worker() {
+    for (;;) {
+        std::shared_ptr<Job> job;
+        {
+            std::unique_lock<std::mutex> lock(g_mutex);
+            g_cv.wait(lock, [] { return !g_todo.empty(); });
+            job = std::move(g_todo.front());
+            g_todo.pop_front();
+        }
+        const auto start = std::chrono::steady_clock::now();
+        job->ok = ReadEntryBytes(job->entry, job->offset, job->length, job->data, job->failure);
+        job->readNanos = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
+        job->done.store(true, std::memory_order_release);
+    }
+}
+
+void Submit(std::shared_ptr<Job> job) {
+    std::call_once(g_workerOnce, [] {
+        std::thread([] {
+#if defined(_WIN32)
+            using SetThreadDescriptionFn = HRESULT(WINAPI*)(HANDLE, PCWSTR);
+            if (const auto set = reinterpret_cast<SetThreadDescriptionFn>(reinterpret_cast<void*>(
+                    GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription")))) {
+                set(GetCurrentThread(), L"DvdRead");
+            }
+#endif
+            Worker();
+        }).detach();
+    });
+    job->issued = std::chrono::steady_clock::now();
+    try {
+        Memory::Write32(job->blockPtr + DVD_CB_OFFSET_TRANSFERRED, 0);
+        Memory::Write32(job->blockPtr + DVD_CB_OFFSET_STATE, DVD_STATE_BUSY);
+    } catch (const Memory::AccessViolation&) {
+    }
+    g_issued.push_back(job);
+    g_pending.fetch_add(1, std::memory_order_relaxed);
+    g_dvdAsyncIssued.fetch_add(1, std::memory_order_relaxed);
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        g_todo.push_back(std::move(job));
+    }
+    g_cv.notify_one();
+}
+}  // namespace DvdAsync
+
+// Reads still to be delivered (a save state waits for none).
+size_t DVD_HLE_AsyncPending() { return DvdAsync::g_pending.load(std::memory_order_relaxed); }
+
+// The alarm pump: every finished read, in issue order, into guest memory and to the game's callback.
+bool DVD_HLE_ProcessCompletions(CpuContext* cpu) {
+    using namespace DvdAsync;
+    if (g_issued.empty() || !g_issued.front()->done.load(std::memory_order_acquire)) {
+        return false;
+    }
+    bool any = false;
+    while (!g_issued.empty() && g_issued.front()->done.load(std::memory_order_acquire)) {
+        std::shared_ptr<Job> job = std::move(g_issued.front());
+        g_issued.pop_front();
+        g_pending.fetch_sub(1, std::memory_order_relaxed);
+        g_dvdAsyncDone.fetch_add(1, std::memory_order_relaxed);
+        if (!job->ok) {
+            ReportDvdReadError(HostPathText(job->entry.hostPath), static_cast<int64_t>(job->offset), job->length,
+                               DvdReadContract::Describe(job->failure));
+            FailDamagedGameFile(job->entry, job->failure);
+        }
+        CopyToGuestAsDma(job->bufferPtr, job->data.data(), job->data.size());
+        const int32_t result = static_cast<int32_t>(job->data.size());
+        try {
+            Memory::Write32(job->blockPtr + DVD_CB_OFFSET_TRANSFERRED, static_cast<uint32_t>(result));
+            Memory::Write32(job->blockPtr + DVD_CB_OFFSET_STATE, DVD_STATE_END);
+        } catch (const Memory::AccessViolation&) {
+        }
+        if (job->callbackPtr != 0 && TranslatedFunctionRegistry::FindByAddressPtr(job->callbackPtr)) {
+            // As the drive's interrupt: on a copy of the interrupted thread's registers, so the callback's exit
+            // state never lands in the code the pump interrupted (nand_async.cpp does the same).
+            CpuContext callbackCpu = cpu != nullptr ? *cpu : GetPersistentCpuContext();
+            if (callbackCpu.gpr[13] == 0) callbackCpu.gpr[13] = 0x808FA520;  // SDA base
+            if (callbackCpu.gpr[2] == 0) callbackCpu.gpr[2] = 0x808FC1C0;    // SDA2 base
+            callbackCpu.gpr[3] = static_cast<uint32_t>(result);
+            callbackCpu.gpr[4] = job->blockPtr;
+            CpuContextScope callbackScope(&callbackCpu);
+            InvokeIndirectCpu(job->callbackPtr, &callbackCpu);
+        }
+        CompleteDvdCancelState();
+        const auto now = std::chrono::steady_clock::now();
+        ++g_statReads;
+        g_statBytes += job->data.size();
+        g_statMaxReadNanos = std::max(g_statMaxReadNanos, job->readNanos);
+        g_statMaxLatencyNanos = std::max<uint64_t>(
+            g_statMaxLatencyNanos,
+            static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now - job->issued).count()));
+        if (g_statSince == std::chrono::steady_clock::time_point{}) g_statSince = now;
+        if (now - g_statSince >= std::chrono::seconds(30)) {
+            RT_LOGF(RT_TAG_DVD, "async reads: %llu reads %.1f MiB in %.0f s, longest on disk %.1f ms, longest to the callback %.1f ms\n",
+                    static_cast<unsigned long long>(g_statReads), g_statBytes / 1048576.0,
+                    std::chrono::duration<double>(now - g_statSince).count(), g_statMaxReadNanos / 1e6,
+                    g_statMaxLatencyNanos / 1e6);
+            g_statReads = g_statBytes = g_statMaxReadNanos = g_statMaxLatencyNanos = 0;
+            g_statSince = now;
+        }
+        any = true;
+    }
+    return any;
+}
+
 // 0x801CAA30 -> DVDReadAsyncPrio (internal)
-// HLE: perform synchronous read and invoke callback immediately.
+// HLE: a synchronous read and the callback at once, or with BASARA_DVD_ASYNC=1 the read on the async thread (above).
 extern "C" int32_t DVD__ReadAsyncPrio_HLE_8015e74c(uint32_t fileInfoPtr,
                                                    uint32_t bufferPtr,
                                                    int32_t length,
@@ -1481,6 +1769,25 @@ extern "C" int32_t DVD__ReadAsyncPrio_HLE_8015e74c(uint32_t fileInfoPtr,
                                                    uint32_t callbackPtr,
                                                    int32_t prio)
 {
+    if (DvdAsync::Enabled()) {
+        const DVDFileEntry* entry = nullptr;
+        uint32_t uOffset = 0, uLength = 0;
+        int32_t error = 0;
+        if (!ResolveFileRead(fileInfoPtr, bufferPtr, length, offset, entry, uOffset, uLength, error)) {
+            InvokeDvdCallback(callbackPtr, error, fileInfoPtr);
+            CompleteDvdCancelState();
+            return 0;
+        }
+        auto job = std::make_shared<DvdAsync::Job>();
+        job->entry = *entry;
+        job->offset = uOffset;
+        job->length = uLength;
+        job->bufferPtr = bufferPtr;
+        job->blockPtr = fileInfoPtr;
+        job->callbackPtr = callbackPtr;
+        DvdAsync::Submit(std::move(job));
+        return 1;
+    }
     const int32_t bytesRead = DVDReadPrio_8015E834(fileInfoPtr, bufferPtr, length, offset, prio);
 
     InvokeDvdCallback(callbackPtr, bytesRead, fileInfoPtr);
@@ -1521,6 +1828,16 @@ extern "C" int32_t DVD__ReadAbsAsyncPrio_HLE_801628cc(uint32_t cmdBlockPtr,
             bytesRead = DvdReadFatal(cmdBlockPtr, HostPathText(readInfo.entry->hostPath),
                                      readInfo.fileOffset, requestedLength,
                                      "DVD read destination is outside guest memory");
+        } else if (DvdAsync::Enabled()) {
+            auto job = std::make_shared<DvdAsync::Job>();
+            job->entry = *readInfo.entry;
+            job->offset = readInfo.fileOffset;
+            job->length = readInfo.readLength;
+            job->bufferPtr = bufferPtr;
+            job->blockPtr = cmdBlockPtr;
+            job->callbackPtr = callbackPtr;
+            DvdAsync::Submit(std::move(job));
+            return 1;
         } else {
             std::vector<uint8_t> tempBuf;
             DvdReadContract::HostReadFailure failure;

@@ -6,7 +6,8 @@
 // %m merge mode stays on after set_filename), so a 23-minute run held 47 snapshots summed and the boot and menus
 // weighed ~47x the last minute (InitializeDataSections, once a start, read 664 in libmain_20261204-1054). The file
 // on the phone is then always one whole write, safe to pull at any time (found in the B2H session, 0c84315).
-#if defined(MKW_PGO_GENERATE)
+// Windows: pgo_dump_win.cpp (one file a run in <data dir>\pgo, for testers).
+#if defined(MKW_PGO_GENERATE) && !defined(_WIN32)
 
 #include <algorithm>
 #include <chrono>

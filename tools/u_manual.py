@@ -5088,6 +5088,283 @@ namespace {
     ('src/pgo_dump.cpp',
      '                std::this_thread::sleep_for(std::chrono::seconds(seconds));\n                __llvm_profile_write_file();\n            }\n',
      '                std::this_thread::sleep_for(std::chrono::seconds(seconds));\n                std::remove(temp.c_str());\n                if (__llvm_profile_write_file() == 0) std::rename(temp.c_str(), path.c_str());\n            }\n'),
+    # PC release: the first start asks for the game file itself (ISO, or RVZ with Zstandard or no
+    # compression, read in place by dvd.cpp as the Android app's Read mode does) or the folder Dolphin's
+    # Extract Entire Disc made; the Indonesian ISO of the web ISO patcher is such a file. The Basara 2
+    # Heroes texts these replace are the ones u_clean renames, so its count there is 4 (the Linux ones).
+    ('src/game_folder.cpp', r'''constexpr const wchar_t* kTitle = L"Sengoku Basara 2 Heroes";
+
+constexpr const wchar_t* kSteps =
+    L"This port runs your own copy of Sengoku Basara 3 Utage (Japan, S3HJ08). "
+    L"Extract it once with Dolphin:\n\n"
+    L"1. Open Dolphin on this computer and find Sengoku Basara 2 Heroes in the game list.\n"
+    L"2. Right-click it, choose Properties, then the Filesystem tab.\n"
+    L"3. Right-click the disc at the top and choose Extract Entire Disc, then pick an empty folder.\n"
+    L"4. Click OK here and choose that folder. Keep it: the game reads it every time.\n\n"
+    L"(Or put the extracted folder next to this "
+    L"program and name it \"game\".)";
+''', r'''constexpr const wchar_t* kTitle = L"SB3Utage";
+
+// Yes / No / Cancel (MessageBoxW); Windows names the buttons in its own language (Ya / Tidak / Batal).
+constexpr const wchar_t* kSteps =
+    L"This port runs your own copy of Sengoku Basara 3 Utage (Japan, S3HJ08).\n\n"
+    L"Yes: choose your game file, an .iso or an .rvz (Dolphin's RVZ with Zstandard or no "
+    L"compression). The Indonesian ISO the SB3Utage ISO patcher makes from your game works too.\n\n"
+    L"No: choose a folder Dolphin extracted the game to (right-click the game, Properties, "
+    L"Filesystem, right-click the disc, Extract Entire Disc).\n\n"
+    L"Keep it where it is: the game reads it every time. (Or put it next to this program as "
+    L"game.iso, game.rvz or a folder named \"game\".)\n\n"
+    L"Ya: pilih file game (.iso atau .rvz), termasuk ISO Indonesia dari patcher ISO SB3Utage. "
+    L"Tidak: pilih folder hasil Extract Entire Disc di Dolphin. Jangan pindahkan file atau folder "
+    L"itu setelah dipilih.";
+'''),
+    ('src/game_folder.cpp', r'''// The Windows folder picker; empty when cancelled.
+fs::path PickFolder() {
+    fs::path result;
+    const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    IFileOpenDialog* dialog = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) {
+        DWORD options = 0;
+        dialog->GetOptions(&options);
+        dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+        dialog->SetTitle(L"Choose the folder Dolphin extracted Sengoku Basara 2 Heroes to");
+''', r'''// The Windows picker: the game file (.iso, .rvz), or with `folder` an extracted game's folder; empty
+// when cancelled.
+fs::path Pick(bool folder) {
+    fs::path result;
+    const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    IFileOpenDialog* dialog = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) {
+        DWORD options = 0;
+        dialog->GetOptions(&options);
+        if (folder) {
+            dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+            dialog->SetTitle(L"Choose the folder Dolphin extracted Sengoku Basara 3 Utage to");
+        } else {
+            static const COMDLG_FILTERSPEC kTypes[] = {
+                {L"Wii disc image (*.iso, *.rvz)", L"*.iso;*.rvz"},
+                {L"All files (*.*)", L"*.*"},
+            };
+            dialog->SetFileTypes(2, kTypes);
+            dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST);
+            dialog->SetTitle(L"Choose your Sengoku Basara 3 Utage game file (.iso or .rvz)");
+        }
+'''),
+    ('src/game_folder.cpp', r'''    // A "game" folder next to the program needs no questions, and wins over the saved folder: every
+    // install shares Documents\BasaraSaveData, so this is how two installs play two games (say the
+    // original and a mod), each with its own saves (nand_path.h keeps saves per game).
+    if (const fs::path beside = Find(ProgramDirectory() / "game"); !beside.empty() && Problem(beside).empty()) {
+''', r'''    // A "game" folder next to the program (or the game file there, as game.iso or game.rvz) needs no
+    // questions, and wins over the saved one: every install shares Documents\SB3Utage, so this is how
+    // two installs play two games (say the original and a mod), each extracted game with its own saves
+    // (nand_path.h).
+    for (const char* name : {"game", "game.iso", "game.rvz"}) {
+        const fs::path beside = Find(ProgramDirectory() / name);
+        if (beside.empty() || !Problem(beside).empty()) {
+            continue;
+        }
+'''),
+    ('src/game_folder.cpp', r'''    for (;;) {
+        if (MessageBoxW(nullptr, message.c_str(), kTitle, MB_OKCANCEL | MB_ICONINFORMATION) != IDOK) {
+            return false;
+        }
+        const fs::path picked = PickFolder();
+''', r'''    for (;;) {
+        // Yes: the game file, No: an extracted folder, Cancel: quit.
+        const int answer = MessageBoxW(nullptr, message.c_str(), kTitle, MB_YESNOCANCEL | MB_ICONINFORMATION);
+        if (answer != IDYES && answer != IDNO) {
+            return false;
+        }
+        const fs::path picked = Pick(answer == IDNO);
+'''),
+    # PC release: Documents\SB3Utage, not Documents\BasaraSaveData: the Basara 2 Heroes port's Windows
+    # build keeps its settings there, and its Config.toml names that game (the two would keep asking for
+    # each other's disc). Only an earlier SB3Utage's portable UserData is taken over, never another
+    # port's (NSMBW, Basara 2 Heroes, %LOCALAPPDATA%\WiiCompiled).
+    ('include/runtime_config.h', r'''// NSMBW: on Windows the settings (with the game folder), saves and caches live in
+// Documents\BasaraSaveData, so a new version extracted anywhere carries on where the last left off.
+inline constexpr const wchar_t* kDocumentsDataDirectoryName = L"BasaraSaveData";
+
+// The first start with an empty BasaraSaveData takes over the newest earlier data: a portable
+// UserData beside this executable or beside another version's NSMBW.exe in the folder above it
+// (each release extracts to its own NSMBW-x.y.z-windows-x64 folder), or %LOCALAPPDATA%\WiiCompiled.
+// Logs stay behind.
+inline void AdoptEarlierUserData(const std::filesystem::path& target) {
+    std::error_code ec;
+    if (std::filesystem::exists(target / kConfigFileName, ec)) {
+        return;
+    }
+    std::vector<std::filesystem::path> candidates;
+    if (const auto executableDirectory = ExecutableDirectory()) {
+        candidates.push_back(*executableDirectory / kPortableUserDataDirectoryName);
+        const auto parent = executableDirectory->parent_path();
+        for (std::filesystem::directory_iterator it(parent, ec), end; !ec && it != end; it.increment(ec)) {
+            if (it->is_directory(ec) && it->path() != *executableDirectory) {
+                candidates.push_back(it->path() / kPortableUserDataDirectoryName);
+            }
+        }
+    }
+    PWSTR localPath = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &localPath)) && localPath) {
+        candidates.push_back(std::filesystem::path(localPath) / kApplicationDirectoryName);
+        CoTaskMemFree(localPath);
+    }
+''', r'''// On Windows the settings (with the game file or folder), saves and caches live in Documents\SB3Utage,
+// so a new version extracted anywhere carries on where the last left off. Not Documents\BasaraSaveData:
+// the Basara 2 Heroes port's Windows build keeps its own settings there.
+inline constexpr const wchar_t* kDocumentsDataDirectoryName = L"SB3Utage";
+
+// The first start with an empty Documents\SB3Utage takes over the newest earlier data: a portable
+// UserData beside this executable or beside another SB3Utage version in the folder above it (each
+// release extracts to its own SB3Utage-x.y.z-windows-x64 folder). Other ports' data (NSMBW, Basara 2
+// Heroes, %LOCALAPPDATA%\WiiCompiled) is left alone. Logs stay behind.
+inline void AdoptEarlierUserData(const std::filesystem::path& target) {
+    std::error_code ec;
+    if (std::filesystem::exists(target / kConfigFileName, ec)) {
+        return;
+    }
+    // A folder whose name starts with SB3Utage, in any case.
+    const auto isSb3Utage = [](const std::filesystem::path& path) {
+        const std::wstring name = path.filename().wstring();
+        constexpr std::wstring_view kPrefix = L"sb3utage";
+        if (name.size() < kPrefix.size()) {
+            return false;
+        }
+        for (size_t i = 0; i < kPrefix.size(); ++i) {
+            wchar_t c = name[i];
+            if (c >= L'A' && c <= L'Z') {
+                c = static_cast<wchar_t>(c - L'A' + L'a');
+            }
+            if (c != kPrefix[i]) {
+                return false;
+            }
+        }
+        return true;
+    };
+    std::vector<std::filesystem::path> candidates;
+    if (const auto executableDirectory = ExecutableDirectory()) {
+        candidates.push_back(*executableDirectory / kPortableUserDataDirectoryName);
+        const auto parent = executableDirectory->parent_path();
+        for (std::filesystem::directory_iterator it(parent, ec), end; !ec && it != end; it.increment(ec)) {
+            if (it->is_directory(ec) && it->path() != *executableDirectory && isSb3Utage(it->path())) {
+                candidates.push_back(it->path() / kPortableUserDataDirectoryName);
+            }
+        }
+    }
+'''),
+    # PC release: Discord Rich Presence off unless the player turns it on and names an application. The
+    # default ID was the Basara 2 Heroes port's application, which a PC with Discord running would have
+    # shown. (The Android app writes [discord] enabled = false itself.)
+    ('include/runtime_config.h', r'''              "# to WiiCompiled's Discord application ID for basic base-game presence.\n"
+              "enabled = true\n"
+''', r'''              "# to a Discord application ID of your own to show it (SB3Utage has none yet).\n"
+              "enabled = false\n"
+'''),
+    ('include/runtime_config.h', r'''inline bool DiscordPresenceEnabled(bool fallback = true) {
+    return Get().discordPresenceEnabled.value_or(fallback);
+}
+
+inline std::string DiscordClientId(std::string fallback = "1543984562369990706") {
+''', r'''inline bool DiscordPresenceEnabled(bool fallback = false) {
+    return Get().discordPresenceEnabled.value_or(fallback);
+}
+
+// No default application: "1543984562369990706" was the Basara 2 Heroes port's.
+inline std::string DiscordClientId(std::string fallback = "") {
+'''),
+    # PC release: the fatal error box with the app's name and where its logs are (Android unchanged).
+    ('src/main.cpp', r'''        message.append("\n\nSee the WiiCompiled Logs folder for the full diagnostic.");
+#if defined(_WIN32)
+        ::MessageBoxA(nullptr, message.c_str(), "WiiCompiled - Fatal Error",
+''', r'''#if defined(_WIN32)
+        message.append("\n\nThe full diagnostic is in the newest folder of Documents\\SB3Utage\\Logs "
+                       "(UserData\\Logs beside the program in a portable install): send it with the report.");
+        ::MessageBoxA(nullptr, message.c_str(), "SB3Utage - Fatal Error",
+'''),
+    ('src/main.cpp', r'''#else
+        // The console keeps the diagnostic; a Linux desktop also gets a dialog (SDL's, through X11,
+''', r'''#else
+        message.append("\n\nSee the WiiCompiled Logs folder for the full diagnostic.");
+        // The console keeps the diagnostic; a Linux desktop also gets a dialog (SDL's, through X11,
+'''),
+    # PC release (pc_menu.cpp): the in-game menu with cheats, save states and pause for the Windows build. The F10
+    # bar's Menu item, its events (F9, F1-F5, F6, F12, a gamepad's Guide), its drawing, the game's controls off while
+    # it is open; the game held at its frame head while it is open, that time skipped as an Android pause is.
+    ('src/settings_overlay.cpp',
+     '#include "guest_profiler.h"\n',
+     '#include "guest_profiler.h"\n#include "pc_menu.h"\n'),
+    ('src/settings_overlay.cpp',
+     '                         g_exitPromptOpen || g_topBarVisible || StartupScreenVisible();\n',
+     '                         g_exitPromptOpen || g_topBarVisible || StartupScreenVisible() ||\n                         PcMenu::BlocksGameInput();\n'),
+    ('src/settings_overlay.cpp',
+     '        !g_topBarVisible && Clock::now() - g_lastMouseActivity >= kCursorAutoHideDelay;\n',
+     '        !g_topBarVisible && !PcMenu::WantsCursor() && Clock::now() - g_lastMouseActivity >= kCursorAutoHideDelay;\n'),
+    ('src/settings_overlay.cpp',
+     "        // F7 / F8: the battle camera closer / farther (cheats.cpp, steps of Android's Camera Distance).\n",
+     "        // PC: the menu (F9, a gamepad's Guide button), save state keys (F1-F5), pause (F6), screenshot (F12).\n        if (!g_rebind.active) PcMenu::HandleEvent(ev->sdl);\n        // F7 / F8: the battle camera closer / farther (cheats.cpp, steps of Android's Camera Distance).\n"),
+    ('src/settings_overlay.cpp',
+     '    DrawTopBar();\n    DrawExitPrompt();\n',
+     '    DrawTopBar();\n    PcMenu::Draw();  // PC: cheats, save states, pause (pc_menu.cpp)\n    DrawExitPrompt();\n'),
+    ('src/settings_overlay.cpp',
+     '    const ImGuiStyle& style = ImGui::GetStyle();\n    const float hideWidth = ImGui::CalcTextSize("Hide (F10)").x + style.FramePadding.x * 2.0f;\n',
+     '    // PC: cheats, save states and the game\'s settings (pc_menu.cpp), F9 as well.\n    if (ImGui::MenuItem("Menu (F9)")) {\n        SetTopBarVisible(false);\n        PcMenu::Open();\n    }\n\n    const ImGuiStyle& style = ImGui::GetStyle();\n    const float hideWidth = ImGui::CalcTextSize("Hide (F10)").x + style.FramePadding.x * 2.0f;\n'),
+    ('src/hle/basara_frameskip.cpp',
+     'void SaveState_FrameHead(CpuContext* ctx);  // savestate.cpp: a queued save or load, else nothing\nextern "C" void UtageFpsApply_HLE(CpuContext* ctx) {\n    if (ctx->lr == 0x800CC6D4u) SaveState_FrameHead(ctx);\n',
+     'namespace PcMenu {\nvoid FrameHead(CpuContext* ctx);  // pc_menu.cpp: the PC menu holds the game here while it is open\n}\nvoid SaveState_FrameHead(CpuContext* ctx);  // savestate.cpp: a queued save or load, else nothing\nextern "C" void UtageFpsApply_HLE(CpuContext* ctx) {\n    if (ctx->lr == 0x800CC6D4u) PcMenu::FrameHead(ctx);\n    if (ctx->lr == 0x800CC6D4u) SaveState_FrameHead(ctx);\n'),
+    ('src/host_suspend.h',
+     "// Total time the game has spent paused: subtracted from the guest's time base.\nuint64_t PausedNanoseconds();\n",
+     "// Total time the game has spent paused: subtracted from the guest's time base.\nuint64_t PausedNanoseconds();\n\n// The PC menu (pc_menu.cpp) holding the game at its frame head: that time is skipped as a pause's is (the\n// guest's time base, and the retrace clock at the next retrace). Any thread.\nvoid AddPausedNanoseconds(uint64_t ns);\n"),
+    ('src/host_suspend.cpp',
+     'std::atomic<uint64_t> g_pausedNs{0};\n',
+     "std::atomic<uint64_t> g_pausedNs{0};\nstd::atomic<uint64_t> g_retraceSkipNs{0};  // AddPausedNanoseconds' time, for the next retrace to skip\n"),
+    ('src/host_suspend.cpp',
+     '    if (g_state == State::Running && !g_pauseRequested.load(std::memory_order_acquire)) {\n        return 0;\n    }\n    // The guest code called from here can poll VI again: that nested retrace is left alone.\n',
+     "    if (g_state == State::Running && !g_pauseRequested.load(std::memory_order_acquire)) {\n        // The PC menu's hold (AddPausedNanoseconds) is skipped as a pause's time is.\n        return g_retraceSkipNs.load(std::memory_order_relaxed) != 0 ? g_retraceSkipNs.exchange(0) : 0;\n    }\n    // The guest code called from here can poll VI again: that nested retrace is left alone.\n"),
+    ('src/host_suspend.cpp',
+     'uint64_t PausedNanoseconds() {\n    return g_pausedNs.load(std::memory_order_acquire);\n}\n',
+     'uint64_t PausedNanoseconds() {\n    return g_pausedNs.load(std::memory_order_acquire);\n}\n\nvoid AddPausedNanoseconds(uint64_t ns) {\n    g_pausedNs.fetch_add(ns, std::memory_order_acq_rel);\n    g_retraceSkipNs.fetch_add(ns, std::memory_order_relaxed);\n}\n'),
+    # PC 1.0.8.1 (pc_menu.cpp Controls, the launcher's Kontrol tab): which gamepad stick plays each Classic stick
+    # (gamepad_map lstick= / rstick=), stick deadzone / sensitivity / inverted axes from Config.toml [input]
+    # left_stick_* / right_stick_* (read from SDL when set), and PreviewState for the menu's live test view.
+    ('include/virtual_remote.h',
+     'void SetGamepadMap(const char* map);\n',
+     "void SetGamepadMap(const char* map);\n\n// The sticks (Config.toml [input] left_stick_* / right_stick_*, the PC menu's and the launcher's Controls):\n// deadzone 0-90 % of the way out (-1: the PAD's own, about 24 %), sensitivity 25-300 %, each axis turned around.\n// Which gamepad stick plays each Classic stick is gamepad_map's lstick= / rstick= (leftstick, rightstick, none).\n// With all of it as it comes, the sticks are the PAD's; otherwise they are read from SDL. Any thread.\nstruct StickTuning {\n    int deadzone = -1;\n    int sensitivity = 100;\n    bool invertX = false;\n    bool invertY = false;\n};\nvoid SetStickTuning(int stick, const StickTuning& tuning);  // stick 0 the left, 1 the right (camera)\nStickTuning GetStickTuning(int stick);\n\n// The PC menu's test view: what player `chan`'s virtual remote reads now from its gamepad (straight from SDL,\n// through the player's map, also while the menu holds the game's controls) and from the keyboard: WPAD_CL_BUTTON_*\n// bits, sticks -1..1 with +y up, triggers 0-255.\nstruct Preview {\n    uint32_t cl = 0;\n    float lStick[2] = {};\n    float rStick[2] = {};\n    uint8_t triggerL = 0;\n    uint8_t triggerR = 0;\n    bool pad = false;\n};\nbool PreviewState(uint32_t chan, Preview& out);\n"),
+    ('src/virtual_remote.cpp',
+     'std::atomic<bool> g_mapOn{false};\n',
+     "std::atomic<bool> g_mapOn{false};\n// The PC layout without a map (aurora's PAD defaults through PadIntent): the PC menu's test view uses it.\nconstexpr std::array<int, kMapCount> kDefaultSources = {\n    SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_NORTH, SDL_GAMEPAD_BUTTON_WEST,\n    kAxisSource + SDL_GAMEPAD_AXIS_LEFT_TRIGGER, kAxisSource + SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,\n    SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, SDL_GAMEPAD_BUTTON_START,\n    SDL_GAMEPAD_BUTTON_BACK, SDL_GAMEPAD_BUTTON_GUIDE, SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_DPAD_DOWN,\n    SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT,\n};\n// Which gamepad stick plays each Classic stick (gamepad_map lstick= / rstick=): 0 the left, 1 the right, -1 none.\nstd::array<std::atomic<int>, 2> g_stickSource{0, 1};\n// StickTuning per stick, and whether anything differs from the PAD's own sticks (then they come from SDL).\nstd::mutex g_tuningMutex;\nstd::array<StickTuning, 2> g_tuning{};\nstd::atomic<bool> g_tuningActive{false};\n\nvoid UpdateTuningActive() {\n    bool active = g_stickSource[0].load(std::memory_order_relaxed) != 0 || g_stickSource[1].load(std::memory_order_relaxed) != 1;\n    {\n        std::lock_guard<std::mutex> lock(g_tuningMutex);\n        for (const StickTuning& t : g_tuning) {\n            active = active || t.deadzone >= 0 || t.sensitivity != 100 || t.invertX || t.invertY;\n        }\n    }\n    g_tuningActive.store(active, std::memory_order_relaxed);\n}\n\n// A gamepad stick read from SDL, -1..1 with +y up (SDL's y grows downward): no movement inside the deadzone, the\n// rest stretched over the whole way out, times the sensitivity, kept on the unit circle, axes turned as asked.\nvoid TunedStick(SDL_Gamepad* gamepad, int source, const StickTuning& tuning, float* out) {\n    out[0] = out[1] = 0.0f;\n    if (gamepad == nullptr || source < 0) return;\n    const SDL_GamepadAxis ax = source == 0 ? SDL_GAMEPAD_AXIS_LEFTX : SDL_GAMEPAD_AXIS_RIGHTX;\n    const SDL_GamepadAxis ay = source == 0 ? SDL_GAMEPAD_AXIS_LEFTY : SDL_GAMEPAD_AXIS_RIGHTY;\n    float x = std::clamp(SDL_GetGamepadAxis(gamepad, ax) / 32767.0f, -1.0f, 1.0f);\n    float y = std::clamp(-SDL_GetGamepadAxis(gamepad, ay) / 32767.0f, -1.0f, 1.0f);\n    const float dead = tuning.deadzone < 0 ? 8000.0f / 32767.0f : std::clamp(tuning.deadzone, 0, 90) / 100.0f;\n    const float mag = std::sqrt(x * x + y * y);\n    if (mag <= dead || mag <= 0.0f) return;\n    const float scaled = std::min(1.0f, (std::min(mag, 1.0f) - dead) / std::max(0.01f, 1.0f - dead) *\n                                            (std::clamp(tuning.sensitivity, 25, 300) / 100.0f));\n    x = x / mag * scaled;\n    y = y / mag * scaled;\n    out[0] = tuning.invertX ? -x : x;\n    out[1] = tuning.invertY ? -y : y;\n}\n\nvoid TunedSticks(SDL_Gamepad* gamepad, float* left, float* right) {\n    std::array<StickTuning, 2> tuning;\n    {\n        std::lock_guard<std::mutex> lock(g_tuningMutex);\n        tuning = g_tuning;\n    }\n    TunedStick(gamepad, g_stickSource[0].load(std::memory_order_relaxed), tuning[0], left);\n    TunedStick(gamepad, g_stickSource[1].load(std::memory_order_relaxed), tuning[1], right);\n}\n\n// Config.toml [input] left_stick_* / right_stick_* (runtime_config.h), once at the first read.\nvoid LoadStickTuning() {\n    StickTuning left, right;\n    left.deadzone = RuntimeConfigFile::StickDeadzone(false);\n    left.sensitivity = RuntimeConfigFile::StickSensitivity(false);\n    left.invertX = RuntimeConfigFile::StickInvertX(false);\n    left.invertY = RuntimeConfigFile::StickInvertY(false);\n    right.deadzone = RuntimeConfigFile::StickDeadzone(true);\n    right.sensitivity = RuntimeConfigFile::StickSensitivity(true);\n    right.invertX = RuntimeConfigFile::StickInvertX(true);\n    right.invertY = RuntimeConfigFile::StickInvertY(true);\n    {\n        std::lock_guard<std::mutex> lock(g_tuningMutex);\n        g_tuning = {left, right};\n    }\n    UpdateTuningActive();\n}\n"),
+    ('src/virtual_remote.cpp',
+     'void ApplyGamepadMap(SDL_Gamepad* gamepad, Intent& intent) {\n',
+     'void ApplyGamepadMap(SDL_Gamepad* gamepad, Intent& intent, const std::array<int, kMapCount>* fixed = nullptr) {\n'),
+    ('src/virtual_remote.cpp',
+     '        const int source = g_map[i].load(std::memory_order_relaxed);\n',
+     '        const int source = fixed != nullptr ? (*fixed)[i] : g_map[i].load(std::memory_order_relaxed);\n'),
+    ('src/virtual_remote.cpp',
+     '    intent.rStick[1] = std::clamp(pad.substickY / 127.0f, -1.0f, 1.0f);\n',
+     "    intent.rStick[1] = std::clamp(pad.substickY / 127.0f, -1.0f, 1.0f);\n    // The player's stick settings (Controls): the sticks from SDL, tuned, instead of the PAD's.\n    if (g_tuningActive.load(std::memory_order_relaxed)) {\n        if (SDL_Gamepad* gamepad = index >= 0 ? PADGetSDLGamepadForIndex(static_cast<u32>(index)) : nullptr) {\n            TunedSticks(gamepad, intent.lStick, intent.rStick);\n        }\n    }\n"),
+    ('src/virtual_remote.cpp',
+     '        const std::string value = trim(entry.substr(eq + 1));\n',
+     '        const std::string value = trim(entry.substr(eq + 1));\n        // Which gamepad stick plays each Classic stick (the PC Controls): leftstick, rightstick or none.\n        if (key == "lstick" || key == "rstick") {\n            sticks[key == "lstick" ? 0 : 1] = value == "leftstick" ? 0 : value == "rightstick" ? 1 : -1;\n            continue;\n        }\n'),
+    ('src/virtual_remote.cpp',
+     '    std::array<int, kMapCount> sources;\n    sources.fill(-1);\n',
+     '    std::array<int, kMapCount> sources;\n    sources.fill(-1);\n    std::array<int, 2> sticks{0, 1};\n'),
+    ('src/virtual_remote.cpp',
+     '    for (size_t i = 0; i < kMapCount; ++i) {\n        g_map[i].store(sources[i], std::memory_order_relaxed);\n    }\n',
+     '    for (size_t i = 0; i < kMapCount; ++i) {\n        g_map[i].store(sources[i], std::memory_order_relaxed);\n    }\n    g_stickSource[0].store(sticks[0], std::memory_order_relaxed);\n    g_stickSource[1].store(sticks[1], std::memory_order_relaxed);\n    UpdateTuningActive();\n'),
+    ('src/virtual_remote.cpp',
+     '        SetGamepadMap(RuntimeConfigFile::GamepadMap().c_str());\n',
+     '        SetGamepadMap(RuntimeConfigFile::GamepadMap().c_str());\n        LoadStickTuning();\n'),
+    ('src/virtual_remote.cpp',
+     'int PadPortFor(uint32_t chan) { return chan < PAD_MAX_CONTROLLERS ? PadPortForChannel(chan) : -1; }\n',
+     'int PadPortFor(uint32_t chan) { return chan < PAD_MAX_CONTROLLERS ? PadPortForChannel(chan) : -1; }\n\nvoid SetStickTuning(int stick, const StickTuning& tuning) {\n    if (stick < 0 || stick > 1) return;\n    {\n        std::lock_guard<std::mutex> lock(g_tuningMutex);\n        g_tuning[static_cast<size_t>(stick)] = tuning;\n    }\n    UpdateTuningActive();\n}\n\nStickTuning GetStickTuning(int stick) {\n    std::lock_guard<std::mutex> lock(g_tuningMutex);\n    return stick >= 0 && stick <= 1 ? g_tuning[static_cast<size_t>(stick)] : StickTuning{};\n}\n\nbool PreviewState(uint32_t chan, Preview& out) {\n    out = {};\n    if (chan >= PAD_MAX_CONTROLLERS) return false;\n    std::lock_guard<std::mutex> lock(g_mutex);\n    RefreshPadsLocked();\n    const int port = PadPortForChannel(chan);\n    const s32 index = port >= 0 ? PADGetIndexForPort(static_cast<u32>(port)) : -1;\n    SDL_Gamepad* gamepad = index >= 0 ? PADGetSDLGamepadForIndex(static_cast<u32>(index)) : nullptr;\n    Intent intent;\n    if (gamepad != nullptr) {\n        out.pad = true;\n        // From SDL, not the PAD (which reads nothing while the menu holds the controls): the map or the PC layout.\n        if (g_mapOn.load(std::memory_order_relaxed)) {\n            ApplyGamepadMap(gamepad, intent);\n        } else {\n            ApplyGamepadMap(gamepad, intent, &kDefaultSources);\n        }\n        TunedSticks(gamepad, intent.lStick, intent.rStick);\n    }\n    if (chan == 0 && !g_keyboardOnAPort) {\n        const Intent keys = KeyboardIntent();\n        intent.cl |= keys.cl;\n        for (int axis = 0; axis < 2; ++axis) {\n            if (keys.lStick[axis] != 0.0f) intent.lStick[axis] = keys.lStick[axis];\n            if (keys.rStick[axis] != 0.0f) intent.rStick[axis] = keys.rStick[axis];\n        }\n        intent.triggerL = std::max(intent.triggerL, keys.triggerL);\n        intent.triggerR = std::max(intent.triggerR, keys.triggerR);\n    }\n    out.cl = intent.cl;\n    for (int axis = 0; axis < 2; ++axis) {\n        out.lStick[axis] = intent.lStick[axis];\n        out.rStick[axis] = intent.rStick[axis];\n    }\n    out.triggerL = intent.triggerL;\n    out.triggerR = intent.triggerR;\n    return out.pad || chan == 0;\n}\n'),
+    ('include/runtime_config.h',
+     '    std::optional<std::string> gamepadMap;  // [input] gamepad_map: VirtualRemote::SetGamepadMap\n',
+     "    std::optional<std::string> gamepadMap;  // [input] gamepad_map: VirtualRemote::SetGamepadMap\n    // [input] left_stick_* / right_stick_*: deadzone and sensitivity in percent, invert_x / invert_y\n    // (VirtualRemote::StickTuning; the PC menu's and the launcher's Controls). Unset: the PAD's own sticks.\n    std::optional<int32_t> stickDeadzone[2];\n    std::optional<int32_t> stickSensitivity[2];\n    std::optional<bool> stickInvertX[2];\n    std::optional<bool> stickInvertY[2];\n"),
+    ('include/runtime_config.h',
+     '    config.gamepadMap = FindConfigValue<std::string>(document, "input", "gamepad_map");\n',
+     '    config.gamepadMap = FindConfigValue<std::string>(document, "input", "gamepad_map");\n    for (int stick = 0; stick < 2; ++stick) {\n        const std::string prefix = stick == 0 ? "left_stick_" : "right_stick_";\n        if (auto value = FindConfigInt(document, "input", prefix + "deadzone"); value && *value >= 0 && *value <= 90) {\n            config.stickDeadzone[stick] = *value;\n        }\n        if (auto value = FindConfigInt(document, "input", prefix + "sensitivity"); value && *value >= 25 && *value <= 300) {\n            config.stickSensitivity[stick] = *value;\n        }\n        config.stickInvertX[stick] = FindConfigValue<bool>(document, "input", prefix + "invert_x");\n        config.stickInvertY[stick] = FindConfigValue<bool>(document, "input", prefix + "invert_y");\n    }\n'),
+    ('include/runtime_config.h',
+     'inline std::string GamepadMap() { return Get().gamepadMap.value_or(std::string()); }\n',
+     "inline std::string GamepadMap() { return Get().gamepadMap.value_or(std::string()); }\n// [input] left_stick_* (right false) / right_stick_* (right true); -1 deadzone = the PAD's own.\ninline int StickDeadzone(bool right) { return Get().stickDeadzone[right ? 1 : 0].value_or(-1); }\ninline int StickSensitivity(bool right) { return Get().stickSensitivity[right ? 1 : 0].value_or(100); }\ninline bool StickInvertX(bool right) { return Get().stickInvertX[right ? 1 : 0].value_or(false); }\ninline bool StickInvertY(bool right) { return Get().stickInvertY[right ? 1 : 0].value_or(false); }\n"),
     # fix/pvr-memory: GameActivity.onTrimMemory reaches aurora's memory guard (gfx/memory_guard.cpp), which lets go of
     # cached textures and idle pipelines when the system says memory runs low.
     ('src/android/android_bridge.cpp',
@@ -5115,12 +5392,79 @@ namespace {
     ('src/cpu_boost.cpp',
      '            RT_LOGF(RT_TAG_RUNTIME, "cpu boost: %s (%d) %s (%d cores)\\n", name, tid,\n                    target == &g_pinMask ? "shares the game thread\'s cluster" : "kept off the game thread\'s cores",\n                    CPU_COUNT(target));\n',
      '            RT_LOGF(RT_TAG_RUNTIME, "cpu boost: %s (%d) %s (%d cores)\\n", name, tid,\n                    target == &g_pinMask     ? "shares the game thread\'s cluster"\n                    : target == &nextFastest ? "on the next fastest cores"\n                                             : "kept off the game thread\'s cores",\n                    CPU_COUNT(target));\n'),
-    # 1.0.9 (perf/engine-1.0.9-next): the testers' PGO recorder APK sets BASARA_PGO_DIR and writes one profile a
-    # run from pgo_recorder_android.cpp (hand-kept); this dumper (libmain.profraw in the run's log folder, for adb)
-    # stands aside then.
+    # 1.0.9 PC (perf/pc-1.0.9): the Windows instrumented build writes its profile from pgo_dump_win.cpp (one file a
+    # run in <data dir>\pgo, for testers); this Android/Linux dumper stays out of it.
     ('src/pgo_dump.cpp',
-     '            static std::string path = std::string(dir ? dir : "/data/local/tmp") + "/libmain.profraw";\n            static std::string temp = path + ".tmp";\n',
-     '            // The testers\' recorder APK (BASARA_PGO_DIR) writes one file a run from pgo_recorder_android.cpp.\n            if (std::getenv("BASARA_PGO_DIR") != nullptr) return;\n            static std::string path = std::string(dir ? dir : "/data/local/tmp") + "/libmain.profraw";\n            static std::string temp = path + ".tmp";\n'),
+     '// on the phone is then always one whole write, safe to pull at any time (found in the B2H session, 0c84315).\n#if defined(MKW_PGO_GENERATE)\n',
+     '// on the phone is then always one whole write, safe to pull at any time (found in the B2H session, 0c84315).\n// Windows: pgo_dump_win.cpp (one file a run in <data dir>\\pgo, for testers).\n#if defined(MKW_PGO_GENERATE) && !defined(_WIN32)\n'),
+    # 1.0.9 PC (perf/pc-1.0.9): the PGO recorder's last write before ExitProcess (closing the window, Quit), which runs
+    # no atexit handler (pgo_dump_win.cpp PgoDumpFinal; MKW_PGO=generate Windows builds only).
+    ('include/aurora_events.h',
+     '[[noreturn]] inline void ExitForAuroraWindowClose() noexcept {\n    settings_overlay::ReleaseControllers();\n    WindowPlacementPersistence::Flush(true);\n#if defined(_WIN32)\n    ::ExitProcess(0);\n',
+     "#if defined(MKW_PGO_GENERATE) && defined(_WIN32)\nvoid PgoDumpFinal();  // pgo_dump_win.cpp: the PGO recorder's last write (ExitProcess runs no atexit handler)\n#endif\n[[noreturn]] inline void ExitForAuroraWindowClose() noexcept {\n    settings_overlay::ReleaseControllers();\n    WindowPlacementPersistence::Flush(true);\n#if defined(MKW_PGO_GENERATE) && defined(_WIN32)\n    PgoDumpFinal();\n#endif\n#if defined(_WIN32)\n    ::ExitProcess(0);\n"),
+    # 1.0.9 PC (perf/pc-1.0.9): DVDReadAsyncPrio and DVDReadAbsAsyncPrio read on a host thread and complete in the alarm
+    # pump, as the drive does (BASARA_DVD_ASYNC=0: the old synchronous read). A CRI stream read in a battle stopped the
+    # game thread 45-490 ms on a hard disk (PC 1.0.8.1 logs, "disc 412 ms in 4 reads").
+    ('src/hle/storage/dvd.cpp',
+     '#include <mutex>\n#include <atomic>\n#include <chrono>\n',
+     '#include <mutex>\n#include <atomic>\n#include <chrono>\n#include <condition_variable>\n#include <deque>\n'),
+    ('src/hle/storage/dvd.cpp',
+     '#include "runtime_log.h"\n#include "runtime_product.h"\n',
+     '#include "runtime_log.h"\n#include "runtime_product.h"\n#include "det_clock.h"\n'),
+    ('src/hle/storage/dvd.cpp',
+     '// 0x801CAB20 -> DVDReadPrio\nextern "C" int32_t DVDReadPrio_8015E834(uint32_t fileInfoPtr, uint32_t bufferPtr, int32_t length, int32_t offset, int32_t prio)\n{\n    (void)prio;\n\n    uint32_t startWords = 0;\n    try {\n        startWords = Memory::Read32(fileInfoPtr + DVD_FILEINFO_OFFSET_ADDR);\n    } catch (const Memory::AccessViolation&) {\n        return DvdReadFatal(fileInfoPtr, "<invalid DVD file info>", offset,\n                            length > 0 ? static_cast<uint32_t>(length) : 0,\n                            "DVD file info is outside guest memory");\n    }\n\n    // Treat startAddr as an FST offset, including offsets inside a file.\n    const uint64_t startBytes = static_cast<uint64_t>(startWords) * 4ull;\n    const PublishedExtent* extent = FindPublishedExtentForByteOffset(startBytes);\n    if (!extent) {\n        return DvdReadFatal(fileInfoPtr, "<unresolved DVD file handle>", offset,\n                            length > 0 ? static_cast<uint32_t>(length) : 0,\n                            "DVD file info does not reference a published FST extent");\n    }\n\n    const DVDFileEntry& entry = g_fileEntries[extent->entryIndex];\n\n    if (offset < 0 || length < 0) {\n        return DvdReadFatal(fileInfoPtr, HostPathText(entry.hostPath), offset,\n                            length > 0 ? static_cast<uint32_t>(length) : 0,\n                            "negative DVD read offset or length");\n    }\n\n    const uint64_t extentBias = startBytes - extent->startBytes;\n    const uint64_t requestedOffset = extentBias + static_cast<uint32_t>(offset);\n    uint32_t uLength = (uint32_t)length;\n\n    if (requestedOffset >= entry.size) {\n        return DvdReadFatal(fileInfoPtr, HostPathText(entry.hostPath), offset, uLength,\n                            "read offset is outside the indexed DVD file");\n    }\n    const uint32_t uOffset = static_cast<uint32_t>(requestedOffset);\n\n    if (uLength > entry.size - uOffset) {\n        uLength = entry.size - uOffset;\n    }\n\n    if (uLength != 0 && !Memory::Contains(bufferPtr, uLength)) {\n        return DvdReadFatal(fileInfoPtr, HostPathText(entry.hostPath), offset, uLength,\n                            "DVD read destination is outside guest memory");\n    }\n\n',
+     '// 0x801CAB20 -> DVDReadPrio\n// DVDReadPrio\'s checks (the file info, the range, the destination), shared with the asynchronous read: true and\n// the entry, offset and length to read, or false and DvdReadFatal\'s result in `error`.\nstatic bool ResolveFileRead(uint32_t fileInfoPtr, uint32_t bufferPtr, int32_t length, int32_t offset,\n                            const DVDFileEntry*& entryOut, uint32_t& offsetOut, uint32_t& lengthOut, int32_t& error)\n{\n    uint32_t startWords = 0;\n    try {\n        startWords = Memory::Read32(fileInfoPtr + DVD_FILEINFO_OFFSET_ADDR);\n    } catch (const Memory::AccessViolation&) {\n        error = DvdReadFatal(fileInfoPtr, "<invalid DVD file info>", offset,\n                            length > 0 ? static_cast<uint32_t>(length) : 0,\n                            "DVD file info is outside guest memory");\n        return false;\n    }\n\n    // Treat startAddr as an FST offset, including offsets inside a file.\n    const uint64_t startBytes = static_cast<uint64_t>(startWords) * 4ull;\n    const PublishedExtent* extent = FindPublishedExtentForByteOffset(startBytes);\n    if (!extent) {\n        error = DvdReadFatal(fileInfoPtr, "<unresolved DVD file handle>", offset,\n                            length > 0 ? static_cast<uint32_t>(length) : 0,\n                            "DVD file info does not reference a published FST extent");\n        return false;\n    }\n\n    const DVDFileEntry& entry = g_fileEntries[extent->entryIndex];\n\n    if (offset < 0 || length < 0) {\n        error = DvdReadFatal(fileInfoPtr, HostPathText(entry.hostPath), offset,\n                            length > 0 ? static_cast<uint32_t>(length) : 0,\n                            "negative DVD read offset or length");\n        return false;\n    }\n\n    const uint64_t extentBias = startBytes - extent->startBytes;\n    const uint64_t requestedOffset = extentBias + static_cast<uint32_t>(offset);\n    uint32_t uLength = (uint32_t)length;\n\n    if (requestedOffset >= entry.size) {\n        error = DvdReadFatal(fileInfoPtr, HostPathText(entry.hostPath), offset, uLength,\n                            "read offset is outside the indexed DVD file");\n        return false;\n    }\n    const uint32_t uOffset = static_cast<uint32_t>(requestedOffset);\n\n    if (uLength > entry.size - uOffset) {\n        uLength = entry.size - uOffset;\n    }\n\n    if (uLength != 0 && !Memory::Contains(bufferPtr, uLength)) {\n        error = DvdReadFatal(fileInfoPtr, HostPathText(entry.hostPath), offset, uLength,\n                            "DVD read destination is outside guest memory");\n        return false;\n    }\n    entryOut = &entry;\n    offsetOut = uOffset;\n    lengthOut = uLength;\n    return true;\n}\n\nextern "C" int32_t DVDReadPrio_8015E834(uint32_t fileInfoPtr, uint32_t bufferPtr, int32_t length, int32_t offset, int32_t prio)\n{\n    (void)prio;\n\n    const DVDFileEntry* found = nullptr;\n    uint32_t uOffset = 0, uLength = 0;\n    int32_t error = 0;\n    if (!ResolveFileRead(fileInfoPtr, bufferPtr, length, offset, found, uOffset, uLength, error)) {\n        return error;\n    }\n    const DVDFileEntry& entry = *found;\n\n'),
+    ('src/hle/storage/dvd.cpp',
+     '// 0x801CAA30 -> DVDReadAsyncPrio (internal)\n// HLE: perform synchronous read and invoke callback immediately.\nextern "C" int32_t DVD__ReadAsyncPrio_HLE_8015e74c(uint32_t fileInfoPtr,\n                                                   uint32_t bufferPtr,\n                                                   int32_t length,\n                                                   int32_t offset,\n                                                   uint32_t callbackPtr,\n                                                   int32_t prio)\n{\n    const int32_t bytesRead = DVDReadPrio_8015E834(fileInfoPtr, bufferPtr, length, offset, prio);\n\n    InvokeDvdCallback(callbackPtr, bytesRead, fileInfoPtr);\n    CompleteDvdCancelState();\n    return bytesRead >= 0 ? 1 : 0;\n}\n',
+     '// ---------------------------------------------------------------------------------------------------\n// Asynchronous reads (BASARA_DVD_ASYNC, on unless 0; never in deterministic play, whose timeline must not depend on\n// the disk). DVDReadAsyncPrio and DVDReadAbsAsyncPrio check the request on the game thread, mark the command block\n// busy and hand the read to one host thread; the alarm pump (os_alarm.cpp ProcessAlarmQueue, reached from the idle\n// loop and the interrupt pumps) copies the bytes into guest memory, marks the block done and runs the game\'s callback\n// on a private register copy, in the order the reads were issued, as the drive\'s interrupt would. Before, the read\n// and the callback ran inside the call: CRI\'s stream reads in a battle held the game thread 45-490 ms on a hard\n// disk (PC 1.0.8.1). A save state waits until no read is in flight (savestate.cpp HostBusy).\nnamespace DvdAsync {\nstruct Job {\n    DVDFileEntry entry;  // a copy: the read thread never touches the index\n    uint64_t offset = 0;\n    uint32_t length = 0;\n    uint32_t bufferPtr = 0;\n    uint32_t blockPtr = 0;\n    uint32_t callbackPtr = 0;\n    std::vector<uint8_t> data;\n    DvdReadContract::HostReadFailure failure = DvdReadContract::HostReadFailure::None;\n    bool ok = false;\n    std::chrono::steady_clock::time_point issued;\n    uint64_t readNanos = 0;\n    std::atomic<bool> done{false};\n};\n\nstd::mutex g_mutex;\nstd::condition_variable g_cv;\nstd::deque<std::shared_ptr<Job>> g_todo;    // for the read thread\nstd::deque<std::shared_ptr<Job>> g_issued;  // not yet delivered, in issue order (game thread only)\nstd::atomic<size_t> g_pending{0};\nstd::once_flag g_workerOnce;\n// For the 30 s log line: reads, bytes, the longest time a read took on the disk and the longest from issue to the\n// callback.\nuint64_t g_statReads = 0, g_statBytes = 0, g_statMaxReadNanos = 0, g_statMaxLatencyNanos = 0;\nstd::chrono::steady_clock::time_point g_statSince{};\n\nbool Enabled() {\n    static const bool on = [] {\n        const char* v = std::getenv("BASARA_DVD_ASYNC");\n        const bool enabled = v == nullptr || v[0] != \'0\';\n        RT_LOGF(RT_TAG_DVD, "async reads: %s\\n", enabled ? "on (a host thread; BASARA_DVD_ASYNC=0 turns it off)" : "off");\n        return enabled;\n    }();\n    return on && !DetClock::Enabled();\n}\n\nvoid Worker() {\n    for (;;) {\n        std::shared_ptr<Job> job;\n        {\n            std::unique_lock<std::mutex> lock(g_mutex);\n            g_cv.wait(lock, [] { return !g_todo.empty(); });\n            job = std::move(g_todo.front());\n            g_todo.pop_front();\n        }\n        const auto start = std::chrono::steady_clock::now();\n        job->ok = ReadEntryBytes(job->entry, job->offset, job->length, job->data, job->failure);\n        job->readNanos = static_cast<uint64_t>(\n            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());\n        job->done.store(true, std::memory_order_release);\n    }\n}\n\nvoid Submit(std::shared_ptr<Job> job) {\n    std::call_once(g_workerOnce, [] {\n        std::thread([] {\n#if defined(_WIN32)\n            using SetThreadDescriptionFn = HRESULT(WINAPI*)(HANDLE, PCWSTR);\n            if (const auto set = reinterpret_cast<SetThreadDescriptionFn>(reinterpret_cast<void*>(\n                    GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription")))) {\n                set(GetCurrentThread(), L"DvdRead");\n            }\n#endif\n            Worker();\n        }).detach();\n    });\n    job->issued = std::chrono::steady_clock::now();\n    try {\n        Memory::Write32(job->blockPtr + DVD_CB_OFFSET_TRANSFERRED, 0);\n        Memory::Write32(job->blockPtr + DVD_CB_OFFSET_STATE, DVD_STATE_BUSY);\n    } catch (const Memory::AccessViolation&) {\n    }\n    g_issued.push_back(job);\n    g_pending.fetch_add(1, std::memory_order_relaxed);\n    {\n        std::lock_guard<std::mutex> lock(g_mutex);\n        g_todo.push_back(std::move(job));\n    }\n    g_cv.notify_one();\n}\n}  // namespace DvdAsync\n\n// Reads still to be delivered (a save state waits for none).\nsize_t DVD_HLE_AsyncPending() { return DvdAsync::g_pending.load(std::memory_order_relaxed); }\n\n// The alarm pump: every finished read, in issue order, into guest memory and to the game\'s callback.\nbool DVD_HLE_ProcessCompletions(CpuContext* cpu) {\n    using namespace DvdAsync;\n    if (g_issued.empty() || !g_issued.front()->done.load(std::memory_order_acquire)) {\n        return false;\n    }\n    bool any = false;\n    while (!g_issued.empty() && g_issued.front()->done.load(std::memory_order_acquire)) {\n        std::shared_ptr<Job> job = std::move(g_issued.front());\n        g_issued.pop_front();\n        g_pending.fetch_sub(1, std::memory_order_relaxed);\n        if (!job->ok) {\n            ReportDvdReadError(HostPathText(job->entry.hostPath), static_cast<int64_t>(job->offset), job->length,\n                               DvdReadContract::Describe(job->failure));\n            FailDamagedGameFile(job->entry, job->failure);\n        }\n        CopyToGuestAsDma(job->bufferPtr, job->data.data(), job->data.size());\n        const int32_t result = static_cast<int32_t>(job->data.size());\n        try {\n            Memory::Write32(job->blockPtr + DVD_CB_OFFSET_TRANSFERRED, static_cast<uint32_t>(result));\n            Memory::Write32(job->blockPtr + DVD_CB_OFFSET_STATE, DVD_STATE_END);\n        } catch (const Memory::AccessViolation&) {\n        }\n        if (job->callbackPtr != 0 && TranslatedFunctionRegistry::FindByAddressPtr(job->callbackPtr)) {\n            // As the drive\'s interrupt: on a copy of the interrupted thread\'s registers, so the callback\'s exit\n            // state never lands in the code the pump interrupted (nand_async.cpp does the same).\n            CpuContext callbackCpu = cpu != nullptr ? *cpu : GetPersistentCpuContext();\n            if (callbackCpu.gpr[13] == 0) callbackCpu.gpr[13] = 0x808FA520;  // SDA base\n            if (callbackCpu.gpr[2] == 0) callbackCpu.gpr[2] = 0x808FC1C0;    // SDA2 base\n            callbackCpu.gpr[3] = static_cast<uint32_t>(result);\n            callbackCpu.gpr[4] = job->blockPtr;\n            CpuContextScope callbackScope(&callbackCpu);\n            InvokeIndirectCpu(job->callbackPtr, &callbackCpu);\n        }\n        CompleteDvdCancelState();\n        const auto now = std::chrono::steady_clock::now();\n        ++g_statReads;\n        g_statBytes += job->data.size();\n        g_statMaxReadNanos = std::max(g_statMaxReadNanos, job->readNanos);\n        g_statMaxLatencyNanos = std::max<uint64_t>(\n            g_statMaxLatencyNanos,\n            static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now - job->issued).count()));\n        if (g_statSince == std::chrono::steady_clock::time_point{}) g_statSince = now;\n        if (now - g_statSince >= std::chrono::seconds(30)) {\n            RT_LOGF(RT_TAG_DVD, "async reads: %llu reads %.1f MiB in %.0f s, longest on disk %.1f ms, longest to the callback %.1f ms\\n",\n                    static_cast<unsigned long long>(g_statReads), g_statBytes / 1048576.0,\n                    std::chrono::duration<double>(now - g_statSince).count(), g_statMaxReadNanos / 1e6,\n                    g_statMaxLatencyNanos / 1e6);\n            g_statReads = g_statBytes = g_statMaxReadNanos = g_statMaxLatencyNanos = 0;\n            g_statSince = now;\n        }\n        any = true;\n    }\n    return any;\n}\n\n// 0x801CAA30 -> DVDReadAsyncPrio (internal)\n// HLE: the read on the async thread (above), or with BASARA_DVD_ASYNC=0 a synchronous read and the callback at once.\nextern "C" int32_t DVD__ReadAsyncPrio_HLE_8015e74c(uint32_t fileInfoPtr,\n                                                   uint32_t bufferPtr,\n                                                   int32_t length,\n                                                   int32_t offset,\n                                                   uint32_t callbackPtr,\n                                                   int32_t prio)\n{\n    if (DvdAsync::Enabled()) {\n        const DVDFileEntry* entry = nullptr;\n        uint32_t uOffset = 0, uLength = 0;\n        int32_t error = 0;\n        if (!ResolveFileRead(fileInfoPtr, bufferPtr, length, offset, entry, uOffset, uLength, error)) {\n            InvokeDvdCallback(callbackPtr, error, fileInfoPtr);\n            CompleteDvdCancelState();\n            return 0;\n        }\n        auto job = std::make_shared<DvdAsync::Job>();\n        job->entry = *entry;\n        job->offset = uOffset;\n        job->length = uLength;\n        job->bufferPtr = bufferPtr;\n        job->blockPtr = fileInfoPtr;\n        job->callbackPtr = callbackPtr;\n        DvdAsync::Submit(std::move(job));\n        return 1;\n    }\n    const int32_t bytesRead = DVDReadPrio_8015E834(fileInfoPtr, bufferPtr, length, offset, prio);\n\n    InvokeDvdCallback(callbackPtr, bytesRead, fileInfoPtr);\n    CompleteDvdCancelState();\n    return bytesRead >= 0 ? 1 : 0;\n}\n'),
+    ('src/hle/storage/dvd.cpp',
+     '        } else {\n            std::vector<uint8_t> tempBuf;\n            DvdReadContract::HostReadFailure failure;\n            if (!ReadEntryBytes(*readInfo.entry,\n',
+     '        } else if (DvdAsync::Enabled()) {\n            auto job = std::make_shared<DvdAsync::Job>();\n            job->entry = *readInfo.entry;\n            job->offset = readInfo.fileOffset;\n            job->length = readInfo.readLength;\n            job->bufferPtr = bufferPtr;\n            job->blockPtr = cmdBlockPtr;\n            job->callbackPtr = callbackPtr;\n            DvdAsync::Submit(std::move(job));\n            return 1;\n        } else {\n            std::vector<uint8_t> tempBuf;\n            DvdReadContract::HostReadFailure failure;\n            if (!ReadEntryBytes(*readInfo.entry,\n'),
+    ('src/hle/os/os_alarm.cpp',
+     'extern bool NandProcessPendingCallbacks(CpuContext* cpu, int maxToProcess);\n',
+     'extern bool NandProcessPendingCallbacks(CpuContext* cpu, int maxToProcess);\nbool DVD_HLE_ProcessCompletions(CpuContext* cpu);  // dvd.cpp: asynchronous reads done\n'),
+    ('src/hle/os/os_alarm.cpp',
+     '    if (NandProcessPendingCallbacks(cpu, maxToProcess)) {\n        handledAny = true;\n        completionNeedsReschedule = true;\n    }\n',
+     '    // Asynchronous DVD reads (dvd.cpp, BASARA_DVD_ASYNC): the bytes and the callback of each finished one.\n    if (DVD_HLE_ProcessCompletions(cpu)) {\n        handledAny = true;\n        completionNeedsReschedule = true;\n    }\n    if (NandProcessPendingCallbacks(cpu, maxToProcess)) {\n        handledAny = true;\n        completionNeedsReschedule = true;\n    }\n'),
+    # 1.0.9 PC (perf/pc-1.0.9): the image read line also counts the game thread's own DVD reads (DVDReadPrio) and the
+    # asynchronous ones issued and delivered, so a log shows which path the game's reads took.
+    ('src/hle/storage/dvd.cpp',
+     'static thread_local std::string tl_imageReadError;\n',
+     'static thread_local std::string tl_imageReadError;\n// For the image read line: DVDReadPrio calls (the game thread waits for each) and asynchronous reads issued and\n// delivered (DvdAsync below).\nstatic std::atomic<uint64_t> g_dvdSyncReads{0}, g_dvdAsyncIssued{0}, g_dvdAsyncDone{0};\n'),
+    ('src/hle/storage/dvd.cpp',
+     '            "decode %.0f ms; pieces %llu decoded, %llu found (%.0f%%), %llu read ahead (%llu used)\\n",\n',
+     '            "decode %.0f ms; pieces %llu decoded, %llu found (%.0f%%), %llu read ahead (%llu used); DVDRead %llu, "\n            "async %llu issued %llu done\\n",\n'),
+    ('src/hle/storage/dvd.cpp',
+     '            static_cast<unsigned long long>(s.aheadUsed - s_last.aheadUsed));\n    s_last = s;\n',
+     '            static_cast<unsigned long long>(s.aheadUsed - s_last.aheadUsed),\n            static_cast<unsigned long long>(g_dvdSyncReads.exchange(0, std::memory_order_relaxed)),\n            static_cast<unsigned long long>(g_dvdAsyncIssued.exchange(0, std::memory_order_relaxed)),\n            static_cast<unsigned long long>(g_dvdAsyncDone.exchange(0, std::memory_order_relaxed)));\n    s_last = s;\n'),
+    ('src/hle/storage/dvd.cpp',
+     '    const DVDFileEntry& entry = *found;\n\n',
+     '    const DVDFileEntry& entry = *found;\n    g_dvdSyncReads.fetch_add(1, std::memory_order_relaxed);\n\n'),
+    ('src/hle/storage/dvd.cpp',
+     '    g_issued.push_back(job);\n    g_pending.fetch_add(1, std::memory_order_relaxed);\n',
+     '    g_issued.push_back(job);\n    g_pending.fetch_add(1, std::memory_order_relaxed);\n    g_dvdAsyncIssued.fetch_add(1, std::memory_order_relaxed);\n'),
+    ('src/hle/storage/dvd.cpp',
+     '        g_issued.pop_front();\n        g_pending.fetch_sub(1, std::memory_order_relaxed);\n',
+     '        g_issued.pop_front();\n        g_pending.fetch_sub(1, std::memory_order_relaxed);\n        g_dvdAsyncDone.fetch_add(1, std::memory_order_relaxed);\n'),
+    # 1.0.9 PC (perf/pc-1.0.9): asynchronous DVD reads off unless BASARA_DVD_ASYNC=1. The counters showed that a battle's
+    # reads (55-86 every 30 s, the CRI streams) all come through DVDReadPrio, which waits in place; only 7 boot reads were
+    # asynchronous, so the change bought nothing measurable. Kept as the groundwork for a DVDReadPrio that parks only its
+    # guest thread.
+    ('src/hle/storage/dvd.cpp',
+     '// Asynchronous reads (BASARA_DVD_ASYNC, on unless 0; never in deterministic play, whose timeline must not depend on\n// the disk).',
+     "// Asynchronous reads (BASARA_DVD_ASYNC=1; never in deterministic play, whose timeline must not depend on the disk).\n// Off by default: a battle's reads (the CRI streams, 55-86 every 30 s) all come through DVDReadPrio, which waits\n// in place, and only a few boot reads are asynchronous (the image read line counts both, PC 1.0.9 tests)."),
+    ('src/hle/storage/dvd.cpp',
+     '        const bool enabled = v == nullptr || v[0] != \'0\';\n        RT_LOGF(RT_TAG_DVD, "async reads: %s\\n", enabled ? "on (a host thread; BASARA_DVD_ASYNC=0 turns it off)" : "off");\n',
+     '        const bool enabled = v != nullptr && v[0] == \'1\';\n        RT_LOGF(RT_TAG_DVD, "async reads: %s\\n", enabled ? "on (BASARA_DVD_ASYNC=1, a host thread)" : "off");\n'),
+    # (the same) DVDReadAsyncPrio's comment: synchronous unless BASARA_DVD_ASYNC=1.
+    ('src/hle/storage/dvd.cpp',
+     '// HLE: the read on the async thread (above), or with BASARA_DVD_ASYNC=0 a synchronous read and the callback at once.\n',
+     '// HLE: a synchronous read and the callback at once, or with BASARA_DVD_ASYNC=1 the read on the async thread (above).\n'),
+    # 1.0.9 PC (perf/pc-1.0.9): the GX thread on by default on Windows ([video] gx_thread = false or BASARA_GX_THREAD=0
+    # turn it off). In a battle on an i5-13400 it took the frames over 20 ms from ~21 to ~3 a minute.
+    ('include/runtime_config.h',
+     'inline bool GxThread() {\n    if (const char* env = std::getenv("BASARA_GX_THREAD"); env && *env) return *env != \'0\';\n    return Get().gxThread.value_or(false);\n}\n',
+     'inline bool GxThread() {\n    if (const char* env = std::getenv("BASARA_GX_THREAD"); env && *env) return *env != \'0\';\n#if defined(_WIN32)\n    // PC: on unless [video] gx_thread = false. A desktop CPU has a core to spare for it, and the game thread\'s\n    // heavy battle frames are what stutter there: on an i5-13400 the frames over 20 ms went from ~21 to ~3 a\n    // minute, jitter 0.58 -> 0.37 ms (perf/pc-1.0.9, 1.0.9-pcperf1).\n    return Get().gxThread.value_or(true);\n#else\n    return Get().gxThread.value_or(false);\n#endif\n}\n'),
     # 1.0.9: Unlock All opens Tag Mode too. The game opens it only while it opens general 27 itself, which
     # Unlock All had already done, so a save with every story cleared never got Tag Mode (a player, 2026-12-15).
     ('src/cheats.cpp',
@@ -5129,6 +5473,28 @@ namespace {
     ('src/cheats.cpp',
      '            OrBits(0x811AA80Cu + s_shift, 0x03FFFFFFu, opened);\n',
      "            OrBits(0x811AA80Cu + s_shift, 0x03FFFFFFu, opened);\n            // With general 27 open here the game's own opening of Tag Mode never comes, and a save that had\n            // Unlock All on stayed without it after every story was cleared (a player, 2026-12-15).\n            OrBits(0x811AA650u + s_shift, 0x00000020u, opened);  // Tag Mode\n"),
+    # 1.0.9 PC (feature/pc-live): Mod Studio's live preview (live_preview.cpp, BASARA_LIVE_DIR). At sMain's frame head it
+    # swaps the files the studio sent; dvd.cpp keeps when the game last read each file (only in a live session) and
+    # rewrites a file's published FST entry in guest memory (DvdLiveReplaceFile). Edited in runtime/src without an entry
+    # on that branch; booked here.
+    ('src/hle/basara_frameskip.cpp',
+     '#include "host_suspend.h"\n\n',
+     '#include "host_suspend.h"\n#include "live_preview.h"\n\n'),
+    ('src/hle/basara_frameskip.cpp',
+     '    if (ctx->lr == 0x800CC6D4u) SaveState_FrameHead(ctx);\n    UtageRefreshViews();\n',
+     '    if (ctx->lr == 0x800CC6D4u) SaveState_FrameHead(ctx);\n    if (ctx->lr == 0x800CC6D4u) LivePreview::FrameHead();  // Mod Studio live preview: file swaps at a quiet disc\n    UtageRefreshViews();\n'),
+    ('src/hle/storage/dvd.cpp',
+     'static std::vector<DVDFileEntry> g_fileEntries;\n\n',
+     'static std::vector<DVDFileEntry> g_fileEntries;\n// When the game last read each entry (steady clock, ns; game thread): the live preview swaps a file only once the\n// game has left it alone for a moment, never between two reads of one load.\nstatic std::vector<int64_t> g_entryLastReadNs;\n\n'),
+    ('src/hle/storage/dvd.cpp',
+     '                           std::vector<uint8_t>& destination, DvdReadContract::HostReadFailure& failure) {\n    if (entry.zeroTail == 0) {\n',
+     '                           std::vector<uint8_t>& destination, DvdReadContract::HostReadFailure& failure) {\n    if (!g_entryLastReadNs.empty() && &entry >= g_fileEntries.data() && &entry < g_fileEntries.data() + g_fileEntries.size()) {\n        const size_t index = static_cast<size_t>(&entry - g_fileEntries.data());\n        if (index < g_entryLastReadNs.size()) {\n            g_entryLastReadNs[index] = std::chrono::duration_cast<std::chrono::nanoseconds>(\n                                           std::chrono::steady_clock::now().time_since_epoch())\n                                           .count();\n        }\n    }\n    if (entry.zeroTail == 0) {\n'),
+    ('src/hle/storage/dvd.cpp',
+     '    g_fileEntries = std::move(indexedEntries);\n    g_pathToEntry = std::move(image.pathToEntry);\n',
+     '    g_fileEntries = std::move(indexedEntries);\n    if (const char* live = std::getenv("BASARA_LIVE_DIR"); live != nullptr && *live != \'\\0\') {\n        g_entryLastReadNs.assign(g_fileEntries.size(), 0);  // only a live preview looks at them\n    }\n    g_pathToEntry = std::move(image.pathToEntry);\n'),
+    ('src/hle/storage/dvd.cpp',
+     '    return resolved.c_str();\n}\n',
+     '    return resolved.c_str();\n}\n\n// Mod Studio live preview: milliseconds since the game last read `dvdPath` (INT64_MAX when it never did), -1 when the\n// disc has no such file. Game thread.\nint64_t DvdMillisSinceRead(const std::string& dvdPath) {\n    const auto it = g_pathToEntry.find(NormalizePath(DvdFstContract::CanonicalizePath(dvdPath)));\n    if (it == g_pathToEntry.end() || it->second <= 0 || it->second >= static_cast<int32_t>(g_fileEntries.size())) {\n        return -1;\n    }\n    const size_t index = static_cast<size_t>(it->second);\n    if (index >= g_entryLastReadNs.size() || g_entryLastReadNs[index] == 0) return INT64_MAX;\n    const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(\n                            std::chrono::steady_clock::now().time_since_epoch())\n                            .count();\n    return (now - g_entryLastReadNs[index]) / 1000000;\n}\n\n// Mod Studio live preview (live_preview.cpp, the game thread at sMain\'s frame head, never inside a read): the disc\n// file `dvdPath` is read from `hostPath` from now on. Only a file the disc already has, and not a movie (their entries\n// carry an end marker). The size may change: the published FST\'s entry is written again in place, so the game\'s next\n// DVDOpen gets the new length, and a file that grew past the room before the next file\'s extent moves to a new extent\n// after the last one (its old extent still leads to it, for a handle the game may still hold). False with `why`.\nbool DvdLiveReplaceFile(const std::string& dvdPath, const fs::path& hostPath, std::string& why) {\n    if (!g_dvdInitialized) {\n        why = "the disc is not ready yet";\n        return false;\n    }\n    const auto it = g_pathToEntry.find(NormalizePath(DvdFstContract::CanonicalizePath(dvdPath)));\n    if (it == g_pathToEntry.end() || it->second <= 0 || it->second >= static_cast<int32_t>(g_fileEntries.size()) ||\n        g_fileEntries[it->second].isDirectory) {\n        why = "not a file of the disc (new files need a restart)";\n        return false;\n    }\n    const int32_t index = it->second;\n    DVDFileEntry& entry = g_fileEntries[index];\n    if (entry.zeroTail != 0) {\n        why = "a movie";\n        return false;\n    }\n    std::error_code ec;\n    const uint64_t size = fs::file_size(hostPath, ec);\n    if (ec || size == 0 || size > 0x7FFFFFF0ull) {\n        why = ec ? "can\'t be read: " + ec.message() : "empty or too large";\n        return false;\n    }\n    const uint64_t start = static_cast<uint64_t>(entry.discOffsetWords) * 4ull;\n    PublishedExtent* own = nullptr;\n    uint64_t room = UINT64_MAX, last = 0;\n    for (PublishedExtent& extent : g_publishedExtents) {\n        last = std::max(last, extent.endBytes);\n        if (extent.entryIndex == index && extent.startBytes == start) own = &extent;\n        if (extent.startBytes > start) room = std::min(room, extent.startBytes - start);\n    }\n    if (own == nullptr || entry.discOffsetWords == 0) {\n        why = "has no disc extent";\n        return false;\n    }\n    const bool moves = size > room;\n    if (moves) {\n        const uint64_t moved = (last + 31ull) & ~31ull;\n        if ((moved + size) / 4ull > 0xFFFFFFFFull) {\n            why = "no room left in the disc\'s address space";\n            return false;\n        }\n        entry.discOffsetWords = static_cast<uint32_t>(moved / 4ull);\n        g_publishedExtents.push_back({moved, moved + size, index});\n        std::sort(g_publishedExtents.begin(), g_publishedExtents.end(),\n                  [](const PublishedExtent& a, const PublishedExtent& b) { return a.startBytes < b.startBytes; });\n    } else {\n        own->endBytes = start + size;\n    }\n    const fs::path old = entry.hostPath;\n    entry.hostPath = hostPath;\n    entry.size = static_cast<uint32_t>(size);\n    {\n        std::lock_guard lock(g_readCacheMutex);\n        g_readCache.erase(old.native());\n        g_readCache.erase(hostPath.native());\n    }\n    const uint32_t fstEntry = g_dvdFstReservedBase + static_cast<uint32_t>(index) * 12u;\n    if (!Memory::TryWrite32(fstEntry + 4u, entry.discOffsetWords) || !Memory::TryWrite32(fstEntry + 8u, entry.size)) {\n        why = "the published FST can\'t be written";\n        return false;\n    }\n    RT_LOG(RT_TAG_DVD) << "live preview: " << dvdPath << " <- " << HostPathText(hostPath) << " (" << size\n                       << " bytes" << (moves ? ", new extent" : "") << ")" << std::endl;\n    return true;\n}\n'),
     # 1.0.9 netplay (feature/netplay): deterministic mode boots Utage. Its OSInit busy-polls SCCheckStatus
     # for the async SYSCONF read; the NAND completion was delivered only by the wall-clock pumps, which det
     # mode turns off, so a session hung at boot (laptop loopback test 2026-12-15). NAND completions now come
@@ -5189,8 +5555,8 @@ namespace {
      '                              "BASARA_REVERB_NATIVE=0)\\n");\n        return;\n    }\n    // Network play compares slices of guest memory between the devices every frame. Until the\n    // native reverb is shown bit-identical on the phones, a session keeps the translated one. The\n    // compare mode keeps the translated result, so it may run.\n    if (!compare && NetplaySession::Active()) {\n        RT_LOGF(RT_TAG_AUDIO, "reverb: translated (network play keeps the game\'s own)\\n");\n        return;\n    }\n    g_compare = compare;\n    g_stats.windowStart = Clock::now();\n    // A redirect is consulted on an indirect-dispatch memo miss only, so it costs nothing a call;\n',
      '                              "BASARA_REVERB_NATIVE=0)\\n");\n        return;\n    }\n    // Network play compares slices of guest memory between the devices every frame. Until the\n    // native reverb is shown bit-identical on the phones, a session keeps the translated one. The\n    // compare mode keeps the translated result, so it may run.\n    if (!compare && (NetplaySession::Active() || DetClock::Enabled())) {\n        RT_LOGF(RT_TAG_AUDIO, "reverb: translated (network play keeps the game\'s own)\\n");\n        return;\n    }\n    g_compare = compare;\n    g_stats.windowStart = Clock::now();\n    // A redirect is consulted on an indirect-dispatch memo miss only, so it costs nothing a call;\n'),
     ('src/hle/basara_frameskip.cpp',
-     '#include "runtime_config.h"\n#include "runtime_log.h"\n#include "thermal.h"\n#include "cheats.h"\n#include "gecko.h"\n#include "host_suspend.h"\n\n',
-     '#include "runtime_config.h"\n#include "runtime_log.h"\n#include "thermal.h"\n#include "cheats.h"\n#include "gecko.h"\n#include "host_suspend.h"\n#include "det_clock.h"\n#include "netplay_session.h"\n\n'),
+     '#include "runtime_config.h"\n#include "runtime_log.h"\n#include "thermal.h"\n#include "cheats.h"\n#include "gecko.h"\n#include "host_suspend.h"\n#include "live_preview.h"\n\n',
+     '#include "runtime_config.h"\n#include "runtime_log.h"\n#include "thermal.h"\n#include "cheats.h"\n#include "gecko.h"\n#include "host_suspend.h"\n#include "live_preview.h"\n#include "det_clock.h"\n#include "netplay_session.h"\n\n'),
     ('src/hle/basara_frameskip.cpp',
      'std::atomic<bool> g_modeFromEnv{false};\n// The launcher\'s choice from before the first read: GameActivity.onCreate sends it before main()\n// has applied env.txt, so deciding then would miss BASARA_FRAMESKIP.\nstd::atomic<int> g_requested{-1};\n\nint Mode() {\n    int value = g_mode.load(std::memory_order_relaxed);\n    if (value >= 0) return value;\n    const int requested = g_requested.load(std::memory_order_relaxed);\n    value = requested >= 0 ? requested : RuntimeConfigFile::Frameskip();\n    if (const char* env = std::getenv("BASARA_FRAMESKIP")) {\n        value = std::atoi(env);\n',
      'std::atomic<bool> g_modeFromEnv{false};\n// The launcher\'s choice from before the first read: GameActivity.onCreate sends it before main()\n// has applied env.txt, so deciding then would miss BASARA_FRAMESKIP.\nstd::atomic<int> g_requested{-1};\n\nint Mode() {\n    // Deterministic mode (network play): every device runs the host\'s mode from boot, and nothing the\n    // app or the config says changes it (it decides how far the game steps each frame).\n    if (DetClock::Enabled()) {\n        static const int s_session = [] {\n            const int mode = ValidMode(NetplaySession::SessionFrameskip());\n            RT_LOGF(RT_TAG_VI, "frameskip: %s (deterministic mode: the session\'s)\\n", ModeName(mode));\n            return mode;\n        }();\n        return s_session;\n    }\n    int value = g_mode.load(std::memory_order_relaxed);\n    if (value >= 0) return value;\n    const int requested = g_requested.load(std::memory_order_relaxed);\n    value = requested >= 0 ? requested : RuntimeConfigFile::Frameskip();\n    if (const char* env = std::getenv("BASARA_FRAMESKIP")) {\n        value = std::atoi(env);\n'),
@@ -5539,15 +5905,14 @@ namespace {
      "bool Restart(const NetplayLobby::Plan& plan);\n// The writing part of Restart, for a front end that restarts the game itself (the Android app).\nbool WriteSession(const NetplayLobby::Plan& plan);\n// Restarts the game into a session WriteSession wrote (the PC test of the co-op window's steps).\n[[noreturn]] void RestartIntoWrittenSession();\n\n"),
     # <<< co-op
     # 1.0.9 roster (feature/roster-expand): extra playable characters from mods (utage_roster.cpp, a new file) are
-    # served at sMain's frame head, after a save state.
+    # served at sMain's frame head, after a save state and the live preview (test/roster-pc form of the entry).
     ('src/hle/basara_frameskip.cpp',
+     'void SaveState_FrameHead(CpuContext* ctx);  // savestate.cpp: a queued save or load, else nothing\n',
      'void SaveState_FrameHead(CpuContext* ctx);  // savestate.cpp: a queued save or load, else nothing\n'
-     'extern "C" void UtageFpsApply_HLE(CpuContext* ctx) {\n'
-     '    if (ctx->lr == 0x800CC6D4u) SaveState_FrameHead(ctx);\n',
-     'void SaveState_FrameHead(CpuContext* ctx);  // savestate.cpp: a queued save or load, else nothing\n'
-     'namespace UtageRoster { void FrameHead(CpuContext* ctx); }  // utage_roster.cpp: extra characters\n'
-     'extern "C" void UtageFpsApply_HLE(CpuContext* ctx) {\n'
-     '    if (ctx->lr == 0x800CC6D4u) SaveState_FrameHead(ctx);\n'
+     'namespace UtageRoster { void FrameHead(CpuContext* ctx); }  // utage_roster.cpp: extra characters\n'),
+    ('src/hle/basara_frameskip.cpp',
+     '    if (ctx->lr == 0x800CC6D4u) LivePreview::FrameHead();  // Mod Studio live preview: file swaps at a quiet disc\n',
+     '    if (ctx->lr == 0x800CC6D4u) LivePreview::FrameHead();  // Mod Studio live preview: file swaps at a quiet disc\n'
      '    if (ctx->lr == 0x800CC6D4u) UtageRoster::FrameHead(ctx);\n'),
     # utage_roster.cpp's three overrides are Utage addresses (cell -> id 0x800F5044, the select lock 0x80191BC8, the save
     # serializer's empty constructor 0x806824AC): u_remap, which reads every hook as a Basara one, leaves them out.
@@ -5648,7 +6013,10 @@ namespace {
     ('src/virtual_remote.cpp',
      '        if (intent.rStick[0] == 0.0f) intent.rStick[0] = UtageLockOnStickX();\n    }\n',
      '        if (intent.rStick[0] == 0.0f) intent.rStick[0] = UtageLockOnStickX();\n    }\n    if (chan == 1 && Vpad2On()) {\n        merge(AutomationIntent(1));\n    }\n'),
-    # Roster soft edges (utage_roster.cpp SoftDrawHook): the mark in the logic operation's byte, and its end before a model.
+    # 1.0.9 final: what the Android line has over the PC line (entry-level merge of the two lists).
+    ('src/pgo_dump.cpp',
+     '            static std::string path = std::string(dir ? dir : "/data/local/tmp") + "/libmain.profraw";\n            static std::string temp = path + ".tmp";\n',
+     '            // The testers\' recorder APK (BASARA_PGO_DIR) writes one file a run from pgo_recorder_android.cpp.\n            if (std::getenv("BASARA_PGO_DIR") != nullptr) return;\n            static std::string path = std::string(dir ? dir : "/data/local/tmp") + "/libmain.profraw";\n            static std::string temp = path + ".tmp";\n'),
     ('src/hle/gx/gx_pixel.cpp', 'extern "C" void GX__SetBlendMode_8017277c(uint32_t t, uint32_t s, uint32_t d, uint32_t op) {\n',
      "// The game keeps the logic operation (0..15) in a byte of its blend state. The roster's soft layers put their mark there\n"
      "// (utage_roster.cpp SoftDrawHook): this is the moment the recorded draw commands are played, right before the layer's draw.\n"
@@ -5671,8 +6039,8 @@ namespace {
      '        aurora_gx_set_soft_edge(mark);\n'
      '    }\n'
      '    if (mark != 0) op = 0;\n'),
-    # Booked 2026-12-24 (tools/u_port.sh replays this list; an edit missing here is lost at the next replay): what co-op
-    # (rooms, relay, two phones), the roster's touch switch, the Android bridge and the 1.0.9 fixes changed by hand.
+    # Booked 2026-12-24 (tools/u_port.sh replays this list; an edit missing here is lost at the next replay): what the co-op
+    # (rooms, relay), the roster's touch switch and the 1.0.9 fixes changed by hand, as on the Android line.
     ('src/android/android_bridge.cpp',
      '#include "cheats.h"\n#include "cpu_boost.h"\n',
      '#include "cheats.h"\n#include "utage_talk_box.h"\n#include "cpu_boost.h"\n'),
@@ -6025,8 +6393,26 @@ namespace {
      '        RuntimeNandPath::NandRootOverride().clear();\n        const auto mine = RuntimeNandPath::ResolveNandRootPath() / std::filesystem::u8path(kSaveFile);\n        const auto played = SessionNand() / std::filesystem::u8path(kSaveFile);\n        if (std::filesystem::exists(played, ec)) {\n            std::filesystem::copy_file(played, mine, std::filesystem::copy_options::overwrite_existing, ec);\n            RT_LOGF(RT_TAG_RUNTIME, "netplay: kept the session\'s save (%s)\\n", ec ? ec.message().c_str() : "ok");\n',
      '        RuntimeNandPath::NandRootOverride().clear();\n        if (KeepPlayedSave(ec)) {\n            RT_LOGF(RT_TAG_RUNTIME, "netplay: kept the session\'s save (%s)\\n", ec ? ec.message().c_str() : "ok");\n'),
     ('src/netplay/netplay_ui.cpp',
-     '        color = IM_COL32(120, 80, 20, 220);\n    } else if (status.waitingForSlot >= 0 && status.waitedMs > 700) {\n',
-     '        color = IM_COL32(120, 80, 20, 220);\n    } else if (status.waitingForSlot >= 0 && status.awaySlot == status.waitingForSlot) {\n        std::snprintf(line, sizeof(line), "P%d  ·  player %d has left the app for a moment", status.localSlot + 1,\n                      status.awaySlot + 1);\n        color = IM_COL32(40, 60, 110, 220);\n    } else if (status.waitingForSlot >= 0 && status.waitedMs > 700) {\n'),
+     '#include "netplay_start.h"\n#include "runtime_log.h"\n',
+     '#include "netplay_start.h"\n#include "pc_menu.h"\n#include "runtime_log.h"\n'),
+    ('src/netplay/netplay_ui.cpp',
+     '    const uint32_t ping = status.pingMs[status.localSlot == 0 ? 1 : 0];\n    char line[160];\n    ImU32 color = IM_COL32(20, 24, 32, 200);\n    if (status.leftSlot >= 0) {\n        std::snprintf(line, sizeof(line), "Co-op: player %d left. Back to your own game in a moment.", status.leftSlot + 1);\n        color = IM_COL32(120, 30, 30, 220);\n    } else if (status.lostSlot >= 0) {\n        std::snprintf(line, sizeof(line), "Co-op: lost the connection to player %d. Back to your own game in a moment.",\n                      status.lostSlot + 1);\n',
+     '    const uint32_t ping = status.pingMs[status.localSlot == 0 ? 1 : 0];\n    char line[200];\n    ImU32 color = IM_COL32(20, 24, 32, 200);\n    if (status.leftSlot >= 0) {\n        std::snprintf(line, sizeof(line), PcMenu::Text("Co-op: player %d left. Back to your own game in a moment."), status.leftSlot + 1);\n        color = IM_COL32(120, 30, 30, 220);\n    } else if (status.lostSlot >= 0) {\n        std::snprintf(line, sizeof(line), PcMenu::Text("Co-op: lost the connection to player %d. Back to your own game in a moment."),\n                      status.lostSlot + 1);\n'),
+    ('src/netplay/netplay_ui.cpp',
+     '    } else if (status.desyncFrame != 0) {\n        std::snprintf(line, sizeof(line), "Co-op: out of sync (frame %u). Leave, and send the logs of both devices.",\n                      status.desyncFrame);\n        color = IM_COL32(120, 80, 20, 220);\n    } else if (status.waitingForSlot >= 0 && status.waitedMs > 700) {\n        std::snprintf(line, sizeof(line), "P%d  ·  waiting for player %d...", status.localSlot + 1, other + 1);\n        color = IM_COL32(40, 60, 110, 220);\n',
+     '    } else if (status.desyncFrame != 0) {\n        std::snprintf(line, sizeof(line), PcMenu::Text("Co-op: out of sync (frame %u). Leave, and send the logs of both devices."),\n                      status.desyncFrame);\n        color = IM_COL32(120, 80, 20, 220);\n    } else if (status.waitingForSlot >= 0 && status.awaySlot == status.waitingForSlot) {\n        std::snprintf(line, sizeof(line), PcMenu::Text("P%d  -  player %d has left the app for a moment"),\n                      status.localSlot + 1, status.awaySlot + 1);\n        color = IM_COL32(40, 60, 110, 220);\n    } else if (status.waitingForSlot >= 0 && status.waitedMs > 700) {\n        std::snprintf(line, sizeof(line), PcMenu::Text("P%d  -  waiting for player %d..."), status.localSlot + 1, other + 1);\n        color = IM_COL32(40, 60, 110, 220);\n'),
+    ('src/netplay/netplay_ui.cpp',
+     '    const ImVec2 screen = ImGui::GetMainViewport()->Size;\n    const ImVec2 at(std::floor((screen.x - text.x) * 0.5f), 6.0f);\n    ImDrawList* top = ImGui::GetForegroundDrawList();\n',
+     '    const ImVec2 screen = ImGui::GetMainViewport()->Size;\n    const float bar = settings_overlay::FpsBarBottom();\n    const ImVec2 at(std::floor((screen.x - text.x) * 0.5f), bar > 0.0f ? bar + 7.0f : 6.0f);\n    ImDrawList* top = ImGui::GetForegroundDrawList();\n'),
+    ('src/settings_overlay.cpp',
+     "\nvoid DrawFpsOverlay() {\n    // GX timing and the scheduler's idle time are measured only while the stats show (a phone pays\n",
+     "\nfloat g_fpsBarBottom = 0.0f;  // FpsBarBottom\n\nvoid DrawFpsOverlay() {\n    g_fpsBarBottom = 0.0f;\n    // GX timing and the scheduler's idle time are measured only while the stats show (a phone pays\n"),
+    ('src/settings_overlay.cpp',
+     '    if (ImGui::Begin("FPS Overlay", nullptr, kFlags)) {\n        // Readable on a phone: text about 3% of the screen\'s height (ui above).\n',
+     '    if (ImGui::Begin("FPS Overlay", nullptr, kFlags)) {\n        if (!minimal) g_fpsBarBottom = ImGui::GetWindowPos().y + ImGui::GetWindowHeight();\n        // Readable on a phone: text about 3% of the screen\'s height (ui above).\n'),
+    ('src/settings_overlay.cpp',
+     '\nbool StartupScreenVisible() noexcept {\n',
+     '\nfloat FpsBarBottom() noexcept {\n    return g_fpsBarBottom;\n}\n\nbool StartupScreenVisible() noexcept {\n'),
     ('src/thermal.cpp',
      '#include <cstring>\n#include <thread>\n',
      '#include <cstring>\n#include <string>\n#include <thread>\n'),
@@ -6100,14 +6486,17 @@ namespace {
      '\n// Called on the game thread every ~50 ms while a frame waits for another player, so the host can\n',
      "\n// This device's app left the screen (true) or is back (false). Its game stops meanwhile, so the others wait for it:\n// they are told why (Status::awaySlot). Any thread, also without a session.\nvoid SetAway(bool away);\n\n// Called on the game thread every ~50 ms while a frame waits for another player, so the host can\n"),
     ('include/runtime_config.h',
-     "    std::optional<std::string> gamepadMap;  // [input] gamepad_map: VirtualRemote::SetGamepadMap\n    std::optional<float> cheatCameraDistance;  // [cheats] camera_distance: 1 = the game's camera, up to 2 farther\n",
-     "    std::optional<std::string> gamepadMap;  // [input] gamepad_map: VirtualRemote::SetGamepadMap\n    std::optional<bool> hideTalk2p;  // [video] hide_talk_2p: no talk box in 2-player battles (utage_talk_box.h)\n    std::optional<float> cheatCameraDistance;  // [cheats] camera_distance: 1 = the game's camera, up to 2 farther\n"),
+     "    std::optional<bool> stickInvertY[2];\n    std::optional<float> cheatCameraDistance;  // [cheats] camera_distance: 1 = the game's camera, up to 2 farther\n",
+     "    std::optional<bool> stickInvertY[2];\n    std::optional<bool> hideTalk2p;  // [video] hide_talk_2p: no talk box in 2-player battles (utage_talk_box.h)\n    std::optional<float> cheatCameraDistance;  // [cheats] camera_distance: 1 = the game's camera, up to 2 farther\n"),
     ('include/runtime_config.h',
      '    config.cutscene60 = FindConfigValue<bool>(document, "video", "cutscene_60");\n    config.dynamicResolution = FindConfigValue<bool>(document, "video", "dynamic_resolution");\n',
      '    config.cutscene60 = FindConfigValue<bool>(document, "video", "cutscene_60");\n    config.hideTalk2p = FindConfigValue<bool>(document, "video", "hide_talk_2p");\n    config.dynamicResolution = FindConfigValue<bool>(document, "video", "dynamic_resolution");\n'),
     ('include/runtime_config.h',
-     'inline std::string GamepadMap() { return Get().gamepadMap.value_or(std::string()); }\ninline float CheatCameraDistance() { return Get().cheatCameraDistance.value_or(1.0f); }\n',
-     'inline std::string GamepadMap() { return Get().gamepadMap.value_or(std::string()); }\ninline bool HideTalk2p() { return Get().hideTalk2p.value_or(true); }\ninline float CheatCameraDistance() { return Get().cheatCameraDistance.value_or(1.0f); }\n'),
+     'inline bool StickInvertY(bool right) { return Get().stickInvertY[right ? 1 : 0].value_or(false); }\ninline float CheatCameraDistance() { return Get().cheatCameraDistance.value_or(1.0f); }\n',
+     'inline bool StickInvertY(bool right) { return Get().stickInvertY[right ? 1 : 0].value_or(false); }\ninline bool HideTalk2p() { return Get().hideTalk2p.value_or(true); }\ninline float CheatCameraDistance() { return Get().cheatCameraDistance.value_or(1.0f); }\n'),
+    ('include/settings_overlay.h',
+     'bool StartupScreenVisible() noexcept;\n// The boot shader precompile screen: total pipelines to build (0 hides it); progress is read live.\n',
+     'bool StartupScreenVisible() noexcept;\n// The bottom edge of the FPS bar at the top centre, 0 while it does not show: what else is drawn there goes under it.\nfloat FpsBarBottom() noexcept;\n// The boot shader precompile screen: total pipelines to build (0 hides it); progress is read live.\n'),
     ('include/virtual_remote.h',
      'void SetTouchPlusPad(bool on);\n// The PAD port whose gamepad plays `chan`, or -1 when only touch does.\n',
      "void SetTouchPlusPad(bool on);\n// Switch 固有奥義 with the D-Pad: a gamepad's D-pad switches it in a roster character's battles and does not walk there.\nvoid SetDpadSwitch(bool on);\n// The PAD port whose gamepad plays `chan`, or -1 when only touch does.\n"),
@@ -6248,7 +6637,7 @@ namespace {
     ('src/hle/basara_frameskip.cpp',
      '    }\n    if (g_utageWait == 1 && (ctx->gpr[4] & 0xFFu) == 0) g_utageBootOver = true;\n    g_utageWait = static_cast<uint8_t>(ctx->gpr[4]);\n',
      "    }\n    if (g_utageWait == 1 && (ctx->gpr[4] & 0xFFu) == 0 && !g_utageBootOver) {\n        g_utageBootOver = true;\n        // The logos ran ahead of real time (vi.cpp: they aren't paced); without this the first wait after them would sit\n        // out what they had gained, 25 s on a fast device, and the other device of a session waits as long.\n        if (DetClock::Enabled()) DetClock::ResetPacing();\n    }\n    g_utageWait = static_cast<uint8_t>(ctx->gpr[4]);\n"),
-    # A trigger's axis and key are one press; a gap between pressed and let go (virtual_remote.cpp)
+    # A trigger's axis and key are one press; a gap between pressed and let go (virtual_remote.cpp, PC line)
     ('src/virtual_remote.cpp',
      '#include "runtime_log.h"\n\n',
      '#include "runtime_log.h"\n#include "trigger_pull.h"\n\n'),
@@ -6256,8 +6645,8 @@ namespace {
      "constexpr float kTiltFollow = 0.3f;            // share of the way to the requested tilt per frame\nconstexpr int kTriggerThreshold = 128;         // of 255\n// aurora's PADRead polls SDL; the game probes and reads all four channels each frame.\n",
      "constexpr float kTiltFollow = 0.3f;            // share of the way to the requested tilt per frame\n// aurora's PADRead polls SDL; the game probes and reads all four channels each frame.\n"),
     ('src/virtual_remote.cpp',
-     "\n// The player's own gamepad buttons (SetGamepadMap) in place of the layout below; the sticks stay.\n// L and R carry how far their source is pulled, as the Classic triggers do.\nvoid ApplyGamepadMap(SDL_Gamepad* gamepad, Intent& intent) {\n    intent.cl = 0;\n",
-     '\n// An analog trigger as a button. g_pulled: per channel, L and R of the layout, then one for each button of the map.\nstruct Pulled {\n    TriggerPull pull;\n    uint64_t letGoNs = 0;\n    int lowest = 0;  // since then\n};\nPulled g_pulled[PAD_MAX_CONTROLLERS][2 + kMapCount] = {};\nbool TriggerDown(uint32_t chan, size_t slot, int level, bool analog = true) {\n    Pulled& p = g_pulled[chan % PAD_MAX_CONTROLLERS][slot];\n    const bool before = p.pull.down;\n    const bool down = p.pull.Update(level);\n    if (!analog) return down;\n    // For a player\'s "it keeps starting over while I hold it": presses in quick succession, and how far up it came.\n    if (before && !down) {\n        p.letGoNs = SDL_GetTicksNS();\n        p.lowest = level;\n    } else if (!down) {\n        p.lowest = std::min(p.lowest, level);\n    } else if (!before && p.letGoNs != 0) {\n        const uint64_t ms = (SDL_GetTicksNS() - p.letGoNs) / 1000000;\n        static uint32_t s_quick = 0;\n        if (ms < 300 && (++s_quick <= 8 || s_quick % 64 == 0)) {\n            RT_LOGF(RT_TAG_RUNTIME, "gamepad %u: trigger %s pressed again %u ms after it was let go (it came up to %d of 255; %u so far)\\n",\n                    chan + 1, slot < 2 ? (slot == 0 ? "l" : "r") : kMapButtons[slot - 2].name,\n                    static_cast<unsigned>(ms), p.lowest, s_quick);\n        }\n    }\n    return down;\n}\n\n// How far a trigger is pulled, 0..255. `level` is what SDL or the PAD said; it stays unless the trigger is an axis and\n// has a key too (TriggerKey).\nuint8_t TriggerLevel(uint32_t chan, SDL_Gamepad* gamepad, SDL_GamepadAxis trigger, uint8_t level) {\n    if (level == 0 || gamepad == nullptr) return level;\n    SDL_Joystick* joystick = SDL_GetGamepadJoystick(gamepad);\n    int count = 0;\n    SDL_GamepadBinding** bindings = SDL_GetGamepadBindings(gamepad, &count);\n    if (joystick == nullptr || bindings == nullptr) return level;\n    int axis = -1;\n    bool hasKey = false, key = false;\n    for (int i = 0; i < count; ++i) {\n        const SDL_GamepadBinding& b = *bindings[i];\n        if (b.output_type != SDL_GAMEPAD_BINDTYPE_AXIS || b.output.axis.axis != trigger) continue;\n        if (b.input_type == SDL_GAMEPAD_BINDTYPE_BUTTON) {\n            hasKey = true;\n            key = key || SDL_GetJoystickButton(joystick, b.input.button);\n        } else if (b.input_type == SDL_GAMEPAD_BINDTYPE_AXIS && b.input.axis.axis_max != b.input.axis.axis_min) {\n            const float at = static_cast<float>(SDL_GetJoystickAxis(joystick, b.input.axis.axis) - b.input.axis.axis_min) /\n                             static_cast<float>(b.input.axis.axis_max - b.input.axis.axis_min);\n            axis = std::max(axis, static_cast<int>(std::clamp(at, 0.0f, 1.0f) * 255.0f));\n        }\n    }\n    SDL_free(bindings);\n    if (!hasKey || axis < 0) return level;\n    static SDL_JoystickID s_pad[PAD_MAX_CONTROLLERS] = {};\n    static TriggerKey s_key[PAD_MAX_CONTROLLERS][2] = {};\n    chan %= PAD_MAX_CONTROLLERS;\n    if (const SDL_JoystickID id = SDL_GetJoystickID(joystick); id != s_pad[chan]) {\n        s_pad[chan] = id;\n        s_key[chan][0] = s_key[chan][1] = {};\n    }\n    return static_cast<uint8_t>(s_key[chan][trigger == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER].Level(axis, key));\n}\n\n// The player\'s own gamepad buttons (SetGamepadMap) in place of the layout below; the sticks stay.\n// L and R carry how far their source is pulled, as the Classic triggers do.\nvoid ApplyGamepadMap(uint32_t chan, SDL_Gamepad* gamepad, Intent& intent) {\n    intent.cl = 0;\n'),
+     "\n// The player's own gamepad buttons (SetGamepadMap) in place of the layout below; the sticks stay.\n// L and R carry how far their source is pulled, as the Classic triggers do.\nvoid ApplyGamepadMap(SDL_Gamepad* gamepad, Intent& intent, const std::array<int, kMapCount>* fixed = nullptr) {\n    intent.cl = 0;\n",
+     '\n// An analog trigger as a button. g_pulled: per channel, L and R of the layout, then one for each button of the map.\nstruct Pulled {\n    TriggerPull pull;\n    uint64_t letGoNs = 0;\n    int lowest = 0;  // since then\n};\nPulled g_pulled[PAD_MAX_CONTROLLERS][2 + kMapCount] = {};\nbool TriggerDown(uint32_t chan, size_t slot, int level, bool analog = true) {\n    Pulled& p = g_pulled[chan % PAD_MAX_CONTROLLERS][slot];\n    const bool before = p.pull.down;\n    const bool down = p.pull.Update(level);\n    if (!analog) return down;\n    // For a player\'s "it keeps starting over while I hold it": presses in quick succession, and how far up it came.\n    if (before && !down) {\n        p.letGoNs = SDL_GetTicksNS();\n        p.lowest = level;\n    } else if (!down) {\n        p.lowest = std::min(p.lowest, level);\n    } else if (!before && p.letGoNs != 0) {\n        const uint64_t ms = (SDL_GetTicksNS() - p.letGoNs) / 1000000;\n        static uint32_t s_quick = 0;\n        if (ms < 300 && (++s_quick <= 8 || s_quick % 64 == 0)) {\n            RT_LOGF(RT_TAG_RUNTIME, "gamepad %u: trigger %s pressed again %u ms after it was let go (it came up to %d of 255; %u so far)\\n",\n                    chan + 1, slot < 2 ? (slot == 0 ? "l" : "r") : kMapButtons[slot - 2].name,\n                    static_cast<unsigned>(ms), p.lowest, s_quick);\n        }\n    }\n    return down;\n}\n\n// How far a trigger is pulled, 0..255. `level` is what SDL or the PAD said; it stays unless the trigger is an axis and\n// has a key too (TriggerKey).\nuint8_t TriggerLevel(uint32_t chan, SDL_Gamepad* gamepad, SDL_GamepadAxis trigger, uint8_t level) {\n    if (level == 0 || gamepad == nullptr) return level;\n    SDL_Joystick* joystick = SDL_GetGamepadJoystick(gamepad);\n    int count = 0;\n    SDL_GamepadBinding** bindings = SDL_GetGamepadBindings(gamepad, &count);\n    if (joystick == nullptr || bindings == nullptr) return level;\n    int axis = -1;\n    bool hasKey = false, key = false;\n    for (int i = 0; i < count; ++i) {\n        const SDL_GamepadBinding& b = *bindings[i];\n        if (b.output_type != SDL_GAMEPAD_BINDTYPE_AXIS || b.output.axis.axis != trigger) continue;\n        if (b.input_type == SDL_GAMEPAD_BINDTYPE_BUTTON) {\n            hasKey = true;\n            key = key || SDL_GetJoystickButton(joystick, b.input.button);\n        } else if (b.input_type == SDL_GAMEPAD_BINDTYPE_AXIS && b.input.axis.axis_max != b.input.axis.axis_min) {\n            const float at = static_cast<float>(SDL_GetJoystickAxis(joystick, b.input.axis.axis) - b.input.axis.axis_min) /\n                             static_cast<float>(b.input.axis.axis_max - b.input.axis.axis_min);\n            axis = std::max(axis, static_cast<int>(std::clamp(at, 0.0f, 1.0f) * 255.0f));\n        }\n    }\n    SDL_free(bindings);\n    if (!hasKey || axis < 0) return level;\n    static SDL_JoystickID s_pad[PAD_MAX_CONTROLLERS] = {};\n    static TriggerKey s_key[PAD_MAX_CONTROLLERS][2] = {};\n    chan %= PAD_MAX_CONTROLLERS;\n    if (const SDL_JoystickID id = SDL_GetJoystickID(joystick); id != s_pad[chan]) {\n        s_pad[chan] = id;\n        s_key[chan][0] = s_key[chan][1] = {};\n    }\n    return static_cast<uint8_t>(s_key[chan][trigger == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER].Level(axis, key));\n}\n\n// The player\'s own gamepad buttons (SetGamepadMap) in place of the layout below; the sticks stay.\n// L and R carry how far their source is pulled, as the Classic triggers do.\nvoid ApplyGamepadMap(uint32_t chan, SDL_Gamepad* gamepad, Intent& intent,\n                     const std::array<int, kMapCount>* fixed = nullptr) {\n    intent.cl = 0;\n'),
     ('src/virtual_remote.cpp',
      '        } else if (source >= kAxisSource) {\n            const int value = SDL_GetGamepadAxis(gamepad, static_cast<SDL_GamepadAxis>(source - kAxisSource));\n            level = static_cast<uint8_t>(std::clamp(value * 255 / 32767, 0, 255));\n        } else if (SDL_GetGamepadButton(gamepad, static_cast<SDL_GamepadButton>(source))) {\n',
      '        } else if (source >= kAxisSource) {\n            const auto trigger = static_cast<SDL_GamepadAxis>(source - kAxisSource);\n            const int value = SDL_GetGamepadAxis(gamepad, trigger);\n            level = TriggerLevel(chan, gamepad, trigger, static_cast<uint8_t>(std::clamp(value * 255 / 32767, 0, 255)));\n        } else if (SDL_GetGamepadButton(gamepad, static_cast<SDL_GamepadButton>(source))) {\n'),
@@ -6271,8 +6660,27 @@ namespace {
      '    }\n    intent.triggerL = (b & PAD_TRIGGER_L) != 0 ? 255 : pad.triggerLeft;\n    intent.triggerR = (b & PAD_TRIGGER_R) != 0 ? 255 : pad.triggerRight;\n    if (intent.triggerL >= kTriggerThreshold) intent.cl |= kClL;\n    if (intent.triggerR >= kTriggerThreshold) intent.cl |= kClR;\n    intent.lStick[0] = std::clamp(pad.stickX / 127.0f, -1.0f, 1.0f);\n',
      '    }\n    intent.triggerL = (b & PAD_TRIGGER_L) != 0\n                          ? 255 : TriggerLevel(chan, gamepad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, pad.triggerLeft);\n    intent.triggerR = (b & PAD_TRIGGER_R) != 0\n                          ? 255 : TriggerLevel(chan, gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, pad.triggerRight);\n    if (TriggerDown(chan, 0, intent.triggerL)) intent.cl |= kClL;\n    if (TriggerDown(chan, 1, intent.triggerR)) intent.cl |= kClR;\n    intent.lStick[0] = std::clamp(pad.stickX / 127.0f, -1.0f, 1.0f);\n'),
     ('src/virtual_remote.cpp',
+     '    if (g_tuningActive.load(std::memory_order_relaxed)) {\n        if (SDL_Gamepad* gamepad = index >= 0 ? PADGetSDLGamepadForIndex(static_cast<u32>(index)) : nullptr) {\n            TunedSticks(gamepad, intent.lStick, intent.rStick);\n',
+     '    if (g_tuningActive.load(std::memory_order_relaxed)) {\n        if (gamepad != nullptr) {\n            TunedSticks(gamepad, intent.lStick, intent.rStick);\n'),
+    ('src/virtual_remote.cpp',
      '    if (g_mapOn.load(std::memory_order_relaxed)) {\n        if (SDL_Gamepad* gamepad = index >= 0 ? PADGetSDLGamepadForIndex(static_cast<u32>(index)) : nullptr) {\n            ApplyGamepadMap(gamepad, intent);\n        }\n',
      '    if (g_mapOn.load(std::memory_order_relaxed)) {\n        if (gamepad != nullptr) {\n            ApplyGamepadMap(chan, gamepad, intent);\n        }\n'),
+    ('src/virtual_remote.cpp',
+     '        if (g_mapOn.load(std::memory_order_relaxed)) {\n            ApplyGamepadMap(gamepad, intent);\n        } else {\n            ApplyGamepadMap(gamepad, intent, &kDefaultSources);\n        }\n',
+     '        if (g_mapOn.load(std::memory_order_relaxed)) {\n            ApplyGamepadMap(static_cast<uint32_t>(port), gamepad, intent);\n        } else {\n            ApplyGamepadMap(static_cast<uint32_t>(port), gamepad, intent, &kDefaultSources);\n        }\n'),
+    # PC 1.0.9: F10 without frame interpolation, Wider View on for a PC picture wider than 16:9
+    ('src/display_settings.cpp',
+     '    const bool fitted = aspect == kAspectFill && g_surfaceWidth != 0 && g_surfaceHeight != 0;\n    AuroraSetWidePerspectiveAspect(\n        !RealWidescreen() ? 0.0f\n        : fitted          ? static_cast<float>(g_surfaceWidth) / static_cast<float>(g_surfaceHeight)\n',
+     '    const bool fitted = aspect == kAspectFill && g_surfaceWidth != 0 && g_surfaceHeight != 0;\n    bool wider = RealWidescreen();\n#if defined(_WIN32)\n    // PC: a 16:9 window (854x480 is 1.779) and the 16:9 choice keep the picture they always had, whatever the switch\n    // says. A co-op session as on every device.\n    wider = wider && (DetClock::Enabled() || (fitted && static_cast<float>(g_surfaceWidth) >\n                                                            static_cast<float>(g_surfaceHeight) * kRatio16x9 * 1.01f));\n#endif\n    AuroraSetWidePerspectiveAspect(\n        !wider ? 0.0f\n        : fitted          ? static_cast<float>(g_surfaceWidth) / static_cast<float>(g_surfaceHeight)\n'),
+    ('src/settings_overlay.cpp',
+     'bool g_attenuateMusicWhenMediaPlays = RuntimeConfigFile::AttenuateMusicWhenMediaPlays(false);\nint g_frameInterpolationMode = [] {\n    switch (RuntimeConfigFile::FrameInterpolationFps(0)) {\n    case 120:\n        return 1;\n    case 180:\n        return 2;\n    default:\n        return 0;\n    }\n}();\n',
+     'bool g_attenuateMusicWhenMediaPlays = RuntimeConfigFile::AttenuateMusicWhenMediaPlays(false);\n// Pictures drawn in between (120, 180): never tried in Utage, so F10 has no choice for them and a value an older version\n// left in Config.toml is not used (it could not be turned off again). BASARA_FRAME_INTERPOLATION=120/180 for a test.\nconst int g_frameInterpolationMode = [] {\n    const char* env = std::getenv("BASARA_FRAME_INTERPOLATION");\n    const std::string_view fps = env != nullptr ? env : "";\n    return fps == "120" ? 1 : fps == "180" ? 2 : 0;\n}();\n'),
+    ('src/settings_overlay.cpp',
+     '            "Requests the closest native-resolution display mode to the output frame "\n            "rate (60 Hz, or the frame interpolation target).");\n    }\n    constexpr std::array<const char*, 3> kFrameInterpolationModes{\n        "Off", "120 FPS", "180 FPS",\n    };\n    const char* currentFrameInterpolationMode =\n        kFrameInterpolationModes[static_cast<size_t>(g_frameInterpolationMode)];\n    bool frameInterpolationModeChanged = false;\n    if (ImGui::BeginCombo("Race frame interpolation (experimental)", currentFrameInterpolationMode)) {\n        for (int mode = 0; mode < static_cast<int>(kFrameInterpolationModes.size()); ++mode) {\n            const bool selected = g_frameInterpolationMode == mode;\n            if (ImGui::Selectable(kFrameInterpolationModes[static_cast<size_t>(mode)], selected)) {\n                g_frameInterpolationMode = mode;\n                frameInterpolationModeChanged = true;\n            }\n            if (selected) {\n                ImGui::SetItemDefaultFocus();\n            }\n        }\n        ImGui::EndCombo();\n    }\n    if (frameInterpolationModeChanged) {\n        const uint32_t targetFps = kFrameInterpolationTargetFps[static_cast<size_t>(g_frameInterpolationMode)];\n        aurora_set_frame_interpolation_fps(targetFps);\n        RuntimeConfigFile::SetFrameInterpolationFps(targetFps);\n        LimitResolutionForFrameRate();\n        if (aurora_get_display_mode() == AURORA_DISPLAY_MODE_EXCLUSIVE) {\n            // Re-apply exclusive mode so the display refresh tracks the new target.\n            aurora_set_display_mode(AURORA_DISPLAY_MODE_EXCLUSIVE);\n        }\n    }\n    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 380.0f);\n    ImGui::TextDisabled("Frame interpolation is experimental, you might find visual artifacts");\n    ImGui::PopTextWrapPos();\n#if defined(__APPLE__)\n',
+     '            "Requests the closest native-resolution display mode to the output frame "\n            "rate (60 Hz).");\n    }\n#if defined(__APPLE__)\n'),
+    ('include/runtime_config.h',
+     '    if (const char* env = std::getenv("BASARA_WIDE_GUEST"); env && *env) return *env != \'0\';\n    return Get().realWidescreen.value_or(false);\n}\n',
+     '    if (const char* env = std::getenv("BASARA_WIDE_GUEST"); env && *env) return *env != \'0\';\n#if defined(_WIN32)\n    // PC: on unless [video] real_widescreen = false (the launcher\'s Wider View, as the app\'s). Only a picture wider\n    // than 16:9 takes it (display_settings.cpp ApplyGameCanvas).\n    return Get().realWidescreen.value_or(true);\n#else\n    return Get().realWidescreen.value_or(false);\n#endif\n}\n'),
     # Own records for two characters of one general: the game's record and flag functions are Utage's addresses
     ('src/hle/utage_roster.cpp',
      'extern "C" void UtageRosterGetPlayer_HLE(CpuContext* ctx) { OwnRecordCall(ctx, 0, false, func_80108A20); }\n#if 0  // u_remap: no Utage address\n',
@@ -6482,6 +6890,52 @@ namespace {
     ('include/audio_stretcher.h',
      '    bool m_playing = false;\n    float m_tempo = 1.0f;\n',
      '    bool m_playing = false;\n    bool m_lockstep = false;\n    float m_tempo = 1.0f;\n'),
+    # A failed save: the game's own page and back
+    ('src/hle/storage/nand_api.cpp',
+     '    std::fseek(handle->file, 0, SEEK_CUR);  // required between a read and a write on one stream\n    size_t bytesWritten = std::fwrite(buffer, 1, length, handle->file);\n    std::fflush(handle->file);\n    return static_cast<int32_t>(bytesWritten);\n',
+     '    std::fseek(handle->file, 0, SEEK_CUR);  // required between a read and a write on one stream\n    if (NandTestNoSpace(NoSpaceStep::Write, handle->path)) length /= 2;\n    size_t bytesWritten = std::fwrite(buffer, 1, length, handle->file);\n    if (std::fflush(handle->file) != 0) return NAND_RESULT_MAXBLOCKS;  // (a second fflush, at closing, may say all is well)\n    return static_cast<int32_t>(bytesWritten);\n'),
+    ('src/hle/storage/nand_api.cpp',
+     '    // Create empty file\n    FILE* f = NandFopen(hostPath, "wb");\n    if (!f) {\n        return NAND_RESULT_UNKNOWN;\n    }\n',
+     '    // Create empty file\n    FILE* f = NandTestNoSpace(NoSpaceStep::Create, hostPath) ? nullptr : NandFopen(hostPath, "wb");\n    if (!f) {\n        LogNandError("NANDCreate", "FAILED to create \'%s\'", HostPathText(hostPath).c_str());\n        return NAND_RESULT_MAXBLOCKS;\n    }\n'),
+    ('src/hle/storage/nand_api.cpp',
+     '    }\n    \n    return NAND_RESULT_UNKNOWN;\n}\nPPC_NATIVE_OVERRIDE(805B5070, NANDDelete_HLE, int32_t, (uint32_t pathPtr), (pathPtr));\n',
+     '    }\n    \n    LogNandError("NANDDelete", "FAILED to remove \'%s\'", HostPathText(hostPath).c_str());\n    return NAND_RESULT_MAXBLOCKS;\n}\nPPC_NATIVE_OVERRIDE(805B5070, NANDDelete_HLE, int32_t, (uint32_t pathPtr), (pathPtr));\n'),
+    ('src/hle/storage/nand_api.cpp',
+     '    \n    return NAND_RESULT_UNKNOWN;\n}\n',
+     '    \n    return NAND_RESULT_MAXBLOCKS;\n}\n'),
+    ('src/hle/storage/nand_async.cpp',
+     '\n// Retire a handle: flush writable handles all the way to disk and, when the handle is a\n',
+     '\nbool NandTestNoSpace(NoSpaceStep step, const std::filesystem::path& file) {\n    static const int s_saves = []() { const char* e = std::getenv("BASARA_NAND_TEST_NOSPACE"); return e ? std::atoi(e) : 0; }();\n    static int s_save = 0;  // the game\'s saves so far: each creates the file once, all on the save job\'s thread\n    if (s_saves <= 0 || file.filename().string().rfind("save_h.bin", 0) != 0) return false;  // (or its shadow)\n    if (step == NoSpaceStep::Create) ++s_save;\n    constexpr NoSpaceStep kOrder[3] = {NoSpaceStep::Close, NoSpaceStep::Write, NoSpaceStep::Create};\n    return s_save >= 1 && s_save <= s_saves && kOrder[s_save % 3] == step;\n}\n\n// Files that didn\'t come to the disk whole when they were closed. The game\'s save job doesn\'t look at what closing says and\n// would put the file in the good save\'s place: nand_isfs.cpp asks here before the rename.\nstatic std::set<std::filesystem::path> g_cutShort;  // under g_fdMutex\nbool NandWrittenWhole(const std::filesystem::path& file) {\n    std::lock_guard<std::mutex> lock(g_fdMutex);\n    return g_cutShort.count(file) == 0;\n}\nstatic void NoteWritten(const std::filesystem::path& file, bool whole) {\n    std::lock_guard<std::mutex> lock(g_fdMutex);\n    if (whole) g_cutShort.erase(file);\n    else g_cutShort.insert(file);\n}\n\n// Retire a handle: flush writable handles all the way to disk and, when the handle is a\n'),
+    ('src/hle/storage/nand_async.cpp',
+     '    // was opened read-only.\n    const bool flushed = writable ? FlushFileToDisk(file) : true;\n    if (file) {\n',
+     '    // was opened read-only.\n    const bool flushed = writable ? FlushFileToDisk(file) && !NandTestNoSpace(NoSpaceStep::Close, tempPath) : true;\n    if (file) {\n'),
+    ('src/hle/storage/nand_async.cpp',
+     '    if (!needsCommit) {\n        if (!flushed) {\n            LogNandError(who, "ERROR: flush of \'%s\' failed", HostPathText(tempPath).c_str());\n            return NAND_RESULT_UNKNOWN;\n        }\n',
+     '    if (!needsCommit) {\n        if (writable) NoteWritten(tempPath, flushed);\n        if (!flushed) {\n            LogNandError(who, "ERROR: flush of \'%s\' failed", HostPathText(tempPath).c_str());\n            return NAND_RESULT_MAXBLOCKS;\n        }\n'),
+    ('src/hle/storage/nand_async.cpp',
+     '\n    if (!flushed) {\n',
+     '\n    NoteWritten(commitPath, false);  // until the shadow is in its place: the game created the file empty, and it stays that way\n    if (!flushed) {\n'),
+    ('src/hle/storage/nand_async.cpp',
+     '                HostPathText(tempPath).c_str(), HostPathText(commitPath).c_str());\n        NandRemove(tempPath);\n        return NAND_RESULT_UNKNOWN;\n    }\n\n',
+     '                HostPathText(tempPath).c_str(), HostPathText(commitPath).c_str());\n        NandRemove(tempPath);\n        return NAND_RESULT_MAXBLOCKS;\n    }\n\n'),
+    ('src/hle/storage/nand_async.cpp',
+     '    if (!AtomicReplaceHostFile(who, tempPath, commitPath)) {\n        NandRemove(tempPath);\n        return NAND_RESULT_UNKNOWN;\n    }\n\n    return NAND_RESULT_OK;\n',
+     '    if (!AtomicReplaceHostFile(who, tempPath, commitPath)) {\n        NandRemove(tempPath);\n        return NAND_RESULT_MAXBLOCKS;\n    }\n    NoteWritten(commitPath, true);\n\n    return NAND_RESULT_OK;\n'),
+    ('src/hle/storage/nand_internal.h',
+     '#include <map>\n#include <mutex>\n',
+     '#include <map>\n#include <set>\n#include <mutex>\n'),
+    ('src/hle/storage/nand_internal.h',
+     '    NAND_RESULT_AUTHENTICATION = -15,\n    NAND_RESULT_UNKNOWN = -64,\n',
+     '    NAND_RESULT_AUTHENTICATION = -15,\n    // The game takes -2, -3, -4 and -64 for a broken memory and stays in a loop for good (0x807EFDA0). What the host can\'t\n    // create, write out or remove is "no free block" (-9) to it: the save fails, the game goes on.\n    NAND_RESULT_UNKNOWN = -64,\n'),
+    ('src/hle/storage/nand_internal.h',
+     '\n// Synchronous NAND library entry points (defined in nand_api.cpp); the async\n',
+     "\n// Tests: BASARA_NAND_TEST_NOSPACE=n: the storage is full for the game's first n saves, noticed at writing the file (the first\n// save, the fourth ..), at creating it (the second ..) or at closing it (the third ..). True: this step fails now.\nenum class NoSpaceStep { Write, Create, Close };\nbool NandTestNoSpace(NoSpaceStep step, const std::filesystem::path& file);\n// False: closing this file failed, it may be cut short.\nbool NandWrittenWhole(const std::filesystem::path& file);\n\n// Synchronous NAND library entry points (defined in nand_api.cpp); the async\n"),
+    ('src/hle/storage/nand_isfs.cpp',
+     "                // the extra characters' side file goes with the game's save: both or neither (utage_roster.cpp)\n                const bool renamed = UtageRosterSaveFileReady(srcHost, dstHost) && NandRename(srcHost, dstHost);\n                UtageRosterSaveFileDone(dstHost, renamed);\n",
+     "                // the extra characters' side file goes with the game's save: both or neither (utage_roster.cpp)\n                const bool renamed = NandWrittenWhole(srcHost) && UtageRosterSaveFileReady(srcHost, dstHost) && NandRename(srcHost, dstHost);\n                UtageRosterSaveFileDone(dstHost, renamed);\n"),
+    ('src/hle/vi.cpp',
+     '    }\n    ViSetR3(cpu, busy);\n',
+     '    }\n    // The save page\'s step that waits for the save (uSaveMain 0x804EC234, r29 = the page, r30 = 1: it shows the step\'s message\n    // itself). When the job ended with an error (a full storage, a refused save) the game leaves the page\'s +0x2C (0 saved, 1 not\n    // saved, else stay here for good) as it was, -1 on a new page: "saving" for ever. Now it does what it does for a save that\n    // can\'t even start: 1 and its message 0x1A, and the page goes on to its own "not saved" and back to the menu.\n    if (!busy && caller == 0x804EC318u) {\n        const int32_t result = static_cast<int32_t>(::Memory::Read32(::Memory::Read32(0x808F40D4u) + 0xF310u));  // the job\'s (0x807F18F4)\n        const uint32_t page = static_cast<uint32_t>(cpu->gpr[29]);\n        if (result != 0 && ::Memory::Read32(page) == 0x808AD6B4u) {\n            RT_LOGF(RT_TAG_NAND, "the game\'s save failed (%d): its page says so and goes back\\n", result);\n            ::Memory::Write32(page + 0x2Cu, 1u);\n            if (cpu->gpr[30] == 1u) {\n                cpu->gpr[3] = page;\n                cpu->gpr[4] = 0x1Au;\n                InvokeIndirectCpu(0x804EB36Cu, cpu);\n            }\n        }\n    }\n    ViSetR3(cpu, busy);\n'),
 ]
 
 

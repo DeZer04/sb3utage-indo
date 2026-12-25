@@ -1,0 +1,117 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "SB3Utage",
+  "repo": "DeZer04/sb3utage-indo",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Sengoku Basara 3 Utage disc (Wii, Japan, S3HJ08): .iso, .rvz, .wbfs or .nkit.iso, or the folder Dolphin's Extract Entire Disc made",
+      "help": "Only the Japanese disc works. The game reads it where it is, so leave it in place.",
+      "formats": [
+        { "type": "file", "extensions": ["iso", "rvz", "wbfs"] },
+        { "type": "folder" }
+      ],
+      "check": { "ids": ["S3HJ08"] }
+    }
+  ],
+  "start": {
+    "program": ["SB3Utage.exe"],
+    "env": { "SB3UTAGE_DATA_DIR": "{data}" }
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "toml",
+      "file": [{ "path": "{data}/Config.toml" }],
+      "game_path": "paths/dvd_root"
+    }
+  ],
+  "saves": ["{data}/NAND/title/00010000/5333484a"],
+  "folders": {
+    "saves": [{ "path": "{data}/NAND/title/00010000/5333484a" }],
+    "logs": [{ "path": "{data}/Logs" }],
+    "mods": [{ "path": "{data}/texture_replacements" }]
+  },
+  "settings": [
+    {
+      "id": "window", "label": "Window", "group": "Display",
+      "help": "Borderless fills the screen and lets you switch apps quickly. Exclusive gives the game the screen to itself.",
+      "choices": [
+        { "label": "Windowed", "set": { "video/display_mode": "\"windowed\"" } },
+        { "label": "Borderless Full Screen", "set": { "video/display_mode": "\"borderless\"" } },
+        { "label": "Exclusive Full Screen", "set": { "video/display_mode": "\"exclusive\"" } }
+      ],
+      "defaults": { "video/display_mode": "\"windowed\"" }
+    },
+    {
+      "id": "aspect", "label": "Aspect Ratio", "group": "Display",
+      "help": "4:3 is the original picture. 16:9 keeps the widescreen shape; Fill the window uses all of the window.",
+      "choices": [
+        { "label": "4:3 (original)", "set": { "video/aspect_mode": "0" } },
+        { "label": "16:9", "set": { "video/aspect_mode": "1" } },
+        { "label": "Fill the window", "set": { "video/aspect_mode": "2" } }
+      ],
+      "defaults": { "video/aspect_mode": "2" }
+    },
+    {
+      "id": "fps", "label": "Show FPS", "group": "Display",
+      "help": "The frame rate in a corner of the game.",
+      "choices": [
+        { "label": "Off", "set": { "video/show_fps": "false" } },
+        { "label": "On", "set": { "video/show_fps": "true" } }
+      ],
+      "defaults": { "video/show_fps": "false" }
+    },
+    {
+      "id": "resolution", "label": "Render Resolution", "group": "Graphics",
+      "help": "What the game draws at. 1x is the Wii's own; 2x and up need a faster graphics card.",
+      "choices": [
+        { "label": "0.5x", "set": { "video/resolution_multiplier": "0.5" } },
+        { "label": "0.75x", "set": { "video/resolution_multiplier": "0.75" } },
+        { "label": "1x (Wii)", "set": { "video/resolution_multiplier": "1.0" } },
+        { "label": "1.5x", "set": { "video/resolution_multiplier": "1.5" } },
+        { "label": "2x", "set": { "video/resolution_multiplier": "2.0" } },
+        { "label": "3x", "set": { "video/resolution_multiplier": "3.0" } },
+        { "label": "4x", "set": { "video/resolution_multiplier": "4.0" } }
+      ],
+      "defaults": { "video/resolution_multiplier": "1.0" }
+    },
+    {
+      "id": "graphics", "label": "Graphics API", "group": "Graphics",
+      "help": "Automatic lets the game choose. Try the other one if the picture looks wrong or the game won't start.",
+      "choices": [
+        { "label": "Automatic", "set": { "video/graphics_api": "\"auto\"" } },
+        { "label": "Direct3D 12", "set": { "video/graphics_api": "\"d3d12\"" } },
+        { "label": "Vulkan", "set": { "video/graphics_api": "\"vulkan\"" } }
+      ],
+      "defaults": { "video/graphics_api": "\"auto\"" }
+    },
+    {
+      "id": "vsync", "label": "V-Sync", "group": "Graphics",
+      "help": "Waits for the screen's refresh: no tearing, a little more input lag.",
+      "choices": [
+        { "label": "Off", "set": { "video/vsync": "false" } },
+        { "label": "On", "set": { "video/vsync": "true" } }
+      ],
+      "defaults": { "video/vsync": "false" }
+    },
+    {
+      "id": "textures", "label": "Texture Mods", "group": "Graphics",
+      "help": "Loads Dolphin-named .png and .dds textures from the mods folder (Open Mods Folder) when the game starts.",
+      "choices": [
+        { "label": "Off", "set": { "video/texture_replacements": "false" } },
+        { "label": "On", "set": { "video/texture_replacements": "true" } }
+      ],
+      "defaults": { "video/texture_replacements": "false" }
+    }
+  ],
+  "actions": [
+    { "id": "saves", "label": "Saves", "help": "The game's save (save_h.bin), as on a Wii.", "open": "saves" },
+    { "id": "logs", "label": "Logs", "help": "One folder per game start, with console.log: send the newest with a report.", "open": "logs" },
+    { "id": "mods", "label": "Open Mods Folder", "help": "Texture mods with Dolphin's names (tex1_...png or .dds), used when Texture Mods is on.", "open": "mods" }
+  ],
+  "system": {
+    "windows": { "version": "10" }
+  }
+}

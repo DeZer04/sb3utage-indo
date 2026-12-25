@@ -5332,7 +5332,7 @@ bool g_sideNewIn = false;  // this save's .new is written, the save's rename com
 
 // While it is on, the side file is there but can't be read (or not be kept, where it must be): it must not be written over. An extra
 // character then plays from a new start, and no save goes through with him in play, the game's neither (UtageRosterSaveFileReady).
-// Tried again when nobody is in play (SideAgain).
+// Tried again when nobody is in play (SideAgain) and at each save (SideAgainInPlay).
 bool g_sideUnread = false;
 void SideAgain();
 // For the app, which shows a sentence (GameActivity.nativeRosterNotice): 1 = the damaged side file was put right, 2 = a save was refused
@@ -5854,6 +5854,18 @@ void SideAgain() {
     if (!g_sideUnread || !g_stash.empty() || g_own.base >= 0) return;
     LoadSide(1);
     if (!g_sideUnread) RT_LOGF(RT_TAG_MOD, "roster: %s can be read again\n", kSideFile);
+}
+
+// A save with an extra character in play whose side file couldn't be read: looked at once more, whole and with its sums. What it
+// holds is his; what he got since his "new start" goes (his general keeps his). A damaged one goes the damaged one's way (LoadSide).
+void SideAgainInPlay() {
+    if (!g_sideUnread || (g_stash.empty() && g_own.base < 0) || NetplaySession::Active()) return;
+    RosterSide::Entries entries;
+    std::vector<uint8_t> bytes;
+    const RosterSide::Found found = RosterSide::Look(SidePath(), RecordBytes() + BitCount(), entries, bytes);
+    if (found == RosterSide::Found::kUnread || found == RosterSide::Found::kNone) return;
+    RecordsOut("the side file can be read again");
+    RecordsIn(true);
 }
 
 // ---- 日本遊戯: whose run it is ----
@@ -19106,6 +19118,7 @@ extern "C" void UtageRosterBeforeSave_HLE(CpuContext* ctx) {
         return;
     }
     LookOut();
+    SideAgainInPlay();
     const bool last = NoteLastPick(save + kWorkingDelta + kGameData);
     const bool noted = (ContinueOn() && NotesAtSave(save)) || last;
     if (g_own.base >= 0) {  // a pair: the general's own record into what is written, the extra characters' to the side file
@@ -19127,7 +19140,8 @@ PPC_NATIVE_OVERRIDE_VOID(806824AC, UtageRosterBeforeSave_HLE, (CpuContext* ctx),
 
 // The game's save file, complete, right before and after it takes the old one's place (nand_isfs.cpp, ISFS rename). False: it must
 // not (the side file can't be written, as with a full storage): the game gets its own error, and both files stay as they are.
-// Tests: BASARA_ROSTER_TEST_DIE=<RosterSide::Step> ends the app there, BASARA_ROSTER_TEST_NOSPACE=1 = the side file can't be written.
+// Tests: BASARA_ROSTER_TEST_DIE=<RosterSide::Step> ends the app there, BASARA_ROSTER_TEST_NOSPACE=n = the side file can't be written
+// at the first n saves.
 bool UtageRosterSaveFileReady(const std::filesystem::path& written, const std::filesystem::path& place) {
     if (!IsSaveFile(place)) return true;
     if (g_sideUnread) {
@@ -19136,10 +19150,12 @@ bool UtageRosterSaveFileReady(const std::filesystem::path& written, const std::f
         SideNotSaved();
         return false;
     }
-    static const bool s_noSpace = EnvOn("BASARA_ROSTER_TEST_NOSPACE");
+    static int s_noSpace = []() { const char* e = std::getenv("BASARA_ROSTER_TEST_NOSPACE"); return e ? std::atoi(e) : 0; }();
+    const bool noSpace = s_noSpace > 0;
+    s_noSpace -= noSpace ? 1 : 0;
     if (g_sideCopyDue) KeepSideCopy(SidePath());
     std::error_code ec;
-    if (!s_noSpace && RosterSide::WriteNew(place.parent_path(), *g_sidePending, written, ec)) return g_sideNewIn = true;
+    if (!noSpace && RosterSide::WriteNew(place.parent_path(), *g_sidePending, written, ec)) return g_sideNewIn = true;
     RT_LOGF(RT_TAG_MOD, "roster: %s can't be written%s%s: the game's save is refused as well, both files stay as they were\n", RosterSide::kNewName,
             ec ? ": " : "", ec ? ec.message().c_str() : "");
     SideNotSaved();
@@ -19456,6 +19472,11 @@ extern "C" void UtageRosterDrawHud() noexcept {
     UtageRoster::DrawZabHud(1);
     UtageRoster::DrawQteHud();
 }
+
+#ifndef __ANDROID__
+// The PC menu (pc_menu.cpp): the same as GameActivity.nativeRosterNotice below.
+int UtageRosterTakeNotice() { return UtageRoster::g_notice.exchange(0); }
+#endif
 
 #ifdef __ANDROID__
 #include <jni.h>

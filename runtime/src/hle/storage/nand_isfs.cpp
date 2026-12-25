@@ -669,7 +669,7 @@ extern "C" int32_t NAND_IOS_Ioctl_HLE(
                 const std::filesystem::path dstHost = TranslateNandPath(dstPath);
                 
                 // the extra characters' side file goes with the game's save: both or neither (utage_roster.cpp)
-                const bool renamed = UtageRosterSaveFileReady(srcHost, dstHost) && NandRename(srcHost, dstHost);
+                const bool renamed = NandWrittenWhole(srcHost) && UtageRosterSaveFileReady(srcHost, dstHost) && NandRename(srcHost, dstHost);
                 UtageRosterSaveFileDone(dstHost, renamed);
                 return renamed ? ISFS_OK : ISFS_EIO;
             }

@@ -11,6 +11,7 @@
 #include "cheats.h"
 #include "gecko.h"
 #include "host_suspend.h"
+#include "live_preview.h"
 #include "det_clock.h"
 #include "netplay_session.h"
 #include "utage_talk_box.h"
@@ -304,10 +305,15 @@ int BasaraFrameskip_Mode() {
     return g_utageThermalLock ? ThermalMode(Mode()) : Mode();
 }
 
+namespace PcMenu {
+void FrameHead(CpuContext* ctx);  // pc_menu.cpp: the PC menu holds the game here while it is open
+}
 void SaveState_FrameHead(CpuContext* ctx);  // savestate.cpp: a queued save or load, else nothing
 namespace UtageRoster { void FrameHead(CpuContext* ctx); }  // utage_roster.cpp: extra characters
 extern "C" void UtageFpsApply_HLE(CpuContext* ctx) {
+    if (ctx->lr == 0x800CC6D4u) PcMenu::FrameHead(ctx);
     if (ctx->lr == 0x800CC6D4u) SaveState_FrameHead(ctx);
+    if (ctx->lr == 0x800CC6D4u) LivePreview::FrameHead();  // Mod Studio live preview: file swaps at a quiet disc
     if (ctx->lr == 0x800CC6D4u) UtageRoster::FrameHead(ctx);
     UtageRefreshViews();
     UtageLockOnUpdate();

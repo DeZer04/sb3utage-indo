@@ -35,7 +35,17 @@ public sealed class RuntimeLayout
 
     public string ConfigPath => Path.Combine(DataDir, ConfigFileName);
     public string PatchDir => Path.Combine(DataDir, "Riivolution");
+    /// <summary>A member's early access code, sealed for this Windows account (EarlyAccess).</summary>
+    public string EarlyPath => Path.Combine(DataDir, "early.dat");
     public string DownloadDir => Path.Combine(DataDir, "Patch");
+    /// <summary>Installed mods (.sb3umod), one folder each, and the merged layer the game plays (.layer).</summary>
+    public string ModsDir => Path.Combine(DataDir, "Mods");
+    /// <summary>
+    /// The project's own extra characters (ModPackage.Reserved) and the layers with one of them, laid out as ModsDir: they are
+    /// only to be had by download, so they aren't kept among the player's files. %LOCALAPPDATA%\SB3Utage\Mods; a portable
+    /// copy (and a data folder named with --data-dir) has them in its own data folder, so that it takes everything along.
+    /// </summary>
+    public string OwnModsDir { get; }
     public string LogsDir => Path.Combine(DataDir, "Logs");
     public string SettingsPath => Path.Combine(DataDir, "launcher.json");
     /// <summary>The runtime's own texture folder (aurora: &lt;userPath&gt;/texture_replacements).</summary>
@@ -48,8 +58,11 @@ public sealed class RuntimeLayout
     /// </summary>
     public bool LauncherAware { get; }
 
-    private RuntimeLayout(string? gameExe, string installDir, string? portableRoot, string dataDir, string reason, bool release, bool aware)
+    private RuntimeLayout(string? gameExe, string installDir, string? portableRoot, string dataDir, string reason, bool release, bool aware,
+                          bool documents = false)
     {
+        var local = documents ? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) : "";
+        OwnModsDir = local.Length > 0 ? Path.Combine(local, ReleaseDataName, "Mods") : Path.Combine(dataDir, "Characters");
         GameExe = gameExe;
         InstallDir = installDir;
         PortableRoot = portableRoot;
@@ -87,7 +100,7 @@ public sealed class RuntimeLayout
         var name = release ? ReleaseDataName : OlderDataName;
         return new RuntimeLayout(gameExe, installDir, null, Path.Combine(documents, name),
             aware ? "Documents" : release ? "Documents (an older build: release name)" : "Documents (an older build: BasaraSaveData)",
-            release, aware);
+            release, aware, documents: release);
     }
 
     /// <summary>NSMBW's compat rule: a "compat" folder whose parent has dsp_coef.bin is not the installation.</summary>
@@ -141,6 +154,9 @@ public sealed class RuntimeLayout
     /// _wgetenv, is in its read-only data. Running an older program to ask would start the game instead.
     /// </summary>
     public static bool ReadsDataDirVariable(string exe) => ProgramHasText(exe, DataDirVariable);
+
+    /// <summary>Whether the program has Mod Studio's live preview (runtime live_preview.cpp reads L"BASARA_LIVE_DIR").</summary>
+    public static bool SupportsLivePreview(string exe) => ProgramHasText(exe, "BASARA_LIVE_DIR");
 
     /// <summary>A wide string (L"...", with its terminating zero) in the program's .rdata.</summary>
     private static bool ProgramHasText(string exe, string text)

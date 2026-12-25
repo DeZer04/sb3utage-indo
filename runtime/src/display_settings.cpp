@@ -422,8 +422,15 @@ void ApplyGameCanvas(int32_t aspect) {
     // height with more or less to the sides, instead of being stretched or squashed onto it.
     // Basara's cameras are all 4:3, so 16:9 widens them too (Hor+) instead of stretching the picture.
     const bool fitted = aspect == kAspectFill && g_surfaceWidth != 0 && g_surfaceHeight != 0;
+    bool wider = RealWidescreen();
+#if defined(_WIN32)
+    // PC: a 16:9 window (854x480 is 1.779) and the 16:9 choice keep the picture they always had, whatever the switch
+    // says. A co-op session as on every device.
+    wider = wider && (DetClock::Enabled() || (fitted && static_cast<float>(g_surfaceWidth) >
+                                                            static_cast<float>(g_surfaceHeight) * kRatio16x9 * 1.01f));
+#endif
     AuroraSetWidePerspectiveAspect(
-        !RealWidescreen() ? 0.0f
+        !wider ? 0.0f
         : fitted          ? static_cast<float>(g_surfaceWidth) / static_cast<float>(g_surfaceHeight)
         : aspect == kAspect16x9 ? kRatio16x9 : 0.0f);
     // Proportional HUD (Config.toml fill_2d, BASARA_FILL_2D): 2D (HUD, text, menus) keeps its 16:9

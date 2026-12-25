@@ -46,7 +46,8 @@ internal static class Theme
     public const string IconPlay = "", IconDownload = "", IconFolder = "", IconDelete = "",
         IconRefresh = "", IconSettings = "", IconInfo = "", IconCheck = "", IconCancel = "",
         IconPackage = "", IconFile = "", IconGlobe = "", IconWarning = "", IconSync = "",
-        IconDocument = "", IconUpdate = "";
+        IconDocument = "", IconUpdate = "", IconGamepad = "", IconUndo = "",
+        IconPuzzle = "", IconUp = "", IconDown = "";
 
     public static GraphicsPath Round(RectangleF r, float radius)
     {

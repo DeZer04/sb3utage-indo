@@ -75,6 +75,12 @@ struct RuntimeUserConfig {
     std::optional<bool> cheatInfiniteBoost;  // [cheats] infinite_boost: the Sengoku Boost gauge (cheats.cpp)
     std::optional<bool> cheatUnlockAll;
     std::optional<std::string> gamepadMap;  // [input] gamepad_map: VirtualRemote::SetGamepadMap
+    // [input] left_stick_* / right_stick_*: deadzone and sensitivity in percent, invert_x / invert_y
+    // (VirtualRemote::StickTuning; the PC menu's and the launcher's Controls). Unset: the PAD's own sticks.
+    std::optional<int32_t> stickDeadzone[2];
+    std::optional<int32_t> stickSensitivity[2];
+    std::optional<bool> stickInvertX[2];
+    std::optional<bool> stickInvertY[2];
     std::optional<bool> hideTalk2p;  // [video] hide_talk_2p: no talk box in 2-player battles (utage_talk_box.h)
     std::optional<bool> ownOugi;     // [video] own_ougi: the game's own generals switch their 固有奥義 in battle (utage_own_ougi.inc)
     std::optional<float> cheatCameraDistance;  // [cheats] camera_distance: 1 = the game's camera, up to 2 farther
@@ -314,33 +320,47 @@ inline const std::optional<std::filesystem::path>& PortableRootDirectory() {
 }
 
 #ifdef _WIN32
-// NSMBW: on Windows the settings (with the game folder), saves and caches live in
-// Documents\BasaraSaveData, so a new version extracted anywhere carries on where the last left off.
-inline constexpr const wchar_t* kDocumentsDataDirectoryName = L"BasaraSaveData";
+// On Windows the settings (with the game file or folder), saves and caches live in Documents\SB3Utage,
+// so a new version extracted anywhere carries on where the last left off. Not Documents\BasaraSaveData:
+// the Basara 2 Heroes port's Windows build keeps its own settings there.
+inline constexpr const wchar_t* kDocumentsDataDirectoryName = L"SB3Utage";
 
-// The first start with an empty BasaraSaveData takes over the newest earlier data: a portable
-// UserData beside this executable or beside another version's NSMBW.exe in the folder above it
-// (each release extracts to its own NSMBW-x.y.z-windows-x64 folder), or %LOCALAPPDATA%\WiiCompiled.
-// Logs stay behind.
+// The first start with an empty Documents\SB3Utage takes over the newest earlier data: a portable
+// UserData beside this executable or beside another SB3Utage version in the folder above it (each
+// release extracts to its own SB3Utage-x.y.z-windows-x64 folder). Other ports' data (NSMBW, Basara 2
+// Heroes, %LOCALAPPDATA%\WiiCompiled) is left alone. Logs stay behind.
 inline void AdoptEarlierUserData(const std::filesystem::path& target) {
     std::error_code ec;
     if (std::filesystem::exists(target / kConfigFileName, ec)) {
         return;
     }
+    // A folder whose name starts with SB3Utage, in any case.
+    const auto isSb3Utage = [](const std::filesystem::path& path) {
+        const std::wstring name = path.filename().wstring();
+        constexpr std::wstring_view kPrefix = L"sb3utage";
+        if (name.size() < kPrefix.size()) {
+            return false;
+        }
+        for (size_t i = 0; i < kPrefix.size(); ++i) {
+            wchar_t c = name[i];
+            if (c >= L'A' && c <= L'Z') {
+                c = static_cast<wchar_t>(c - L'A' + L'a');
+            }
+            if (c != kPrefix[i]) {
+                return false;
+            }
+        }
+        return true;
+    };
     std::vector<std::filesystem::path> candidates;
     if (const auto executableDirectory = ExecutableDirectory()) {
         candidates.push_back(*executableDirectory / kPortableUserDataDirectoryName);
         const auto parent = executableDirectory->parent_path();
         for (std::filesystem::directory_iterator it(parent, ec), end; !ec && it != end; it.increment(ec)) {
-            if (it->is_directory(ec) && it->path() != *executableDirectory) {
+            if (it->is_directory(ec) && it->path() != *executableDirectory && isSb3Utage(it->path())) {
                 candidates.push_back(it->path() / kPortableUserDataDirectoryName);
             }
         }
-    }
-    PWSTR localPath = nullptr;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &localPath)) && localPath) {
-        candidates.push_back(std::filesystem::path(localPath) / kApplicationDirectoryName);
-        CoTaskMemFree(localPath);
     }
     std::optional<std::filesystem::path> newest;
     std::filesystem::file_time_type newestTime{};
@@ -488,8 +508,8 @@ inline bool WriteDefaultConfigFile(const std::filesystem::path& path) {
               "[discord]\n"
               "# Rich Presence talks only to a locally-running Discord client.\n"
               "# Retro Rewind supplies its official app ID automatically. Set this\n"
-              "# to WiiCompiled's Discord application ID for basic base-game presence.\n"
-              "enabled = true\n"
+              "# to a Discord application ID of your own to show it (SB3Utage has none yet).\n"
+              "enabled = false\n"
               "# client_id = \"123456789012345678\"\n\n"
               "[paths]\n"
               "# dvd_root = \"D:\\\\Games\\\\Basara\"\n"
@@ -682,6 +702,17 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.cheatInfiniteBoost = FindConfigValue<bool>(document, "cheats", "infinite_boost");
     config.cheatUnlockAll = FindConfigValue<bool>(document, "cheats", "unlock_all");
     config.gamepadMap = FindConfigValue<std::string>(document, "input", "gamepad_map");
+    for (int stick = 0; stick < 2; ++stick) {
+        const std::string prefix = stick == 0 ? "left_stick_" : "right_stick_";
+        if (auto value = FindConfigInt(document, "input", prefix + "deadzone"); value && *value >= 0 && *value <= 90) {
+            config.stickDeadzone[stick] = *value;
+        }
+        if (auto value = FindConfigInt(document, "input", prefix + "sensitivity"); value && *value >= 25 && *value <= 300) {
+            config.stickSensitivity[stick] = *value;
+        }
+        config.stickInvertX[stick] = FindConfigValue<bool>(document, "input", prefix + "invert_x");
+        config.stickInvertY[stick] = FindConfigValue<bool>(document, "input", prefix + "invert_y");
+    }
     if (auto value = FindConfigFloat(document, "cheats", "camera_distance"); value && *value >= 1.0f && *value <= 2.0f) {
         config.cheatCameraDistance = *value;
     }
@@ -1135,7 +1166,14 @@ inline bool ThermalControl() {
 
 inline bool GxThread() {
     if (const char* env = std::getenv("BASARA_GX_THREAD"); env && *env) return *env != '0';
+#if defined(_WIN32)
+    // PC: on unless [video] gx_thread = false. A desktop CPU has a core to spare for it, and the game thread's
+    // heavy battle frames are what stutter there: on an i5-13400 the frames over 20 ms went from ~21 to ~3 a
+    // minute, jitter 0.58 -> 0.37 ms (perf/pc-1.0.9, 1.0.9-pcperf1).
+    return Get().gxThread.value_or(true);
+#else
     return Get().gxThread.value_or(false);
+#endif
 }
 
 // Hor+ widescreen widens the game's own camera, so it also wakes the enemies at the sides: more
@@ -1144,7 +1182,13 @@ inline bool GxThread() {
 // forces it.
 inline bool RealWidescreen() {
     if (const char* env = std::getenv("BASARA_WIDE_GUEST"); env && *env) return *env != '0';
+#if defined(_WIN32)
+    // PC: on unless [video] real_widescreen = false (the launcher's Wider View, as the app's). Only a picture wider
+    // than 16:9 takes it (display_settings.cpp ApplyGameCanvas).
+    return Get().realWidescreen.value_or(true);
+#else
     return Get().realWidescreen.value_or(false);
+#endif
 }
 
 // Fill keeps 2D (HUD, text, menus) in its 16:9 shape in the middle instead of stretching it to the
@@ -1353,6 +1397,11 @@ inline bool CheatInfiniteBasara() { return Get().cheatInfiniteBasara.value_or(fa
 inline bool CheatInfiniteBoost() { return Get().cheatInfiniteBoost.value_or(false); }
 inline bool CheatUnlockAll() { return Get().cheatUnlockAll.value_or(false); }
 inline std::string GamepadMap() { return Get().gamepadMap.value_or(std::string()); }
+// [input] left_stick_* (right false) / right_stick_* (right true); -1 deadzone = the PAD's own.
+inline int StickDeadzone(bool right) { return Get().stickDeadzone[right ? 1 : 0].value_or(-1); }
+inline int StickSensitivity(bool right) { return Get().stickSensitivity[right ? 1 : 0].value_or(100); }
+inline bool StickInvertX(bool right) { return Get().stickInvertX[right ? 1 : 0].value_or(false); }
+inline bool StickInvertY(bool right) { return Get().stickInvertY[right ? 1 : 0].value_or(false); }
 inline bool HideTalk2p() { return Get().hideTalk2p.value_or(true); }
 inline bool OwnOugi() { return Get().ownOugi.value_or(false); }
 inline float CheatCameraDistance() { return Get().cheatCameraDistance.value_or(1.0f); }
@@ -1438,11 +1487,12 @@ inline std::string RetroRewindRoot(std::string fallback = "") {
     return Get().retroRewindRoot.value_or(std::move(fallback));
 }
 
-inline bool DiscordPresenceEnabled(bool fallback = true) {
+inline bool DiscordPresenceEnabled(bool fallback = false) {
     return Get().discordPresenceEnabled.value_or(fallback);
 }
 
-inline std::string DiscordClientId(std::string fallback = "1543984562369990706") {
+// No default application: "1543984562369990706" was the Basara 2 Heroes port's.
+inline std::string DiscordClientId(std::string fallback = "") {
     return Get().discordClientId.value_or(std::move(fallback));
 }
 

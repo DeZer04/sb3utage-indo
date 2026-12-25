@@ -87,6 +87,7 @@ void GxSaveStateZScale(bool restore, float* v);
 void GxSaveStateResetCaches();
 void UtageSaveStateMirrors(bool restore, float* fps, uint8_t* flags);
 size_t NandPendingCallbackCount();
+size_t DVD_HLE_AsyncPending();  // dvd.cpp: asynchronous reads not yet delivered
 namespace OsHleInternal {
 bool SleepTimerIsPending(uint32_t threadPtr);
 }
@@ -433,6 +434,10 @@ bool HostBusy(std::string& why) {
     }
     if (NandPendingCallbackCount() != 0) {
         why = "NAND callbacks pending";
+        return true;
+    }
+    if (DVD_HLE_AsyncPending() != 0) {
+        why = "a disc read is in flight";
         return true;
     }
     if (MovieOpen()) {
@@ -1591,6 +1596,32 @@ std::vector<std::filesystem::path> SaveStateFoldersKept() {
 
 // States loaded since the start: host-side state tied to the old session is dropped when it changes (screen clips).
 extern "C" int SaveState_LoadsDone() { return SaveStateImpl::g_loadsDone; }
+
+// The PC menu (pc_menu.cpp): the app's requests and answers, as the JNI below gives them.
+// op 1 save, 2 load; false when another one is still running.
+bool SaveState_Request(int op, int slot) {
+    return SaveStateImpl::Request(op, slot);
+}
+
+// "" while one runs, else "<saved|loaded|fail|nosave|noload|busy>|slot|detail..." once.
+std::string SaveState_TakeResult() {
+    std::string s;
+    std::lock_guard<std::mutex> lock(SaveStateImpl::g_statusMutex);
+    s.swap(SaveStateImpl::g_status);
+    return s;
+}
+
+// A save, or a load whose file is read and unpacked, waits for the next frame head (the PC menu lets the game reach
+// it rather than holding it there).
+bool SaveState_NeedsFrameHead() {
+    const int op = SaveStateImpl::g_op.load(std::memory_order_relaxed);
+    return op == SaveStateImpl::kOpSave ||
+           (op == SaveStateImpl::kOpLoad && SaveStateImpl::g_loadReady.load(std::memory_order_acquire));
+}
+
+std::filesystem::path SaveState_Dir() {
+    return SaveStateImpl::StateDir();
+}
 
 #if defined(__ANDROID__)
 extern "C" {

@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- The launcher's logic without its window: patches (SB3UPAT1), the online list, the game file,
-       Config.toml, the runtime's folders. Shared by the launcher and its checks (tests/Launcher.Check). -->
+  <!-- The launcher's logic without its window: patches (SB3UPAT1), mods (.sb3umod), the online list, the game
+       file, Config.toml, the runtime's folders. Shared by the launcher and its checks (tests/Launcher.Check). -->
   <PropertyGroup>
     <TargetFramework>net8.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
@@ -10,7 +10,14 @@
     <LangVersion>12</LangVersion>
     <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>
+  <!-- -p:ModLibrary=<url> (or the environment variable ModLibrary): the mod library of a test build (ModLibrary.BuiltIn);
+       otherwise the online list's "mods_library". -->
+  <ItemGroup Condition="'$(ModLibrary)' != ''">
+    <AssemblyMetadata Include="ModLibrary" Value="$(ModLibrary)" />
+  </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="lang\id.txt" LogicalName="lang.id.txt" />
+    <!-- The Android app's texture base maps (tools/u_texture_basemap.py), one copy for both: TextureBase.Load. -->
+    <EmbeddedResource Include="..\..\..\app\src\main\assets\texture_bases\*.bin" LogicalName="texture_bases.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

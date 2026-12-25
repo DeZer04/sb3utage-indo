@@ -233,6 +233,9 @@ set_source_files_properties(${MKW_PPC_SEMANTIC_RUNTIME_SOURCES} PROPERTIES
     COMPILE_OPTIONS "${MKW_TRANSLATED_PPC_FP_OPTIONS}")
 # The NSMBW sampling profiler includes <windows.h>; keep it out of the unity batches.
 set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/src/guest_profiler.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+# The Windows perf sampler and PGO recorder include <windows.h> too and keep file-local names in anonymous namespaces.
+set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/src/perf_sampler_win.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/pgo_dump_win.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 # The Android PGO recorder (instrumented builds only) stays out of the unity batches too: a new file there shifts every
 # later batch's contents, and a file-local function's PGO name holds its unity file.
 set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/src/pgo_recorder_android.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)

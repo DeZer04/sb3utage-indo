@@ -922,11 +922,13 @@ void ShowRuntimeFatalPopup(std::string_view category, std::string_view details) 
                 message.append("\n\n[Additional details were written to the crash log.]");
             }
         }
-        message.append("\n\nSee the WiiCompiled Logs folder for the full diagnostic.");
 #if defined(_WIN32)
-        ::MessageBoxA(nullptr, message.c_str(), "WiiCompiled - Fatal Error",
+        message.append("\n\nThe full diagnostic is in the newest folder of Documents\\SB3Utage\\Logs "
+                       "(UserData\\Logs beside the program in a portable install): send it with the report.");
+        ::MessageBoxA(nullptr, message.c_str(), "SB3Utage - Fatal Error",
                       MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TASKMODAL);
 #else
+        message.append("\n\nSee the WiiCompiled Logs folder for the full diagnostic.");
         // The console keeps the diagnostic; a Linux desktop also gets a dialog (SDL's, through X11,
         // or zenity / kdialog on Wayland), since a game started from a file manager has no console.
         RT_LOGF(RT_TAG_RUNTIME, "fatal dialog: %s\n", message.c_str());

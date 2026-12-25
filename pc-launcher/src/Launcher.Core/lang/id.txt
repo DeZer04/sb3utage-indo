@@ -7,6 +7,8 @@ Game File	File Game
 Cancel	Batal
 Play	Main
 Check for Updates	Cek Update
+Updated by RecompLauncher	Diupdate lewat RecompLauncher
+RecompLauncher installs each new SB3Utage release itself. Update the game there.	RecompLauncher memasang sendiri setiap rilis baru SB3Utage. Update game lewat RecompLauncher.
 Not chosen yet	Belum dipilih
 No Patch	Tanpa Patch
 The original Japanese game.	Game asli berbahasa Jepang.
@@ -86,6 +88,8 @@ Playing…	Sedang Main…
 Close the game first	Tutup game dulu
 The game reads these files while it runs.	Game membaca file-file ini selama berjalan.
 Its files are deleted from %s. You can install it again later.	File-nya dihapus dari %s. Kamu bisa memasangnya lagi nanti.
+Its files are deleted from this PC. You can download it again from the Mod Library.	File-nya dihapus dari PC ini. Kamu bisa mengunduhnya lagi dari Library Mod.
+This mod needs the original Japanese game file, and yours has a patch in it already. Choose the original game file, then turn on the language patch in the Patch tab.	Mod ini butuh file game Jepang yang asli, sedangkan file game kamu sudah dipatch. Pilih file game aslinya, lalu nyalakan patch bahasa di tab Patch.
 Couldn't remove the patch	Patch gagal dihapus
 SB3Utage patch	Patch SB3Utage
 All files	Semua file
@@ -149,10 +153,17 @@ Resolution	Resolusi
 How sharp the game is drawn. Higher needs a stronger graphics card.	Seberapa tajam game digambar. Makin tinggi makin butuh kartu grafis yang kuat.
 Aspect Ratio	Rasio Layar
 Fill uses the whole window; 4:3 is how the Wii showed it.	Penuh memakai seluruh jendela; 4:3 seperti tampilan di Wii.
+Wider View (Hor+)	Pandangan Lebar (Hor+)
+Fill Screen shows more of the battlefield at the sides instead of stretching the 3D picture, as Dolphin's widescreen does. From the next start of the game.	Penuhi Layar menampilkan medan perang lebih luas ke samping alih-alih menarik gambar 3D, seperti widescreen di Dolphin. Berlaku mulai game dibuka lagi.
+Unstretched HUD (Experimental)	HUD Tidak Ditarik (Eksperimental)
+Fill Screen keeps the HUD, text, menus and movies in their own shape instead of stretching them; bars, fades and screen effects still reach the edges. Off: everything 2D stretches to the screen, as in Dolphin. From the next start of the game.	Penuhi Layar menjaga HUD, teks, menu, dan video dalam bentuk aslinya, tidak ditarik melebar; bar, efek gelap-terang, dan efek layar tetap sampai ke tepi. Mati: semua 2D ditarik ke seluruh layar, seperti di Dolphin. Berlaku mulai game dibuka lagi.
+Choose Fill Screen to use it.	Pilih Penuhi Layar untuk memakainya.
 Show FPS	Tampilkan FPS
 The frame rate in a corner of the game.	Frame rate di pojok layar game.
 VSync	VSync
 Waits for the display: no tearing, a little more delay.	Menunggu layar: gambar tidak sobek, sedikit lebih lambat merespons.
+All 固有奥義 in Battle (Experimental)	Semua 固有奥義 saat battle (Eksperimental)
+The game's own characters carry every 固有奥義 they have learned into battle, as the extra characters do. Press L1+R2 to pick the next one; the touch button and the D-pad option work too. Characters with only one 固有奥義 don't change, and Tadakatsu still switches in his own way. In co-op, player 1's choice counts on both phones. Takes effect the next time the game starts.	Karakter bawaan game membawa semua 固有奥義 yang sudah dipelajari ke battle, seperti karakter tambahan. Tekan L1+R2 untuk memilih yang berikutnya; tombol sentuh dan opsi D-pad juga bisa dipakai. Karakter yang hanya punya satu 固有奥義 tidak berubah, dan Tadakatsu tetap berganti dengan caranya sendiri. Saat Mabar, pilihan pemain 1 berlaku di kedua HP. Berlaku saat game dijalankan berikutnya.
 Window	Jendela
 Borderless Full Screen	Layar Penuh Tanpa Bingkai
 Exclusive Full Screen	Layar Penuh Eksklusif
@@ -176,3 +187,261 @@ Ready to play	Siap dimainkan
 With 	Dengan 
 Installing 	Memasang 
 Version	Versi
+Damaged game file	File game rusak
+The game stopped because it couldn't read this file from your game file (ISO or RVZ):	Game berhenti karena tidak bisa membaca file ini dari file game milikmu (ISO atau RVZ):
+That part of the game file is damaged or missing.	Bagian file game itu rusak atau hilang.
+It is at %d%% of the file.	Letaknya di %d%% dari file.
+This usually means the download or copy didn't finish or got corrupted. The launcher can't repair it: download or copy the game file again, then choose the new one in the Game tab. Dolphin can check a copy (right-click the game > Properties > Verify).	Biasanya ini karena unduhan atau salinannya belum selesai atau rusak. Launcher tidak bisa memperbaikinya: unduh atau salin lagi file game-nya, lalu pilih file yang baru di tab Game. Dolphin bisa memeriksa salinannya (klik kanan game > Properties > Verify).
+The game stopped because a file of the translation patch is missing or damaged:	Game berhenti karena ada file patch terjemahan yang hilang atau rusak:
+Install the patch again in the Patch tab.	Pasang lagi patch-nya di tab Patch.
+The game stopped because one of the game's files is missing or damaged:	Game berhenti karena salah satu file game hilang atau rusak:
+Extract the game again with Dolphin (right-click the game > Extract Entire Disc), or choose your ISO or RVZ in the Game tab.	Ekstrak lagi game-nya dengan Dolphin (klik kanan game > Extract Entire Disc), atau pilih ISO atau RVZ milikmu di tab Game.
+# Kontrol tab (ControlsPage.cs, ControllerMap.cs): the same words as the game's F9 menu (pc_menu.cpp).
+Controls	Kontrol
+Saved in Config.toml and used at the game's next start. The game's own menu (F9 > Controls) has the same settings and changes them right away.	Disimpan di Config.toml dan dipakai saat game dimulai berikutnya. Menu game sendiri (F9 > Kontrol) punya pengaturan yang sama dan langsung mengubahnya.
+The game is running: what you change here is used at its next start.	Game sedang berjalan: yang kamu ubah di sini dipakai saat game dimulai lagi.
+Players	Pemain
+Player %d	Pemain %d
+The keyboard always plays player 1. Choose which gamepad plays each player; the choice is kept.	Keyboard selalu untuk pemain 1. Pilih gamepad untuk tiap pemain; pilihan ini disimpan.
+Automatic (connection order)	Otomatis (urutan sambung)
+None	Tidak ada
+Saved gamepad (not connected)	Gamepad tersimpan (tidak tersambung)
+No gamepad connected.	Tidak ada gamepad yang tersambung.
+Gamepads can't be read here: %s	Gamepad tidak bisa dibaca di sini: %s
+Player 1's gamepad: %s layout (button names below).	Gamepad pemain 1: tata letak %s (nama tombol di bawah).
+Presets	Preset
+Xbox (PC default)	Xbox (bawaan PC)
+PlayStation (as on the PS3)	PlayStation (seperti di PS3)
+Nintendo style (A/B swapped)	Gaya Nintendo (A/B ditukar)
+Keyboard default	Keyboard bawaan
+Xbox: guard on LT, boost on LB, as the PC game has always played. PlayStation: guard on L1, boost on L2, as SB3 on the PS3 and the Android app. Nintendo: A and B where the labels on an Xbox pad say.	Xbox: guard di LT, boost di LB, seperti versi PC selama ini. PlayStation: guard di L1, boost di L2, seperti SB3 di PS3 dan aplikasi Android. Nintendo: A dan B sesuai tulisan di stik Xbox.
+Your presets (the gamepad buttons and the keys)	Preset milikmu (tombol gamepad dan keyboard)
+Load	Muat
+Name	Nama
+Save as Preset	Simpan sebagai Preset
+Preset "%s" saved.	Preset "%s" tersimpan.
+Preset "%s" loaded.	Preset "%s" dimuat.
+Preset "%s" removed.	Preset "%s" dihapus.
+Buttons	Tombol
+Change, then press the gamepad button or the key within 5 seconds (Esc cancels a key). The cross clears a button, the arrow puts back its default.	Ubah, lalu tekan tombol gamepad atau tombol keyboard dalam 5 detik (Esc membatalkan). Tanda silang mengosongkan, panah mengembalikan bawaan.
+Classic	Classic
+Action	Fungsi
+Change	Ubah
+Clear	Kosongkan
+Default	Bawaan
+Change the gamepad button for %s	Ubah tombol gamepad untuk %s
+Clear the gamepad button for %s	Kosongkan tombol gamepad untuk %s
+Default gamepad button for %s	Tombol gamepad bawaan untuk %s
+Change the key for %s	Ubah tombol keyboard untuk %s
+Clear the keys for %s	Kosongkan tombol keyboard untuk %s
+Default keys for %s	Tombol keyboard bawaan untuk %s
+Press a gamepad button…	Tekan tombol gamepad…
+Press a key…	Tekan tombol keyboard…
+No input in 5 seconds: nothing changed.	Tidak ada input dalam 5 detik: tidak ada yang berubah.
+%s and %s both use %s.	%s dan %s sama-sama memakai %s.
+Gamepad: the PC layout (Xbox). Changing a button saves your own map.	Gamepad: tata letak PC (Xbox). Mengubah satu tombol menyimpan peta milikmu sendiri.
+Gamepad: your own map (gamepad_map in Config.toml).	Gamepad: peta milikmu sendiri (gamepad_map di Config.toml).
+Reset All Gamepad Buttons	Reset Semua Tombol Gamepad
+Reset All Keys	Reset Semua Tombol Keyboard
+(stick, below)	(stik, di bawah)
+Not on the gamepad	Tidak di gamepad
+Jump	Lompat
+Skill	Jurus
+Attack	Serang
+Skill 3	Jurus 3
+D-pad Up	D-pad Atas
+D-pad Down	D-pad Bawah
+D-pad Left	D-pad Kiri
+D-pad Right	D-pad Kanan
+L Stick Up	Stik Kiri ke Atas
+L Stick Down	Stik Kiri ke Bawah
+L Stick Left	Stik Kiri ke Kiri
+L Stick Right	Stik Kiri ke Kanan
+R Stick Up	Stik Kanan ke Atas
+R Stick Down	Stik Kanan ke Bawah
+R Stick Left	Stik Kanan ke Kiri
+R Stick Right	Stik Kanan ke Kanan
+A (bottom)	A (bawah)
+✕ Cross (bottom)	✕ Silang (bawah)
+B (bottom)	B (bawah)
+B (right)	B (kanan)
+○ Circle (right)	○ Lingkaran (kanan)
+A (right)	A (kanan)
+X (left)	X (kiri)
+□ Square (left)	□ Kotak (kiri)
+Y (left)	Y (kiri)
+Y (top)	Y (atas)
+△ Triangle (top)	△ Segitiga (atas)
+X (top)	X (atas)
+LS (press)	LS (tekan)
+RS (press)	RS (tekan)
+Left stick press	Tekan stik kiri
+Right stick press	Tekan stik kanan
+Sticks	Stik
+Left stick (move)	Stik kiri (gerak)
+Right stick (camera)	Stik kanan (kamera)
+Gamepad stick	Stik gamepad
+Left stick	Stik kiri
+Right stick	Stik kanan
+Sensitivity	Sensitivitas
+Invert X	Balik X
+Invert Y	Balik Y
+Invert Y (camera up/down)	Balik Y (kamera atas/bawah)
+Test	Tes
+Gamepad and keyboard, as the game reads them (the keyboard while this window is in front).	Gamepad dan keyboard, seperti dibaca game (keyboard selama jendela ini di depan).
+No gamepad for this player: the keyboard only.	Pemain ini tidak punya gamepad: hanya keyboard.
+No gamepad for this player.	Pemain ini tidak punya gamepad.
+Tabs	Tab
+Test view	Tampilan tes
+None saved yet: give the buttons as they are now a name below.	Belum ada yang disimpan: beri nama untuk tombol yang sekarang di bawah.
+Player 1 has no gamepad now; the button names below are a %s pad's.	Pemain 1 belum punya gamepad; nama tombol di bawah mengikuti gamepad %s.
+# Mods (.sb3umod): the Android app's texts (ModsPage, Mods, ModLayer, TexturePacks), then the PC's own
+Not a mod package (.sb3umod), or it is damaged.	Bukan paket mod (.sb3umod), atau file-nya rusak.
+The mod package is damaged: a file is missing in it.	Paket mod rusak: ada file yang hilang di dalamnya.
+The mod package is damaged.	Paket mod rusak.
+%s only comes from the Mod Library. Install it there.	%s hanya tersedia di Mod Library. Pasang dari sana.
+%s has no signature. Install it from the Mod Library.	%s tidak punya tanda tangan. Pasang dari Mod Library.
+%s was changed or damaged after it was signed. Install it again from the Mod Library.	%s berubah atau rusak setelah ditandatangani. Pasang lagi dari Mod Library.
+%s is signed with a key this SB3Utage doesn't know. Update SB3Utage.	%s ditandatangani dengan kunci yang tidak dikenal SB3Utage ini. Perbarui SB3Utage.
+This mod needs a newer SB3Utage.	Mod ini butuh SB3Utage versi yang lebih baru.
+This mod is for another game, not Sengoku Basara 3 Utage (S3HJ08).	Mod ini untuk game lain, bukan Sengoku Basara 3 Utage (S3HJ08).
+Needs SB3Utage %s or newer.	Butuh SB3Utage %s atau yang lebih baru.
+Made only for: %s.	Hanya dibuat untuk: %s.
+Can't be on together with %s.	Tidak bisa nyala bersama %s.
+Needs the mod %s, turned on.	Butuh mod %s dalam keadaan nyala.
+Needs %s below it in the list.	Butuh %s di bawahnya dalam daftar.
+The patch's %s is damaged. Install the patch again.	File %s dari patch rusak. Pasang lagi patch-nya.
+The mod %s has no %s: this mod is for another version of it.	Mod %s tidak punya %s: mod ini untuk versi lainnya.
+This mod is for another version of %1$s: %2$s is different in it.	Mod ini untuk versi lain dari %1$s: %2$s di situ berbeda.
+Made for %1$s %2$s. You have %3$s, and what this mod changes is different in it.	Dibuat untuk %1$s %2$s. Yang terpasang %3$s, dan bagian yang diubah mod ini berbeda di situ.
+Update %s first.	Perbarui %s dulu.
+The mod needs an update from its maker.	Mod ini perlu diperbarui oleh pembuatnya.
+Your game's %s has no %s: the mod is for another version of the game.	File %s di game-mu tidak punya %s: mod ini untuk versi game lain.
+Your game's %s isn't the original disc's, so the mod can't be put on it.	File %s di game-mu bukan dari disc asli, jadi mod tidak bisa dipasang.
+Not enough space: the mod needs %.0f MB, %.0f MB is free.	Ruang tidak cukup: mod butuh %.0f MB, yang kosong %.0f MB.
+Off: 	Mati: 
+Partly overridden by %s.	Sebagian ditimpa oleh %s.
+Changes a part the translation also changes: the mod's is used there.	Mengubah bagian yang juga diubah terjemahan: di situ yang dipakai milik mod.
+ (%d parts)	 (%d bagian)
+⚠ for the Japanese game	⚠ untuk game Jepang
+⚠ for the Indo patch	⚠ untuk patch Indo
+⚠ %s was made for the Japanese game: %d of its textures are ones the patch in use redrew, so they can't show here.	⚠ %s dibuat untuk game Jepang: %d teksturnya digambar ulang oleh patch yang dipakai, jadi tidak bisa tampil di sini.
+⚠ %s was made for the Indo patch: %d of its textures are the patch's own and show only with it on.	⚠ %s dibuat untuk patch Indo: %d teksturnya milik patch itu dan hanya tampil bila patch itu menyala.
+Its textures were made for the Japanese game: %d can't show on this patch.	Teksturnya dibuat untuk game Jepang: %d tidak bisa tampil di patch ini.
+Its textures were made for the Indo patch: %d show only with it on.	Teksturnya dibuat untuk patch Indo: %d hanya tampil bila patch itu menyala.
+Its textures were made for %s; the game plays %s.	Teksturnya dibuat untuk %s; game memakai %s.
+the Japanese game	game Jepang
+The game stopped because a file the mods made is missing or damaged:	Game berhenti karena ada file buatan mod yang hilang atau rusak:
+It is made again from your mods at the next start. If it happens again, turn the mods off in the Mods tab.	File itu dibuat lagi dari mod-mu saat game dimulai lagi. Kalau terjadi lagi, matikan mod di tab Mod.
+Mods	Mod
+Characters, weapons and textures made by players. Tick the ones to play and put them in order: the higher one wins when two change the same part. They are laid over your game and the patch in use when the game starts; your game file isn't changed.	Karakter, senjata, dan tekstur buatan pemain. Centang yang mau dipakai lalu urutkan: yang lebih atas menang bila dua mod mengubah bagian yang sama. Mod dipasang di atas game dan patch yang dipakai saat game dimulai; file game-mu tidak diubah.
+(Loose files)	(File lepas)
+%d of them are also in your mods, so the mods' are used.	%d di antaranya juga ada di mod-mu, jadi milik mod yang dipakai.
+Patch textures: 	Tekstur patch: 
+No mods installed yet.	Belum ada mod terpasang.
+Off	Mati
+On	Nyala
+by 	oleh 
+Update · 	Update · 
+Available	Tersedia
+Changes no game file (textures only).	Tidak mengubah file game (hanya tekstur).
+Changes:	Yang diubah:
+Has its own textures, played while the mod is on.	Punya tekstur sendiri, dipakai selama mod nyala.
+Needs: 	Butuh: 
+Not together with: 	Tidak bisa bersama: 
+For SB3Utage %s and newer.	Untuk SB3Utage %s ke atas.
+License: 	Lisensi: 
+Turn Off	Matikan
+Open	Buka
+Choose a .sb3umod file	Pilih file .sb3umod
+Updates the installed v%s.	Memperbarui v%s yang terpasang.
+Replaces the installed v%s.	Menggantikan v%s yang terpasang.
+It installs, but stays off until the app is updated.	Tetap bisa dipasang, tapi mati sampai aplikasi diupdate.
+Checking the mod…	Mengecek mod…
+The mod couldn't be installed	Mod gagal dipasang
+ is installed and on.	 terpasang dan nyala.
+Preparing mods	Menyiapkan mod
+Start Without Mods	Mulai Tanpa Mod
+Merging… %d of %d files	Menggabungkan… %d dari %d file
+Mods are off for this start	Mod dimatikan untuk kali ini
+%d mods are off: see why in the Mods tab.	%d mod mati: lihat sebabnya di tab Mod.
+Your texture folder	Folder teksturmu
+Mods are kept in %s, extra characters from the Mod Library in %s. A change applies the next time the game starts. You can also drop .sb3umod files on this window.	Mod disimpan di %s, karakter tambahan dari Library Mod di %s. Perubahan berlaku saat game dimulai lagi. File .sb3umod juga bisa diseret ke jendela ini.
+Texture Order	Urutan Tekstur
+The game takes each texture from the first pack below that has it: the mods' textures (top mod first), your texture folder, then the textures of the patch in use.	Game mengambil tiap tekstur dari paket pertama di bawah ini yang memilikinya: tekstur mod (mod teratas dulu), folder teksturmu, lalu tekstur patch yang dipakai.
+%d textures	%d tekstur
+%d covered by a pack above	%d tertimpa paket di atasnya
+Empty. Put texture packs (Dolphin names, tex1_...) in their own folders in %s.	Kosong. Taruh paket tekstur (nama gaya Dolphin, tex1_...) di folder masing-masing di %s.
+%d textures in %d packs	%d tekstur dalam %d paket
+Off: the game doesn't use it.	Mati: game tidak memakainya.
+%d textures that come with the patch in use. They play after the mods and your folder: where both have a texture, yours wins.	%d tekstur bawaan patch yang dipakai. Dipakai sesudah mod dan foldermu: bila keduanya punya tekstur yang sama, milikmu yang menang.
+The online list can't be reached: only the mods on this PC show.	Daftar online tidak bisa dihubungi: hanya mod yang ada di PC ini yang tampil.
+Choose a mod to see what it changes.	Pilih mod untuk melihat apa yang diubahnya.
+Turn On	Nyalakan
+Move Up	Naikkan
+Move Down	Turunkan
+Choose a .sb3umod File…	Pilih File .sb3umod…
+Open Mods Folder	Buka Folder Mod
+Use your texture folder	Pakai folder teksturmu
+Couldn't remove the mod	Mod gagal dihapus
+SB3Utage mod	Mod SB3Utage
+%d mods on	%d mod aktif
+The game starts with the patch alone.	Game dimulai dengan patch saja.
+This SB3Utage.exe has no live preview for Mod Studio. Update SB3Utage for PC.	SB3Utage.exe ini belum punya pratinjau langsung untuk Mod Studio. Update SB3Utage untuk PC.
+The preview profile can't be the game's data folder.	Profil pratinjau tidak boleh berupa folder data game.
+%s isn't empty and isn't a preview profile.	%s tidak kosong dan bukan profil pratinjau.
+The mod could not be put on your game.	Mod tidak bisa dipasang ke game-mu.
+Co-op	Mabar
+Early access	Early access
+Coming soon	Segera hadir
+The file is still locked	File masih dikunci
+Open to everybody from %s	Terbuka untuk semua mulai %s
+Open to everybody now. Refresh the list.	Sudah terbuka untuk semua. Muat ulang daftarnya.
+Opens to everybody in %1$d days (%2$s)	Terbuka untuk semua dalam %1$d hari (%2$s)
+Opens to everybody in %1$d hours (%2$s)	Terbuka untuk semua dalam %1$d jam (%2$s)
+Opens to everybody in less than 2 hours (%s)	Terbuka untuk semua kurang dari 2 jam lagi (%s)
+Members can install it earlier. From that day on it is free for everybody.	Member bisa memasangnya lebih awal. Mulai hari itu gratis untuk semua orang.
+No early access mods right now.	Belum ada mod early access saat ini.
+Early access mods are for members. Enter your code to see them.	Mod early access hanya untuk member. Masukkan kodemu untuk melihatnya.
+Change the code	Ganti kode
+Enter the code	Masukkan kode
+Members install mods before they open to everybody. Your code is on the Membership page of the website.	Member bisa memasang mod sebelum dibuka untuk umum. Kodemu ada di halaman Membership di website.
+Use this code	Pakai kode ini
+That isn't an early access code.	Itu bukan kode early access.
+This is a membership code. Enter it on the Membership page of the website, then make an app code (it starts with SB3-) there.	Ini kode membership. Masukkan di halaman Membership di web, lalu buat kode aplikasi (diawali SB3-) di sana.
+Open the Membership page	Buka halaman Membership
+Remove the code	Hapus kode
+The early access code is wrong, or the membership has ended.	Kode early access salah, atau membership-nya sudah berakhir.
+The mod library has another version now. Refresh the list and try again.	Library Mod sekarang punya versi lain. Muat ulang daftarnya, lalu coba lagi.
+This early access code is used on another phone or PC. Make a new one on the Membership page.	Kode early access ini sudah dipakai di HP atau PC lain. Buat kode baru di halaman Membership.
+Early access: %d mods in the list.	Early access: %d mod ada di daftar.
+Search mods, characters, authors	Cari mod, karakter, pembuat
+Fits my game	Cocok untuk game-ku
+Updates	Update
+Reading the mod library…	Membaca Library Mod…
+The mod library isn't read yet.	Library Mod belum dibaca.
+No mod library is set yet: these are the online list's mods.	Library Mod belum diatur: ini mod dari daftar online.
+The mod library (%s) can't be reached: the list from %s shows.	Library Mod (%s) tidak bisa dihubungi: yang tampil daftar dari %s.
+The mod library (%s) can't be read: %s	Library Mod (%s) tidak bisa dibaca: %s
+%d mods from %s · %s	%d mod dari %s · %s
+Refreshing…	Memuat ulang…
+Your game: %s. "Fits my game" shows the mods made for it.	Game-mu: %s. "Cocok untuk game-ku" menampilkan mod yang dibuat untuknya.
+Updates (%d)	Update (%d)
+The library has no mods yet.	Library Mod belum punya mod.
+No mod matches.	Tidak ada mod yang cocok.
+%d of %d shown: search to find the others.	%d dari %d ditampilkan: cari untuk menemukan yang lain.
+Update available: v%s → v%s	Ada update: v%s → v%s
+Update SB3Utage to install it.	Update SB3Utage untuk memasangnya.
+It installs, but may not play with the patch in use.	Tetap bisa dipasang, tapi mungkin tidak jalan dengan patch yang dipakai.
+Characters: 	Karakter: 
+Kind: 	Jenis: 
+Versions:	Versi:
+Installed: 	Terpasang: 
+The mod library sent too much.	Library Mod mengirim data terlalu besar.
+The mod library answered 	Library Mod menjawab 
+Not a mod library.	Bukan Library Mod.
+The mod library needs a newer SB3Utage.	Library Mod butuh SB3Utage versi yang lebih baru.
+The download is %s v%s, not the %s v%s the list names.	Unduhan ini %s v%s, bukan %s v%s seperti di daftar.
+1 mod has an update in the Mod Library below.	Ada update untuk 1 mod di Library Mod di bawah.
+%d mods have an update in the Mod Library below.	Ada update untuk %d mod di Library Mod di bawah.
+Mod Library	Library Mod

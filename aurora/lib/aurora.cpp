@@ -351,6 +351,8 @@ void frame_worker_main() noexcept {
 #if defined(__linux__)
   // Named for profilers and /proc (BASARA_PROFILE_THREAD=FrameWorker samples this thread).
   pthread_setname_np(pthread_self(), "FrameWorker");
+#elif defined(_WIN32)
+  set_current_thread_name(L"FrameWorker");
 #endif
 
 #ifdef AURORA_ENABLE_GX
@@ -2283,6 +2285,18 @@ bool wait_for_frame_worker_for(std::chrono::microseconds timeout) noexcept {
   return wait_for_frame_worker_private_for(FrameWorkerPhase::Done, timeout);
 }
 std::recursive_mutex& renderer_gpu_mutex() noexcept { return g_rendererGpuMutex; }
+void set_current_thread_name(const wchar_t* name) noexcept {
+#if defined(_WIN32)
+  using SetThreadDescriptionFn = HRESULT(WINAPI*)(HANDLE, PCWSTR);
+  static const auto set = reinterpret_cast<SetThreadDescriptionFn>(
+      reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription")));
+  if (set != nullptr) {
+    set(GetCurrentThread(), name);
+  }
+#else
+  (void)name;
+#endif
+}
 void submit_staging_commands(const wgpu::CommandBuffer& commands) {
   std::lock_guard submitLock(g_queueSubmitMutex);
   webgpu::g_queue.Submit(1, &commands);

@@ -5,20 +5,30 @@ namespace SB3Utage.Launcher;
 /// <summary>
 /// What the launcher tells the game before it starts, through Config.toml and the environment, as the Android
 /// app's AppFiles.writeConfig and GameActivity do: the data folder (SB3UTAGE_DATA_DIR), the game file ([paths]
-/// dvd_root), the patch in use laid over it ([paths] overlay_roots: the player's other roots stay, after it), and a
-/// patch's own textures (BASARA_TEXTURE_PACKS, with [video] texture_replacements on while that patch is used).
+/// dvd_root), the mods' merged layer and the patch in use laid over it ([paths] overlay_roots = [layer, patch]: the
+/// player's other roots stay, after them), and the texture packs in their order (BASARA_TEXTURE_PACKS: the mods', the
+/// player's own folder, the patch's; [video] texture_replacements on while a mod or the patch brings textures).
 /// </summary>
 public sealed class GameSetup
 {
     public RuntimeLayout Layout { get; }
     public PatchStore Patches { get; }
     public LauncherSettings Settings { get; }
+    /// <summary>The installed mods (.sb3umod) and the layer merged from the ticked ones.</summary>
+    public ModStore Mods { get; }
+    /// <summary>The texture packs the game plays, in their order.</summary>
+    public TexturePacks Textures { get; }
+    /// <summary>The member's code for the mod library's early access.</summary>
+    public EarlyAccess Early { get; }
 
     public GameSetup(RuntimeLayout layout, LauncherSettings settings)
     {
         Layout = layout;
         Settings = settings;
         Patches = new PatchStore(layout.PatchDir);
+        Mods = new ModStore(this, layout.ModsDir, layout.OwnModsDir);
+        Textures = new TexturePacks(this);
+        Early = new EarlyAccess(layout.EarlyPath);
     }
 
     // --- the game file ------------------------------------------------------------------------------
@@ -90,15 +100,22 @@ public sealed class GameSetup
         Settings.Save();
     }
 
-    /// <summary>Whether `root` (as Config.toml names it) is one of the launcher's patch folders.</summary>
+    /// <summary>Whether `root` (as Config.toml names it) is one of the launcher's patch folders or a mods layer.</summary>
     private bool IsManaged(string root)
     {
         try
         {
-            var full = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Layout.ConfigPath)!, root));
-            var dir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Layout.PatchDir));
-            return string.Equals(Path.TrimEndingDirectorySeparator(full), dir, StringComparison.OrdinalIgnoreCase)
-                   || full.StartsWith(dir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Layout.ConfigPath)!, root)));
+            foreach (var managed in Mods.LayerDirs.Prepend(Layout.PatchDir))
+            {
+                var dir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(managed));
+                if (string.Equals(full, dir, StringComparison.OrdinalIgnoreCase)
+                    || full.StartsWith(dir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
         catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
         {
@@ -117,35 +134,64 @@ public sealed class GameSetup
         var before = config.ToString();
         var environment = new Dictionary<string, string>();
         var active = ActivePatch();
+        // The mods' layer for the ticked mods on this patch, when it is made (Play prepares it first). Anything wrong
+        // with the mods leaves them out, never the game unplayable.
+        ModStore.Plan? plan = null;
+        string? layer = null;
+        try
+        {
+            plan = Mods.MakePlan();
+            layer = Mods.OverlayRoot(plan);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException)
+        {
+            plan = null;
+            layer = null;
+        }
 
-        // [paths] overlay_roots: the patch in use first (the runtime gives the first root the highest priority),
-        // then the player's own roots; the launcher's other patch folders never.
+        // [paths] overlay_roots: the mods' layer, then the patch in use (the runtime gives the first root the highest
+        // priority), then the player's own roots; the launcher's other patch folders and older layers never.
         var hadRoots = config.GetRaw("paths", "overlay_roots") != null;
         var roots = config.GetStringList("paths", "overlay_roots").Where(r => !IsManaged(r)).ToList();
         if (active != null) roots.Insert(0, Path.GetFullPath(Patches.Root(active.Id)));
+        if (layer != null) roots.Insert(0, Path.GetFullPath(layer));
         if (roots.Count > 0) config.Set("paths", "overlay_roots", ConfigToml.QuoteList(roots));
         else if (hadRoots) config.Remove("paths", "overlay_roots");
 
-        // A patch with its own textures (format 2): the index needs texture replacement on, Custom Textures or not.
-        var textures = active != null ? Patches.Textures(active.Id) : null;
-        if (textures != null)
+        // Texture packs, first wins (TexturePacks.Layers, the Android app's order): the mods' (top mod first), the
+        // player's own folder while they have texture replacement on, the patch's. Textures a mod or the patch brings
+        // need the index on, the player's setting or not.
+        var playerTextures = Textures.PlayerTexturesOn(config);
+        var packs = Textures.Layers(plan, config);
+        if (packs.Any(p => p.Kind != TextureNames.Kind.Folder))
         {
-            var playerTextures = Settings.Restore.TryGetValue("video.texture_replacements", out var kept)
-                ? kept == "true"
-                : config.GetBool("video", "texture_replacements") ?? false;
             if (!playerTextures)
             {
                 Override(config, "video", "texture_replacements", "true");
-                // Dumps follow replacement in the runtime: the player's dumps stay off while only the patch's textures are on.
+                // Dumps follow replacement in the runtime: the player's dumps stay off while only these textures are on.
                 Override(config, "video", "texture_dumps", "false");
             }
-            // The patch's textures first, then the player's own texture folder when they turned it on themselves.
-            environment["BASARA_TEXTURE_PACKS"] = textures + "\n" + (playerTextures ? Layout.TextureDir + "\n" : "");
+            environment["BASARA_TEXTURE_PACKS"] = TextureNames.EnvValue(packs);
         }
         else
         {
             RestoreOverrides(config);
         }
+
+        // Save states belong to the patch they were made with (the game's menu, F9 > Save States), "<id> <version>" or
+        // "none", as the Android app names it, with "+m:<first 8 of the layer key>" after it while mods are played
+        // (Mods.stateTag); the in-game menu speaks the launcher's language.
+        var modsTag = plan != null ? Mods.StateTag(plan) : "";
+        // Co-op compares the mods and names them to both players (netplay_compat.cpp), as Mods.playedNames on Android.
+        if (modsTag.Length > 0) environment["BASARA_MODS"] = Mods.PlayedNames(plan!);
+        // A game file with a translation in it: the mods' names show as with the patch in the launcher (utage_roster.cpp).
+        environment["BASARA_DISC_LANGUAGE"] = plan != null ? Mods.TranslatedDisc(plan) : "";
+        environment["BASARA_MODS_SET"] = modsTag.Length > 0 ? Mods.PlayedSet(plan!) : "none";  // exactly, for the other device
+        // The mods by their shown names, also those that aren't played: the game's menu names the character a save state needs.
+        environment["BASARA_MOD_NAMES"] = Mods.ShownNames();
+        environment["BASARA_STATE_PATCH"] = (active == null ? "none" : active.Id + " " + (active.Version.Length > 0 ? active.Version : "?")) + modsTag;
+        environment["SB3UTAGE_LANG"] = Tr.Current == Tr.Language.Indonesian ? "id" : "en";
+        if (UpdateCheck.InstalledVersion(Layout) is { } version) environment["BASARA_APP_VERSION"] = version;
 
         if (config.ToString() != before) config.Save();
         Settings.Save();
@@ -200,7 +246,7 @@ public sealed class GameSetup
     /// Writes Config.toml and starts the game; thrown with why when it can't. `exited` (any thread) is told when it
     /// ends, however soon: it is listened for before the program starts.
     /// </summary>
-    public Process Launch(Action<Process>? exited = null)
+    public Process Launch(Action<Process>? exited = null, bool coop = false)
     {
         var problem = LaunchProblem();
         if (problem != null) throw new PatchException(problem);
@@ -211,9 +257,19 @@ public sealed class GameSetup
             WorkingDirectory = Path.GetDirectoryName(Layout.GameExe!)!,
         };
         start.Environment.Remove("BASARA_TEXTURE_PACKS");
+        start.Environment.Remove("BASARA_MODS");
+        start.Environment.Remove("BASARA_MODS_SET");
+        start.Environment.Remove("BASARA_MOD_NAMES");
+        start.Environment.Remove("BASARA_DISC_LANGUAGE");
+        start.Environment.Remove("BASARA_PC_COOP");
+        if (coop) start.Environment["BASARA_PC_COOP"] = "1";  // the game's menu opens on Co-op (pc_menu.cpp)
         foreach (var (name, value) in environment) start.Environment[name] = value;
         // The data folder the launcher set up (Config.toml, patches): the game uses it, whatever it would find itself.
         start.Environment[RuntimeLayout.DataDirVariable] = Layout.DataDir;
+        // A game file it can't read: the game leaves a note there before it ends (DamagedFile, shown once it closed).
+        var note = DamagedFile.NotePath(Layout);
+        try { File.Delete(note); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        start.Environment["BASARA_DAMAGED_FILE_NOTE"] = note;
         var process = new Process { StartInfo = start, EnableRaisingEvents = exited != null };
         if (exited != null) process.Exited += (_, _) => exited(process);
         if (!process.Start()) throw new PatchException(Tr.T("The game didn't start."));
@@ -233,8 +289,14 @@ public sealed class GameSetup
         public float ResolutionScale = 1f;
         /// <summary>0 original 4:3, 1 16:9, 2 fill the window (DisplaySettings).</summary>
         public int Aspect = 2;
+        /// <summary>Fill on a screen wider than 16:9: more at the sides instead of a stretched picture (real_widescreen, on unless false).</summary>
+        public bool WiderView = true;
+        /// <summary>Fill with Wider View: the HUD, text and menus keep their own shape (fill_2d).</summary>
+        public bool UnstretchedHud;
         public bool ShowFps;
         public bool VSync;
+        /// <summary>The game's own characters carry every learned 固有奥義 into the battle (utage_own_ougi.inc; also F9 > Controls).</summary>
+        public bool OwnOugi;
     }
 
     /// <summary>The display settings Config.toml holds, with the runtime's defaults for what it doesn't.</summary>
@@ -253,8 +315,11 @@ public sealed class GameSetup
         // aspect_mode, else the older keys as main.cpp reads them: force_16_9 -> 16:9, widescreen off -> 4:3, else Fill.
         if (int.TryParse(config.GetRaw("video", "aspect_mode"), out var aspect) && aspect is >= 0 and <= 2) o.Aspect = aspect;
         else o.Aspect = config.GetBool("video", "force_16_9") == true ? 1 : config.GetBool("video", "widescreen") == false ? 0 : 2;
+        o.WiderView = config.GetBool("video", "real_widescreen") ?? true;
+        o.UnstretchedHud = config.GetBool("video", "fill_2d") ?? false;
         o.ShowFps = config.GetBool("video", "show_fps") ?? false;
         o.VSync = config.GetBool("video", "vsync") ?? false;
+        o.OwnOugi = config.GetBool("video", "own_ougi") ?? false;
         return o;
     }
 
@@ -271,9 +336,39 @@ public sealed class GameSetup
             config.Set("video", "resolution_multiplier", o.ResolutionScale.ToString("0.0##", System.Globalization.CultureInfo.InvariantCulture));
         }
         if (o.Aspect != current.Aspect) config.Set("video", "aspect_mode", o.Aspect.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        if (o.WiderView != current.WiderView) config.Set("video", "real_widescreen", ConfigToml.Bool(o.WiderView));
+        if (o.UnstretchedHud != current.UnstretchedHud) config.Set("video", "fill_2d", ConfigToml.Bool(o.UnstretchedHud));
         if (o.ShowFps != current.ShowFps) config.Set("video", "show_fps", ConfigToml.Bool(o.ShowFps));
         if (o.VSync != current.VSync) config.Set("video", "vsync", ConfigToml.Bool(o.VSync));
+        if (o.OwnOugi != current.OwnOugi) config.Set("video", "own_ougi", ConfigToml.Bool(o.OwnOugi));
         config.Save();
+    }
+
+    /// <summary>
+    /// The game started again by itself: it does so into and out of a co-op session (netplay_start.cpp starts the new
+    /// one, then ends). The running game, watched like the one Launch started, or null when none runs.
+    /// </summary>
+    public Process? Restarted(Action<Process> exited)
+    {
+        if (Layout.GameExe == null) return null;
+        foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(Layout.GameExe)))
+        {
+            try
+            {
+                if (string.Equals(process.MainModule?.FileName, Layout.GameExe, StringComparison.OrdinalIgnoreCase) && !process.HasExited)
+                {
+                    process.Exited += (_, _) => exited(process);
+                    process.EnableRaisingEvents = true;
+                    return process;
+                }
+            }
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
+            {
+                // Ended meanwhile, or not ours to look at.
+            }
+            process.Dispose();
+        }
+        return null;
     }
 
     /// <summary>The game's program running now (started by this launcher or not), so its files are in use.</summary>

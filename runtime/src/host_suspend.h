@@ -28,4 +28,8 @@ uint64_t OnRetrace();
 // Total time the game has spent paused: subtracted from the guest's time base.
 uint64_t PausedNanoseconds();
 
+// The PC menu (pc_menu.cpp) holding the game at its frame head: that time is skipped as a pause's is (the
+// guest's time base, and the retrace clock at the next retrace). Any thread.
+void AddPausedNanoseconds(uint64_t ns);
+
 } // namespace HostSuspend

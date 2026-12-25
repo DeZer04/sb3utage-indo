@@ -141,6 +141,58 @@ public sealed class PatchCatalog
         return await Net.GetText(string.IsNullOrEmpty(url) ? CatalogUrl : url, null, cancel).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// A mod in the online list (the Android app's PatchCatalog.OnlineMod): "mods": [{"id", "name", "version", "author",
+    /// "description", "url", "size", "sha256", "app_min", "preview"}].
+    /// </summary>
+    public sealed class OnlineMod
+    {
+        public string Id = "", Name = "", Version = "", Author = "", Description = "", Url = "", AppMin = "";
+        public string? Sha256, Preview;
+        public long Size;
+        /// <summary>A mod only the app may fetch: the list that gives its link (ModLibrary.AppLink).</summary>
+        public string? AppOnlyIndex;
+        /// <summary>Sent with the download, which is then never redirected.</summary>
+        public readonly Dictionary<string, string> Headers = new();
+    }
+
+    /// <summary>The online list's mods (FetchOnline's text): none when it has none or can't be read.</summary>
+    public static List<OnlineMod> Mods(string? json)
+    {
+        var mods = new List<OnlineMod>();
+        if (json == null) return mods;
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("mods", out var list) || list.ValueKind != JsonValueKind.Array)
+            {
+                return mods;
+            }
+            foreach (var o in list.EnumerateArray())
+            {
+                if (o.ValueKind != JsonValueKind.Object || !o.TryGetProperty("url", out _) || !o.TryGetProperty("version", out _)) continue;
+                var m = new OnlineMod { Id = PatchStore.OptString(o, "id", "")! };
+                if (!ModPackage.ValidId(m.Id)) continue;
+                m.Name = PatchStore.OptString(o, "name", m.Id)!;
+                m.Version = PatchStore.OptString(o, "version", "")!;
+                m.Author = PatchStore.OptString(o, "author", "")!;
+                m.Description = PatchStore.OptString(o, "description", "")!;
+                m.Url = PatchStore.OptString(o, "url", "")!;
+                m.Size = PatchStore.OptLong(o, "size");
+                m.Sha256 = PatchStore.OptString(o, "sha256", null);
+                m.AppMin = PatchStore.OptString(o, "app_min", "")!;
+                m.Preview = PatchStore.OptString(o, "preview", null);
+                mods.Add(m);
+            }
+        }
+        catch (JsonException)
+        {
+            // a list this version can't read: the mods on this PC still show
+        }
+        return mods;
+    }
+
     /// <summary>Adds the online list's entries (FetchOnline's text) to `choices`; a list that can't be read adds nothing.</summary>
     public static void Merge(List<Choice> choices, string? json)
     {

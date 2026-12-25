@@ -1,0 +1,47 @@
+SB3Utage {VERSION} - BUILD PEREKAM (PGO) UNTUK TESTER
+====================================================
+
+Ini BUKAN rilis biasa. Build ini adalah "perekam": selama kamu main, game mencatat bagian kode
+mana yang paling sering berjalan (profil PGO). Dari rekaman para tester, versi PC berikutnya
+dioptimalkan supaya lebih cepat di PC kalian.
+
+Karena sambil merekam, build ini LEBIH LAMBAT dari biasanya (FPS bisa turun). Itu normal.
+
+
+CARA PAKAI
+1. Ekstrak zip ini ke folder BARU (jangan timpa folder SB3Utage yang biasa kamu pakai).
+   Jalankan SB3UtageLauncher.exe, pilih file game dan patch seperti biasa, lalu Main.
+   Save dan pengaturan tetap di {DATADIR}, sama dengan versi biasa.
+2. Main 20-30 menit atau lebih dalam SATU sesi. Makin lama makin bagus; jangan sering
+   keluar-masuk game (tiap kali game dibuka, bagian loading ikut terekam lagi).
+   Usahakan ada:
+   - beberapa pertempuran dengan karakter yang berbeda-beda;
+   - menu (pilih karakter, perlengkapan, toko), peta cerita / Penyatuan Negeri;
+   - beberapa cutscene / video.
+   Main seperti biasa saja, tidak perlu sampai tamat.
+3. Tutup game dengan normal (tutup jendelanya). Rekaman juga disimpan otomatis tiap 1 menit,
+   jadi kalau game crash atau ditutup paksa, rekaman sampai menit terakhir tetap aman.
+
+
+DI MANA FILE REKAMANNYA
+- Folder: {DATADIR}\pgo   (biasanya Documents\SB3Utage\pgo)
+- Atau di dalam game: tekan F9 > tab Game > paling bawah, "Perekam PGO" > "Buka Folder PGO".
+  Tombol "Simpan Rekaman Sekarang" di sana menyimpan rekaman saat itu juga.
+- Isinya pasangan file  sb3utage-pgo-<tanggal-jam>-<kode>.profraw  dan  .json,
+  satu pasang untuk tiap sesi main. Semua sesi tersimpan; jangan dihapus atau diganti namanya.
+
+
+KIRIM BALIK
+1. Tutup game dulu.
+2. Klik kanan folder pgo > Send to > Compressed (zipped) folder
+   (atau "Kompres ke file ZIP" di Windows 11).
+3. Kirim file zip itu ke admin (Telegram https://t.me/deoexp), dan sebutkan CPU, kartu grafis
+   dan RAM PC kamu.
+
+File .json berisi jenis CPU, jumlah RAM, versi Windows dan lama sesi main. File .profraw hanya
+berisi hitungan bagian kode game yang berjalan. Tidak ada data pribadi lain.
+
+
+CATATAN
+- Build ini hanya untuk merekam. Setelah selesai, kembali pakai versi biasa.
+- Rekaman dari build lain tidak bisa dipakai: kirim hanya folder pgo dari build ini.

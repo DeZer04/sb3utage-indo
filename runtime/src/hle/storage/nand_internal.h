@@ -26,6 +26,7 @@
 #include <fstream>
 #include <deque>
 #include <map>
+#include <set>
 #include <mutex>
 #include <optional>
 #include <vector>
@@ -147,6 +148,8 @@ enum NANDResult {
     NAND_RESULT_NOTEMPTY = -13,
     NAND_RESULT_OPENFD = -14,
     NAND_RESULT_AUTHENTICATION = -15,
+    // The game takes -2, -3, -4 and -64 for a broken memory and stays in a loop for good (0x807EFDA0). What the host can't
+    // create, write out or remove is "no free block" (-9) to it: the save fails, the game goes on.
     NAND_RESULT_UNKNOWN = -64,
     NAND_RESULT_FATAL_ERROR = -128,
 };
@@ -192,6 +195,13 @@ std::filesystem::path SafeTempPathFor(const std::filesystem::path& hostPath);
 bool DiscardStaleSafeTemp(const std::filesystem::path& tempPath);
 bool IsHostPathOpen(const std::filesystem::path& hostPath);
 int32_t CommitAndCloseFd(const char* who, int32_t fd, bool missingFdIsError);
+
+// Tests: BASARA_NAND_TEST_NOSPACE=n: the storage is full for the game's first n saves, noticed at writing the file (the first
+// save, the fourth ..), at creating it (the second ..) or at closing it (the third ..). True: this step fails now.
+enum class NoSpaceStep { Write, Create, Close };
+bool NandTestNoSpace(NoSpaceStep step, const std::filesystem::path& file);
+// False: closing this file failed, it may be cut short.
+bool NandWrittenWhole(const std::filesystem::path& file);
 
 // Synchronous NAND library entry points (defined in nand_api.cpp); the async
 // wrappers in nand_async.cpp forward to them.

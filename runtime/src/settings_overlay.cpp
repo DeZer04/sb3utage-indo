@@ -22,6 +22,7 @@ extern "C" void UtageRosterDrawHud() noexcept;  // hle/utage_roster.cpp: the ros
 #include "memory.h"
 #include "system_stats.h"
 #include "guest_profiler.h"
+#include "pc_menu.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -110,15 +111,12 @@ bool g_audioMuted = RuntimeConfigFile::AudioMuted(false);
 int32_t g_muteHotkey = RuntimeConfigFile::MuteHotkey(SDL_SCANCODE_BACKSLASH);
 bool g_audioMixWorker = RuntimeConfigFile::AudioMixWorkerEnabled(true);
 bool g_attenuateMusicWhenMediaPlays = RuntimeConfigFile::AttenuateMusicWhenMediaPlays(false);
-int g_frameInterpolationMode = [] {
-    switch (RuntimeConfigFile::FrameInterpolationFps(0)) {
-    case 120:
-        return 1;
-    case 180:
-        return 2;
-    default:
-        return 0;
-    }
+// Pictures drawn in between (120, 180): never tried in Utage, so F10 has no choice for them and a value an older version
+// left in Config.toml is not used (it could not be turned off again). BASARA_FRAME_INTERPOLATION=120/180 for a test.
+const int g_frameInterpolationMode = [] {
+    const char* env = std::getenv("BASARA_FRAME_INTERPOLATION");
+    const std::string_view fps = env != nullptr ? env : "";
+    return fps == "120" ? 1 : fps == "180" ? 2 : 0;
 }();
 int g_displayMode = [] {
     const std::string mode = RuntimeConfigFile::DisplayMode("windowed");
@@ -1239,40 +1237,8 @@ void DrawGraphicsSettings() {
     if (g_displayMode == AURORA_DISPLAY_MODE_EXCLUSIVE) {
         ImGui::TextDisabled(
             "Requests the closest native-resolution display mode to the output frame "
-            "rate (60 Hz, or the frame interpolation target).");
+            "rate (60 Hz).");
     }
-    constexpr std::array<const char*, 3> kFrameInterpolationModes{
-        "Off", "120 FPS", "180 FPS",
-    };
-    const char* currentFrameInterpolationMode =
-        kFrameInterpolationModes[static_cast<size_t>(g_frameInterpolationMode)];
-    bool frameInterpolationModeChanged = false;
-    if (ImGui::BeginCombo("Race frame interpolation (experimental)", currentFrameInterpolationMode)) {
-        for (int mode = 0; mode < static_cast<int>(kFrameInterpolationModes.size()); ++mode) {
-            const bool selected = g_frameInterpolationMode == mode;
-            if (ImGui::Selectable(kFrameInterpolationModes[static_cast<size_t>(mode)], selected)) {
-                g_frameInterpolationMode = mode;
-                frameInterpolationModeChanged = true;
-            }
-            if (selected) {
-                ImGui::SetItemDefaultFocus();
-            }
-        }
-        ImGui::EndCombo();
-    }
-    if (frameInterpolationModeChanged) {
-        const uint32_t targetFps = kFrameInterpolationTargetFps[static_cast<size_t>(g_frameInterpolationMode)];
-        aurora_set_frame_interpolation_fps(targetFps);
-        RuntimeConfigFile::SetFrameInterpolationFps(targetFps);
-        LimitResolutionForFrameRate();
-        if (aurora_get_display_mode() == AURORA_DISPLAY_MODE_EXCLUSIVE) {
-            // Re-apply exclusive mode so the display refresh tracks the new target.
-            aurora_set_display_mode(AURORA_DISPLAY_MODE_EXCLUSIVE);
-        }
-    }
-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 380.0f);
-    ImGui::TextDisabled("Frame interpolation is experimental, you might find visual artifacts");
-    ImGui::PopTextWrapPos();
 #if defined(__APPLE__)
     const bool metalFxSupported = aurora_is_metalfx_spatial_supported();
     ImGui::BeginDisabled(!metalFxSupported);
@@ -1708,7 +1674,10 @@ void DrawPerformanceStats(bool& first, const AuroraPresentTiming& presentTiming)
     }
 }
 
+float g_fpsBarBottom = 0.0f;  // FpsBarBottom
+
 void DrawFpsOverlay() {
+    g_fpsBarBottom = 0.0f;
     // GX timing and the scheduler's idle time are measured only while the stats show (a phone pays
     // for every clock read otherwise).
     AuroraSetGxStatTiming(g_showFps);
@@ -1785,6 +1754,7 @@ void DrawFpsOverlay() {
                                          ImGuiWindowFlags_NoNav |
                                          ImGuiWindowFlags_NoSavedSettings;
     if (ImGui::Begin("FPS Overlay", nullptr, kFlags)) {
+        if (!minimal) g_fpsBarBottom = ImGui::GetWindowPos().y + ImGui::GetWindowHeight();
         // Readable on a phone: text about 3% of the screen's height (ui above).
         UseOverlayFont(OverlayTextFont(), minimal ? s_rowPixels : 13.0f * ui);
         bool first = true;
@@ -2152,6 +2122,12 @@ void DrawTopBar() {
         ImGui::EndMenu();
     }
 
+    // PC: cheats, save states and the game's settings (pc_menu.cpp), F9 as well.
+    if (ImGui::MenuItem("Menu (F9)")) {
+        SetTopBarVisible(false);
+        PcMenu::Open();
+    }
+
     const ImGuiStyle& style = ImGui::GetStyle();
     const float hideWidth = ImGui::CalcTextSize("Hide (F10)").x + style.FramePadding.x * 2.0f;
     const float exitWidth = ImGui::CalcTextSize("X").x + style.FramePadding.x * 2.0f;
@@ -2186,7 +2162,7 @@ bool IsMouseActivity(const SDL_Event& event) {
 // the SDL cursor calls are safe here.
 void UpdateCursorAutoHide() {
     const bool shouldHide =
-        !g_topBarVisible && Clock::now() - g_lastMouseActivity >= kCursorAutoHideDelay;
+        !g_topBarVisible && !PcMenu::WantsCursor() && Clock::now() - g_lastMouseActivity >= kCursorAutoHideDelay;
     if (shouldHide == g_cursorHidden) {
         return;
     }
@@ -2215,7 +2191,8 @@ void PersistDisplayModeIfChanged() {
 
 void ApplyInputBlockState() {
     const bool blocked = controller_mapping_wizard::IsActive() || g_rebind.active ||
-                         g_exitPromptOpen || g_topBarVisible || StartupScreenVisible();
+                         g_exitPromptOpen || g_topBarVisible || StartupScreenVisible() ||
+                         PcMenu::BlocksGameInput();
     PADBlockInput(blocked);
     InputBindings::SetInputBlocked(blocked);
 }
@@ -2282,6 +2259,8 @@ void HandleEvents(const AuroraEvent* events) noexcept {
             g_displayMode = static_cast<int>(aurora_get_display_mode());
             RuntimeConfigFile::SetDisplayMode(std::string(kDisplayModeConfigNames[static_cast<size_t>(g_displayMode)]));
         }
+        // PC: the menu (F9, a gamepad's Guide button), save state keys (F1-F5), pause (F6), screenshot (F12).
+        if (!g_rebind.active) PcMenu::HandleEvent(ev->sdl);
         // F7 / F8: the battle camera closer / farther (cheats.cpp, steps of Android's Camera Distance).
         if (!g_rebind.active && (IsToggleKey(ev->sdl, SDL_SCANCODE_F7) || IsToggleKey(ev->sdl, SDL_SCANCODE_F8))) {
             static constexpr std::array<float, 3> kSteps{1.0f, 1.5f, 2.0f};
@@ -2492,11 +2471,16 @@ void Draw() noexcept {
     UtageRosterDrawHud();
     DrawFpsOverlay();
     DrawTopBar();
+    PcMenu::Draw();  // PC: cheats, save states, pause (pc_menu.cpp)
     DrawExitPrompt();
     controller_mapping_wizard::Draw();
     ApplyInputBlockState();
     DrawStartupScreen();
     DrawBootShaderProgress();
+}
+
+float FpsBarBottom() noexcept {
+    return g_fpsBarBottom;
 }
 
 bool StartupScreenVisible() noexcept {

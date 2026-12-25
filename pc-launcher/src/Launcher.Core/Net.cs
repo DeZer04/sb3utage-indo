@@ -6,13 +6,16 @@ namespace SB3Utage.Launcher;
 /// <summary>The launcher's one HTTP client (Updater.open on Android: redirects followed, 15 s to answer).</summary>
 public static class Net
 {
-    public static readonly HttpClient Client = Create();
+    public static readonly HttpClient Client = Create(true);
 
-    private static HttpClient Create()
+    /// <summary>For requests with a member's code: never redirected, so the code goes to the library itself and nowhere else.</summary>
+    public static readonly HttpClient Direct = Create(false);
+
+    private static HttpClient Create(bool redirects)
     {
         var handler = new SocketsHttpHandler
         {
-            AllowAutoRedirect = true,  // GitHub's downloads redirect to its file host
+            AllowAutoRedirect = redirects,  // GitHub's downloads redirect to its file host
             ConnectTimeout = TimeSpan.FromSeconds(15),
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
         };
@@ -21,13 +24,14 @@ public static class Net
         return client;
     }
 
-    /// <summary>The launcher's version ("0.1.0").</summary>
+    /// <summary>The launcher's version ("1.0.8", or "1.0.8.1" for a hotfix).</summary>
     public static string Version
     {
         get
         {
             var version = typeof(Net).Assembly.GetName().Version;
-            return version == null ? "0" : $"{version.Major}.{version.Minor}.{version.Build}";
+            if (version == null) return "0";
+            return version.Revision > 0 ? $"{version.Major}.{version.Minor}.{version.Build}.{version.Revision}" : $"{version.Major}.{version.Minor}.{version.Build}";
         }
     }
 
@@ -54,8 +58,8 @@ public static class Net
             int x = i < a.Length ? Number(a[i]) : 0, y = i < b.Length ? Number(b[i]) : 0;
             if (x != y) return x > y;
         }
-        // Same numbers: a release is newer than the staging and -dev test builds before it.
-        return (local.Contains("staging") && !remote.Contains("staging")) || (local.Contains("-dev") && !remote.Contains("-dev"));
+        // Same numbers: a release is newer than the staging and -dev test builds and the candidates (-rc) before it.
+        return new[] { "staging", "-dev", "-rc" }.Any(kind => local.Contains(kind) && !remote.Contains(kind));
     }
 
     private static int Number(string part)

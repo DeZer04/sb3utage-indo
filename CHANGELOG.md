@@ -2,6 +2,78 @@
 
 The app shows these under **What's New** (in Indonesian or English, as the app is set). Earlier versions: the [Releases](../../releases) page and What's New in the app.
 
+## PC 1.0.9 (2026-12-25)
+
+### Bahasa Indonesia
+
+#### Baru
+- **Mabar (Beta):** main berdua lewat internet, masing-masing di PC sendiri dengan layar penuh. F9 > Mabar: buat Room Privat dan kirim kodenya, atau Room Publik yang tampil di daftar. Pemain 1 bisa mengeluarkan pemain. Yang dimainkan adalah save pemain 1; save pemain 2 tidak berubah.
+- **Tab Mod di launcher:** cari dan pasang mod dari Library Mod, atau pasang file `.sb3umod` sendiri. Centang mod yang mau dimainkan dan atur urutannya. File game-mu tidak diubah.
+- **Azai Nagamasa (Basara 4 Sumeragi)** dari Library Mod: karakter tambahan dengan tempat sendiri di halaman kedua layar pilih karakter, bisa dipakai kedua pemain.
+- **Ganti 固有奥義 saat bertarung** untuk karakter tambahan: tahan Guard, lalu tekan 固有奥義. Gamepad Xbox: LT + RB. Tata letak PlayStation: L1 + R2. Keyboard: Q + 3. Bisa juga dengan D-pad (F9 > Kontrol).
+- Karakter tambahan bisa dipakai di Tag Mode, dan juga jalan di ISO yang sudah dipatch dengan patch kami (Indonesia 1.3.2 dan 1.4.1, Deskripsi 1.0, Inggris 1.0 dan 1.0.1).
+- Karakter yang akan datang tampil di Library Mod dengan hitung mundur sampai terbuka untuk semua orang. Member bisa memasangnya lebih awal.
+- **Semua 固有奥義 saat battle** (Eksperimental, mati dari awal): karakter bawaan game membawa semua 固有奥義 yang sudah dipelajari. Tekan Guard + 固有奥義 untuk memilih yang berikutnya. Ada di F9 > Kontrol dan di launcher > Pengaturan.
+- **Tab Kontrol** di launcher dan di F9: atur setiap tombol gamepad dan keyboard, preset Xbox / PlayStation / Nintendo, stik, dan gamepad pemain 1 dan 2.
+- **Tes di game** untuk pembuat mod: Mod Studio di Windows bisa menjalankan mod yang sedang dibuat, dan memuat ulang karakter saat bertarung.
+- **Battle lebih mulus:** grafis diproses di thread sendiri.
+- **Monitor lebar (21:9):** gambar 3D tidak lagi ditarik melebar, jadi medan perang terlihat lebih luas ke samping. Atur di launcher > Pengaturan > Pandangan Lebar (Hor+). Di monitor 16:9 tidak ada yang berubah.
+- Kotak dialog disembunyikan di battle 2 pemain. Suara dan pengumuman misi tetap ada. Untuk menampilkannya lagi: F9 > Game > Kotak dialog saat 2 pemain.
+
+#### Diperbaiki
+- Cheat kini berlaku pada nilai yang benar-benar dipakai game: jumlah kill, serangan 9999, lari cepat, Semua Level MAX, Semua Senjata MAX, dan undian 999 kali.
+- Karakter Besar dan Lompat Tinggi: saat dimatikan, karakter kembali seperti semula.
+- Cheat 99 Kotak Hatena tetap 99 setelah menemukan kotak lagi.
+- Semua Level MAX dan Semua Senjata MAX kini juga berlaku untuk karakter tambahan.
+- Buka Semua kini juga membuka Tag Mode.
+- Cutscene 60 FPS tidak lagi mengganggu battle 2 pemain.
+- Kalau penyimpanan PC penuh, game tidak lagi berhenti di halaman menyimpan. Save lama tetap aman, dan kamu bisa menyimpan lagi setelah ada ruang.
+
+#### Masalah yang diketahui
+- Mabar: kedua PC perlu versi SB3Utage, file game, patch, dan mod yang sama. Urutan mod hanya perlu sama kalau dua mod mengubah hal yang sama. Kalau berbeda, game menulis daftar mod pemain 1.
+- Mabar: cheat, save state, jeda, dan kecepatan game mati selama sesi.
+- Save state dari versi lain bisa ditolak. Save biasa tidak terpengaruh.
+- Save state yang dibuat di dalam battle dengan karakter tambahan tidak bisa dimuat lagi setelah karakter itu diperbarui. Save biasa tidak terpengaruh.
+- Di monitor lebar, battle 2 pemain (layar terbagi dan Mabar) masih ditarik melebar.
+- Azai bisa membawa partner Tag Mode, tetapi belum bisa dipilih sebagai partner.
+- Karakter tambahan disimpan terpisah, di `%LOCALAPPDATA%\SB3Utage\Mods`. Folder itu tidak ikut terhapus kalau folder program dihapus.
+- Backup dan impor save belum ada di PC: salin folder `Documents\SB3Utage\NAND`.
+
+### English
+
+#### New
+- **Co-op (Beta):** two players over the internet, each on their own PC and full screen. F9 > Co-op: make a Private Room and send its code, or a Public Room that shows in the list. Player 1 can remove a player. Player 1's save is played; player 2's save is not changed.
+- **Mods tab in the launcher:** find and install mods from the Mod Library, or install a `.sb3umod` file of your own. Tick the mods to play and set their order. Your game file isn't changed.
+- **Azai Nagamasa (Basara 4 Sumeragi)** from the Mod Library: an extra character with a place of his own on the second page of the character select, for both players.
+- **Switch 固有奥義 in battle** for extra characters: hold Guard, then press 固有奥義. Xbox gamepad: LT + RB. PlayStation layout: L1 + R2. Keyboard: Q + 3. The D-pad can do it too (F9 > Controls).
+- Extra characters can be used in Tag Mode, and they also run on an ISO patched with one of our patches (Indonesian 1.3.2 and 1.4.1, Deskripsi 1.0, English 1.0 and 1.0.1).
+- Characters that are coming show in the Mod Library with the days left until they open to everybody. Members can install them earlier.
+- **All 固有奥義 in Battle** (Experimental, off at first): the game's own characters carry every 固有奥義 they have learned. Press Guard + 固有奥義 to pick the next one. It is in F9 > Controls and in the launcher > Settings.
+- **Controls tab** in the launcher and in F9: every gamepad button and key, Xbox / PlayStation / Nintendo presets, the sticks, and the gamepads of player 1 and 2.
+- **Test in game** for mod makers: Mod Studio on Windows can run the mod you are making and reload a character during a battle.
+- **Smoother battles:** graphics run on a thread of their own.
+- **Wide monitors (21:9):** the 3D picture is no longer stretched, so you see more of the battlefield at the sides. Set it in the launcher > Settings > Wider View (Hor+). Nothing changes on a 16:9 monitor.
+- The talk box is hidden in 2-player battles. Voices and mission announcements stay. To show it again: F9 > Game > Talk Box with 2 Players.
+
+#### Fixed
+- Cheats now act on the values the game really uses: kill count, attack 9999, fast dash, Max All Levels, Max All Weapons and the 999 lottery draws.
+- Big Character and High Jump: when switched off, the character is as before again.
+- The 99 Hatena Boxes cheat stays at 99 when you find another box.
+- Max All Levels and Max All Weapons now count for extra characters too.
+- Unlock All opens Tag Mode too.
+- Cutscene 60 FPS no longer disturbs 2-player battles.
+- When the PC's disk is full, the game no longer stops on the saving page. The old save stays safe, and you can save again once there is room.
+
+#### Known issues
+- Co-op: both PCs need the same SB3Utage version, game file, patch and mods. The order only has to match for mods that change the same thing. If they differ, the game shows player 1's list.
+- Co-op: cheats, save states, pause and game speed are off during a session.
+- A save state from another version may be refused. Normal saves are not affected.
+- A save state made inside a battle with an extra character can't be loaded any more after that character is updated. Normal saves are not affected.
+- On a wide monitor, battles with 2 players (split screen and co-op) are still stretched.
+- Azai can bring a Tag Mode partner, but can't be chosen as one yet.
+- Extra characters are kept apart, in `%LOCALAPPDATA%\SB3Utage\Mods`. Deleting the program's folder leaves that folder.
+- Saving and importing a save backup is not on PC yet: copy the folder `Documents\SB3Utage\NAND`.
+
 ## 1.0.9 — Mabar 2 pemain, Library Mod, halaman awal baru (2026-12-26)
 
 ### Bahasa Indonesia
