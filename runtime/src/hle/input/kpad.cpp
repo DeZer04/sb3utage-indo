@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 
@@ -243,6 +244,19 @@ void WriteUnifiedStatus(uint32_t addr, const WiiRemoteInput::KpadSample* sample)
     }
 }
 
+// The arrows of a 固有奥義 switch press (WiiRemoteInput::kClRosterSwitch) as last read, for the roster code. They are taken
+// off here, behind the session's exchange and the replay, so every device of a session does the same with them.
+std::array<std::atomic<uint32_t>, 4> g_rosterArrows{};
+void TakeRosterSwitch(uint32_t chan, WiiRemoteInput::KpadSample& sample) {
+    constexpr uint32_t kArrows = 0x0001u | 0x0002u | 0x4000u | 0x8000u;  // WPAD_CL_BUTTON up, left, down, right
+    uint32_t arrows = 0;
+    if ((sample.clHold & WiiRemoteInput::kClRosterSwitch) != 0) {
+        arrows = sample.clHold & kArrows;
+        sample.clHold &= ~(kArrows | WiiRemoteInput::kClRosterSwitch);
+    }
+    if (chan < g_rosterArrows.size()) g_rosterArrows[chan].store(arrows, std::memory_order_relaxed);
+}
+
 // Neutral sticks and no buttons while an overlay owns input; the remote stays connected.
 bool ReadSample(uint32_t chan, WiiRemoteInput::KpadSample& sample) {
     if (FrameInput::Active()) {
@@ -252,6 +266,7 @@ bool ReadSample(uint32_t chan, WiiRemoteInput::KpadSample& sample) {
             return false;
         }
         sample = remote.sample;
+        TakeRosterSwitch(chan, sample);
         return true;
     }
     if (!WiiRemoteInput::ReadKpadSample(chan, sample)) {
@@ -268,10 +283,15 @@ bool ReadSample(uint32_t chan, WiiRemoteInput::KpadSample& sample) {
         sample.clRStickRaw[0] = sample.clRStickRaw[1] = 0;
         sample.clTriggerL = sample.clTriggerR = 0;
     }
+    TakeRosterSwitch(chan, sample);
     return true;
 }
 
 } // namespace
+
+uint32_t KPAD_HLE_RosterArrows(uint32_t chan) {
+    return chan < g_rosterArrows.size() ? g_rosterArrows[chan].load(std::memory_order_relaxed) : 0u;
+}
 
 // KPADRead: fills KPADStatus[0] for `chan` from the Bluetooth remote, returns the entry count.
 extern "C" int32_t KPAD__Read_HLE(uint32_t chan, uint32_t statusPtr, uint32_t count)

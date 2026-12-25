@@ -8,8 +8,9 @@
 namespace CpuBoost {
 
 // Called on the game thread once per presented frame with the frame's work, idle waits excluded.
+// thirtyFps: the scene draws 30 pictures a second, so the system may take longer for each (less heat).
 // The first call sets up the thread (affinity, hint session); BASARA_CPU_BOOST=0 turns both off.
-void ReportFrameWork(uint64_t workNanos);
+void ReportFrameWork(uint64_t workNanos, bool thirtyFps);
 
 // Sustained Performance while playing: false lets every thread run anywhere and closes the hint
 // session; true pins and hints again. Applied on the game thread at its next frame.

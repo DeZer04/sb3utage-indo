@@ -21,6 +21,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -189,6 +190,7 @@ static wgpu::Limits g_cachedLimits;
 // Advanced once per logical frame in the seal prologue, under the renderer GPU mutex and with the
 // producer blocked, so every later reader sees a value that no longer moves.
 static uint32_t g_frameIndex = UINT32_MAX;
+static void log_soft_edge_frame();  // AURORA_SOFT_EDGE_LOG
 wgpu::BindGroupLayout g_staticBindGroupLayout;
 wgpu::BindGroup g_staticBindGroup;
 wgpu::BindGroupLayout g_uniformBindGroupLayout;
@@ -231,6 +233,8 @@ struct RenderPass {
   // The resolve destination outlives the frame with no re-issue path (one-shot
   // bake), so this pass may not drop draws even in skip-unready-pipelines mode.
   bool requireReadyPipelines = false;
+  // Its depth attachment is read-only and bound as group 3 (begin_soft_depth_pass).
+  bool softDepth = false;
   bool resolveHalfScale = false;
   bool resolveCopyFilterActive = false;
   bool resolveForceOpaqueAlpha = false;
@@ -1590,6 +1594,7 @@ void abort_frame() noexcept {
   for (auto& array : gx::g_gxState.arrays) {
     array.cachedRange = {};
   }
+  ++gx::g_vtxArrayEpoch;
   webgpu::clear_present_source_override();
   end_pipeline_frame();
 }
@@ -1753,8 +1758,10 @@ static void end_batch_impl(const wgpu::CommandEncoder& cmd, bool advanceFrame) {
   for (auto& array : gx::g_gxState.arrays) {
     array.cachedRange = {};
   }
+  ++gx::g_vtxArrayEpoch;
   end_pipeline_frame();
   if (advanceFrame) {
+    log_soft_edge_frame();
     ++g_frameIndex;
   }
 }
@@ -1762,6 +1769,111 @@ static void end_batch_impl(const wgpu::CommandEncoder& cmd, bool advanceFrame) {
 void end_frame(const wgpu::CommandEncoder& cmd) { end_batch_impl(cmd, true); }
 
 void end_batch(const wgpu::CommandEncoder& cmd) { end_batch_impl(cmd, false); }
+
+// Soft depth passes of the frame being recorded, and totals for the log (aurora_gx_soft_edge_stats).
+static uint32_t g_softPassFrame = UINT32_MAX;
+static uint32_t g_softPassesInFrame = 0;
+static std::atomic<uint32_t> g_softPassTotals[7]{};  // soft passes, passes added by splits, draws refused, frames with one; SoftCount
+
+bool in_soft_depth_pass() noexcept {
+  return g_currentRenderPass < g_renderPasses.size() && g_renderPasses[g_currentRenderPass].softDepth;
+}
+
+static void set_soft_depth_pass(bool soft) {
+  auto& current = g_renderPasses[g_currentRenderPass];
+  const bool drawn = std::any_of(current.commands.begin(), current.commands.end(),
+                                 [](const Command& command) { return command.type == CommandType::Draw; });
+  // A pass that starts with a depth clear writes depth even when nothing is drawn in it.
+  if (!drawn && !(soft && current.clearDepth)) {
+    current.softDepth = soft;
+    return;
+  }
+  RenderPass next{
+      .colorView = current.colorView,
+      .resolveView = current.resolveView,
+      .depthView = current.depthView,
+      .copySourceTexture = current.copySourceTexture,
+      .copySourceView = current.copySourceView,
+      .copySourceDepthView = current.copySourceDepthView,
+      .targetSize = current.targetSize,
+      .msaaSamples = current.msaaSamples,
+      .clearColor = false,
+      .clearDepth = false,
+      .requireReadyPipelines = current.requireReadyPipelines,
+      .softDepth = soft,
+  };
+  push_render_pass(std::move(next));
+  ++g_currentRenderPass;
+  push_command(CommandType::SetViewport, Command::Data{.setViewport = g_cachedViewport});
+  push_command(CommandType::SetScissor, Command::Data{.setScissor = g_cachedScissor});
+  g_softPassTotals[1].fetch_add(1, std::memory_order_relaxed);
+}
+
+bool begin_soft_depth_pass() {
+  if (!has_current_render_pass() || g_inOffscreen) {
+    return false;
+  }
+  if (g_softPassFrame != g_frameIndex) {
+    g_softPassFrame = g_frameIndex;
+    g_softPassesInFrame = 0;
+  }
+  if (g_softPassesInFrame >= MaxSoftDepthPasses) {
+    g_softPassTotals[2].fetch_add(1, std::memory_order_relaxed);
+    return false;
+  }
+  if (g_softPassesInFrame++ == 0) {
+    g_softPassTotals[3].fetch_add(1, std::memory_order_relaxed);
+  }
+  g_softPassTotals[0].fetch_add(1, std::memory_order_relaxed);
+  set_soft_depth_pass(true);
+  return true;
+}
+
+void end_soft_depth_pass() {
+  if (in_soft_depth_pass()) {
+    set_soft_depth_pass(false);
+  }
+}
+
+void count_soft_edge(SoftCount what) noexcept {
+  g_softPassTotals[static_cast<uint32_t>(what)].fetch_add(1, std::memory_order_relaxed);
+}
+
+// AURORA_SOFT_EDGE_LOG=1: every 600 frames what of the soft edges ran in them, roster character or not. No depth is ever copied for
+// them (the pass reads its own attachment), so the passes added are the whole cost beside the shader.
+static void log_soft_edge_frame() {
+  static const bool s_on = [] {
+    const char* v = std::getenv("AURORA_SOFT_EDGE_LOG");
+    return v != nullptr && std::strcmp(v, "0") != 0;
+  }();
+  if (!s_on) {
+    return;
+  }
+  static uint32_t s_last[7], s_most[7], s_frames, s_touched, s_draws;
+  bool touched = false;
+  for (uint32_t i = 0; i < 7; ++i) {
+    const uint32_t now = g_softPassTotals[i].load(std::memory_order_relaxed);
+    s_most[i] = std::max(s_most[i], now - s_last[i]);
+    touched |= now != s_last[i];
+    s_last[i] = now;
+  }
+  s_touched += touched ? 1u : 0u;
+  s_draws += g_drawCallCount;
+  if (++s_frames % 600u != 0) {
+    return;
+  }
+  Log.info("soft edge inside: {} of {} frames touched, {} draws in all a frame; most in one frame / in total: marks {} / {}, soft "
+           "draws {} / {}, pipelines {} / {}, soft passes {} / {}, passes added {} / {}, left hard {} / {}",
+           s_touched, s_frames, s_draws / 600u, s_most[4], s_last[4], s_most[5], s_last[5], s_most[6], s_last[6], s_most[0],
+           s_last[0], s_most[1], s_last[1], s_most[2], s_last[2]);
+  s_draws = 0;
+}
+
+extern "C" void aurora_gx_soft_edge_stats(uint32_t out[4]) {
+  for (int i = 0; i < 4; ++i) {
+    out[i] = g_softPassTotals[i].load(std::memory_order_relaxed);
+  }
+}
 
 void split_staging_batch() {
   // Never called under the decoder's renderer lock: the worker needs that lock
@@ -1784,6 +1896,7 @@ void split_staging_batch() {
       .targetSize = active.targetSize, .msaaSamples = active.msaaSamples,
       .clearColor = false, .clearDepth = false,
       .requireReadyPipelines = active.requireReadyPipelines || offscreen,
+      .softDepth = active.softDepth,
   };
   auto suspended = std::move(g_suspendedEfbPass);
   g_suspendedEfbPass.reset();
@@ -1949,9 +2062,12 @@ static void render_impl(std::vector<RenderPass>& renderPasses, wgpu::CommandEnco
     };
     const wgpu::RenderPassDepthStencilAttachment depthStencilAttachment{
         .view = passInfo.depthView,
-        .depthLoadOp = passInfo.clearDepth ? wgpu::LoadOp::Clear : wgpu::LoadOp::Load,
-        .depthStoreOp = depthStore,
+        .depthLoadOp = passInfo.softDepth    ? wgpu::LoadOp::Undefined
+                       : passInfo.clearDepth ? wgpu::LoadOp::Clear
+                                             : wgpu::LoadOp::Load,
+        .depthStoreOp = passInfo.softDepth ? wgpu::StoreOp::Undefined : depthStore,
         .depthClearValue = passInfo.clearDepthValue,
+        .depthReadOnly = passInfo.softDepth,
     };
     const wgpu::RenderPassDescriptor renderPassDescriptor{
         .label = render_pass_label(i),
@@ -2175,6 +2291,9 @@ static void render_pass_impl(const wgpu::RenderPassEncoder& pass, const std::vec
   // Bind static bind group for the whole pass
   pass.SetBindGroup(0, g_staticBindGroup);
   pass.SetBindGroup(2, gx::g_emptyTextureBindGroup);
+  if (renderPasses[idx].softDepth) {
+    pass.SetBindGroup(3, gx::soft_depth_bind_group(renderPasses[idx].depthView, renderPasses[idx].msaaSamples));
+  }
 
   for (const auto& cmd : renderPasses[idx].commands) {
 #ifdef AURORA_GFX_DEBUG_GROUPS

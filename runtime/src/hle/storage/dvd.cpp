@@ -2,6 +2,7 @@
 #include "isa/big_endian.h"
 #include "hle/dvd_contract.h"
 #include "hle/runtime_parse_helpers.h"
+#include "det_clock.h"
 #include "memory.h"
 
 // Defined in hle/gx/gx_objects.cpp. DVD reads are DMA-class writes to guest
@@ -908,7 +909,9 @@ static void RegisterFileEntry(std::string dvdPath, const fs::path& hostPath, uin
     fileEntry.hostPath = hostPath;
     fileEntry.dvdPath = dvdPath;
     fileEntry.size = size;
-    if (!FindImageFile(hostPath) && IsMobiclipMovie(dvdPath, hostPath)) {
+    // The disc's own movies too, unpacked or read in place: the size is in the file table in guest memory, which
+    // network play compares, so a phone with the unpacked game and one reading its ISO or RVZ must agree.
+    if (IsMobiclipMovie(dvdPath, hostPath)) {
         fileEntry.zeroTail = 4;
         fileEntry.size += 4;
         ++g_moviesGivenEndMarker;
@@ -1159,10 +1162,22 @@ static void BuildAndPublishRuntimeFst() {
                                    static_cast<uint64_t>(entry.size));
         }
     }
+    // Deterministic mode (network play): in path order, not the order the overlay folders were walked
+    // in. That order is the host filesystem's (NTFS, ext4, f2fs, FUSE storage), and the offsets land in
+    // the FST in guest memory, which network play compares between devices. Outside it the old order
+    // stays, so save states made by earlier versions keep finding their files.
+    std::vector<DVDFileEntry*> added;
     for (DVDFileEntry& entry : g_fileEntries) {
-        if (entry.isDirectory || entry.discOffsetWords != 0) {
-            continue;
+        if (!entry.isDirectory && entry.discOffsetWords == 0) {
+            added.push_back(&entry);
         }
+    }
+    if (DetClock::Enabled()) {
+        std::stable_sort(added.begin(), added.end(),
+                         [](const DVDFileEntry* a, const DVDFileEntry* b) { return a->dvdPath < b->dvdPath; });
+    }
+    for (DVDFileEntry* added_entry : added) {
+        DVDFileEntry& entry = *added_entry;
         nextFreeBytes = (nextFreeBytes + 31ull) & ~31ull;
         if (nextFreeBytes / 4ull > 0xFFFFFFFFull) {
             FailRuntimeFst("synthetic disc extents exceed the 32-bit FST word offset range");

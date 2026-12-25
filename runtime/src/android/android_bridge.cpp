@@ -5,6 +5,7 @@
 #include <aurora/gfx.h>
 
 #include "cheats.h"
+#include "utage_talk_box.h"
 #include "cpu_boost.h"
 #include "display_settings.h"
 #include "hle_stubs.h"
@@ -144,6 +145,12 @@ JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSetTou
     VirtualRemote::SetTouchPlusPad(on == JNI_TRUE);
 }
 
+// GameActivity.nativeSetDpadSwitch: Settings > Controls > Gamepad > Switch 固有奥義 with the D-Pad.
+JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSetDpadSwitch(JNIEnv*, jclass, jboolean on)
+{
+    VirtualRemote::SetDpadSwitch(on == JNI_TRUE);
+}
+
 // GameActivity.nativeSetRumble: Settings > Controls > Rumble (0 off, 1 gamepad, 2 gamepad and phone).
 JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSetRumble(JNIEnv*, jclass, jint mode)
 {
@@ -172,6 +179,12 @@ JNIEXPORT jboolean JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeTo
 JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSetCameraDistance(JNIEnv*, jclass, jfloat distance)
 {
     Cheats::SetCameraDistance(static_cast<float>(distance));
+}
+
+// GameActivity.nativeSetHideTalk2p: Settings > Display > Talk Box with 2 Players (utage_talk_box.cpp).
+JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSetHideTalk2p(JNIEnv*, jclass, jboolean hidden)
+{
+    UtageTalkBox::SetHidden(hidden != JNI_FALSE);
 }
 
 // GameActivity.nativeSetDisableFog: Settings > Performance > Disable Fog (aurora gx.cpp).
@@ -243,6 +256,31 @@ JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativePrepar
     NetplayStart::PrepareToLeave();
 }
 
+// GameActivity.nativeLanTest: the developer's LAN test in a test build (NetplayUi::SetLanTest): mode
+// "host", "join" or "" to stop, the host's address for a join ("" searches the Wi-Fi), the input delay
+// in frames (0 automatic).
+JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeLanTest(JNIEnv* env, jclass, jstring mode,
+                                                                                    jstring peer, jint delay)
+{
+    const auto text = [env](jstring value) {
+        std::string out;
+        if (value != nullptr) {
+            if (const char* utf8 = env->GetStringUTFChars(value, nullptr)) {
+                out = utf8;
+                env->ReleaseStringUTFChars(value, utf8);
+            }
+        }
+        return out;
+    };
+    NetplayUi::SetLanTest(text(mode), text(peer), static_cast<int>(delay));
+}
+
+// GameActivity.nativeLanTestStatus: one line on how that test is going.
+JNIEXPORT jstring JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeLanTestStatus(JNIEnv* env, jclass)
+{
+    return env->NewStringUTF(NetplayUi::LanTestStatus().c_str());
+}
+
 // GameActivity.nativeTap: a tap on the game's menus, as fractions of the screen (netplay_ui.h).
 JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativePointer(JNIEnv*, jclass, jfloat x, jfloat y,
                                                                       jboolean held)
@@ -286,6 +324,7 @@ JNIEXPORT jboolean JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeTa
 // game writes a backup Quick Save and pauses (host_suspend.h); nativeGamePaused says when it has.
 JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSetBackground(JNIEnv*, jclass, jboolean background)
 {
+    NetplaySession::SetAway(background != JNI_FALSE);  // in co-op the other player reads why the game waits
     if (background) {
         HostSuspend::RequestPause(true);
         WPAD_HLE_StopMotors();  // a motor left on would buzz until the game came back

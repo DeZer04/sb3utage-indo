@@ -49,6 +49,8 @@ public final class GameActivity extends SDLActivity
 
     /** Settings > Display > Camera Distance (1 = the game's camera). */
     static native void nativeSetCameraDistance(float distance);
+    /** Settings > Display > Talk Box with 2 Players. */
+    static native void nativeSetHideTalk2p(boolean hidden);
     /** Settings > Controls > Camera > Top-Down Camera: 0 off, 1 low, 2 medium, 3 high (libmain before the sliders). */
     static native void nativeSetTopCamera(int level);
     /** Top-Down Camera's view: degrees above the horizon and metres from the player; 0 is off. */
@@ -61,6 +63,8 @@ public final class GameActivity extends SDLActivity
     static native int nativeRumbleBits();
     /** Settings > Controls > Two Players (Touch + Gamepad). */
     static native void nativeSetTouchPlusPad(boolean on);
+    /** Settings > Controls > Gamepad > Switch 固有奥義 with the D-Pad. */
+    static native void nativeSetDpadSwitch(boolean on);
     /** Lock target on or off (R3, the touch LOCK button); returns whether it is now on. */
     static native boolean nativeToggleLockOn();
     static native void nativeSetDisableFog(boolean disabled);
@@ -88,11 +92,37 @@ public final class GameActivity extends SDLActivity
     /** Whether this run is a LAN session, and leaving one (the host keeps the session's save). */
     static native boolean nativeSessionActive();
     static native void nativePrepareToLeave();
+    /** Co-op (Wi-Fi), runtime coop_lan.cpp: the lobby the co-op window drives, and the status it shows. */
+    static native void nativeCoopHost(int inputDelay);
+    static native void nativeCoopBrowse();
+    static native void nativeCoopJoin(long roomId);
+    static native void nativeCoopJoinAddress(String address);
+    /** Co-op over the internet: a room on the relay ("host:port", CoopRelay), and joining one by its code. */
+    static native void nativeCoopHostRelay(String relay, int inputDelay, boolean isPublic);
+    /** Player 1's internet room: shown in the server's list of public rooms, or only for its code. */
+    static native void nativeCoopSetPublic(boolean isPublic);
+    /** Player 1: the player in this slot (1 = player 2) out of the room. */
+    static native void nativeCoopKick(int slot);
+    static native void nativeCoopJoinRelay(String relay, String code);
+    static native void nativeCoopStart();
+    static native void nativeCoopStop();
+    static native String nativeCoopStatus();
+    static native boolean nativeCoopTakeRestart();
+    /** What this phone plays, as JSON: ready (the game has loaded its files), patch, mods, files; compat, appCode (the relay's). */
+    static native String nativeCoopSetup();
+    /** The network co-op's sockets use from now on (coopNetwork), 0 = the phone's default. */
+    static native void nativeCoopSetNetwork(long handle);
+    /** Experimental: PC + Android (runtime NetplayCompat::SetCrossPlay): the next room compares the simulation's version, not the app's. */
+    static native void nativeCoopSetCrossPlay(boolean on);
     /** A tap on the game's menus, as fractions of the screen. */
     static native void nativeTap(float x, float y);
     static native void nativePointer(float x, float y, boolean held);
     /** Whether a menu that taps drive is up (the remote is hidden then). */
     static native boolean nativeTapScreen();
+    /** Roster characters (mods): which roster touch buttons show (TouchControlsView.ROSTER_SHOW_*), 0 for none. */
+    static native int nativeRosterTouch();
+    /** What to tell about the extra characters' data, once: bit 0 it was damaged and put right, bit 1 a save was refused. */
+    static native int nativeRosterNotice();
     /** {render scale, show FPS, aspect} after the game's own settings window changed them, else null. */
     static native float[] nativeTakeSettings();
     /**
@@ -115,6 +145,7 @@ public final class GameActivity extends SDLActivity
     private static final long SUSPEND_WAIT_MS = 1500;
 
     private WifiManager.MulticastLock multicastLock;
+    private WifiManager.WifiLock wifiLock;  // held while a co-op session runs (holdWifi)
 
     private AppSettings settings;
     /**
@@ -129,6 +160,7 @@ public final class GameActivity extends SDLActivity
         if (hasWindowFocus() && !isFinishing()) hideSystemBars();
     };
     private boolean nativeReady;
+    private boolean rosterTouch = true;  // nativeRosterTouch is there (polled with the menu check)
     private boolean lockOn;  // lock target is on (onLock)
     private int touchButtons;
 
@@ -214,7 +246,10 @@ public final class GameActivity extends SDLActivity
     protected void onCreate(Bundle savedInstanceState) {
         CrashReport.installJavaHandler(this);
         CrashReport.testCrashIfAsked();
+        Mods.start(this, false);
         settings = new AppSettings(this);
+        // Player 1's patch and mods for a co-op session, or the player's own again after it.
+        CoopFollow.gameStarts(this, getIntent().getBooleanExtra(LauncherActivity.EXTRA_COOP, false));
         Tr.init(this);  // the in-game menu speaks the launcher's language
         // Each step on its own: one failing (a full disk while the runtime files are copied after an
         // update) used to skip Config.toml and the env below, and the game then stopped at once with
@@ -342,12 +377,27 @@ public final class GameActivity extends SDLActivity
             // Disable Fog keys the shaders, so the renderer needs it before the cached ones load
             // (gfx/pipeline_cache.cpp); nativeSetDisableFog only comes once the game runs.
             Os.setenv("AURORA_DISABLE_FOG", settings.disableFog() ? "1" : "0", true);
+            // The testers' PGO recorder APK (a version name with "pgogen"): one profile a run into SB3Utage/pgo
+            // (pgo_recorder_android.cpp). Set before BASARA_LOG_DIR, which the recorders wait for.
+            PgoRecorder.setEnv(this, settings);
             if (logs != null) Os.setenv("BASARA_LOG_DIR", logs.getAbsolutePath(), true);
             // Named in the native crash record (crash/crash_native.txt) with libmain's build id.
             Os.setenv("BASARA_APP_VERSION", BuildConfig.VERSION_NAME, true);
+            // Co-op: both phones must run the same build (runtime netplay_compat.cpp), and its sockets use the
+            // Wi-Fi when that isn't the phone's default network (coopNetwork).
+            Os.setenv("BASARA_APP_VERSION_CODE", String.valueOf(BuildConfig.VERSION_CODE), true);
+            Os.setenv("BASARA_NET_HANDLE", String.valueOf(coopNetwork(this)), true);
+            // The cross-device check (runtime netplay_replay.h): with env.txt BASARA_REPLAY=1 the game plays the
+            // replay this test build carries; its path goes to the game here.
+            final java.io.File replay = bundledReplay();
+            if (replay != null) Os.setenv("BASARA_REPLAY_BUNDLED", replay.getAbsolutePath(), true);
             // Save states (experimental): the slots' folder, and the patch in use (a state belongs to one).
             Os.setenv("BASARA_STATE_DIR", stateDir().getAbsolutePath(), true);
             Os.setenv("BASARA_STATE_PATCH", statePatch(), true);
+            Os.setenv("BASARA_DISC_LANGUAGE", Mods.translatedDisc(this, settings), true);
+            // Co-op (Wi-Fi) compares the mods by name between the phones (runtime netplay_compat.cpp).
+            Os.setenv("BASARA_MODS", Mods.playedNames(this, settings), true);
+            Os.setenv("BASARA_MODS_SET", CoopMods.text(Mods.played(this, settings)), true);
             // HD Textures keeps its own cache folder; without Custom Textures it is the only one indexed.
             // A patch with its own textures (GamePatch.textures) needs the index too, Custom Textures or not.
             final java.io.File patchTextures = GamePatch.textures(settings.activePatch());
@@ -376,6 +426,14 @@ public final class GameActivity extends SDLActivity
             appliedSustained = sustainedMode();
             if (appliedSustained) Os.setenv("BASARA_CPU_BOOST", "0", false);
             if (settings.recordingAudio()) Os.setenv("BASARA_AUDIO_RECORDABLE", "1", false);
+            // Performance test builds (a version name with "perf"): the frame log (every 2 s: where each
+            // frame's time went, the GX and render threads, the GPU, clocks and temperatures) and the CPU
+            // sampler (perf_sampler.cpp, perf-profile.txt) are on, so Send Log carries what a performance
+            // analysis needs. env.txt still wins.
+            if (BuildConfig.VERSION_NAME.contains("perf")) {
+                Os.setenv("BASARA_LOG_FPS", "1", false);
+                Os.setenv("BASARA_PERF_SAMPLER", "1", false);
+            }
             // The replaced textures kept on the GPU (on a phone, in its RAM): a quarter of the RAM up to 4 GB, 256 MB
             // with 4.5 GB or less (192 MB with HD Textures). Before 1.0.8.1 every phone from 4.6 GB had 4 GB.
             final long ram = DeviceProfile.ramMb(this);
@@ -435,6 +493,8 @@ public final class GameActivity extends SDLActivity
         applyControlSettings();
         addContentView(touch, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        coopOverlay = new CoopWindow.Overlay(this);
+        if (getIntent().getBooleanExtra(LauncherActivity.EXTRA_COOP, false)) coopHandler.postDelayed(this::openCoop, 4000);
         // The credits over a fresh start (not when Android brings the activity back).
         if (savedInstanceState == null) Credits.showSplash(this, settings.activePatch());
         layoutEditor = new LayoutEditor(this, touch, new LayoutEditor.Host() {
@@ -619,6 +679,7 @@ public final class GameActivity extends SDLActivity
             if (nativeReady && now - lastBattery > 10000) {
                 lastBattery = now;
                 pushBattery();
+                holdWifi();
             }
             if (nativeReady && nativeTapScreen()) {
                 lastTapScreen = now;
@@ -626,9 +687,29 @@ public final class GameActivity extends SDLActivity
             } else if (now - lastTapScreen > 600) {
                 touch.setMenuMode(false);
             }
+            if (nativeReady && rosterTouch) {
+                try {
+                    touch.setRosterFlags(nativeRosterTouch());
+                    showRosterNotice(nativeRosterNotice());
+                } catch (UnsatisfiedLinkError e) {
+                    rosterTouch = false;  // a libmain without roster characters: their buttons never show
+                }
+            }
             menuPoll.postDelayed(this, 100);
         }
     };
+
+    /** What nativeRosterNotice told: said once each time it happens. */
+    private void showRosterNotice(int notice) {
+        if ((notice & 1) != 0) {
+            Toast.makeText(this, Tr.t("The extra characters' data was damaged. A copy was kept, and the last good data is used."),
+                    Toast.LENGTH_LONG).show();
+        }
+        if ((notice & 2) != 0) {
+            Toast.makeText(this, Tr.t("The extra characters' data can't be read, so the game can't be saved yet. Close the app "
+                    + "and open it again."), Toast.LENGTH_LONG).show();
+        }
+    }
 
     @Override
     public void onTap(float x, float y) {
@@ -655,6 +736,24 @@ public final class GameActivity extends SDLActivity
 
     /** GameSessionService asked for by this activity (on its first resume, while it is on screen). */
     private boolean sessionService;
+
+    /**
+     * Co-op: Android's low-latency Wi-Fi mode, which leaves out the radio's power save and puts off background scans.
+     * Without it both phones stopped for about 0.28 s some fifteen times in as many minutes (net14, 2026-12-22).
+     */
+    private void holdWifi() {
+        if (wifiLock != null || !nativeReady || !nativeSessionActive()) return;
+        final WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+        if (wifi == null) return;
+        wifiLock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "basara-coop");
+        wifiLock.setReferenceCounted(false);
+        try {
+            wifiLock.acquire();
+            Log.i(TAG, "co-op: low-latency Wi-Fi " + (wifiLock.isHeld() ? "on" : "refused"));
+        } catch (RuntimeException e) {
+            Log.w(TAG, "co-op: no low-latency Wi-Fi", e);
+        }
+    }
 
     @Override
     protected void onResume() {
@@ -725,12 +824,15 @@ public final class GameActivity extends SDLActivity
         // The save the game has written so far, copied out of app storage (an uninstall deletes it).
         final android.content.Context app = getApplicationContext();
         new Thread(() -> SaveData.autoBackup(app), "save-copy").start();
+        // The PGO recorder APK: the profile so far, in case Android ends the app while it is away.
+        if (nativeReady && PgoRecorder.enabled()) new Thread(PgoRecorder::dumpNow, "pgo-dump").start();
         menuPoll.removeCallbacks(pollMenu);
         rumblePoll.removeCallbacks(pollRumble);
         if (vibrator != null) vibrator.cancel();
         rumbleSince = 0;
         rumbleUntil = 0;
         if (touch != null) touch.release();
+        notice.hide();
         super.onPause();
     }
 
@@ -926,6 +1028,12 @@ public final class GameActivity extends SDLActivity
         startActivity(intent);
     }
 
+    /** The Mods page, with the Library open at the mod `id` ("" at its list): the game ends there, it reads the mods' files. */
+    void toLibrary(String id) {
+        startActivity(launcherIntent().putExtra(LauncherActivity.EXTRA_ACTION, LauncherActivity.ACTION_MODS)
+                .putExtra(LauncherActivity.EXTRA_MOD, id));
+    }
+
     /** Opened through RecompLauncher (LauncherActivity.EXTRA_RECOMPLAUNCHER), at start or when brought back. */
     private boolean recompLauncher;
 
@@ -933,11 +1041,17 @@ public final class GameActivity extends SDLActivity
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (LauncherActivity.fromRecompLauncher(intent)) recompLauncher = true;
+        // The start screen's Co-op (Wi-Fi) with a game already running: its window over that game.
+        if (intent.getBooleanExtra(LauncherActivity.EXTRA_COOP, false)) coopHandler.postDelayed(this::openCoop, 800);
     }
 
     /** To the start screen, with RecompLauncher's mark when the game came from there (no update check then). */
     private Intent launcherIntent() {
-        final Intent intent = new Intent(this, LauncherActivity.class);
+        return launcherIntent(LauncherActivity.class);
+    }
+
+    private Intent launcherIntent(Class<? extends LauncherActivity> screen) {
+        final Intent intent = new Intent(this, screen);
         if (recompLauncher || LauncherActivity.fromRecompLauncher(getIntent())) {
             intent.putExtra(LauncherActivity.EXTRA_RECOMPLAUNCHER, "1");
         }
@@ -1000,8 +1114,8 @@ public final class GameActivity extends SDLActivity
 
     /** The fallback layer build (prepare block): small ones now, else this start goes without mods. */
     private void prepareMods() throws java.io.IOException {
-        if (!AppFiles.hasFileAccess(this) || !Mods.needsBuild(this, settings) || Mods.skippedRecently(settings)) return;
-        if (Mods.buildSize(settings) > MODS_BUILD_HERE_MAX) {
+        if (!AppFiles.hasFileAccess(this) || !Mods.needsBuild(this, settings) || Mods.skippedRecently(this, settings)) return;
+        if (Mods.buildSize(this, settings) > MODS_BUILD_HERE_MAX) {
             Toast.makeText(this, Tr.t("Mods are off for this start: start the game from the app's first page to "
                     + "prepare them."), Toast.LENGTH_LONG).show();
             return;
@@ -1174,10 +1288,13 @@ public final class GameActivity extends SDLActivity
         if (rows.resumeGame != null) rows.resumeGame.run();
         // A load shows itself (the game is there at once): only a save, and a load that could not run, say so.
         if (op == 1) Toast.makeText(this, Tr.t("Saving state to slot") + " " + slot + "…", Toast.LENGTH_SHORT).show();
-        pollState(0);
+        pollState(op, 0);
     }
 
-    private void pollState(int tries) {
+    /** Why a state was not loaded: too long for a toast. */
+    private final GameNotice notice = new GameNotice(this);
+
+    private void pollState(int op, int tries) {
         menuPoll.postDelayed(() -> {
             String result = "";
             try {
@@ -1185,7 +1302,7 @@ public final class GameActivity extends SDLActivity
             } catch (UnsatisfiedLinkError ignored) {
             }
             if (result == null || result.isEmpty()) {
-                if (tries < 200) pollState(tries + 1);  // 40 s
+                if (tries < 200) pollState(op, tries + 1);  // 40 s
                 return;
             }
             final String[] part = result.split("\\|", 4);
@@ -1201,10 +1318,22 @@ public final class GameActivity extends SDLActivity
                 case "nosave": text = Tr.t("Can't save right now (loading, a movie or the game is saving). Try again in a moment."); break;
                 case "noload": text = Tr.t("Can't load here right now. Try again in a battle, a menu or the title screen."); break;
                 case "busy": text = Tr.t("Another save or load is still running."); break;
-                default: text = Tr.t("Save state failed:") + " " + detail; break;
+                default:
+                    if (op != 1) {
+                        notice.show(StateMessage.loadRefused(detail, part.length > 3 ? part[3] : "", this::modName));
+                        return;
+                    }
+                    text = Tr.t("Save state failed:") + " " + detail;
+                    break;
             }
             Toast.makeText(this, text, Toast.LENGTH_LONG).show();
         }, 200);
+    }
+
+    /** A mod's shown name: the installed one's, else the Mod Library's as last read, else its id. */
+    private String modName(String id) {
+        final Mods.Installed mod = Mods.named(id);
+        return mod != null ? mod.name() : ModLibrary.savedName(this, id);
     }
 
     /** Settings > System in the game: the game file, updates and the report tools. */
@@ -1233,7 +1362,10 @@ public final class GameActivity extends SDLActivity
                         ? Tr.t("None installed: install one with Manage Patches.")
                         : Tr.t("Laid over your game file; a change applies after Restart."),
                 patchNames, patchIndex, !patches.isEmpty(),
-                which -> settings.setActivePatch(which == 0 ? "" : patches.get(which - 1).id));
+                which -> {
+                    CoopFollow.forget(this);  // the player's own choice from now on
+                    settings.setActivePatch(which == 0 ? "" : patches.get(which - 1).id);
+                });
         rows.actionRow(Tr.t("Manage Patches"), Tr.t("Install, update or remove patches on the app's first page."),
                 Tr.t("Open"), () -> new Sheet(this, Tr.t("Go to the patch list?"), Tr.t("The game closes without saving; "
                         + "start it again from the first page."))
@@ -1308,6 +1440,8 @@ public final class GameActivity extends SDLActivity
      * recent apps, the launcher's process ends, and onDestroy ends this one.
      */
     private void quitApp() {
+        // Co-op: the other phone hears it at once (and the host keeps the co-op progress).
+        if (nativeReady && nativeSessionActive()) nativePrepareToLeave();
         final android.app.ActivityManager am = getSystemService(android.app.ActivityManager.class);
         // The launcher can sit in a task of its own: every task of the app goes, or it would come back.
         if (am != null) {
@@ -1326,14 +1460,97 @@ public final class GameActivity extends SDLActivity
         finishAndRemoveTask();
     }
 
-    /** "Leave LAN Game": keep the host's progress, then start the game again on its own. */
-    private void leaveSession() {
+    // --- Co-op (Wi-Fi) ----------------------------------------------------------------------------
+
+    private CoopWindow.Overlay coopOverlay;
+    private final android.os.Handler coopHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+
+    boolean nativeIsReady() {
+        return nativeReady;
+    }
+
+    /** The bundled replay (assets/replay/coop-replay.sb3rep) copied out for the game, when env.txt asks for it. */
+    private java.io.File bundledReplay() {
+        if (!"1".equals(DevTools.env("BASARA_REPLAY"))) return null;
+        final java.io.File out = new java.io.File(getFilesDir(), "replay/coop-replay.sb3rep");
+        try (java.io.InputStream in = getAssets().open("replay/coop-replay.sb3rep")) {
+            final long size = in.available();
+            if (out.isFile() && out.length() == size && size > 0) return out;
+            //noinspection ResultOfMethodCallIgnored
+            out.getParentFile().mkdirs();
+            try (java.io.OutputStream o = new java.io.FileOutputStream(out)) {
+                final byte[] buffer = new byte[1 << 16];
+                for (int n; (n = in.read(buffer)) > 0; ) o.write(buffer, 0, n);
+            }
+            return out;
+        } catch (java.io.IOException e) {
+            Log.w("Basara", "replay: no bundled replay in this build", e);
+            return null;
+        }
+    }
+
+    /**
+     * The Wi-Fi network's handle when the Wi-Fi is not the phone's default network, else 0. On another phone's
+     * hotspot that has no internet, Android keeps mobile data as the default, and the game's packets to the
+     * hotspot's addresses would leave through mobile data; bound to the Wi-Fi they reach the other phone.
+     * The hotspot phone itself has no Wi-Fi network here (its hotspot is not one), and gets 0.
+     */
+    static long coopNetwork(Context context) {
+        try {
+            final android.net.ConnectivityManager cm = context.getSystemService(android.net.ConnectivityManager.class);
+            if (cm == null) return 0;
+            final android.net.Network active = cm.getActiveNetwork();
+            for (android.net.Network network : cm.getAllNetworks()) {
+                final android.net.NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+                if (caps != null && caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) {
+                    return network.equals(active) ? 0 : network.getNetworkHandle();
+                }
+            }
+        } catch (RuntimeException e) {
+            Log.w("Basara", "co-op network", e);
+        }
+        return 0;
+    }
+
+    /** The co-op window over the paused game (the menu's Co-op, or the start screen's Co-op (Wi-Fi)). */
+    void openCoop() {
+        if (!nativeReady || nativeSessionActive() || coopOpening) return;
+        coopOpening = true;
+        openCoopWhenLoaded(android.os.SystemClock.uptimeMillis());
+    }
+
+    private boolean coopOpening;
+
+    /**
+     * The window pauses the game, and both phones are compared by the files the game has loaded: opened while the
+     * game still starts, a room matched nobody's. So the game runs on until its files are there (at most a minute).
+     */
+    private void openCoopWhenLoaded(long since) {
+        if (isFinishing() || isDestroyed()) return;
+        final long waited = android.os.SystemClock.uptimeMillis() - since;
+        if (!CoopWindow.gameLoaded() && waited < 60000) {
+            if (waited < 400) {
+                Toast.makeText(this, Tr.t("Co-op opens once the game has loaded…"), Toast.LENGTH_LONG).show();
+                if (menuOpen) resumeFromMenu();
+            }
+            coopHandler.postDelayed(() -> openCoopWhenLoaded(since), 500);
+            return;
+        }
+        coopOpening = false;
+        if (menuOpen && waited >= 400) return;  // the player opened the menu meanwhile
+        menuOpen = true;
+        setMenuPause(true);
+        CoopWindow.show(this, this::resumeFromMenu);
+    }
+
+    /** "Leave Co-op": the other phone is told, the host keeps the co-op progress, then the game starts again on its own. */
+    void leaveSession() {
         nativePrepareToLeave();
         restartForSession();  // with the session file gone, the next start is an ordinary one
     }
 
     /** The name the user gave the phone, else its model. */
-    private String deviceName() {
+    String deviceName() {
         String name = Settings.Global.getString(getContentResolver(), Settings.Global.DEVICE_NAME);
         if (name == null || name.trim().isEmpty()) {
             name = Build.MODEL;
@@ -1347,9 +1564,19 @@ public final class GameActivity extends SDLActivity
      * session and boots into it. Called from the game thread.
      */
     void restartForSession() {
+        restart(false);
+    }
+
+    /** The game starts again with player 1's patch and mods and opens the co-op window, which goes back to the room (CoopFollow). */
+    void restartForRoom() {
+        restart(true);
+    }
+
+    private void restart(boolean coop) {
         runOnUiThread(() -> {
-            final Intent intent = launcherIntent()
+            final Intent intent = launcherIntent(LauncherLandscape.class)
                     .putExtra(LauncherActivity.EXTRA_RESTART_GAME, true)
+                    .putExtra(LauncherActivity.EXTRA_COOP, coop)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             startActivity(intent);
             finish();
@@ -1361,6 +1588,7 @@ public final class GameActivity extends SDLActivity
         if (multicastLock != null && multicastLock.isHeld()) {
             multicastLock.release();
         }
+        if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
         final android.hardware.input.InputManager inputManager = getSystemService(android.hardware.input.InputManager.class);
         if (inputManager != null) inputManager.unregisterInputDeviceListener(loosePadListener);
         GameSessionService.stop(this);
@@ -1442,6 +1670,11 @@ public final class GameActivity extends SDLActivity
         } catch (UnsatisfiedLinkError e) {
             Log.e(TAG, "camera distance bridge missing from libmain.so", e);
         }
+        try {
+            nativeSetHideTalk2p(settings.hideTalk2p());
+        } catch (UnsatisfiedLinkError e) {
+            Log.e(TAG, "talk box bridge missing from libmain.so", e);
+        }
         final boolean topOn = settings.topCamera() != 0;
         try {
             nativeSetTopCameraView(topOn ? settings.topCameraAngle() : 0, topOn ? settings.topCameraDistance() : 0);
@@ -1464,6 +1697,11 @@ public final class GameActivity extends SDLActivity
             nativeSetTouchPlusPad(settings.touchPlusPad());
         } catch (UnsatisfiedLinkError e) {
             Log.e(TAG, "rumble or two-player bridge missing from libmain.so", e);
+        }
+        try {
+            nativeSetDpadSwitch(settings.dpadSwitch());
+        } catch (UnsatisfiedLinkError e) {
+            Log.e(TAG, "D-pad switch bridge missing from libmain.so", e);
         }
         try {
             nativeSetDisableFog(settings.disableFog());
@@ -1586,6 +1824,12 @@ public final class GameActivity extends SDLActivity
     /** The touch zoom button: the next Camera Distance, applied at once. */
     @Override
     public void onZoom() {
+        if (nativeReady && nativeSessionActive()) {
+            // The view is part of what both phones compute: it is the host's from the start of the session.
+            Toast.makeText(this, Tr.t("Co-op: the camera distance is the host's, set before the session starts."),
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
         final int next = (settings.cameraDistance() + 1) % AppSettings.CAMERA_DISTANCES.length;
         settings.setCameraDistance(next);
         if (nativeReady) {
@@ -1712,11 +1956,21 @@ public final class GameActivity extends SDLActivity
             restartButton = action(Tr.t("Restart"), false, v -> confirmRestart(null));
             restartLook = restartButton.getBackground();
             restartText = restartButton.getTextColors();
-            actions.add(restartButton);
             if (inSession) {
-                actions.add(action(Tr.t("Leave LAN"), false, v -> {
+                // Co-op: Restart would drop the other player without a word; Leave Co-op tells them first.
+                actions.add(action(Tr.t("Leave Co-op"), false, v -> new Sheet(GameActivity.this, Tr.t("Leave co-op?"),
+                        Tr.t("The other player's session ends too. The progress is kept in player 1's save."))
+                        .action(Tr.t("Leave Co-op"), null, true, false, () -> {
+                            close();
+                            leaveSession();
+                        })
+                        .action(Tr.t("Cancel"), null, false, false, null)
+                        .show()));
+            } else {
+                actions.add(restartButton);
+                actions.add(action(Tr.t("Co-op"), false, v -> {
                     close();
-                    leaveSession();
+                    openCoop();
                 }));
             }
             actions.add(action(Tr.t("Quit"), false, v -> confirmQuit()));

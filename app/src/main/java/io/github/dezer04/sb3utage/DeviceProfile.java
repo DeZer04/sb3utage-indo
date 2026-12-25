@@ -74,6 +74,76 @@ final class DeviceProfile {
     }
 
     /**
+     * A kind of phone, for Settings > Recommended for This Phone (Recommended.java, 1.0.9): what 172 player logs
+     * (2026-12-02) showed each kind holding in crowded battles. Weak phones were held back by their CPU (an OPPO A54
+     * or A16, PowerVR GE8320 with eight 2.3 GHz A53 cores: 18-29 fps), and their players had raised settings above
+     * the device profile (Camera Distance 2x, 1.5x 3D Resolution, Dynamic Resolution and the FPS Limit off).
+     *
+     * <p>A phone belongs to the first class whose GPU scale (classScale), fastest core or RAM it is at or under; the
+     * rest is what that class is recommended. Nothing is changed without the player's tap.
+     */
+    static final class PhoneClass {
+        final String name;           // English, through Tr.t where shown
+        final float gpuScaleAtMost;  // in the class when classScale(gpu) is at most this...
+        final int cpuMhzBelow;       // ...or the fastest core's top clock is below this (an unreadable clock never counts)...
+        final int ramMbBelow;        // ...or the RAM Android reports is below this
+        final float resolution;      // 3D Resolution at most (and at most scaleFor's pick)
+        final int fpsLimit;          // FPS Limit at most (60: none)
+        final boolean dynamicResolution;  // true: recommended on (false: no recommendation)
+        final int cameraDistance;    // Camera Distance at most (AppSettings.CAMERA_DISTANCES index)
+        final boolean widerViewOff;  // true: Wider View (Hor+) recommended off
+
+        PhoneClass(String name, float gpuScaleAtMost, int cpuMhzBelow, int ramMbBelow, float resolution, int fpsLimit,
+                   boolean dynamicResolution, int cameraDistance, boolean widerViewOff) {
+            this.name = name;
+            this.gpuScaleAtMost = gpuScaleAtMost;
+            this.cpuMhzBelow = cpuMhzBelow;
+            this.ramMbBelow = ramMbBelow;
+            this.resolution = resolution;
+            this.fpsLimit = fpsLimit;
+            this.dynamicResolution = dynamicResolution;
+            this.cameraDistance = cameraDistance;
+            this.widerViewOff = widerViewOff;
+        }
+
+        /** Entry-level and low-end: a setting raised above the recommendation gets a short warning. */
+        boolean weak() { return fpsLimit <= 30; }
+    }
+
+    /**
+     * Entry-level: the A54/A16 kind (PowerVR GE8320, Mali-G52 MC2, Mali-T), a CPU under 2.1 GHz, or under 3.5 GB.
+     * Low-end: Adreno 610-620, Mali-G57 MP1, PowerVR B-Series, a CPU under 2.3 GHz (Helio G99, Dimensity 700), under
+     * 5 GB, or Android's low-RAM flag. Mid-range: a GPU scaleFor gives 1x, or a CPU under 3 GHz (where the device
+     * profile turns frameskip on). High-end: the rest.
+     */
+    static final PhoneClass[] PHONE_CLASSES = {
+        new PhoneClass("Entry-level phone", 0.5f, 2100, 3500, 0.5f, 30, true, 0, true),
+        new PhoneClass("Low-end phone", 0.75f, 2300, 5000, 0.75f, 30, true, 1, true),
+        new PhoneClass("Mid-range phone", 1f, 3000, 0, 1f, 60, true, 2, false),
+        new PhoneClass("High-end phone", Float.MAX_VALUE, 0, 0, 4f, 60, false, 3, false),
+    };
+
+    /** scaleFor, with PowerVR's B-Series (BXM, BXE) at 0.75x: its GPU is far stronger than the GE8320's. */
+    static float classScale(String gpu) {
+        final String g = gpu == null ? "" : gpu.toLowerCase(Locale.ROOT);
+        if (g.contains("powervr") && (g.contains("b-series") || g.contains("bxm") || g.contains("bxe"))) return 0.75f;
+        return scaleFor(gpu);
+    }
+
+    /** The phone's class: the first of PHONE_CLASSES it falls in by GPU, fastest core or RAM. */
+    static PhoneClass phoneClass(String gpu, int cpuMhz, long ramMb, boolean lowRamDevice) {
+        final float scale = classScale(gpu);
+        for (int i = 0; i < PHONE_CLASSES.length - 1; ++i) {
+            final PhoneClass c = PHONE_CLASSES[i];
+            if (scale <= c.gpuScaleAtMost || (cpuMhz > 0 && cpuMhz < c.cpuMhzBelow)
+                    || (ramMb > 0 && ramMb < c.ramMbBelow) || (lowRamDevice && i == 1)) {
+                return c;
+            }
+        }
+        return PHONE_CLASSES[PHONE_CLASSES.length - 1];
+    }
+
+    /**
      * A phone the Low-End preset is for, low and mid-low: a budget GPU (the first profile's 0.75x or
      * lower: Adreno 505..620, Mali G52 / G57 MP1, PowerVR), a mid-low one (midLowGpu), Android's
      * low-RAM flag, fewer than 6 cores, or a 4 GB phone (under 5 GB reported).

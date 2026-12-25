@@ -532,6 +532,11 @@ int stream_call_index(void (*fn)(uint32_t)) noexcept {
 } // namespace
 
 void run_stream_call(uint8_t index, uint32_t arg) {
+  static_assert(g_streamCalls.size() <= fifo::kSoftEdgeFloorCall);
+  if (index == fifo::kSoftEdgeFloorCall || index == fifo::kSoftEdgeCall) {
+    fifo::soft_edge_call(index, arg);
+    return;
+  }
   if (index < g_streamCalls.size()) {
     if (const auto fn = g_streamCalls[index].load(std::memory_order_acquire)) {
       fn(arg);

@@ -5,6 +5,7 @@
 #include "abi_bridge.h"
 #include "audio_backend.h"
 #include "ax_mix_kernels.h"
+#include "det_clock.h"
 #include "isa/big_endian.h"
 #include "memory.h"
 #include "music_attenuation.h"
@@ -97,6 +98,13 @@ public:
         if (const char* v = std::getenv("BASARA_MIX_WORKER"); v != nullptr && v[0] == '0') {
             m_mixWorkerEnabled = false;
         }
+        // Deterministic mode (network play) mixes on the guest thread. The worker reads voice samples while
+        // guest threads run, and a PC co-op session with it saw guest memory differ between the devices for
+        // five seconds of the intro (retrace 5520, 2026-12-16 coop2); 50 minutes mixed inline stayed identical.
+        // BASARA_DET_MIX_WORKER=1 keeps the worker in a session (tests).
+        if (const char* v = std::getenv("BASARA_DET_MIX_WORKER"); DetClock::Enabled() && (v == nullptr || v[0] != '1')) {
+            m_mixWorkerEnabled = false;
+        }
         MarkDspInitialized();
         ResetDspTaskGlobals();
         m_mailState = MailState::WaitingForCmdListSize;
@@ -171,6 +179,10 @@ public:
     }
 
     void SetMixWorkerEnabled(bool enabled) {
+        // A session keeps mixing on the guest thread (Initialize), whatever the settings say meanwhile.
+        if (const char* v = std::getenv("BASARA_DET_MIX_WORKER"); enabled && DetClock::Enabled() && (v == nullptr || v[0] != '1')) {
+            enabled = false;
+        }
         std::lock_guard<std::mutex> lock(m_mutex);
         m_mixWorkerEnabled = enabled;
     }

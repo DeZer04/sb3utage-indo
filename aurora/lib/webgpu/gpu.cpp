@@ -68,6 +68,8 @@ extern "C" void aurora_vk_clear_attachments(WGPURenderPassEncoder pass, bool cle
                                             bool clearDepth, float depth, uint32_t x, uint32_t y, uint32_t width,
                                             uint32_t height);
 extern "C" bool aurora_vk_tier0();
+extern "C" bool aurora_vk_has_store_op_none();
+static bool vulkan_backend_has_store_op_none() { return aurora_vk_has_store_op_none(); }
 extern "C" bool aurora_vk_memory_stats(AuroraVkMemoryStats* out);
 extern "C" uint64_t aurora_vk_trim_memory(int level);
 bool vulkan_memory_stats(AuroraVkMemoryStats& out) noexcept { return aurora_wgpu_vk && aurora_vk_memory_stats(&out); }
@@ -106,6 +108,7 @@ uint64_t vulkan_trim_memory(int) noexcept { return 0; }
 bool vulkan_backend_active() noexcept { return false; }
 bool vulkan_tier0() noexcept { return false; }
 static void set_vulkan_backend(bool) {}
+static bool vulkan_backend_has_store_op_none() { return true; }
 static bool vulkan_backend_has_bc() { return true; }
 void vulkan_flush_buffer_range(const wgpu::Buffer&, uint64_t, uint64_t) noexcept {}
 uint64_t vulkan_submitted_serial() noexcept { return 0; }
@@ -210,6 +213,10 @@ static std::vector<std::string> g_gfxFlags;
 static std::atomic_bool g_logValidationErrors{false};
 // True when Dawn only offered the adapter at the compatibility feature level.
 static bool g_compatFeatureLevel = false;
+bool attached_depth_readable() noexcept {
+  return !g_compatFeatureLevel && g_backendType != wgpu::BackendType::OpenGLES &&
+         (!vulkan_backend_active() || vulkan_backend_has_store_op_none());
+}
 
 static bool gfx_flag(std::string_view flag) {
   return std::find(g_gfxFlags.begin(), g_gfxFlags.end(), flag) != g_gfxFlags.end();

@@ -1,6 +1,7 @@
 #include "netplay/game_layout.h"
 #include "netplay_lobby.h"
 #include "netplay_ui.h"
+extern "C" void UtageRosterDrawHud() noexcept;  // hle/utage_roster.cpp: the roster 固有奥義 HUD
 #include "settings_overlay.h"
 #include "audio_backend.h"
 #include "aurora_events.h"
@@ -2488,6 +2489,7 @@ void Draw() noexcept {
         DrawShaderCompilationStatus();
     }
     NetplayUi::Draw();
+    UtageRosterDrawHud();
     DrawFpsOverlay();
     DrawTopBar();
     DrawExitPrompt();

@@ -173,6 +173,29 @@ final class GamePatch {
         return names != null && names.length > 0 ? dir : null;
     }
 
+    private static String versionStamp, version;
+
+    /**
+     * The version of the installed patch `id`, null when it isn't installed. For the screens, which ask at every drawing:
+     * its files are read again only when their dates change.
+     */
+    static String installedVersion(String id) {
+        final File root = root(id);
+        if (root == null) return null;
+        final File marker = new File(root, MARKER);
+        final String stamp = MANUAL.equals(id) ? null : root.getPath() + "|" + marker.lastModified() + "|" + marker.length()
+                + "|" + new File(root, "riivolution").lastModified();
+        synchronized (GamePatch.class) {
+            if (stamp != null && stamp.equals(versionStamp)) return version;
+        }
+        final Info info = installed(id);
+        if (stamp == null) return info != null ? info.version : null;
+        synchronized (GamePatch.class) {
+            versionStamp = stamp;
+            return version = info != null ? info.version : null;
+        }
+    }
+
     /** The patch installed as `id` (whole: its marker is written last), or null. */
     static Info installed(String id) {
         final File root = root(id);

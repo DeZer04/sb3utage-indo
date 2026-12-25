@@ -1,5 +1,6 @@
 #include "recorder.hpp"
 
+#include "imgui.hpp"
 #include "internal.hpp"
 #include "window.hpp"
 
@@ -12,6 +13,7 @@
 #include <cstring>
 #include <deque>
 #include <mutex>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -47,7 +49,7 @@ static_assert(sizeof(Params) == 16);
 
 // The game picture scaled to the recording and written as NV12: the luma rows, then the chroma rows
 // (U, V pairs), each byte packed four to a word.
-constexpr std::string_view kShader = R"(
+constexpr std::string_view kParams = R"(
 struct Params {
     dstSize: vec2u,
     srcSize: vec2u,
@@ -56,13 +58,29 @@ struct Params {
 @group(0) @binding(1) var<storage, read_write> outBytes: array<u32>;
 @group(0) @binding(2) var<uniform> params: Params;
 @group(0) @binding(3) var srcSampler: sampler;
+)"sv;
 
+constexpr std::string_view kGamePicture = R"(
 // `p` in recording pixels, scaled onto the game picture: one hardware bilinear fetch. Four texel loads
 // and the blend in the shader made a 720p frame (with its readback copy) 1.2 ms on an Adreno 710; 0.84 ms now.
 fn rgb(p: vec2f) -> vec3f {
     return textureSampleLevel(src, srcSampler, p / vec2f(params.dstSize), 0.0).rgb;
 }
+)"sv;
 
+// The same with the game's own overlay (imgui::render_recorded, drawn at the recording's size on a clear target, so its
+// colour already has its alpha in it) over the picture.
+constexpr std::string_view kGamePictureOverlay = R"(
+@group(0) @binding(4) var overlay: texture_2d<f32>;
+
+fn rgb(p: vec2f) -> vec3f {
+    let at = p / vec2f(params.dstSize);
+    let over = textureSampleLevel(overlay, srcSampler, at, 0.0);
+    return textureSampleLevel(src, srcSampler, at, 0.0).rgb * (1.0 - over.a) + over.rgb;
+}
+)"sv;
+
+constexpr std::string_view kToNv12 = R"(
 // BT.709 in limited range, as the encoder is told.
 fn luma(c: vec3f) -> f32 {
     return dot(c, vec3f(0.2126, 0.7152, 0.0722));
@@ -113,6 +131,7 @@ struct Slot {
   wgpu::Buffer params;
   wgpu::BindGroup bindGroup;
   WGPUTexture boundTexture = nullptr;
+  WGPUTexture boundOverlay = nullptr;  // null: the game's picture alone
   Params written{};
   uint32_t width = 0;
   uint32_t height = 0;
@@ -123,10 +142,14 @@ struct Slot {
 };
 
 std::array<Slot, kSlotCount> g_slots;
-wgpu::BindGroupLayout g_layout;
-wgpu::ComputePipeline g_pipeline;
+struct Nv12Pipeline {
+  wgpu::BindGroupLayout layout;
+  wgpu::ComputePipeline pipeline;
+  bool failed = false;
+};
+Nv12Pipeline g_pipelines[2];  // [1]: with the game's own overlay over the picture
 wgpu::Sampler g_sampler;
-bool g_failed = false;
+webgpu::TextureWithSampler g_overlay;  // at the recording's size, made when a recorded frame first has one
 uint32_t g_slotWidth = 0;  // the slots' buffers (frame worker)
 uint32_t g_slotHeight = 0;
 
@@ -162,11 +185,15 @@ int64_t now_ns() noexcept {
       .count();
 }
 
-bool ensure_pipeline() {
-  if (g_pipeline) return true;
-  if (g_failed) return false;
+bool ensure_pipeline(bool withOverlay) {
+  auto& made = g_pipelines[withOverlay ? 1 : 0];
+  if (made.pipeline) return true;
+  if (made.failed) return false;
+  std::string code{kParams};
+  code += withOverlay ? kGamePictureOverlay : kGamePicture;
+  code += kToNv12;
   const wgpu::ShaderSourceWGSL wgslSource{wgpu::ShaderSourceWGSL::Init{
-      .code = kShader.data(),
+      .code = code.c_str(),
   }};
   const wgpu::ShaderModuleDescriptor moduleDescriptor{
       .nextInChain = &wgslSource,
@@ -175,7 +202,7 @@ bool ensure_pipeline() {
   const auto module = g_device.CreateShaderModule(&moduleDescriptor);
   if (!module) {
     Log.error("Failed to create the recorder shader");
-    g_failed = true;
+    made.failed = true;
     return false;
   }
   const std::array entries{
@@ -213,16 +240,25 @@ bool ensure_pipeline() {
                   .type = wgpu::SamplerBindingType::Filtering,
               },
       },
+      wgpu::BindGroupLayoutEntry{
+          .binding = 4,
+          .visibility = wgpu::ShaderStage::Compute,
+          .texture =
+              wgpu::TextureBindingLayout{
+                  .sampleType = wgpu::TextureSampleType::Float,
+                  .viewDimension = wgpu::TextureViewDimension::e2D,
+              },
+      },
   };
   const wgpu::BindGroupLayoutDescriptor layoutDescriptor{
       .label = "Recorder NV12",
-      .entryCount = entries.size(),
+      .entryCount = entries.size() - (withOverlay ? 0 : 1),
       .entries = entries.data(),
   };
-  g_layout = g_device.CreateBindGroupLayout(&layoutDescriptor);
+  made.layout = g_device.CreateBindGroupLayout(&layoutDescriptor);
   const wgpu::PipelineLayoutDescriptor pipelineLayoutDescriptor{
       .bindGroupLayoutCount = 1,
-      .bindGroupLayouts = &g_layout,
+      .bindGroupLayouts = &made.layout,
   };
   const auto pipelineLayout = g_device.CreatePipelineLayout(&pipelineLayoutDescriptor);
   const wgpu::ComputePipelineDescriptor pipelineDescriptor{
@@ -234,7 +270,7 @@ bool ensure_pipeline() {
               .entryPoint = "cs_main",
           },
   };
-  g_pipeline = g_device.CreateComputePipeline(&pipelineDescriptor);
+  made.pipeline = g_device.CreateComputePipeline(&pipelineDescriptor);
   const wgpu::SamplerDescriptor samplerDescriptor{
       .label = "Recorder NV12",
       .addressModeU = wgpu::AddressMode::ClampToEdge,
@@ -242,10 +278,11 @@ bool ensure_pipeline() {
       .magFilter = wgpu::FilterMode::Linear,
       .minFilter = wgpu::FilterMode::Linear,
   };
-  g_sampler = g_device.CreateSampler(&samplerDescriptor);
-  if (!g_pipeline || !g_sampler) {
+  if (!g_sampler) g_sampler = g_device.CreateSampler(&samplerDescriptor);
+  if (!made.pipeline || !g_sampler) {
     Log.error("Failed to create the recorder pipeline");
-    g_failed = true;
+    made.pipeline = {};
+    made.failed = true;
     return false;
   }
   return true;
@@ -257,6 +294,7 @@ void release_slot(Slot& slot) {
   slot.params = {};
   slot.bindGroup = {};
   slot.boundTexture = nullptr;
+  slot.boundOverlay = nullptr;
   slot.written = {};
   slot.data = nullptr;
 }
@@ -429,7 +467,35 @@ void stop_thread() {
   std::lock_guard lock{g_mutex};
   g_running = false;
 }
+// The game's own overlay of this frame at the recording's size (drawn on a clear target, so its colour has its alpha in
+// it); false when the frame has none or it can't be drawn: the picture goes in alone.
+bool encode_overlay(const wgpu::CommandEncoder& encoder, uint32_t width, uint32_t height) {
+  if (!imgui::has_recorded() || !ensure_pipeline(true)) return false;
+  if (!g_overlay.texture || g_overlay.size.width != width || g_overlay.size.height != height) {
+    g_overlay = webgpu::create_render_texture(width, height, false);
+    if (!g_overlay.texture || g_overlay.size.width != width || g_overlay.size.height != height) return false;
+  }
+  const std::array attachments{
+      wgpu::RenderPassColorAttachment{
+          .view = g_overlay.view,
+          .loadOp = wgpu::LoadOp::Clear,
+          .storeOp = wgpu::StoreOp::Store,
+          .clearValue = {.r = 0.0, .g = 0.0, .b = 0.0, .a = 0.0},
+      },
+  };
+  const wgpu::RenderPassDescriptor descriptor{
+      .label = "Recorder overlay",
+      .colorAttachmentCount = attachments.size(),
+      .colorAttachments = attachments.data(),
+  };
+  const auto pass = encoder.BeginRenderPass(&descriptor);
+  imgui::render_recorded(pass, width, height);
+  pass.End();
+  return true;
+}
 } // namespace
+
+bool active() noexcept { return g_active.load(std::memory_order_acquire); }
 
 void encode(const wgpu::CommandEncoder& encoder, const webgpu::PresentSource& source) noexcept {
   if (source.size.width == 0 || source.size.height == 0) return;
@@ -448,7 +514,7 @@ void encode(const wgpu::CommandEncoder& encoder, const webgpu::PresentSource& so
   if (now + kEarlyNs < g_nextFrameNs) return;
   const uint32_t width = g_width.load(std::memory_order_acquire);
   const uint32_t height = g_height.load(std::memory_order_acquire);
-  if (width == 0 || height == 0 || !ensure_pipeline() || !size_slots(width, height)) return;
+  if (width == 0 || height == 0 || !ensure_pipeline(false) || !size_slots(width, height)) return;
   Slot* slot = nullptr;
   for (auto& candidate : g_slots) {
     if (candidate.state.load(std::memory_order_acquire) == SlotState::Free) {
@@ -465,7 +531,10 @@ void encode(const wgpu::CommandEncoder& encoder, const webgpu::PresentSource& so
     g_queue.WriteBuffer(slot->params, 0, &params, sizeof(Params));
     slot->written = params;
   }
-  if (!slot->bindGroup || slot->boundTexture != source.texture.Get()) {
+  const bool withOverlay = encode_overlay(encoder, width, height);
+  const auto& made = g_pipelines[withOverlay ? 1 : 0];
+  const WGPUTexture overlay = withOverlay ? g_overlay.texture.Get() : nullptr;
+  if (!slot->bindGroup || slot->boundTexture != source.texture.Get() || slot->boundOverlay != overlay) {
     const std::array entries{
         wgpu::BindGroupEntry{
             .binding = 0,
@@ -485,21 +554,26 @@ void encode(const wgpu::CommandEncoder& encoder, const webgpu::PresentSource& so
             .binding = 3,
             .sampler = g_sampler,
         },
+        wgpu::BindGroupEntry{
+            .binding = 4,
+            .textureView = withOverlay ? g_overlay.view : wgpu::TextureView{},
+        },
     };
     const wgpu::BindGroupDescriptor descriptor{
         .label = "Recorder NV12",
-        .layout = g_layout,
-        .entryCount = entries.size(),
+        .layout = made.layout,
+        .entryCount = entries.size() - (withOverlay ? 0 : 1),
         .entries = entries.data(),
     };
     slot->bindGroup = g_device.CreateBindGroup(&descriptor);
     slot->boundTexture = source.texture.Get();
+    slot->boundOverlay = overlay;
   }
   const wgpu::ComputePassDescriptor passDescriptor{
       .label = "Recorder NV12",
   };
   const auto pass = encoder.BeginComputePass(&passDescriptor);
-  pass.SetPipeline(g_pipeline);
+  pass.SetPipeline(made.pipeline);
   pass.SetBindGroup(0, slot->bindGroup);
   pass.DispatchWorkgroups((width / 4 + 7) / 8, (height + 7) / 8);
   pass.End();
@@ -531,6 +605,7 @@ void after_submit() noexcept {
   // A finished recording gives its buffers back.
   if (idle && g_slotWidth != 0 && !g_active.load(std::memory_order_acquire)) {
     for (auto& slot : g_slots) release_slot(slot);
+    g_overlay = {};
     g_slotWidth = 0;
     g_slotHeight = 0;
   }
@@ -546,10 +621,9 @@ void shutdown() noexcept {
   }
   g_slotWidth = 0;
   g_slotHeight = 0;
-  g_pipeline = {};
+  g_overlay = {};
+  for (auto& made : g_pipelines) made = {};
   g_sampler = {};
-  g_layout = {};
-  g_failed = false;
 }
 } // namespace aurora::recorder
 

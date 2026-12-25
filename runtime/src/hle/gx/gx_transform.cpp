@@ -91,6 +91,12 @@ extern "C" void GX__GetViewportv_801733e0(uint32_t oa) {
 }
 
 extern "C" void GX__SetZScaleOffset_80173400(float s, float o) {
+#if defined(__clang__)
+    // The values below land in guest memory (gx data +0x55C/+0x560), which network play compares between devices:
+    // a multiply and an add rounded one by one, as the game's own fmuls/fadds, on x86 and ARM alike (this file is
+    // otherwise built with fast math, which may fuse them on one CPU and not on another).
+#pragma float_control(precise, on)
+#endif
     g_utageZScaleSet = true;
     g_utageZMul = 1.0f + 16777215.0f * s;
     g_utageZOffset = 16777215.0f * o;

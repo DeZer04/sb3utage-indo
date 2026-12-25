@@ -175,6 +175,41 @@ def decode(source, patch, size):
     return bytes(out)
 
 
+def own_bytes(patch):
+    """How many bytes of the result the difference writes itself (its data sections); the rest comes from the source."""
+    patch = bytes(patch)
+    p, n = 5, 0
+
+    def varint():
+        nonlocal p
+        v = 0
+        while True:
+            c = patch[p]
+            p += 1
+            v = (v << 7) | (c & 0x7F)
+            if not c & 0x80:
+                return v
+    try:
+        if patch[4] & 4:
+            skip = varint()
+            p += skip
+        while p < len(patch):
+            wi = patch[p]
+            p += 1
+            if wi & 1:
+                varint()
+                varint()
+            size = varint()
+            end = p + size
+            varint()
+            p += 1
+            n += varint()
+            p = end
+    except IndexError:
+        raise _damaged('truncated') from None
+    return n
+
+
 # ---------------------------------------------------------------------------------------------------- encoder
 def _varint(v):
     b = [v & 0x7F]

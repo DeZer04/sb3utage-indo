@@ -517,7 +517,88 @@ static void write_index_attr(GXAttr attr, u16 index, bool index16) {
   advance_attr(attr, 1);
 }
 
+// A vertex's bytes in the published layout when every attribute is direct, as the writers above
+// write them; 0 when one is indexed.
+static u32 direct_vertex_size(GXVtxFmt vtxFmt) {
+  ensure_vtx_cache(vtxFmt);
+  u32 size = 0;
+  for (int i = 0; i < GX_VA_MAX_ATTR; ++i) {
+    const AttrCacheEntry& entry = sVtxCache.attrs[i];
+    if (entry.type == GX_NONE) {
+      continue;
+    }
+    if (entry.type != GX_DIRECT) {
+      return 0;
+    }
+    const auto attr = static_cast<GXAttr>(i);
+    if (is_matrix_index_attr(attr)) {
+      size += 1;
+    } else if (is_color_attr(attr)) {
+      switch (entry.fmt.type) {
+      case GX_RGB565:
+      case GX_RGBA4:
+        size += 2;
+        break;
+      case GX_RGB8:
+      case GX_RGBA6:
+        size += 3;
+        break;
+      default:
+        size += 4;
+        break;
+      }
+    } else {
+      switch (entry.fmt.type) {
+      case GX_U8:
+      case GX_S8:
+        size += entry.expected;
+        break;
+      case GX_U16:
+      case GX_S16:
+        size += 2 * entry.expected;
+        break;
+      default:
+        size += 4 * entry.expected;
+        break;
+      }
+    }
+  }
+  return size;
+}
+
 } // namespace
+
+namespace aurora::gx {
+// The GX thread is on and the HLE has a raw draw packet whole (every attribute direct,
+// gx_fifo.cpp TrySubmitRawDirectFifoDraw): it goes into the stream as it came, the draw header and
+// the guest's vertex bytes, instead of being decoded and written back a component at a time through
+// GXBegin, GXPosition3f32... and GXEnd. The bytes are the same: the HLE published this direct layout
+// just before, and these are the sizes the component writers write. False (nothing written) when
+// the published layout's vertex size does not match; the caller then writes it a component at a time.
+bool write_raw_draw(GXPrimitive prim, GXVtxFmt vtxFmt, const void* vertices, u16 vtxCount, u32 vertexBytes) {
+  if (sInBegin || fifo::in_display_list() || vtxCount == 0) {
+    return false;
+  }
+  const u32 vtxSize = direct_vertex_size(vtxFmt);
+  if (vtxSize == 0 || vtxSize * vtxCount != vertexBytes) {
+    return false;
+  }
+  // As GXBegin.
+  if (__gx->dirtyState != 0) {
+    __GXSetDirtyState();
+  }
+  if (*reinterpret_cast<u32*>(&__gx->vNum) != 0) {
+    __GXSendFlushPrim();
+  }
+  GX_WRITE_U8(vtxFmt | prim);
+  GX_WRITE_U16(vtxCount);
+  fifo::write_data(vertices, vertexBytes);
+  // As GXEnd.
+  fifo::drain();
+  thread::sync_after(thread::kSyncAfterEnd);
+  return true;
+}
+} // namespace aurora::gx
 
 extern "C" {
 

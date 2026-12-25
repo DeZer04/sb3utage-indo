@@ -542,6 +542,8 @@ void GXCopyDisp(void* dest, GXBool clear) {
   if (aurora::gx::fifo::get_buffer_size() != 0) {
     aurora::gx::fifo::drain();
   }
+  aurora::gx::fifo::log_view_copy(true, g_gxState.dispCopySrc, g_gxState.dispCopyDstWidth, g_gxState.dispCopyDstHeight, 0,
+                                  clear != 0);
   // Round the edges to the nearest render row, as texture copies do. Rounding outward like a scissor
   // pulls the row below the picture into its last line at fractional render scales.
   const auto rect = map_texture_copy_source(g_gxState.dispCopySrc, false).clearRect;
@@ -571,6 +573,7 @@ void GXCopyDisp(void* dest, GXBool clear) {
                             (g_gxState.copyClamp & GX_CLAMP_BOTTOM) != 0, /*persistentCopy=*/false,
                             /*displayCopy=*/true);
   aurora::gx::set_display_copy_present_source();
+  aurora::gx::fifo::own_view_frame();
 }
 
 std::atomic<bool> g_texturePatches{true};
@@ -583,7 +586,23 @@ void GXCopyTex(void* dest, GXBool clear) {
   if (aurora::gx::fifo::get_buffer_size() != 0) {
     aurora::gx::fifo::drain();
   }
-  const auto sourceRect = map_texture_copy_source(g_gxState.texCopySrc, g_gxState.texCopySrcRenderSpace);
+  aurora::gx::fifo::log_view_copy(false, g_gxState.texCopySrc, g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight,
+                                  static_cast<u32>(g_gxState.texCopyFmt), clear != 0);
+  // Own view: a copy of this device's half takes the whole screen (its half fills it); the other half was not drawn,
+  // and its copy would take (and clear) this device's picture.
+  auto copySrc = g_gxState.texCopySrc;
+  if (aurora::gx::g_ownView >= 0 && !g_gxState.texCopySrcRenderSpace) UNLIKELY {
+    const auto half = aurora::gx::own_view_half(static_cast<float>(copySrc.x), static_cast<float>(copySrc.y),
+                                                static_cast<float>(copySrc.width), static_cast<float>(copySrc.height));
+    if (half == aurora::gx::ViewHalf::Other) {
+      return;
+    }
+    if (half == aurora::gx::ViewHalf::Mine) {
+      copySrc.y = 0;
+      copySrc.height *= 2;
+    }
+  }
+  const auto sourceRect = map_texture_copy_source(copySrc, g_gxState.texCopySrcRenderSpace);
   const auto rect = sourceRect.clearRect;
   // Keep guest dimensions for cache identity while preserving scaled GPU detail.
   // NSMBW: a destination wider or taller than what the copy writes is a patch into a bigger texture

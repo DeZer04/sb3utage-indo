@@ -482,6 +482,53 @@ struct GXState {
   void clearVtxSizeCache() { lastVtxFmt = GX_MAX_VTXFMT; }
 };
 extern GXState g_gxState;
+
+// A draw tint (SB3Utage roster: a hero-time body glow, runtime utage_roster.cpp G3dProcHook): while on, every draw goes
+// through GX fog forced on with a constant factor, so the TEV output becomes mix(out.rgb, color.rgb, f) (alpha kept).
+// Set only around one model's draws by aurora_gx_set_draw_tint, posted in order with the GX state when offloading.
+struct DrawTint {
+  bool on = false;
+  Vec4<float> color{};
+  float f = 0.f;
+  // rim mode (B4S rEfcRimLight): r = pow(1 - |N.V|, params.x) * outer.a (view-space normal / position),
+  // out.rgb = clamp(out.rgb * mix(inner, outer.rgb, r * params.z) + outer.rgb * r * params.y); no fog forcing then
+  bool rim = false;
+  Vec4<float> outer{}, inner{}, params{};
+};
+struct RimUniform {
+  Vec4<float> outer, inner, params;
+};
+static_assert(sizeof(RimUniform) == 48);
+extern DrawTint g_drawTint;
+
+// Soft edges of the SB3Utage roster's effect layers (Basara 4 fades its particles where they meet the scene: sPrimitive
+// mVolumeEnable). `softness` is the layer's own byte (its body's +0x1C), 0 for everything the game draws itself. It comes in
+// the FIFO stream (fifo.hpp kSoftEdgeCall), so it is in order with the draws. Two ways:
+//   depth: the distance to the scene behind the pixel, read from the pass's own depth. That needs a pass whose depth is
+//          read-only (gfx::begin_soft_depth_pass), so the first soft draw splits the pass.
+//   plane: the same distance to the height of the owner's floor. No split, and it works where the attached depth cannot be read.
+enum class SoftEdgeMode : u8 { Off, Plane, Depth };
+struct SoftEdge {
+  u32 softness = 0;
+  float floor = 0.f;    // world height of the floor under the layer's owner
+  bool armed = false;   // a layer with a softness came by: before that no draw does any work for this
+};
+extern SoftEdge g_softEdge;
+struct SoftUniform {
+  Vec4<float> depth;  // 1 / view distance = depth * x + y; z = 1 / fade length, w = 1 leaves the layer hard
+  Vec4<float> plane;  // view space: height over the floor = dot(plane.xyz, position) + plane.w
+  Vec4<float> curve;  // x: 0 linear, 1 smoothstep
+};
+static_assert(sizeof(SoftUniform) == 48);
+SoftEdgeMode soft_edge_mode() noexcept;
+// How the fade goes into the current blend: 0 the draw stays hard, 1 its alpha, 2 colour and alpha, 3 towards white.
+u8 soft_edge_kind() noexcept;
+SoftUniform soft_edge_uniform(const Mat4x4<float>& effectiveProjection) noexcept;
+// The bind group (3) with a soft pass's own depth.
+wgpu::BindGroup soft_depth_bind_group(const wgpu::TextureView& depthView, u32 msaaSamples) noexcept;
+// Advanced whenever the vertex arrays' uploads are dropped (a new frame, GXInvalidateVtxCache): the Hor+ plane
+// check's array bounds (command_processor.cpp) are only reused within one epoch, as the uploads are.
+extern u32 g_vtxArrayEpoch;
 struct ShaderInfo;
 struct MappedRenderState {
   gfx::Viewport viewport{};
@@ -522,6 +569,19 @@ MappedRenderState map_logical_render_state() noexcept;
 gfx::Viewport map_logical_viewport(const gfx::Viewport& logicalViewport) noexcept;
 gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept;
 void set_logical_viewport(const gfx::Viewport& viewport) noexcept;
+// Own view (AuroraSetOwnView): of a split screen's two halves, one above the other, only this device's is drawn, over
+// the whole screen. The setting is taken up between two frames (own_view_latch); decoding thread only.
+enum class ViewHalf { None, Mine, Other };
+extern int g_ownView;                                 // the half shown: 0 upper, 1 lower, -1 off
+bool own_view_latch(int wanted) noexcept;             // true when it changed
+ViewHalf own_view_half(float left, float top, float width, float height) noexcept;  // a viewport or copy, logical
+inline ViewHalf own_view_of_viewport() noexcept {
+  if (g_ownView < 0) LIKELY {
+    return ViewHalf::None;
+  }
+  const auto& vp = g_gxState.logicalViewport;
+  return own_view_half(vp.left, vp.top, vp.width, vp.height);
+}
 void set_render_viewport(const gfx::Viewport& viewport) noexcept;
 void set_logical_scissor(const gfx::ClipRect& scissor) noexcept;
 void set_render_scissor(const gfx::ClipRect& scissor) noexcept;
@@ -605,8 +665,14 @@ struct ShaderConfig {
   // Logic ops WebGPU has no blend form for that become exact (for 0/full channels) once the shader
   // inverts its output: INVCOPY (~s) and INVOR (~s | d, blended as max(~s, d)).
   u8 logicInvert : 1 = 0;
-  u8 pad1 : 2 = 0;
-  u8 numTexGens = 0;
+  u8 rim : 1 = 0; // SB3Utage roster draw tint in rim mode (DrawTint): a view-dependent rim light term, see shader.cpp
+  u8 screenAdd : 1 = 0; // SB3Utage roster lights (is_screen_add, gx.cpp): the shader multiplies the colour by its opacity
+  // GX has at most 8 texture coordinates, so the upper half of the old byte was always 0. The soft edge bits live there: with
+  // all of them 0 the key keeps its bytes, and every pipeline stored before stays valid.
+  u8 numTexGens : 4 = 0;
+  u8 softKind : 2 = 0;  // soft_edge_kind()
+  u8 softPlane : 1 = 0; // the fade comes from the floor plane, not from the depth
+  u8 softMsaa : 1 = 0;  // the depth it reads is multisampled
   u32 zTexture = 0; // bias[0:23], format[24:25], op[26:27]; 0 disables shader depth output.
   std::array<AttrConfig, MaxVtxAttr> attrs;
   std::array<TevSwap, MaxTevSwap> tevSwapTable;
@@ -807,7 +873,9 @@ struct ShaderInfo {
   bool lightingEnabled : 1 = false;
   bool usesAlphaRef : 1 = false; // alpha_ref: the alpha compare references (ref0, ref1)
   bool usesAttrFrac : 1 = false; // attr_frac: the vertex attributes' fraction bits (uses_attr_frac)
-  u8 lineMode : 2 = 0;
+  u8 lineMode : 2 = 0;  // stays before the two below: profile of 18 December (build_uniform reads these bits)
+  bool usesRim : 1 = false;      // rim: the roster rim light (ShaderConfig::rim)
+  bool usesSoft : 1 = false;     // soft: the roster soft edge (ShaderConfig::softKind), the last uniform member
 };
 struct BindGroupRanges {
   std::array<gfx::Range, MaxIndexAttr> vaRanges{};

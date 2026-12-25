@@ -15,6 +15,7 @@
 
 #include "fs_helper.hpp"
 #include "internal.hpp"
+#include "recorder.hpp"
 #include "webgpu/gpu.hpp"
 #include "window.hpp"
 
@@ -31,6 +32,13 @@ static bool g_useSdlRenderer = false;
 // Set once ImGui::Render() has produced this frame's draw data. Interpolation encodes up to four
 // ImGui passes per frame, and every one of them used to rebuild the draw lists from scratch.
 static bool g_frameDataBuilt = false;
+
+// The draws that go into a recording as well (aurora_imgui_recorded_list): filled by the game thread inside the ImGui
+// frame, drawn by the frame worker, begun again with the next ImGui frame.
+static ImDrawList* g_recorded = nullptr;
+static bool g_recordedOpen = false;
+static bool g_recordedMapped = false;
+static ImVec4 g_recordedPicture;
 
 static std::vector<SDL_Texture*> g_sdlTextures;
 static std::vector<wgpu::Texture> g_wgpuTextures;
@@ -97,14 +105,20 @@ void initialize() noexcept {
     info.Device = webgpu::g_device.Get();
     info.RenderTargetFormat = static_cast<WGPUTextureFormat>(webgpu::g_graphicsConfig.surfaceConfiguration.format);
     // Interpolation records up to four ImGui passes in one command buffer, so keep three logical
-    // frames of renderer resources to stop them overwriting each other's vertex/index buffers.
-    info.NumFramesInFlight = 12;
+    // frames of renderer resources to stop them overwriting each other's vertex/index buffers. The
+    // recorder's pass (render_recorded) is a fifth one while it runs.
+    info.NumFramesInFlight = 15;
     ImGui_ImplWGPU_Init(&info);
   }
 }
 
 void shutdown() noexcept {
   ZoneScoped;
+  if (g_recorded != nullptr) {
+    IM_DELETE(g_recorded);
+    g_recorded = nullptr;
+  }
+  g_recordedOpen = false;
   // Startup can fail before either backend initializes. A context alone does
   // not mean its renderer/platform backend owns resources to release.
   if (ImGui::GetCurrentContext() != nullptr) {
@@ -215,6 +229,7 @@ void new_frame(const AuroraWindowSize& size) noexcept {
   ImGui::GetIO().DisplaySize = displaySize;
   ImGui::NewFrame();
   g_frameDataBuilt = false;
+  g_recordedOpen = false;
 }
 
 void render_frame_data() noexcept {
@@ -243,6 +258,63 @@ void render(const wgpu::RenderPassEncoder& pass) noexcept {
     ImGui_ImplWGPU_RenderDrawData(data, pass.Get());
     pass.PopDebugGroup();
   }
+}
+
+static ImDrawList* recorded_list(const ImVec4& picture) noexcept {
+  const ImGuiContext* context = ImGui::GetCurrentContext();
+  if (context == nullptr || !context->WithinFrameScope || g_useSdlRenderer || !recorder::active() || picture.z <= 0.f ||
+      picture.w <= 0.f) {
+    return nullptr;
+  }
+  if (g_recorded == nullptr) {
+    g_recorded = IM_NEW(ImDrawList)(ImGui::GetDrawListSharedData());
+  }
+  if (!g_recordedOpen) {
+    g_recorded->_ResetForNewFrame();
+    g_recorded->PushTextureID(ImGui::GetIO().Fonts->TexID);
+    g_recorded->PushClipRectFullScreen();
+    g_recordedOpen = true;
+    g_recordedMapped = false;
+  }
+  g_recordedPicture = picture;
+  return g_recorded;
+}
+
+bool has_recorded() noexcept {
+  return g_recordedOpen && g_recorded != nullptr && g_recorded->IdxBuffer.Size != 0;
+}
+
+void render_recorded(const wgpu::RenderPassEncoder& pass, uint32_t width, uint32_t height) noexcept {
+  render_frame_data();
+  const auto* screen = ImGui::GetDrawData();
+  if (!has_recorded() || screen == nullptr || screen->DisplaySize.x <= 0.f || screen->DisplaySize.y <= 0.f) {
+    return;
+  }
+  const ImVec2 display = screen->DisplaySize;
+  if (!g_recordedMapped) {
+    // The picture's part of the display over all of it: the renderer has one uniform buffer, written before the
+    // commands run, so this pass must have the same display area as the screen's.
+    const ImVec2 scale{display.x / g_recordedPicture.z, display.y / g_recordedPicture.w};
+    for (auto& v : g_recorded->VtxBuffer) {
+      v.pos.x = screen->DisplayPos.x + (v.pos.x - screen->DisplayPos.x - g_recordedPicture.x) * scale.x;
+      v.pos.y = screen->DisplayPos.y + (v.pos.y - screen->DisplayPos.y - g_recordedPicture.y) * scale.y;
+    }
+    for (auto& cmd : g_recorded->CmdBuffer) {
+      cmd.ClipRect = {screen->DisplayPos.x, screen->DisplayPos.y, screen->DisplayPos.x + display.x,
+                      screen->DisplayPos.y + display.y};
+    }
+    g_recordedMapped = true;
+  }
+  ImDrawData data;
+  data.Valid = true;
+  data.DisplayPos = screen->DisplayPos;
+  data.DisplaySize = display;
+  data.FramebufferScale = {static_cast<float>(width) / display.x, static_cast<float>(height) / display.y};
+  data.CmdLists.push_back(g_recorded);
+  data.CmdListsCount = 1;
+  data.TotalVtxCount = g_recorded->VtxBuffer.Size;
+  data.TotalIdxCount = g_recorded->IdxBuffer.Size;
+  ImGui_ImplWGPU_RenderDrawData(&data, pass.Get());
 }
 
 ImTextureID add_texture(uint32_t width, uint32_t height, const uint8_t* data) noexcept {
@@ -296,5 +368,9 @@ extern "C" {
 ImTextureID aurora_imgui_add_texture(uint32_t width, uint32_t height, const void* rgba8) {
   AURORA_GX_SYNC(Other);
   return aurora::imgui::add_texture(width, height, static_cast<const uint8_t*>(rgba8));
+}
+
+ImDrawList* aurora_imgui_recorded_list(float left, float top, float width, float height) {
+  return aurora::imgui::recorded_list({left, top, width, height});
 }
 }

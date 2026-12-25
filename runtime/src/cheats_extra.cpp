@@ -8,6 +8,7 @@
 #include <atomic>
 #include <bit>
 #include <cstring>
+#include <utility>
 
 #ifdef __ANDROID__
 #include <jni.h>
@@ -16,14 +17,28 @@
 // Sengoku Basara 3 Utage (S3HJ08). Static anchors, no heap offset involved (research_1208/gecko/report.md):
 // - game = *(0x808F3498): player slot i at +0x230 + 4i (HP +0x204, max +0x208, player object +0x1C0), koban +0x2E8
 //   (cap 99,999; add 0x800ED01C).
-// - score = *(0x808F34B0): combo +0x404 (cap 99,999; 0x800FCB40), kill-based kokudaka +0x418 (cap 99,999; 0x800FD02C).
-// - root = *(0x808F34C0): game data root+0x9598 (lottery draws +0x24); general i root+0xA3AC+i*0x60 (level +4, EXP +8);
-//   equipment of general i root+0xAEEC+i*0x2D0, weapon k<7 at +4+k*0x24 (owned u8 +4, level u8 +7, slots u8 +8,
-//   bonuses u32 +0xC..+0x1C).
+// - score = *(0x808F34B0): combo +0x404 (cap 99,999; 0x800FCB40), kill-based kokudaka +0x418 (cap 99,999; 0x800FD02C),
+//   kills +0x42C (cap 9,999; 0x804B3C88): the number on the screen, in the pause menu and on the result page.
+// - root = *(0x808F34C0): the game data the game keeps and saves at root+0x28 (lottery draws +0x24); general i
+//   root+0xE3C+i*0x60 (level +4, EXP +8; 0x8010D978); equipment of general i root+0x197C+i*0x2D0 (0x8010D9A8), weapon
+//   k<7 at +4+k*0x24 (owned u8 +4, level u8 +7, slots u8 +8, bonuses u32 +0xC..+0x1C). root+0x9598 is only a working
+//   copy: every accessor first copies root+0x28 over it (0x8010E404) and writes it back after a change (0x8010D958),
+//   so what was written there was gone at the game's next read (Max All Levels/Weapons and 999 draws did nothing).
 // - player object: Boost/Drive gauge u32 +0x14A0 (Boost cap 10,000; Drive stocks cap 30,000), its timer float +0x1408,
-//   kills u32 +0x42C (cap 9,999), attack float +0x135C, defense float +0x134C, jump float +0xA0C, scale floats
-//   +0x50/+0x54/+0x58, speed factor float +0x914, hatena box counters u32 +0x1430/+0x143C (set by player init 0x804B7910).
-// The values each community code wrote are in research_1208/gecko/codes.tsv.
+//   jump float +0xA0C and scale floats +0x50/+0x54/+0x58 (from the character's own record at +0x132C, floats +0x94 and
+//   +0xF0, 0x804B7C4C), hatena box counters u32 +0x1430 and +0x1434, statues +0x143C and +0x1438, attack float +0x1354 and
+//   defense float +0x134C (set by player init 0x804B7910; every frame 0x804AB87C makes the values the hits are reckoned
+//   with from them, +0x1358 and +0x1350, with the bonuses of that moment). Critical hits float +0x135C: added to the
+//   chance of one (0x80122F50), so 9999 there makes every hit a critical one and leaves the attack as it is.
+//   Speed bonus float +0x914 (the community's dash code): cleared at the head of every update (0x8012C064) and set again
+//   by the dash with some gear or skills (0x804C07E4), so what is written there between two frames is never used; the
+//   base factor +0x910 does not change the player's run or dash either (tried in the game).
+// The values each community code wrote are in research_1208/gecko/codes.tsv (kills at player +0x42C: another counter of
+// the player object, back at 0 a moment later).
+int UtageRosterMaxProgress(bool levels, bool weapons);  // hle/utage_roster.cpp: the extra characters' own records
+bool UtageRosterRefusesProgress(const char* what);  // two characters of one general play together (the same file)
+extern "C" int SaveState_LoadsDone();                   // hle/savestate.cpp
+
 namespace CheatsExtra {
 namespace {
 
@@ -111,7 +126,8 @@ struct Multiply {
     }
 };
 
-// Sengoku Boost / Drive: the timer kept from running down and the gauge kept, while it runs.
+// Sengoku Boost / Drive: the timer kept from running down, and the gauge given back when it is over (while it runs, the
+// game makes the gauge from the timer every frame, 0x804ACD34, and leaves it empty).
 struct BoostHold {
     uint32_t player = 0;
     float timer = 0.0f;
@@ -131,16 +147,14 @@ struct BoostHold {
             return;
         }
         if (now <= 0.0f) {
-            gaugeBefore = gauge;  // not running: what the gauge holds before the next one
-        } else {
-            if (neverEnds && timer > 0.0f && now < timer && WF(p + 0x1408u, timer)) {
-                LogOnce(loggedTimer, "Sengoku Boost/Drive kept running");
-                now = timer;
-            }
-            if (keepGauge && gauge < gaugeBefore && W32(p + 0x14A0u, gaugeBefore)) {
+            if (keepGauge && timer > 0.0f && gauge < gaugeBefore && W32(p + 0x14A0u, gaugeBefore)) {
                 LogOnce(loggedGauge, "Sengoku Boost/Drive gauge kept");
                 gauge = gaugeBefore;
             }
+            gaugeBefore = gauge;  // not running: what the gauge holds before the next one
+        } else if (neverEnds && timer > 0.0f && now < timer && WF(p + 0x1408u, timer)) {
+            LogOnce(loggedTimer, "Sengoku Boost/Drive kept running");
+            now = timer;
         }
         timer = now;
     }
@@ -165,6 +179,85 @@ struct DriveStocks {
     }
 };
 
+// A stat the player init sums up once a battle (level, weapon, gear): held at `value` while the cheat is on, the player's
+// own one put back when it goes off in the middle of a battle.
+struct HeldStat {
+    uint32_t offset;
+    float value;
+    uint32_t player = 0;
+    float own = 0.0f;
+    bool Run(uint32_t p, bool on) {
+        if (p != player) player = 0;  // another battle's object: its init has set it
+        if (!on) {
+            Release();
+            return false;
+        }
+        float now = 0.0f;
+        if (!RF(p + offset, now) || now == value || !(now >= 0.0f && now < 100000.0f) || !WF(p + offset, value)) return false;
+        player = p;
+        own = now;
+        return true;
+    }
+    void Release() {
+        float now = 0.0f;
+        if (player != 0 && RF(player + offset, now) && now == value) WF(player + offset, own);
+        player = 0;
+    }
+};
+HeldStat g_attack{0x1354u, 9999.0f}, g_critical{0x135Cu, 9999.0f}, g_defense{0x134Cu, 9999.0f};
+
+// A stat that comes straight from the character's own record: when the cheat is off and its value is still there (switched
+// off, or a save state made with it), the character's own one goes back in.
+struct RecordStat {
+    uint32_t offset, recordOffset;
+    float value, from, to;
+    bool Run(uint32_t p, bool on) const {
+        float now = 0.0f;
+        if (!RF(p + offset, now) || (now == value) == on) return false;
+        if (on) return now >= from && now < to && WF(p + offset, value);
+        const uint32_t record = Pointer(p + 0x132Cu);
+        float own = 0.0f;
+        if (record != 0 && RF(record + recordOffset, own) && own > 0.0f && own < 1000.0f) WF(p + offset, own);
+        return false;
+    }
+};
+constexpr RecordStat kJump{0xA0Cu, 0x94u, 50.0f, 0.001f, 1000.0f};
+constexpr RecordStat kScale[3] = {{0x50u, 0xF0u, 1.59375f, 0.2f, 1.5f}, {0x54u, 0xF0u, 1.59375f, 0.2f, 1.5f}, {0x58u, 0xF0u, 1.59375f, 0.2f, 1.5f}};
+
+uint32_t Player1() {
+    const uint32_t game = Pointer(0x808F3498u);
+    const uint32_t slot = game != 0 ? Pointer(game + 0x230u) : 0;
+    return slot != 0 ? Pointer(slot + 0x1C0u) : 0;
+}
+
+// The dash (action 0x15 at +0x1A, after a few seconds of running; 0x804C07E4) twice as fast: every frame the way the game
+// has just gone is gone once more. The game's own ground and walls come after it, from the new place on.
+struct FastDash {
+    static constexpr float kExtra = 1.0f;
+    uint32_t player = 0;  // dashing since the last frame, and where he was left
+    float x = 0.0f, z = 0.0f;
+    bool logged = false;
+    void Run(uint32_t p, bool on) {
+        uint32_t action = 0;
+        float nowX = 0.0f, nowZ = 0.0f;
+        if (!on || !R32(p + 0x18u, action) || ((action >> 8) & 0xFFu) != 0x15u || !RF(p + 0x30u, nowX) || !RF(p + 0x38u, nowZ)) {
+            player = 0;
+            return;
+        }
+        if (p == player) {
+            const float dx = nowX - x, dz = nowZ - z, way = dx * dx + dz * dz;
+            if (way > 0.01f && way < 100.0f * 100.0f && WF(p + 0x30u, nowX + dx * kExtra) && WF(p + 0x38u, nowZ + dz * kExtra)) {
+                nowX += dx * kExtra;
+                nowZ += dz * kExtra;
+                LogOnce(logged, "fast dash");
+            }
+        }
+        player = p;
+        x = nowX;
+        z = nowZ;
+    }
+};
+
 void Infinite2pHp(uint32_t game) {
     static bool s_logged = false;
     const uint32_t st = Pointer(game + 0x234u);
@@ -175,41 +268,49 @@ void Infinite2pHp(uint32_t game) {
     }
 }
 
-// Player stats the player init sets (attack, defense, jump, scale, speed): written while the cheat is on.
+// Player stats the player init sets (attack, defense, jump, scale): written while the cheat is on.
 void PlayerStats(uint32_t p) {
     static bool s_logged = false;
-    float f = 0.0f;
+    static FastDash s_dash;
+    static int s_loads = 0;
+    static bool s_used = false;  // jump or size on since the start, or a state loaded: else nothing is looked for
+    if (const int loads = SaveState_LoadsDone(); loads != s_loads) {
+        s_loads = loads;
+        s_used = true;
+        g_attack.player = g_critical.player = g_defense.player = 0;  // the values of the battle before
+    }
     bool wrote = false;
-    if (V(kAttackMax) != 0 && RF(p + 0x135Cu, f) && f != 9999.0f && f >= 0.0f && f < 100000.0f) wrote |= WF(p + 0x135Cu, 9999.0f);
-    if (V(kDefenseMax) != 0 && RF(p + 0x134Cu, f) && f != 9999.0f && f >= 0.0f && f < 100000.0f) wrote |= WF(p + 0x134Cu, 9999.0f);
-    if (V(kHighJump) != 0 && RF(p + 0xA0Cu, f) && f != 50.0f && f > 0.0f && f < 1000.0f) wrote |= WF(p + 0xA0Cu, 50.0f);
-    if (V(kFastDash) != 0 && RF(p + 0x914u, f) && f != 4.0f && f > 0.0f && f < 100.0f) wrote |= WF(p + 0x914u, 4.0f);
-    if (V(kBigCharacters) != 0) {
-        for (uint32_t off : {0x50u, 0x54u, 0x58u}) {
-            if (RF(p + off, f) && f > 0.2f && f < 1.5f) wrote |= WF(p + off, 1.59375f);
-        }
+    wrote |= g_attack.Run(p, V(kAttackMax) != 0);
+    wrote |= g_critical.Run(p, V(kAttackMax) != 0);
+    wrote |= g_defense.Run(p, V(kDefenseMax) != 0);
+    s_used |= V(kHighJump) != 0 || V(kBigCharacters) != 0;
+    if (s_used) {
+        wrote |= kJump.Run(p, V(kHighJump) != 0);
+        for (const RecordStat& scale : kScale) wrote |= scale.Run(p, V(kBigCharacters) != 0);
     }
+    s_dash.Run(p, V(kFastDash) != 0);
     if (V(kHatena99) != 0) {
-        uint32_t n = 0;
-        for (uint32_t off : {0x1430u, 0x143Cu}) {
-            if (R32(p + off, n) && n < 99u) wrote |= W32(p + off, 99u);
+        // Two kinds of each; the pages show their sum with two digits (0x802F9F18), 100 would read "00".
+        for (const auto& [off, other] : {std::pair{0x1430u, 0x1434u}, std::pair{0x143Cu, 0x1438u}}) {
+            uint32_t n = 0, found = 0;
+            if (R32(p + off, n) && R32(p + other, found) && found <= 99u && n != 99u - found) wrote |= W32(p + off, 99u - found);
         }
     }
-    if (wrote) LogOnce(s_logged, "player stats set (attack/defense/jump/size/dash/hatena)");
+    if (wrote) LogOnce(s_logged, "player stats set (attack/defense/jump/size/hatena)");
 }
 
 // The save's game data is in place: 30 generals with levels 1..200.
 bool SaveLoaded(uint32_t root) {
     for (uint32_t i = 0; i < 30u; ++i) {
         uint32_t level = 0;
-        if (!R32(root + 0xA3ACu + i * 0x60u + 4u, level) || level < 1u || level > 200u) return false;
+        if (!R32(root + 0xE3Cu + i * 0x60u + 4u, level) || level < 1u || level > 200u) return false;
     }
     return true;
 }
 
 void MaxLevels(uint32_t root) {
     for (uint32_t i = 0; i < 30u; ++i) {
-        const uint32_t g = root + 0xA3ACu + i * 0x60u;
+        const uint32_t g = root + 0xE3Cu + i * 0x60u;
         W32(g + 4u, 200u);
         W32(g + 8u, 3000000u);
     }
@@ -219,7 +320,7 @@ void MaxLevels(uint32_t root) {
 void MaxWeapons(uint32_t root) {
     for (uint32_t i = 0; i < 30u; ++i) {
         for (uint32_t k = 0; k < 7u; ++k) {
-            const uint32_t w = root + 0xAEECu + i * 0x2D0u + 4u + k * 0x24u;
+            const uint32_t w = root + 0x197Cu + i * 0x2D0u + 4u + k * 0x24u;
             W8(w + 4u, 1);    // owned
             W8(w + 7u, 100);  // level MAX (CodePark's value)
             W8(w + 8u, 6);    // gear slots
@@ -241,6 +342,19 @@ void Set(const int32_t* values, size_t count) {
     g_weaponsDone.compare_exchange_strong(none, V(kMaxWeaponsSeq));
 }
 
+void BeforeState() {
+    if (!Cheats::Available()) return;
+    const uint32_t p = Player1();
+    if (p == 0) return;
+    g_attack.Release();
+    g_critical.Release();
+    g_defense.Release();
+    if (V(kHighJump) != 0) kJump.Run(p, false);
+    if (V(kBigCharacters) != 0) {
+        for (const RecordStat& scale : kScale) scale.Run(p, false);
+    }
+}
+
 void Apply() {
     if (!Cheats::Available()) return;
     static uint32_t s_frame = 0;
@@ -250,11 +364,8 @@ void Apply() {
         if (V(kHpPlayer2) != 0) Infinite2pHp(game);
         static GrowToMax s_koban;
         if (V(kKobanMax) != 0) s_koban.Run(game, game + 0x2E8u, 99999u, "koban MAX");
-        const uint32_t slot = Pointer(game + 0x230u);
-        const uint32_t player = slot != 0 ? Pointer(slot + 0x1C0u) : 0;
+        const uint32_t player = Player1();
         if (player != 0) {
-            static GrowToMax s_kills;
-            if (V(kKillsMax) != 0) s_kills.Run(player, player + 0x42Cu, 9999u, "kill count MAX");
             static BoostHold s_boost;
             if (V(kBoostNeverEnds) != 0 || V(kGaugeKept) != 0) s_boost.Run(player, V(kBoostNeverEnds) != 0, V(kGaugeKept) != 0);
             static DriveStocks s_drive;
@@ -266,6 +377,8 @@ void Apply() {
     if (score != 0) {
         static GrowToMax s_combo;
         if (V(kComboMax) != 0) s_combo.Run(score, score + 0x404u, 99999u, "combo MAX");
+        static GrowToMax s_kills;
+        if (V(kKillsMax) != 0) s_kills.Run(score, score + 0x42Cu, 9999u, "kill count MAX");
         static Multiply s_kokudaka;
         const int mode = V(kKokudaka);
         if (mode > 0) s_kokudaka.Run(score, score + 0x418u, 99999u, std::min(mode, 4));
@@ -277,7 +390,7 @@ void Apply() {
     if (V(kLottery999) != 0) {
         static bool s_logged = false;
         uint32_t draws = 0;
-        if (R32(root + 0x9598u + 0x24u, draws) && draws < 999u && W32(root + 0x9598u + 0x24u, 999u)) {
+        if (R32(root + 0x28u + 0x24u, draws) && draws < 999u && W32(root + 0x28u + 0x24u, 999u)) {
             LogOnce(s_logged, "lottery draws kept at 999");
         }
     }
@@ -286,11 +399,17 @@ void Apply() {
     const int32_t weaponsDone = g_weaponsDone.load(std::memory_order_relaxed);
     if (levelsDone >= 0 && levels != levelsDone) {
         g_levelsDone.store(levels, std::memory_order_relaxed);
-        MaxLevels(root);
+        if (!UtageRosterRefusesProgress("Max All Levels")) {
+            MaxLevels(root);
+            UtageRosterMaxProgress(true, false);
+        }
     }
     if (weaponsDone >= 0 && weapons != weaponsDone) {
         g_weaponsDone.store(weapons, std::memory_order_relaxed);
-        MaxWeapons(root);
+        if (!UtageRosterRefusesProgress("Max All Weapons")) {
+            MaxWeapons(root);
+            UtageRosterMaxProgress(false, true);
+        }
     }
 }
 

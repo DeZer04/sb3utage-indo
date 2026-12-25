@@ -409,6 +409,28 @@ extern "C" void OS_HLE_ProcessAlarmsDeferred(int maxToProcess)
     DecrementSchedulerDisableCount();
 }
 
+// Deterministic mode (det_clock.h): the wall-clock pumps are off, but host NAND work finishes inside
+// the guest's own NAND call, so the completion callbacks it queued depend on guest execution alone.
+// os_interrupt.cpp delivers them here as the guest turns interrupts back on, where the console takes
+// the IPC interrupt. Like OS_HLE_ProcessAlarmsDeferred, without the alarms.
+extern "C" void OS_HLE_ProcessNandCallbacksDeterministic(int maxToProcess)
+{
+    if (maxToProcess <= 0 || !OS_HLE_InterruptsEnabled() || !DetClock::Enabled()) {
+        return;
+    }
+    GuestInterruptCallbackContext interrupt;
+    CpuContext* cpu = interrupt.get();
+    EnsureSda1Base(cpu);
+    IncrementSchedulerDisableCount();
+    try {
+        NandProcessPendingCallbacks(cpu, maxToProcess);
+    } catch (...) {
+        DecrementSchedulerDisableCount();
+        throw;
+    }
+    DecrementSchedulerDisableCount();
+}
+
 extern "C" void OS_HLE_BeginDeferredGuestCallbacks()
 {
     IncrementSchedulerDisableCount();

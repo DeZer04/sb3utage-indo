@@ -11,6 +11,12 @@ namespace NetplayStart {
 // Writes the session NAND and the pending-session file, then restarts the game. Returns only on
 // failure.
 bool Restart(const NetplayLobby::Plan& plan);
+// The writing part of Restart, for a front end that restarts the game itself (the Android app). When it isn't kYes, nothing of the
+// session is left and the player's own save is as it was.
+enum class Written { kYes, kNoSpace, kFailed };
+Written WriteSession(const NetplayLobby::Plan& plan);
+// Restarts the game into a session WriteSession wrote (the PC test of the co-op window's steps).
+[[noreturn]] void RestartIntoWrittenSession();
 
 // At startup: a pending session written by Restart in the last couple of minutes. Fills `config`,
 // points the NAND at the session's copy and consumes the file.

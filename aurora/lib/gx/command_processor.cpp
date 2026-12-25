@@ -28,10 +28,16 @@
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <memory>
 #include <optional>
 #include <new>
 #include <type_traits>
 #include <vector>
+
+namespace aurora::gx {
+u32 g_vtxArrayEpoch = 1;
+bool write_raw_draw(GXPrimitive prim, GXVtxFmt vtxFmt, const void* vertices, u16 vtxCount, u32 vertexBytes);  // GXVert.cpp
+}
 
 namespace aurora::gx::fifo {
 static Module Log("aurora::gx::fifo");
@@ -451,6 +457,29 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
   return false;
 }
 
+static void apply_xf_projection();
+static void apply_xf_projection_again() noexcept;
+// The projection in force is doubled sideways for this device's half (own view).
+static bool g_ownViewWidened = false;
+static std::atomic<int> g_ownViewWanted{-1};
+// PROFILE OF 18 DECEMBER: the functions of this file that carry that name were tests inside process() and what it takes in.
+// They are functions of their own (never inlined, no exceptions) because clang uses a function's recorded counts only while its
+// branches are the recorded ones: one test more in process() and it is compiled without them (9 % of all counts). Don't fold
+// them back before there is a new recording; release109/tools/pgo_match.sh says what no longer fits.
+[[gnu::noinline]] static void own_view_after_viewport() noexcept {  // apart: profile of 18 December
+  // The projection may have come before its viewport.
+  if ((own_view_of_viewport() == ViewHalf::Mine) != g_ownViewWidened) UNLIKELY {
+    apply_xf_projection_again();
+  }
+}
+// Own view: half a screen's camera is twice as wide as the whole screen; its middle half in width is shown, at the
+// half's own height of view. That is inside what the game culls for, so nothing is missing at the edges.
+// Apart: profile of 18 December (own_view_after_viewport).
+[[gnu::noinline]] static f32 own_view_widen(f32 widen) noexcept {
+  g_ownViewWidened = own_view_of_viewport() == ViewHalf::Mine;
+  return g_ownViewWidened && g_gxState.projType != GX_ORTHOGRAPHIC ? widen * 2.0f : widen;
+}
+
 static void apply_xf_viewport() {
   const auto& vp = g_gxState.xfViewport;
   const f32 sx = vp[0];
@@ -471,6 +500,7 @@ static void apply_xf_viewport() {
       .znear = (oz - sz) / z24Scale,
       .zfar = oz / z24Scale,
   });
+  own_view_after_viewport();
 }
 
 // NSMBW: the screen's aspect while the game's view is widened past 16:9 (0 = off). See below.
@@ -488,7 +518,9 @@ static bool g_perspHorPlus = false;
 static float g_perspWiden = 1.0f;
 static const bool g_logOrtho = std::getenv("BASARA_LOG_ORTHO") != nullptr;
 
-static void apply_xf_projection() {
+// Taken into its one place in the decoder, as when nothing else called it (profile of 18 December, own_view_after_viewport):
+// own view goes through apply_xf_projection_again.
+[[gnu::always_inline]] static inline void apply_xf_projection() {
   const auto& raw = g_gxState.xfProjection;
   auto& proj = g_gxState.proj;
   proj = {};
@@ -589,6 +621,7 @@ static void apply_xf_projection() {
                    raw[2] / raw[0], raw[0], raw[1], raw[2], raw[3], widen);
     }
   }
+  widen = own_view_widen(widen);
   proj.m0[0] = raw[0] * widen;
   proj.m1[1] = raw[2];
   proj.m2[2] = raw[4];
@@ -610,10 +643,16 @@ static void apply_xf_projection() {
 // Forward declarations for register handlers
 static void handle_bp(u32 value, bool bigEndian);
 static void handle_cp(u8 addr, u32 value, bool bigEndian);
+// Apart: profile of 18 December (own_view_after_viewport).
+[[gnu::noinline]] static void apply_xf_projection_again() noexcept { apply_xf_projection(); }
+
 static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian);
 static bool handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndian);
 static bool skip_additive_2d(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept;
 static bool skip_effect_draw(u16 vtxCount) noexcept;
+static void log_view_draw(u16 vtxCount) noexcept;
+static u16 own_view_count(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept;
+static void log_view_2d(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept;
 static bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian);
 
 // NSMBW: time spent decoding GX commands (and waiting for the renderer lock first), and draws
@@ -834,6 +873,7 @@ uint32_t process(const u8* data, u32 size, bool bigEndian) {
       for (int i = GX_VA_POS; i <= GX_VA_TEX7; ++i) {
         g_gxState.arrays[i].cachedRange = {};
       }
+      ++g_vtxArrayEpoch;
       // A merged draw retains its previous array uploads. Force a new draw so
       // handle_draw_unmerged observes the invalidation and uploads fresh data.
       // Pipeline configuration itself did not change.
@@ -2475,6 +2515,28 @@ static const CachedPipelineState& resolve_pipeline_state(GXPrimitive prim, GXVtx
   return state;
 }
 
+// Soft edges (gx.hpp SoftEdge), before the draw's pipeline is resolved: a soft layer opens the pass whose depth is read-only,
+// a draw that writes depth or belongs to the 2D layer ends it. Everything else stays where it is, in its order. The pipeline
+// depends on the kind of pass, and an EFB copy or an offscreen pass changes that behind our back, so compare each time.
+// Never inlined: profile of 18 December (own_view_after_viewport).
+[[gnu::noinline]] static void soft_edge_before_draw() noexcept {
+  if (!g_softEdge.armed) LIKELY {
+    return;
+  }
+  static bool s_resolvedSoft = false;
+  if (gfx::in_soft_depth_pass()) {
+    if (g_gxState.depthUpdate || g_gxState.projType == GX_ORTHOGRAPHIC) {
+      gfx::end_soft_depth_pass();
+    }
+  } else if (soft_edge_kind() != 0 && soft_edge_mode() == SoftEdgeMode::Depth) {
+    gfx::begin_soft_depth_pass();
+  }
+  if (const bool soft = gfx::in_soft_depth_pass(); soft != s_resolvedSoft) {
+    s_resolvedSoft = soft;
+    mark_pipeline_state_dirty();
+  }
+}
+
 // Staging bytes a draw's vertices take: decoded vertices need their stride-aligned native size.
 static uint32_t vertex_demand(const CachedPipelineState& state, u16 vtxCount, uint32_t rawBytes) noexcept {
   const u32 stride = state.decoder.nativeStride;
@@ -2612,6 +2674,413 @@ static float fill2d_screen_x(float x, float s) noexcept {
   return std::copysign(out, x);
 }
 
+// What the Hor+ plane check below ruled out, logged after every 2^24 draws it was asked about: on a POCO F4 in a
+// crowded battle (1.0.9-perf1) about 22,000 draws a frame went through the GX thread and the check took about 2.5 of
+// its 13 ms, so this says which test turns most of them away. Kept by the thread that decodes draws (the GX thread, or
+// the game thread without it).
+struct HorPlusPlaneStats {
+  u32 considered = 0;  // past the state tests, up to the bound filter
+  u32 read = 0;        // their vertices read
+  u32 notFacing = 0;   // at different depths, or behind the camera
+  u32 notAcross = 0;   // not across most of the game's view
+  u32 notFilled = 0;   // across it, but not filling its box (the title's brush strokes)
+  u32 mapped = 0;
+  u32 filteredFormat = 0;  // the bound filter: by the position format's range
+  u32 filteredArray = 0;   // by the bounds of the array the positions come from
+  u32 boxesBuilt = 0;      // array bounds worked out (one read of the whole array)
+  u32 boxVertices = 0;     // the vertices those reads took in
+  u32 arraysSkipped = 0;   // arrays not read for their bounds (none turned away last time)
+  u32 compared = 0;        // BASARA_FILL2D_FILTER=compare: filtered draws also read
+  u32 slotTests = 0;       // a box through one PN matrix (horplus_box_range)...
+  u32 slotReused = 0;      // ...of which the same box and matrix rows as the last time in that slot
+  u32 differ = 0;          // of those, the read mapped one (the filter must never)
+  std::array<u32, 4> bySource{};          // considered: direct int, direct float, indexed int, indexed float
+  std::array<u32, 4> filteredBySource{};  // filtered, the same split
+};
+static HorPlusPlaneStats g_horPlusStats;
+
+// The plane check's bound filter, BASARA_FILL2D_FILTER: 1 (default) on, 0 off (every draw read, as 1.0.9-perf3),
+// compare (filtered draws read too and both answers compared; the counts go into the filter's line, and each kind of
+// draw that is mapped is logged once with its state).
+enum class PlaneFilterMode : u8 { Off, On, Compare };
+static PlaneFilterMode plane_filter_mode() noexcept {
+  static const PlaneFilterMode mode = [] {
+    const char* v = std::getenv("BASARA_FILL2D_FILTER");
+    const PlaneFilterMode m = v != nullptr && *v == '0'                     ? PlaneFilterMode::Off
+                              : v != nullptr && std::strcmp(v, "compare") == 0 ? PlaneFilterMode::Compare
+                                                                               : PlaneFilterMode::On;
+    Log.info("Hor+ plane filter: {}", m == PlaneFilterMode::Off ? "off" : m == PlaneFilterMode::On ? "on" : "compare");
+    return m;
+  }();
+  return mode;
+}
+
+static void horplus_stats_considered() noexcept {
+  auto& s = g_horPlusStats;
+  if (++s.considered < (1u << 24)) LIKELY {
+    return;
+  }
+  Log.info("Hor+ plane filter: filtered {} of {} draws before reading a vertex ({} by the position format's range, {} "
+           "by their array's bounds; {} arrays bounded, {} vertices, {} skipped; {} of {} box-matrix ranges reused; "
+           "direct int {}/{}, direct float {}/{}, indexed int {}/{}, indexed float {}/{}){}",
+           s.filteredFormat + s.filteredArray, s.considered, s.filteredFormat, s.filteredArray, s.boxesBuilt,
+           s.boxVertices, s.arraysSkipped, s.slotReused, s.slotTests, s.filteredBySource[0], s.bySource[0],
+           s.filteredBySource[1], s.bySource[1],
+           s.filteredBySource[2], s.bySource[2], s.filteredBySource[3], s.bySource[3],
+           plane_filter_mode() == PlaneFilterMode::Compare
+               ? fmt::format("; compare: {} filtered draws read as well, {} differ", s.compared, s.differ)
+               : std::string());
+  Log.info("Hor+ plane check: {} draws read: {} not facing the screen, {} not across the view, {} not filling their "
+           "box, {} mapped",
+           s.read, s.notFacing, s.notAcross, s.notFilled, s.mapped);
+  s = {};
+}
+
+// A box around a draw's positions, in the units the check reads them in (fill2d_read_comp times the frac scale).
+struct PosBox {
+  float lo[3] = {0.0f, 0.0f, 0.0f};
+  float hi[3] = {0.0f, 0.0f, 0.0f};
+  // Worked out once a box (finish): its centre, half size, and |centre| + half (the rounding slack's scale).
+  float c[3] = {0.0f, 0.0f, 0.0f};
+  float h[3] = {0.0f, 0.0f, 0.0f};
+  float a[3] = {0.0f, 0.0f, 0.0f};
+  u32 id = 0;  // which box this is, for horplus_box_range's reuse: a format's (high bit) or a serial per array box
+
+  void finish(u32 boxId) noexcept {
+    for (u32 k = 0; k < 3; ++k) {
+      c[k] = (lo[k] + hi[k]) * 0.5f;
+      h[k] = (hi[k] - lo[k]) * 0.5f;
+      a[k] = std::fabs(c[k]) + h[k];
+    }
+    id = boxId;
+  }
+};
+static u32 g_posBoxSerial = 0;
+
+// Every value an integer position format can hold: a box for free, from the draw's state alone. Made once per type, frac
+// and count (worked out at every draw it was 5% of the PC's GX thread); nullptr for floats.
+static const PosBox* pos_format_box(const VtxAttrFmt& attr, u32 comps) noexcept {
+  static std::array<PosBox, 4 * 32 * 2> s_boxes;
+  static std::array<bool, 4 * 32 * 2> s_made{};
+  if (static_cast<u32>(attr.type) > GX_S16 || attr.frac > 31) {
+    return nullptr;
+  }
+  const u32 index = (static_cast<u32>(attr.type) * 32 + attr.frac) * 2 + (comps == 3 ? 1 : 0);
+  if (s_made[index]) LIKELY {
+    return &s_boxes[index];
+  }
+  PosBox& box = s_boxes[index];
+  float a;
+  float b;
+  switch (attr.type) {
+  case GX_U8:
+    a = 0.0f;
+    b = 255.0f;
+    break;
+  case GX_S8:
+    a = -128.0f;
+    b = 127.0f;
+    break;
+  case GX_U16:
+    a = 0.0f;
+    b = 65535.0f;
+    break;
+  case GX_S16:
+    a = -32768.0f;
+    b = 32767.0f;
+    break;
+  default:
+    return nullptr;
+  }
+  const float scale = 1.0f / static_cast<float>(1u << attr.frac);
+  for (u32 k = 0; k < comps; ++k) {
+    box.lo[k] = a * scale;
+    box.hi[k] = b * scale;
+  }
+  box.finish(0x80000000u | static_cast<u32>(attr.type) << 8 | u32{attr.frac} << 1 | (comps == 3 ? 1u : 0u));
+  s_made[index] = true;
+  return &box;
+}
+
+// The bounds of a whole position array, worked out once (one read of the array, which its upload reads next anyway)
+// and kept while its upload is: until the next frame or GXInvalidateVtxCache (g_vtxArrayEpoch). A few arrays at once,
+// by address: a battle draws many models one after the other, each from its own array.
+// An array is read for its bounds only once its format's box has let two of its draws through in one epoch: an array
+// with one or two such draws a frame is cheaper to leave to the check. One whose bounds were tried on 8 or more draws in
+// an epoch and turned none away (a stage's ground near the camera) is not read for them again for the next 64 epochs.
+// Leaving out a test never changes an answer, only what it costs.
+enum class PosArrayState : u8 { Pending, Ready, Unusable };
+struct PosArrayBox {
+  const void* data = nullptr;
+  u32 size = 0;
+  u32 key = 0;  // stride, type, count, frac, byte order
+  u32 epoch = 0;
+  PosArrayState state = PosArrayState::Pending;
+  u32 misses = 0;     // this epoch, while Pending: draws the format's box let through
+  u32 tests = 0;      // this epoch: draws tested against the bounds...
+  u32 rejects = 0;    // ...and turned away
+  u32 skipUntil = 0;  // not read for its bounds before this epoch
+  PosBox box;
+};
+static std::array<PosArrayBox, 16> g_posArrayBoxes;
+
+static u32 pos_array_key(const AttrArray& array, const VtxAttrFmt& attr) noexcept {
+  return u32{array.stride} | static_cast<u32>(attr.type) << 8 | static_cast<u32>(attr.cnt) << 12 |
+         u32{attr.frac} << 16 | u32{array.le} << 24;
+}
+
+static PosArrayBox& pos_array_slot(const AttrArray& array) noexcept {
+  return g_posArrayBoxes[(reinterpret_cast<uintptr_t>(array.data) >> 5) % g_posArrayBoxes.size()];
+}
+
+// `array`'s entry in this epoch, or nullptr: no work beyond a compare (every draw asks).
+static PosArrayBox* pos_array_find(const AttrArray& array, const VtxAttrFmt& attr) noexcept {
+  auto& e = pos_array_slot(array);
+  if (e.data == array.data && e.size == array.size && e.epoch == g_vtxArrayEpoch && e.key == pos_array_key(array, attr))
+      LIKELY {
+    return &e;
+  }
+  return nullptr;
+}
+
+// Every element's position, read as the check reads it (fill2d_read_comp), one loop per kind of component.
+template <u32 Comps, typename Read>
+static void pos_array_scan(const u8* base, u32 elements, u32 stride, u32 compSize, float scale, Read read,
+                           PosBox& box) noexcept {
+  for (u32 i = 0; i < elements; ++i) {
+    const u8* p = base + i * stride;
+    for (u32 k = 0; k < Comps; ++k) {
+      const float c = read(p + k * compSize) * scale;
+      box.lo[k] = std::min(box.lo[k], c);
+      box.hi[k] = std::max(box.hi[k], c);
+    }
+  }
+}
+
+template <u32 Comps>
+static void pos_array_scan(const AttrArray& array, const VtxAttrFmt& attr, u32 elements, u32 compSize, float scale,
+                           PosBox& box) noexcept {
+  const auto* base = static_cast<const u8*>(array.data);
+  const u32 stride = array.stride;
+  const bool le = array.le;
+  const auto r16 = [](const u8* p, bool little) { return static_cast<u16>(little ? p[0] | p[1] << 8 : p[0] << 8 | p[1]); };
+  switch (attr.type) {
+  case GX_U8:
+    pos_array_scan<Comps>(base, elements, stride, compSize, scale, [](const u8* p) { return float(p[0]); }, box);
+    break;
+  case GX_S8:
+    pos_array_scan<Comps>(base, elements, stride, compSize, scale,
+                          [](const u8* p) { return float(static_cast<s8>(p[0])); }, box);
+    break;
+  case GX_U16:
+    if (le) {
+      pos_array_scan<Comps>(base, elements, stride, compSize, scale, [&](const u8* p) { return float(r16(p, true)); }, box);
+    } else {
+      pos_array_scan<Comps>(base, elements, stride, compSize, scale, [&](const u8* p) { return float(r16(p, false)); }, box);
+    }
+    break;
+  case GX_S16:
+    if (le) {
+      pos_array_scan<Comps>(base, elements, stride, compSize, scale,
+                            [&](const u8* p) { return float(static_cast<s16>(r16(p, true))); }, box);
+    } else {
+      pos_array_scan<Comps>(base, elements, stride, compSize, scale,
+                            [&](const u8* p) { return float(static_cast<s16>(r16(p, false))); }, box);
+    }
+    break;
+  default:
+    pos_array_scan<Comps>(base, elements, stride, compSize, scale,
+                          [&](const u8* p) { return fill2d_read_comp(p, GX_F32, le); }, box);
+    break;
+  }
+}
+
+// The format's box let one of `array`'s draws through: counted, and on the second this epoch the array's bounds are read.
+// The entry (Ready when its bounds can be used), or nullptr when the array can have none.
+static PosArrayBox* pos_array_miss(const AttrArray& array, const VtxAttrFmt& attr, u32 comps, u32 compSize) noexcept {
+  // Bigger arrays (a stage's ground) are left to the check: their bounds would say little and cost a long read.
+  constexpr u32 kMaxElements = 1u << 16;
+  if (array.data == nullptr || array.stride == 0 || array.size < comps * compSize) {
+    return nullptr;
+  }
+  const u32 key = pos_array_key(array, attr);
+  auto& e = pos_array_slot(array);
+  const bool same = e.data == array.data && e.size == array.size && e.key == key;
+  if (!same || e.epoch != g_vtxArrayEpoch) {
+    if (same && e.tests >= 8 && e.rejects == 0) {
+      e.skipUntil = g_vtxArrayEpoch + 64;
+    } else if (!same) {
+      e.skipUntil = g_vtxArrayEpoch;
+    }
+    e.data = array.data;
+    e.size = array.size;
+    e.key = key;
+    e.epoch = g_vtxArrayEpoch;
+    e.misses = 0;
+    e.tests = 0;
+    e.rejects = 0;
+    const u32 elements = (array.size - comps * compSize) / array.stride + 1;
+    const bool skipped = static_cast<s32>(e.skipUntil - g_vtxArrayEpoch) > 0;
+    if (skipped) {
+      ++g_horPlusStats.arraysSkipped;
+    }
+    e.state = elements > kMaxElements || skipped ? PosArrayState::Unusable : PosArrayState::Pending;
+  }
+  if (e.state != PosArrayState::Pending || ++e.misses < 2) {
+    return &e;
+  }
+  const u32 elements = (array.size - comps * compSize) / array.stride + 1;
+  const float scale = attr.type == GX_F32 ? 1.0f : 1.0f / static_cast<float>(1u << attr.frac);
+  PosBox box;
+  for (u32 k = 0; k < 3; ++k) {
+    box.lo[k] = comps > k ? 1e30f : 0.0f;
+    box.hi[k] = comps > k ? -1e30f : 0.0f;
+  }
+  // A NaN position is left out (min and max pass it by): a draw that reads one ends at it in the check (not facing)
+  // whatever its box says. An infinite one makes the box infinite, and a draw from it is read as before.
+  if (comps == 3) {
+    pos_array_scan<3>(array, attr, elements, compSize, scale, box);
+  } else {
+    pos_array_scan<2>(array, attr, elements, compSize, scale, box);
+  }
+  ++g_horPlusStats.boxesBuilt;
+  g_horPlusStats.boxVertices += elements;
+  bool ok = true;
+  for (u32 k = 0; k < comps; ++k) {
+    ok = ok && box.lo[k] <= box.hi[k];  // false when every value of a component was NaN
+  }
+  g_posBoxSerial = (g_posBoxSerial + 1) & 0x7FFFFFFFu;
+  if (g_posBoxSerial == 0) {
+    g_posBoxSerial = 1;
+  }
+  box.finish(g_posBoxSerial);
+  e.box = box;
+  e.state = ok ? PosArrayState::Ready : PosArrayState::Unusable;
+  return &e;
+}
+
+// The game's x range (before the widening) that points inside `box` can reach under PN matrix `slot`, widened into
+// [qmin, qmax] as x / w; false when part of the box may be at or behind the camera (w <= 1e-4), where the check's
+// facing test decides. Interval arithmetic with slack for float rounding (1e-5 of the terms' magnitudes, ~100 ulps), so
+// the range holds every x the check can work out for such a point.
+// Reused while the same box meets the same matrix rows (compared bit for bit, so it stays exact): the strips of one model
+// share both. Worked out for every draw it cost the PC's GX thread 15% (test of 2026-12-18), as much as the vertex
+// reads it saved. Each slot keeps one result for a format box and one for an array box (`which`).
+struct SlotRange {
+  u32 boxId = 0;
+  bool ok = false;
+  float rows[8] = {};
+  float qmin = 0.0f;
+  float qmax = 0.0f;
+};
+static std::array<SlotRange, MaxPnMtx * 2> g_slotRanges;
+
+static bool horplus_box_range(const PosBox& box, u32 slot, u32 which, float& qmin, float& qmax) noexcept {
+  const auto& m = g_gxState.pnMtx[slot].pos;
+  float rows[8];
+  std::memcpy(rows, &m.m0, sizeof(float) * 4);
+  std::memcpy(rows + 4, &m.m2, sizeof(float) * 4);
+  auto& e = g_slotRanges[slot * 2 + which];
+  ++g_horPlusStats.slotTests;
+  if (e.boxId == box.id && std::memcmp(e.rows, rows, sizeof(rows)) == 0) LIKELY {
+    ++g_horPlusStats.slotReused;
+    qmin = e.qmin;
+    qmax = e.qmax;
+    return e.ok;
+  }
+  const auto row = [&](const float* r, float& mid, float& slack) {
+    mid = r[0] * box.c[0] + r[1] * box.c[1] + r[2] * box.c[2] + r[3];
+    const float half = std::fabs(r[0]) * box.h[0] + std::fabs(r[1]) * box.h[1] + std::fabs(r[2]) * box.h[2];
+    const float size = std::fabs(r[0]) * box.a[0] + std::fabs(r[1]) * box.a[1] + std::fabs(r[2]) * box.a[2] +
+                       std::fabs(r[3]);
+    slack = half + size * 1e-5f;
+  };
+  float zMid;
+  float zSlack;
+  float xMid;
+  float xSlack;
+  row(rows + 4, zMid, zSlack);
+  row(rows, xMid, xSlack);
+  const float wNear = -(zMid + zSlack);
+  const float wFar = -(zMid - zSlack);
+  const bool ok = wNear > 1e-4f && wFar >= wNear;
+  if (ok) {
+    const float a = xMid - xSlack;
+    const float b = xMid + xSlack;
+    qmin = std::min(a / wNear, a / wFar);
+    qmax = std::max(b / wNear, b / wFar);
+  }
+  e.boxId = box.id;
+  std::memcpy(e.rows, rows, sizeof(rows));
+  e.ok = ok;
+  e.qmin = ok ? qmin : 0.0f;
+  e.qmax = ok ? qmax : 0.0f;
+  return ok;
+}
+
+// True when no draw with its positions in `box` can be across the view: the check would end with nothing mapped (not
+// facing, or not across), so it need not read a vertex. The matrices are the ones the draw's vertices name (their
+// PNMTXIDX bytes, in the stream) or the current one. Needs a width under 1.55 (the check maps from 1.6) and x within
+// +-10^4 of the view, so float rounding can never cross the line.
+static bool horplus_box_rejects(const PosBox& box, u32 which, const u8* vertices, u16 vtxCount, u32 vtxSize,
+                                bool pnIndexed) noexcept {
+  u32 slots = 0;
+  if (pnIndexed) {
+    for (u32 v = 0; v < vtxCount; ++v) {
+      slots |= 1u << std::min<u32>(vertices[v * vtxSize] / 3u, MaxPnMtx - 1);
+    }
+  } else {
+    slots = 1u << std::min<u32>(g_gxState.currentPnMtx, MaxPnMtx - 1);
+  }
+  float qmin = 1e30f;
+  float qmax = -1e30f;
+  for (u32 rest = slots; rest != 0; rest &= rest - 1) {
+    float lo;
+    float hi;
+    if (!horplus_box_range(box, static_cast<u32>(std::countr_zero(rest)), which, lo, hi)) {
+      return false;
+    }
+    qmin = std::min(qmin, lo);
+    qmax = std::max(qmax, hi);
+  }
+  const auto& raw = g_gxState.xfProjection;
+  const float sx = std::fabs(raw[0]);
+  const float reach = std::max(std::fabs(qmin), std::fabs(qmax)) * sx + std::fabs(raw[1]);
+  return sx * (qmax - qmin) < 1.55f && reach < 1e4f;
+}
+
+// BASARA_FILL2D_FILTER=compare: each kind of draw the check maps is logged once (48 kinds at most) with the state a
+// cheaper filter could tell it by, and whether the bound filter would have let it through (it must).
+static void horplus_log_mapped(GXPrimitive prim, GXVtxFmt vfmt, u16 vtxCount, u32 vtxSize, bool filtered,
+                               const Fill2DMap& map) noexcept {
+  static absl::flat_hash_set<u64> s_seen;
+  const auto& attr = g_gxState.vtxFmts[vfmt].attrs[GX_VA_POS];
+  u32 descMask = 0;
+  for (u32 i = GX_VA_PNMTXIDX; i <= GX_VA_TEX7; ++i) {
+    descMask |= (g_gxState.vtxDesc[i] != GX_NONE ? 1u : 0u) << i;
+  }
+  const u64 key = u64{descMask} | u64{static_cast<u32>(g_gxState.vtxDesc[GX_VA_POS]) & 3u} << 21 |
+                  u64{static_cast<u32>(attr.type) & 7u} << 23 | u64{static_cast<u32>(attr.cnt) & 1u} << 26 |
+                  u64{attr.frac & 31u} << 27 | u64{vtxCount & 15u} << 32 | u64{static_cast<u32>(prim) & 0xFFu} << 36 |
+                  u64{static_cast<u32>(g_gxState.blendMode) & 3u} << 44 | u64{g_gxState.depthUpdate} << 46 |
+                  u64{g_gxState.depthCompare} << 47 | u64{g_gxState.numTevStages & 15u} << 48 |
+                  u64{static_cast<u32>(g_gxState.cullMode) & 3u} << 52;
+  if (s_seen.size() >= 48 || !s_seen.insert(key).second) {
+    return;
+  }
+  const auto& array = g_gxState.arrays[GX_VA_POS];
+  Log.info("Hor+ plane mapped: prim {:#x} fmt {} {} vertices of {} bytes, desc {:#x}, position {} type {} cnt {} frac {}"
+           " (array {} bytes, stride {}), matrix {}, blend {} z {}/{}, cull {}, {} TEV stage(s), map x{:.3f}{:+.3f}{}",
+           static_cast<u32>(prim), static_cast<u32>(vfmt), vtxCount, vtxSize, descMask,
+           static_cast<u32>(g_gxState.vtxDesc[GX_VA_POS]), static_cast<u32>(attr.type), static_cast<u32>(attr.cnt),
+           u32{attr.frac}, array.size, u32{array.stride},
+           g_gxState.vtxDesc[GX_VA_PNMTXIDX] != GX_NONE ? std::string("indexed")
+                                                       : fmt::format("{}", g_gxState.currentPnMtx),
+           static_cast<u32>(g_gxState.blendMode), g_gxState.depthCompare, g_gxState.depthUpdate,
+           static_cast<u32>(g_gxState.cullMode), static_cast<u32>(g_gxState.numTevStages), map.scale, map.offset,
+           filtered ? " -- FILTERED (a filter bug)" : "");
+}
+
 // Hor+ screen planes. Some full-screen effects are perspective quads the game sizes to fill its own view: the
 // colour wash and glow of an ultimate or Basara mode, fades, a cutscene's backdrop. With the camera widened they
 // covered only the old view, and their edges showed at both sides and flickered as the effect pulsed (a Poco on
@@ -2619,7 +3088,16 @@ static float fill2d_screen_x(float x, float s) noexcept {
 // at one depth (screen-facing), across most of the game's own view is mapped like a wide 2D layer
 // (fill2d_screen_x with the camera's widening), so it reaches the screen's edges; narrower ones blend in.
 // BASARA_HORPLUS_PLANES=0 turns it off.
-static Fill2DMap horplus_screen_plane(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept {
+static Fill2DMap horplus_plane_read(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept;
+
+// The bound filter (BASARA_FILL2D_FILTER, 1.0.9-perf4): about 7,000 draws a frame passed the state tests below on a
+// POCO F4 in battle, ~300 ns each to read (positions from guest arrays the CPU otherwise never touches: the vertex
+// loader pulls them on the GPU), and almost none was mapped. Before any vertex is read, the draw's positions are
+// bounded: by what their integer format can hold (state alone), else by their array's bounds. When no draw inside that
+// box under its matrices can be across the view, the check would end with nothing mapped (not facing, or not across),
+// and it ends there. Exact by construction: the same draws are mapped, with the same maps.
+static Fill2DMap horplus_screen_plane(GXPrimitive prim, GXVtxFmt fmt, const u8* vertices, u16 vtxCount,
+                                      u32 vtxSize) noexcept {
   if (!g_perspHorPlus || vtxCount < 3 || vtxCount > 8) LIKELY {
     return {};
   }
@@ -2657,6 +3135,75 @@ static Fill2DMap horplus_screen_plane(GXVtxFmt fmt, const u8* vertices, u16 vtxC
   default:
     return {};
   }
+  const u32 posDesc = g_gxState.vtxDesc[GX_VA_POS];
+  const bool indexed = posDesc == GX_INDEX8 || posDesc == GX_INDEX16;
+  if (!indexed && posDesc != GX_DIRECT) {
+    return {};
+  }
+  horplus_stats_considered();
+  const PlaneFilterMode mode = plane_filter_mode();
+  if (mode == PlaneFilterMode::Off) {
+    return horplus_plane_read(fmt, vertices, vtxCount, vtxSize);
+  }
+  const u32 source = (indexed ? 2u : 0u) + (attr.type == GX_F32 ? 1u : 0u);
+  ++g_horPlusStats.bySource[source];
+  const u32 comps = attr.cnt == GX_POS_XYZ ? 3 : 2;
+  const bool pnIndexed = g_gxState.vtxDesc[GX_VA_PNMTXIDX] != GX_NONE;
+  // The array's bounds once this epoch's are known (they lie inside the format's, so they are the only test); before
+  // that the format's, and only when those turn the draw down are the array's worked out (one read of the array).
+  bool filtered = false;
+  const auto& posArray = g_gxState.arrays[GX_VA_POS];
+  PosArrayBox* entry = indexed ? pos_array_find(posArray, attr) : nullptr;
+  const auto arrayTest = [&](PosArrayBox& e) {
+    ++e.tests;
+    if (horplus_box_rejects(e.box, 1, vertices, vtxCount, vtxSize, pnIndexed)) {
+      ++e.rejects;
+      filtered = true;
+      ++g_horPlusStats.filteredArray;
+    }
+  };
+  if (entry != nullptr && entry->state == PosArrayState::Ready) {
+    arrayTest(*entry);
+  } else {
+    const PosBox* formatBox = pos_format_box(attr, comps);
+    if (formatBox != nullptr && horplus_box_rejects(*formatBox, 0, vertices, vtxCount, vtxSize, pnIndexed)) {
+      filtered = true;
+      ++g_horPlusStats.filteredFormat;
+    } else if (indexed && (entry == nullptr || entry->state == PosArrayState::Pending)) {
+      entry = pos_array_miss(posArray, attr, comps, compSize);
+      if (entry != nullptr && entry->state == PosArrayState::Ready) {
+        arrayTest(*entry);
+      }
+    }
+  }
+  if (filtered) {
+    ++g_horPlusStats.filteredBySource[source];
+  }
+  if (mode == PlaneFilterMode::On) {
+    return filtered ? Fill2DMap{} : horplus_plane_read(fmt, vertices, vtxCount, vtxSize);
+  }
+  // Compare: read every draw; a filtered one must come out unmapped.
+  const u32 mappedBefore = g_horPlusStats.mapped;
+  const Fill2DMap map = horplus_plane_read(fmt, vertices, vtxCount, vtxSize);
+  if (filtered) {
+    ++g_horPlusStats.compared;
+  }
+  if (filtered && map.on) UNLIKELY {
+    if (++g_horPlusStats.differ <= 16) {
+      Log.warn("Hor+ plane filter: a filtered draw was mapped ({} vertices, position {} type {}, map x{:.3f}{:+.3f})",
+               vtxCount, posDesc, static_cast<u32>(attr.type), map.scale, map.offset);
+    }
+  }
+  if (g_horPlusStats.mapped != mappedBefore) UNLIKELY {
+    horplus_log_mapped(prim, fmt, vtxCount, vtxSize, filtered, map);
+  }
+  return map;
+}
+
+// The check itself: every vertex read, cheapest test first.
+static Fill2DMap horplus_plane_read(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept {
+  const auto& attr = g_gxState.vtxFmts[fmt].attrs[GX_VA_POS];
+  const u32 compSize = attr.type == GX_U8 || attr.type == GX_S8 ? 1 : attr.type == GX_F32 ? 4 : 2;
   const u32 comps = attr.cnt == GX_POS_XYZ ? 3 : 2;
   const float scale = attr.type == GX_F32 ? 1.0f : 1.0f / static_cast<float>(1u << attr.frac);
   const u32 posDesc = g_gxState.vtxDesc[GX_VA_POS];
@@ -2664,14 +3211,16 @@ static Fill2DMap horplus_screen_plane(GXVtxFmt fmt, const u8* vertices, u16 vtxC
   const bool pnIndexed = g_gxState.vtxDesc[GX_VA_PNMTXIDX] != GX_NONE;
   const auto& array = g_gxState.arrays[GX_VA_POS];
   const auto& raw = g_gxState.xfProjection;
+  ++g_horPlusStats.read;
   float minX = 1e9f;
   float maxX = -1e9f;
-  float minY = 1e9f;
-  float maxY = -1e9f;
   float minW = 1e9f;
   float maxW = 0.0f;
   float px[8];
   float py[8];
+  // Each vertex's view-space y and z: y is only worked out for a draw that passes the width test.
+  float vys[8];
+  float vzs[8];
   for (u32 v = 0; v < vtxCount; ++v) {
     const u8* vtx = vertices + v * vtxSize;
     const u8* p = vtx + posOffset;
@@ -2693,37 +3242,46 @@ static Fill2DMap horplus_screen_plane(GXVtxFmt fmt, const u8* vertices, u16 vtxC
     }
     const u32 slot = std::min<u32>(pnIndexed ? vtx[0] / 3u : g_gxState.currentPnMtx, MaxPnMtx - 1);
     const auto& mtx = g_gxState.pnMtx[slot].pos;
-    const float vx = mtx.m0.m[0] * c[0] + mtx.m0.m[1] * c[1] + mtx.m0.m[2] * c[2] + mtx.m0.m[3];
-    const float vy = mtx.m1.m[0] * c[0] + mtx.m1.m[1] * c[1] + mtx.m1.m[2] * c[2] + mtx.m1.m[3];
     const float vz = mtx.m2.m[0] * c[0] + mtx.m2.m[1] * c[1] + mtx.m2.m[2] * c[2] + mtx.m2.m[3];
     const float w = -vz;  // GX perspective: clip w = -z
     if (!(w > 1e-4f)) {
+      ++g_horPlusStats.notFacing;
       return {};
     }
-    const float x = (raw[0] * vx + raw[1] * vz) / w;  // the game's own x, before the widening
-    const float y = (raw[2] * vy + raw[3] * vz) / w;
-    px[v] = x;
-    py[v] = y;
-    minX = std::min(minX, x);
-    maxX = std::max(maxX, x);
-    minY = std::min(minY, y);
-    maxY = std::max(maxY, y);
     minW = std::min(minW, w);
     maxW = std::max(maxW, w);
     // Facing the screen: its nearest and farthest points within 5% of each other. Two points already further apart
-    // decide it (more points only widen the range), so the rest are not read.
+    // decide it (more points only widen the range), so the rest are not read, and this one's x is not worked out.
     if (maxW > minW * 1.05f) {
+      ++g_horPlusStats.notFacing;
       return {};  // not facing the screen (a floor, a wall)
     }
+    const float vx = mtx.m0.m[0] * c[0] + mtx.m0.m[1] * c[1] + mtx.m0.m[2] * c[2] + mtx.m0.m[3];
+    const float x = (raw[0] * vx + raw[1] * vz) / w;  // the game's own x, before the widening
+    px[v] = x;
+    minX = std::min(minX, x);
+    maxX = std::max(maxX, x);
+    vys[v] = mtx.m1.m[0] * c[0] + mtx.m1.m[1] * c[1] + mtx.m1.m[2] * c[2] + mtx.m1.m[3];
+    vzs[v] = vz;
   }
   const float width = maxX - minX;
   if (width > 4.5f) {
+    ++g_horPlusStats.notAcross;
     return {};  // a strip that decodes far outside the screen
   }
   // Across most of the game's own view, or nothing to map: decided before the hull, which only rules more out.
   const float wide = std::clamp((width - 1.6f) / 0.35f, 0.0f, 1.0f);
   if (wide <= 0.0f) LIKELY {
+    ++g_horPlusStats.notAcross;
     return {};
+  }
+  float minY = 1e9f;
+  float maxY = -1e9f;
+  for (u32 v = 0; v < vtxCount; ++v) {
+    const float y = (raw[2] * vys[v] + raw[3] * vzs[v]) / -vzs[v];
+    py[v] = y;
+    minY = std::min(minY, y);
+    maxY = std::max(maxY, y);
   }
   // It fills its own box (its convex hull at least 60% of it): a wash or a backdrop. The title screen's brush
   // strokes are long diagonal strips whose box spans the view; mapped, they were stretched out past the panels
@@ -2752,9 +3310,11 @@ static Fill2DMap horplus_screen_plane(GXVtxFmt fmt, const u8* vertices, u16 vtxC
     }
     const float box = (maxX - minX) * (maxY - minY);
     if (!(box > 1e-6f) || std::fabs(area) * 0.5f < box * 0.6f) {
+      ++g_horPlusStats.notFilled;
       return {};
     }
   }
+  ++g_horPlusStats.mapped;
   const float s = g_perspWiden;
   const float left = fill2d_screen_x(minX, s);
   const float right = fill2d_screen_x(maxX, s);
@@ -2838,9 +3398,116 @@ static bool ortho_2d_bounds(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 
   return true;
 }
 
-static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept {
+// A watched texture's 2D draw (aurora_hud_watch_texture, the Utage roster's 固有奥義 HUD): where the latest orthographic
+// draw that samples it landed on the game's frame buffer, after Fill 2D's squeeze or map (so the same place the player
+// sees it in 4:3, 16:9, Fill and Hor+), with the gfx frame it was drawn in. The runtime anchors its ImGui overlay to
+// the game's own P1 portrait this way and shows it only while the game draws that portrait (not over loading screens,
+// demos, the pause screen or the result). Matched by the texture's data (host pointer of an aurora texture object, or
+// a raw GX image address); off (one relaxed load a draw) while nothing is watched. One watch for each of two players, and
+// for each the last draw at the top of the picture apart from the last one below: a split screen has player 1's gauge up
+// there and player 2's at the bottom, and two players with the same character share one portrait texture (one place for
+// both: the overlay jumped between the two gauges, two Azai over the network, 2026-12-24).
+struct HudWatchHit {
+  float rect[4] = {};
+  u64 serial = 0;
+  u32 frame = 0;
+};
+static constexpr float kHudWatchTop = 0.35f;  // a gauge's centre above it: player 1's of a split screen (0.04; the others 0.68)
+static std::atomic<bool> g_hudWatchOn{false};
+static std::atomic<const void*> g_hudWatchHost[2] = {};
+static std::atomic<u32> g_hudWatchPhys[2] = {};
+static std::mutex g_hudWatchLock;
+static HudWatchHit g_hudWatchHits[2][2];  // player, half
+static u64 g_hudWatchSerial = 0;
+static u32 g_hudWatchFrame = 0;  // the latest of all
+
+// Never inlined: profile of 18 December (own_view_after_viewport).
+[[gnu::noinline]] static void hud_watch_draw(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize, const Fill2DMap& map) noexcept {
+  if (!g_hudWatchOn.load(std::memory_order_relaxed)) LIKELY {
+    return;
+  }
+  if (g_gxState.projType != GX_ORTHOGRAPHIC || vtxCount < 3) {
+    return;
+  }
+  const void* hosts[2];
+  u32 physes[2];
+  for (u32 p = 0; p < 2; ++p) {
+    hosts[p] = g_hudWatchHost[p].load(std::memory_order_relaxed);
+    physes[p] = g_hudWatchPhys[p].load(std::memory_order_relaxed);
+  }
+  bool hit[2] = {};
+  for (u32 i = 0; i < g_gxState.numTevStages && i < MaxTevStages; ++i) {
+    const u32 id = g_gxState.tevStages[i].texMapId;
+    if (id >= MaxTextures) {
+      continue;
+    }
+    const auto& obj = g_gxState.loadedTextures[id];
+    for (u32 p = 0; p < 2; ++p) {
+      hit[p] = hit[p] || (hosts[p] != nullptr && (obj.data == hosts[p] ||
+                                                 (physes[p] != 0 && ((obj.image3 & 0x00FFFFFFu) << 5) == physes[p])));
+    }
+  }
+  if (!hit[0] && !hit[1]) {
+    // AURORA_DBG_HUD_WATCH: while the watched texture has not been drawn for 10+ frames, name the textures of the 2D
+    // draws that cover where it was last seen (what the game draws there instead)
+    static const bool dbg = std::getenv("AURORA_DBG_HUD_WATCH") != nullptr;
+    if (dbg && g_hudWatchSerial != 0 && gfx::current_frame() - g_hudWatchFrame > 10u) {
+      Ortho2DBounds b;
+      static int logged = 0;
+      static const void* seen[64] = {};
+      if (logged < 64 && ortho_2d_bounds(fmt, vertices, vtxCount, vtxSize, b)) {
+        for (u32 i = 0; i < g_gxState.numTevStages && i < MaxTevStages; ++i) {
+          const u32 id = g_gxState.tevStages[i].texMapId;
+          if (id >= MaxTextures) {
+            continue;
+          }
+          const auto& obj = g_gxState.loadedTextures[id];
+          bool dup = false;
+          for (int k = 0; k < logged; ++k) dup = dup || seen[k] == obj.data;
+          if (dup || obj.data == nullptr) {
+            continue;
+          }
+          seen[logged++] = obj.data;
+          std::fprintf(stderr, "[gx] hud watch: frame %u (last hit %u) 2D draw raw x %.1f..%.1f y %.1f..%.1f samples data %p "
+                       "image3 phys %08X %ux%u fmt %u (watched %p / %08X)\n", gfx::current_frame(), g_hudWatchFrame,
+                       b.minX, b.maxX, b.minY, b.maxY, obj.data, (obj.image3 & 0x00FFFFFFu) << 5, obj.width(),
+                       obj.height(), obj.raw_format(), hosts[0], physes[0]);
+          break;
+        }
+      }
+    }
+    return;
+  }
+  Ortho2DBounds b;
+  if (!ortho_2d_bounds(fmt, vertices, vtxCount, vtxSize, b)) {
+    return;
+  }
+  const auto& raw = g_gxState.xfProjection;
+  const float sx = map.on ? map.scale : (raw[0] != 0.0f ? g_gxState.proj.m0[0] / raw[0] : 1.0f);
+  const float ox = map.on ? map.offset : 0.0f;
+  const auto& vp = g_gxState.logicalViewport;
+  const auto fb = logical_fb_size();
+  if (fb.x == 0 || fb.y == 0 || vp.width <= 0.0f || vp.height <= 0.0f) {
+    return;
+  }
+  const auto fx = [&](float x) { return (vp.left + (sx * x + ox + 1.0f) * 0.5f * vp.width) / static_cast<float>(fb.x); };
+  const auto fy = [&](float y) { return (vp.top + (1.0f - y) * 0.5f * vp.height) / static_cast<float>(fb.y); };
+  const float y0 = fy(b.maxY), y1 = fy(b.minY);
+  const u32 half = (y0 + y1) * 0.5f < kHudWatchTop ? 0u : 1u;
+  std::lock_guard lock(g_hudWatchLock);
+  ++g_hudWatchSerial;
+  g_hudWatchFrame = gfx::current_frame();
+  for (u32 p = 0; p < 2; ++p) {
+    if (hit[p]) {
+      g_hudWatchHits[p][half] = {{fx(b.minX), y0, fx(b.maxX), y1}, g_hudWatchSerial, g_hudWatchFrame};
+    }
+  }
+}
+
+static Fill2DMap fill2d_screen_layer(GXPrimitive prim, GXVtxFmt fmt, const u8* vertices, u16 vtxCount,
+                                     u32 vtxSize) noexcept {
   if (g_gxState.projType != GX_ORTHOGRAPHIC) {
-    return horplus_screen_plane(fmt, vertices, vtxCount, vtxSize);
+    return horplus_screen_plane(prim, fmt, vertices, vtxCount, vtxSize);
   }
   if ((!g_fill2DSqueezed && !g_orthoHorPlus) || g_gxState.projType != GX_ORTHOGRAPHIC || vtxCount < 3 ||
       vtxCount > 1024) LIKELY {
@@ -3056,10 +3723,17 @@ bool submit_raw_draw(GXPrimitive prim, GXVtxFmt fmt, const uint8_t* vertices, ui
   if (vertices == nullptr || vtxCount == 0 || vertexBytes == 0) {
     return false;
   }
-  // Consumes live decoded state on the calling thread; with the GX thread the caller falls back to
-  // its FIFO packet path.
+  // Consumes live decoded state on the calling thread. With the GX thread the packet goes into the
+  // stream whole (write_raw_draw; BASARA_GX_RAW_STREAM=0 turns that off), or, when that refuses it,
+  // the caller writes it a component at a time.
   if (thread::offload()) {
-    return false;
+    static const bool rawStream = [] {
+      const char* value = std::getenv("BASARA_GX_RAW_STREAM");
+      const bool on = value == nullptr || value[0] != '0';
+      Log.info("raw FIFO draws into the GX thread's stream whole: {}", on ? "on" : "off");
+      return on;
+    }();
+    return rawStream && write_raw_draw(prim, fmt, vertices, vtxCount, vertexBytes);
   }
 
   if (__gx->dirtyState != 0) UNLIKELY {
@@ -3087,14 +3761,19 @@ bool submit_raw_draw(GXPrimitive prim, GXVtxFmt fmt, const uint8_t* vertices, ui
     return false;
   }
 
-  if (!has_complete_primitive(prim, vtxCount) || skip_effect_draw(vtxCount) ||
-      skip_additive_2d(fmt, vertices, vtxCount, vtxSize)) {
+  if (!has_complete_primitive(prim, own_view_count(fmt, vertices, vtxCount, vtxSize)) ||
+      skip_effect_draw(vtxCount) || skip_additive_2d(fmt, vertices, vtxCount, vtxSize)) {
     return true;
   }
-  const Fill2DStretch fill2DStretch{fill2d_screen_layer(fmt, vertices, vtxCount, vtxSize)};
+  log_view_draw(vtxCount);
+  log_view_2d(fmt, vertices, vtxCount, vtxSize);
+  const Fill2DMap fill2DMap = fill2d_screen_layer(prim, fmt, vertices, vtxCount, vtxSize);
+  hud_watch_draw(fmt, vertices, vtxCount, vtxSize, fill2DMap);
+  const Fill2DStretch fill2DStretch{fill2DMap};
 
   // This entry point bypasses process(), so it owns the renderer lock itself.
   std::unique_lock gpuLock(aurora::renderer_gpu_mutex());
+  soft_edge_before_draw();
   const CachedPipelineState* state = &resolve_pipeline_state(prim, fmt);
   if (state->unsupported) UNLIKELY {
     note_unsupported_draw(prim, vtxCount);
@@ -3287,6 +3966,131 @@ static bool skip_additive_2d(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32
 // AURORA_DBG_SKIP_ORTHO_BLEND=1 the blended 2D ones (the HUD goes too), AURORA_DBG_SKIP_BLENDMODES=3
 // (a list of GX blend modes: 2 logic, 3 subtract) the draws in those modes: whichever ends the flicker
 // names the effect.
+// BASARA_LOG_VIEWS=<seconds>: every so often one frame's draws, a line for each run with the same viewport, scissor
+// and projection, and its EFB copies between them (what a split screen draws where). Decoding thread only.
+static int log_views_seconds() noexcept {
+  static const int s_seconds = [] {
+    const char* v = std::getenv("BASARA_LOG_VIEWS");
+    return v != nullptr ? std::max(std::atoi(v), 1) : 0;
+  }();
+  return s_seconds;
+}
+static bool s_viewsNow = false;  // this frame is written
+// Never inlined: profile of 18 December (own_view_after_viewport).
+[[gnu::noinline]] static void log_view_draw(u16 vtxCount) noexcept {
+  if (!s_viewsNow) LIKELY {
+    return;
+  }
+  struct Run {
+    std::array<float, 10> f;
+    std::array<int, 7> i;
+    bool operator==(const Run&) const = default;
+  };
+  static Run s_run{};
+  static u32 s_draws = 0, s_vertices = 0;
+  const auto& vp = g_gxState.logicalViewport;
+  const auto& sc = g_gxState.logicalScissor;
+  const auto& raw = g_gxState.xfProjection;
+  const Run run{{vp.left, vp.top, vp.width, vp.height, raw[0], raw[1], raw[2], raw[3], raw[4], raw[5]},
+                {sc.x, sc.y, sc.width, sc.height, static_cast<int>(g_gxState.projType), g_gxState.scissorOffsetX,
+                 g_gxState.scissorOffsetY}};
+  if (vtxCount == 0 || !(run == s_run)) {
+    if (s_draws != 0) {
+      const auto& f = s_run.f;
+      const auto& i = s_run.i;
+      std::fprintf(stderr, "[views] %s vp %.0f,%.0f %.0fx%.0f sc %d,%d %dx%d off %d,%d proj %.4f %.4f %.4f %.4f %.4f %.4f: "
+                   "%u draws %u vertices\n", i[4] == GX_ORTHOGRAPHIC ? "2D" : "3D", f[0], f[1], f[2], f[3], i[0], i[1],
+                   i[2], i[3], i[5], i[6], f[4], f[5], f[6], f[7], f[8], f[9], s_draws, s_vertices);
+    }
+    s_run = run;
+    s_draws = s_vertices = 0;
+  }
+  if (vtxCount != 0) {
+    ++s_draws;
+    s_vertices += vtxCount;
+  }
+}
+void log_view_copy(bool display, const gfx::ClipRect& src, u32 width, u32 height, u32 format, bool clear) noexcept {
+  const int seconds = log_views_seconds();
+  if (seconds == 0) LIKELY {
+    return;
+  }
+  if (s_viewsNow) {
+    log_view_draw(0);
+    std::fprintf(stderr, "[views] copy %s %d,%d %dx%d -> %ux%u format %u%s\n", display ? "to the screen" : "texture", src.x,
+                 src.y, src.width, src.height, width, height, format, clear ? ", clears" : "");
+  }
+  if (display) {
+    static auto s_last = std::chrono::steady_clock::now();
+    const auto now = std::chrono::steady_clock::now();
+    s_viewsNow = now - s_last >= std::chrono::seconds(seconds);
+    if (s_viewsNow) {
+      s_last = now;
+      std::fprintf(stderr, "[views] ---- frame, target %ux%u\n", gfx::get_render_target_size().x, gfx::get_render_target_size().y);
+    }
+  }
+}
+
+// And each 2D draw of that frame: its box on the game's 640x448 screen, its first texture, colour and blend.
+// Never inlined: profile of 18 December (own_view_after_viewport).
+[[gnu::noinline]] static void log_view_2d(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept {
+  if (!s_viewsNow || g_gxState.projType != GX_ORTHOGRAPHIC) LIKELY {
+    return;
+  }
+  Ortho2DBounds b;
+  if (!ortho_2d_bounds(fmt, vertices, vtxCount, vtxSize, b)) {
+    return;
+  }
+  const auto& vp = g_gxState.logicalViewport;
+  u32 w = 0, h = 0, f = 0, data = 0;
+  for (u32 i = 0; i < g_gxState.numTevStages && i < MaxTevStages && w == 0; ++i) {
+    const auto& stage = g_gxState.tevStages[i];
+    if (stage.texMapId >= GX_MAX_TEXMAP || !tev_stage_combiner_uses_texture(stage)) {
+      continue;
+    }
+    if (const auto& tex = get_texture(stage.texMapId)) {
+      w = tex.texObj.width();
+      h = tex.texObj.height();
+      f = static_cast<u32>(tex.texObj.format());
+      data = static_cast<u32>(reinterpret_cast<uintptr_t>(tex.texObj.data));
+    }
+  }
+  std::fprintf(stderr, "[views]   box %.1f,%.1f..%.1f,%.1f tex %ux%u f%u %08x blend %u %u vertices\n",
+               vp.left + (b.minX + 1.0f) * 0.5f * vp.width, vp.top + (1.0f - b.maxY) * 0.5f * vp.height,
+               vp.left + (b.maxX + 1.0f) * 0.5f * vp.width, vp.top + (1.0f - b.minY) * 0.5f * vp.height, w, h, f, data,
+               static_cast<u32>(g_gxState.blendMode), vtxCount);
+}
+
+// Own view: a draw into the other player's half, or the line between the halves (a bar across the whole width, 2
+// lines high, in the middle).
+static bool own_view_skips(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept {
+  if (g_ownView < 0) LIKELY {
+    return false;
+  }
+  if (own_view_of_viewport() == ViewHalf::Other) {
+    return true;
+  }
+  if (g_gxState.projType != GX_ORTHOGRAPHIC || vtxCount != 4) {
+    return false;
+  }
+  Ortho2DBounds b;
+  return ortho_2d_bounds(fmt, vertices, vtxCount, vtxSize, b) && b.minX <= -0.99f && b.maxX >= 0.99f &&
+         b.maxY - b.minY < 0.02f && std::fabs(b.maxY + b.minY) < 0.01f;
+}
+// The draw's vertices, 0 when own view leaves it out: in the count, not as one more test in the caller (profile of
+// 18 December, own_view_after_viewport).
+[[gnu::noinline]] static u16 own_view_count(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept {
+  return own_view_skips(fmt, vertices, vtxCount, vtxSize) ? 0 : vtxCount;
+}
+// At the display copy, between two frames.
+void own_view_frame() noexcept {
+  if (own_view_latch(g_ownViewWanted.load(std::memory_order_relaxed))) UNLIKELY {
+    Log.info("Own view: {}", g_ownView < 0 ? "off, the whole split screen" : g_ownView == 0 ? "the upper half" : "the lower half");
+    set_logical_viewport(g_gxState.logicalViewport);
+    apply_xf_projection_again();
+  }
+}
+
 static bool debug_skip_draw() noexcept {
   static const bool logKinds = std::getenv("AURORA_DBG_DRAWKINDS") != nullptr;
   static const bool skipInd = std::getenv("AURORA_DBG_SKIP_INDTEX") != nullptr;
@@ -3438,13 +4242,17 @@ static bool handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndi
   }
 
 
-  if (!has_complete_primitive(prim, vtxCount) || skip_effect_draw(vtxCount) ||
-      skip_additive_2d(fmt, data + pos, vtxCount, vtxSize) ||
+  if (!has_complete_primitive(prim, own_view_count(fmt, data + pos, vtxCount, vtxSize)) ||
+      skip_effect_draw(vtxCount) || skip_additive_2d(fmt, data + pos, vtxCount, vtxSize) ||
       debug_skip_draw()) {
     pos += totalVtxBytes;
     return true;
   }
-  const Fill2DStretch fill2DStretch{fill2d_screen_layer(fmt, data + pos, vtxCount, vtxSize)};
+  log_view_draw(vtxCount);
+  log_view_2d(fmt, data + pos, vtxCount, vtxSize);
+  const Fill2DMap fill2DMap = fill2d_screen_layer(prim, fmt, data + pos, vtxCount, vtxSize);
+  hud_watch_draw(fmt, data + pos, vtxCount, vtxSize, fill2DMap);
+  const Fill2DStretch fill2DStretch{fill2DMap};
 
   // BASARA_LOG_VFMT=1: log each new vertex layout (desc + VAT + matrix slot) once, with the first
   // vertex's raw bytes, to triage broken model geometry.
@@ -3497,6 +4305,7 @@ static bool handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndi
   // Decide admission before allocating anything. The merged path needs only
   // vertices and indices; it must not resolve pipelines or upload arrays.
   // One resolve for the whole draw (merge check, admission, vertices, the draw itself).
+  soft_edge_before_draw();
   const CachedPipelineState& pipelineState = resolve_pipeline_state(prim, fmt);
   if (pipelineState.unsupported) UNLIKELY {
     note_unsupported_draw(prim, vtxCount);
@@ -3671,6 +4480,21 @@ std::string read_string(const u8* data, u32& pos, u32 size, bool bigEndian) {
   std::string str(reinterpret_cast<const char*>(data) + pos, length);
   pos += length;
   return str;
+}
+
+// The soft edges' two stream calls (gx.hpp SoftEdge): the floor's height as its bits, then the softness. Not a command of
+// their own in process(): profile of 18 December (own_view_after_viewport).
+void soft_edge_call(u8 call, u32 arg) noexcept {
+  if (call == kSoftEdgeFloorCall) {
+    g_softEdge.floor = std::bit_cast<f32>(arg);
+    return;
+  }
+  g_softEdge.softness = arg;
+  if (arg != 0) {
+    g_softEdge.armed = true;
+    gfx::count_soft_edge(gfx::SoftCount::Mark);
+  }
+  mark_pipeline_state_dirty();
 }
 
 bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
@@ -3941,6 +4765,66 @@ bool restore(const void* data, size_t size) noexcept {
 }
 } // namespace savestate
 
+// ---- Screen pictures drawn between the game's own draws (aurora_gx_draw_pictures, dolphin/gx/GXAurora.cpp) ----
+// The decoded state is put aside before them and put back after them, in stream order, so the game's next draw finds
+// what it set. Nothing here waits for the GX thread. Texture slot 0's binding is left to the resolver, whose memo knows
+// it by identity.
+namespace pictures {
+struct Saved {
+#define AURORA_PICTURES_FIELD(f) decltype(GXState::f) f;
+  AURORA_SAVESTATE_GX_FIELDS(AURORA_PICTURES_FIELD)
+#undef AURORA_PICTURES_FIELD
+  GXTexObj_ texture0;
+  std::array<u32, 0x100> cpCache;
+  std::array<bool, 0x100> cpCacheValid;
+  bool squeezed, orthoHorPlus, perspHorPlus;
+  float squeeze, perspWiden;
+};
+static std::unique_ptr<Saved> s_saved;
+static bool s_open = false;
+
+void begin() {
+  if (!s_saved) s_saved = std::make_unique<Saved>();
+  Saved& v = *s_saved;
+#define AURORA_PICTURES_SAVE(f) v.f = g_gxState.f;
+  AURORA_SAVESTATE_GX_FIELDS(AURORA_PICTURES_SAVE)
+#undef AURORA_PICTURES_SAVE
+  v.texture0 = g_gxState.loadedTextures[0];
+  v.cpCache = s_cpRegisterCache;
+  v.cpCacheValid = s_cpRegisterCacheValid;
+  v.squeezed = g_fill2DSqueezed;
+  v.squeeze = g_fill2DSqueeze;
+  v.orthoHorPlus = g_orthoHorPlus;
+  v.perspHorPlus = g_perspHorPlus;
+  v.perspWiden = g_perspWiden;
+  s_open = true;
+}
+
+void end() {
+  if (!s_open) return;
+  s_open = false;
+  const Saved& v = *s_saved;
+#define AURORA_PICTURES_BACK(f) g_gxState.f = v.f;
+  AURORA_SAVESTATE_GX_FIELDS(AURORA_PICTURES_BACK)
+#undef AURORA_PICTURES_BACK
+  g_gxState.loadedTextures[0] = v.texture0;
+  s_cpRegisterCache = v.cpCache;
+  s_cpRegisterCacheValid = v.cpCacheValid;
+  g_fill2DSqueezed = v.squeezed;
+  g_fill2DSqueeze = v.squeeze;
+  g_orthoHorPlus = v.orthoHorPlus;
+  g_perspHorPlus = v.perspHorPlus;
+  g_perspWiden = v.perspWiden;
+  g_gxState.renderViewport = gfx::Viewport{-1.f, -1.f, -1.f, -1.f, -1.f, -1.f};
+  set_logical_viewport(v.logicalViewport);
+  set_logical_scissor(v.logicalScissor);
+  g_gxState.preparedLightsDirty = true;
+  g_gxState.stateDirty = true;
+  g_gxState.pipelineStateGeneration = next_gx_state_epoch();
+  g_gxState.clearVtxSizeCache();
+}
+} // namespace pictures
+
 } // namespace aurora::gx::fifo
 
 extern "C" size_t aurora_savestate_gx_size() { return sizeof(aurora::gx::fifo::savestate::Blob); }
@@ -3951,6 +4835,26 @@ extern "C" bool aurora_savestate_gx_restore(const void* data, size_t size) {
   return aurora::gx::fifo::savestate::restore(data, size);
 }
 extern "C" uint32_t aurora_current_frame() { return aurora::gfx::current_frame(); }
+extern "C" void aurora_hud_watch_texture(uint32_t player, const void* hostData, uint32_t physAddr) {
+  using namespace aurora::gx::fifo;
+  if (player >= 2u) return;
+  std::lock_guard lock(g_hudWatchLock);
+  g_hudWatchPhys[player].store(physAddr, std::memory_order_relaxed);
+  g_hudWatchHost[player].store(hostData, std::memory_order_relaxed);
+  g_hudWatchHits[player][0] = g_hudWatchHits[player][1] = {};  // the places of the texture before it
+  g_hudWatchOn.store(g_hudWatchHost[0].load(std::memory_order_relaxed) != nullptr ||
+                         g_hudWatchHost[1].load(std::memory_order_relaxed) != nullptr,
+                     std::memory_order_relaxed);
+}
+extern "C" uint64_t aurora_hud_watch_get(uint32_t player, int half, float rect[4], uint32_t* frame) {
+  using namespace aurora::gx::fifo;
+  std::lock_guard lock(g_hudWatchLock);
+  const auto& hits = g_hudWatchHits[player < 2u ? player : 0u];
+  const HudWatchHit& h = hits[half == 0 || half == 1 ? half : hits[0].serial > hits[1].serial ? 0 : 1];
+  for (int i = 0; i < 4; ++i) rect[i] = h.rect[i];
+  if (frame != nullptr) *frame = h.frame;
+  return h.serial;
+}
 
 // NSMBW: widen 16:9 perspective cameras to `aspect` (the screen's, when wider than 16:9; 0 = off).
 extern std::atomic<uint64_t> g_statCopies, g_statCopyCreates;
@@ -3980,6 +4884,10 @@ extern "C" void AuroraTakeGxStats(uint64_t* processNanos, uint64_t* lockNanos, u
   *lockNanos = aurora::gx::fifo::g_statLockNanos.exchange(0, std::memory_order_relaxed);
   const uint64_t total = aurora::gx::fifo::g_statDrawsTotal.load(std::memory_order_relaxed);
   *draws = total - aurora::gx::fifo::g_statDrawsTaken.exchange(total, std::memory_order_relaxed);
+}
+
+extern "C" void AuroraSetOwnView(int half) {
+  aurora::gx::fifo::g_ownViewWanted.store(half, std::memory_order_relaxed);
 }
 
 extern "C" void AuroraSetFill2D(bool on) {

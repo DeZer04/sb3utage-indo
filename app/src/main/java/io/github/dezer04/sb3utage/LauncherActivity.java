@@ -41,7 +41,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * (ACTION_DISC), an update check (ACTION_UPDATE), the patch list (ACTION_PATCHES), or a restart
  * (EXTRA_RESTART_GAME).
  */
-public final class LauncherActivity extends Activity {
+public class LauncherActivity extends Activity {
     private static final int REQUEST_DISC = 1;
     /** Set by GameActivity.restartForSession: open the game again once its old process is gone. */
     static final String EXTRA_RESTART_GAME = "restartGame";
@@ -61,7 +61,12 @@ public final class LauncherActivity extends Activity {
     static final String ACTION_PATCHES = "patches";
     /** The first page's mod list (the game's Mods tab): the running game is ended first. */
     static final String ACTION_MODS = "mods";
+    /** A mod's share link (ModLinkActivity): the Library opens at EXTRA_MOD, its id. No game runs then. */
+    static final String ACTION_MOD = "mod";
+    static final String EXTRA_MOD = "modId";
     static final String EXTRA_FILE = "file";
+    /** The start screen's Co-op (Wi-Fi): the game opens its co-op window once it runs (GameActivity.openCoop). */
+    static final String EXTRA_COOP = "coop";
     /**
      * "1" when RecompLauncher opened the app (its Play, docs/ANDROID.md there): it installs and updates the APK
      * itself, so no update check runs, at start or by hand. The game passes it back on each trip here.
@@ -129,13 +134,14 @@ public final class LauncherActivity extends Activity {
     private boolean patchAsked, patchAnswered, patchAwaited, patchOffered;
     private PatchCatalog.Choice patchUpdate;
     private HomePage home;
-    private LinearLayout card;             // the hero: title, credit, Play, state, language (arrange places it)
-    private LinearLayout tabs;             // the tab bar and the open tab under it (arrange places it)
-    private LinearLayout tabBar, tabBody;
-    private static final int TAB_PATCH = 0, TAB_MODS = 1, TAB_GAME = 2, TAB_ABOUT = 3;
-    private int tab = -1;                  // -1: not chosen yet (Game until there is a game, then Patch)
-    private boolean hadGame;               // at the last refresh: a game that just loaded opens the Patch tab
-    private View about;
+    private LinearLayout header, setup, chips, support;  // the Play page's pieces (playPage places them)
+    private LinearLayout skipPatch;        // the patch step's other way: play without one
+    private LinearLayout nav, more;        // the bar of the four places; the More page
+    private android.widget.FrameLayout body;
+    private static final int TAB_PLAY = 0, TAB_PATCH = 1, TAB_MODS = 2, TAB_MORE = 3, TAB_COUNT = 4;
+    private int tab = -1;                  // -1: not chosen yet (Play)
+    private boolean hadGame;               // at the last refresh: a game that just loaded goes back to Play
+    private boolean patchStep;             // the game is there, no patch yet, never played: the patch is offered first
     private android.widget.FrameLayout root;
     private boolean landscapeLayout;
     /** What follows the update check: the next step at start, or back to the game. */
@@ -144,6 +150,8 @@ public final class LauncherActivity extends Activity {
     private int endedGame;  // the pid endGame just ended
     private TextView status;
     private LinearLayout primary;
+    private LinearLayout coop;          // Co-op (Wi-Fi), under Play
+    private boolean coopChosen;         // the game starts with its co-op window open
     private TextView primaryLabel;
     private android.widget.ImageView primaryIcon;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -152,23 +160,24 @@ public final class LauncherActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         // Either way up as the phone is held (the manifest's fullUser; arrange lays the page out for
-        // it); landscape when the game only passes through here (Restart, update check, save import),
-        // so the screen does not turn.
+        // it); landscape when the game only passes through here (update check, save import), so the
+        // screen does not turn. A restart comes through LauncherLandscape.
         final Intent start = getIntent();
-        if (start != null && (start.getBooleanExtra(EXTRA_RESTART_GAME, false)
-                || ACTION_UPDATE.equals(start.getStringExtra(EXTRA_ACTION))
+        if (start != null && (ACTION_UPDATE.equals(start.getStringExtra(EXTRA_ACTION))
                 || ACTION_IMPORT_SAVE.equals(start.getStringExtra(EXTRA_ACTION))
                 || ACTION_NEW_SAVE.equals(start.getStringExtra(EXTRA_ACTION))
                 || ACTION_RESET.equals(start.getStringExtra(EXTRA_ACTION)))) {
             setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         }
         CrashReport.installLauncherHandler(this);
+        Mods.start(this, true);
         settings = new AppSettings(this);
         Tr.init(this);
         if (DeviceProfile.applyOnce(this, settings)) {
             Toast.makeText(this, Tr.t("This phone now uses the Low-End preset: steadier, a bit blurrier. "
                     + "Undo it in the game's menu: Performance > Preset."), Toast.LENGTH_LONG).show();
         }
+        LauncherTimes.watch(this);
         setContentView(page());
 
         if (savedInstanceState != null) {
@@ -201,15 +210,21 @@ public final class LauncherActivity extends Activity {
             intent.removeExtra(EXTRA_RESTART_GAME);
             checked = notesDone = warned = true;
             launched = true;
+            coopChosen = intent.getBooleanExtra(EXTRA_COOP, false);  // back to the room, with player 1's patch and mods
+            intent.removeExtra(EXTRA_COOP);
             showState(Tr.t("Restarting the game…"));
             // The old game process ends as its activity finishes: open the new one once it is gone. A change of
             // mods made in its menu is merged first (ModsPage.prepare: progress, or nothing when it is ready).
-            main.postDelayed(() -> ModsPage.prepare(this, new AppSettings(this), this::openGame), 700);
+            main.postDelayed(() -> {
+                CoopFollow.beforeStart(this, coopChosen);
+                ModsPage.prepare(this, new AppSettings(this), this::openGame);
+            }, 700);
             return true;
         }
         final String action = intent.getStringExtra(EXTRA_ACTION);
         if (action == null) return false;
         intent.removeExtra(EXTRA_ACTION);
+        if (ACTION_MOD.equals(action) && !AppFiles.hasFileAccess(this)) return false;  // not set up yet: the first steps come first
         checked = notesDone = true;
         launched = false;
         if (ACTION_PATCHES.equals(action) || ACTION_MODS.equals(action)) {
@@ -217,7 +232,16 @@ public final class LauncherActivity extends Activity {
             playChosen = false;
             refresh();
             home.reload();
-            if (tabBar != null) showTab(ACTION_MODS.equals(action) ? TAB_MODS : TAB_PATCH);
+            if (nav != null) showTab(ACTION_MODS.equals(action) ? TAB_MODS : TAB_PATCH);
+            if (ACTION_PATCHES.equals(action)) home.installForRoom();
+            final String mod = intent.getStringExtra(EXTRA_MOD);  // a room needs it: the Library at that mod
+            if (ACTION_MODS.equals(action) && mod != null) home.openLibrary(mod);
+        } else if (ACTION_MOD.equals(action)) {
+            playChosen = false;
+            refresh();
+            home.reload();
+            showTab(TAB_MODS);
+            home.openMod(intent.getStringExtra(EXTRA_MOD));
         } else if (ACTION_DISC.equals(action)) {
             warned = false;
             endGame();
@@ -347,155 +371,258 @@ public final class LauncherActivity extends Activity {
         launched = true;
         showState(Tr.t("Starting…"));
         // A game waiting in the background comes back as it is; a new one gets the ticked mods merged first.
-        if (gameProcess() != 0) openGame();
-        else ModsPage.prepare(this, new AppSettings(this), this::openGame);
+        if (gameProcess() != 0) {
+            openGame();
+        } else {
+            CoopFollow.beforeStart(this, coopChosen);
+            ModsPage.prepare(this, new AppSettings(this), this::openGame);
+        }
+    }
+
+    /** Player 1's patch is installed: the game with its co-op window, which goes back to their room (CoopFollow). */
+    void playForRoom() {
+        coopChosen = true;
+        play();
     }
 
     private void openGame() {
         // A game waiting in the background comes back; otherwise a new one starts.
         final Intent game = new Intent(this, GameActivity.class).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
         if (byRecompLauncher) game.putExtra(EXTRA_RECOMPLAUNCHER, "1");  // the game hands it back on its trips here
+        if (coopChosen) game.putExtra(EXTRA_COOP, true);  // Co-op (Wi-Fi): its window opens in the game
+        coopChosen = false;
         startActivity(game);
         finish();
         overridePendingTransition(0, 0);
     }
 
-    // --- the page: the hero card (title, credit, Play, state, language) and the tabs under or beside it
+    // --- the page: four places (Play, Patch, Mods, More) behind a bar at the foot, or a rail on the left ----------
 
     private View page() {
-        // The hero: who made it and Play; the patches, the game and the rest in tabs (arrange places both).
-        card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setGravity(Gravity.CENTER_HORIZONTAL);
-        card.setBackground(Ui.box(this, Ui.CARD, Ui.BORDER, Ui.RADIUS_WINDOW));
-        card.setPadding(dp(24), dp(22), dp(24), dp(18));
-        card.setElevation(dp(8));
-        // The game's disc, turning (DiscArt: from GameTDB once there is a game file, never in the APK).
-        card.addView(DiscArt.view(this, dp(96), AppFiles.hasGameData(this)), new LinearLayout.LayoutParams(dp(96), dp(96)));
-        final TextView title = text("SB3Utage", 28);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        card.addView(title, matchWidth(dp(12)));
-        // Whose the port is, on the first screen; a tap opens the Credits.
-        final TextView author = text(Tr.t("Android port & Indonesian translation by DeZer04"), 13);
-        author.setTextColor(Ui.ACCENT);
-        author.setTypeface(Typeface.DEFAULT_BOLD);
-        author.setOnClickListener(v -> Credits.show(this));
-        card.addView(author, matchWidth(dp(2)));
-        final TextView version = text("Sengoku BASARA 3 Utage  ·  v" + versionText(), 12);
-        version.setTextColor(FAINT);
-        card.addView(version, matchWidth(dp(4)));
-        primary = Ui.button(this, R.drawable.ic_folder, Tr.t("Choose Game File"), Ui.PRIMARY, v -> onPrimary());
-        final LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        buttonParams.topMargin = dp(18);
-        card.addView(primary, buttonParams);
-        // Support stays on the first screen, under Play (the user, 2026-11-28).
-        final LinearLayout.LayoutParams supportParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        supportParams.topMargin = dp(10);
-        card.addView(saweriaButton(this), supportParams);
-        // One line of state, and the launcher's language beside it (the game's menu has it too: Display >
-        // Language).
-        final LinearLayout bottom = new LinearLayout(this);
-        bottom.setGravity(Gravity.CENTER_VERTICAL);
-        status = text("", 13);
-        status.setTextColor(MUTED);
-        status.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        bottom.addView(status, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        // The header of the Play page: the game's disc, turning (DiscArt: from GameTDB once there is a game file, never
+        // in the APK), whose the port is (a tap opens the Credits) and the launcher's language (the game's menu has it
+        // too: Display > Language).
+        header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(DiscArt.view(this, dp(52), AppFiles.hasGameData(this)), new LinearLayout.LayoutParams(dp(52), dp(52)));
+        final LinearLayout names = new LinearLayout(this);
+        names.setOrientation(LinearLayout.VERTICAL);
+        final TextView title = Ui.display(this, "SB3Utage", 24, Ui.GOLD2);
+        title.setIncludeFontPadding(false);
+        names.addView(title);
+        final TextView author = Ui.text(this, Tr.t("Android port & Indonesian translation by DeZer04"), 11.5f, Ui.SECONDARY);
+        names.addView(author, matchWidth(dp(1)));
+        names.addView(Ui.text(this, "v" + versionText(), 11, FAINT));
+        names.setOnClickListener(v -> Credits.show(this));
+        final LinearLayout.LayoutParams namesParams = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        namesParams.leftMargin = dp(12);
+        namesParams.rightMargin = dp(10);
+        header.addView(names, namesParams);
         final int shown = Tr.resolve(settings.language());
-        final LinearLayout languages = segments(new String[] {"ID", "EN"},
-                shown == Tr.INDONESIAN ? 0 : 1, which -> changeLanguage(which == 0 ? Tr.INDONESIAN : Tr.ENGLISH));
-        final LinearLayout.LayoutParams languageParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        languageParams.leftMargin = dp(12);
-        bottom.addView(languages, languageParams);
-        card.addView(bottom, matchWidth(dp(14)));
-        home = new HomePage(this, settings, this::refresh);
-        about = aboutPage();
-        tabs = new LinearLayout(this);
-        tabs.setOrientation(LinearLayout.VERTICAL);
-        tabBar = new LinearLayout(this);
-        tabs.addView(tabBar, matchWidth(0));
-        tabBody = new LinearLayout(this);
-        tabBody.setOrientation(LinearLayout.VERTICAL);
-        tabs.addView(tabBody, matchWidth(dp(10)));
-        hadGame = AppFiles.hasGameData(this);
-        showTab(tab >= 0 ? tab : hadGame ? TAB_PATCH : TAB_GAME);
+        header.addView(segments(new String[] {"ID", "EN"}, shown == Tr.INDONESIAN ? 0 : 1,
+                which -> changeLanguage(which == 0 ? Tr.INDONESIAN : Tr.ENGLISH)), new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        // What to do now comes before the buttons that do it.
+        status = text("", 13);
+        status.setGravity(Gravity.START);
+        setup = new LinearLayout(this);
+        setup.setOrientation(LinearLayout.VERTICAL);
+        setup.setBackground(Ui.box(this, Ui.CARD, Ui.BORDER, Ui.RADIUS_WINDOW));
+        setup.setPadding(dp(16), dp(14), dp(16), dp(12));
+        primary = Ui.button(this, R.drawable.ic_folder, Tr.t("Choose Game File"), Ui.PRIMARY, v -> onPrimary());
+        primary.setBackground(Ui.plate(this, Ui.PRIMARY, true));
+        primary.setMinimumHeight(dp(62));
+        primary.setFocusedByDefault(true);  // a gamepad's first press lands on it
         primaryLabel = findLabel(primary);
+        primaryLabel.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 19);
+        primaryLabel.setTypeface(Typeface.DEFAULT_BOLD);
         primaryIcon = (android.widget.ImageView) primary.getChildAt(0);
+        skipPatch = Ui.button(this, R.drawable.ic_play, Tr.t("Play in Japanese"), Ui.PLAIN, v -> play());
+        // Co-op, under Play: the game starts as with Play and opens its co-op window (the lobby runs in the game,
+        // which holds the save and the game files the two phones must share).
+        coop = Ui.button(this, R.drawable.ic_coop, Tr.t("Co-op (Beta)"), Ui.PLAIN, v -> {
+            if (!AppFiles.gameReady(this)) return;
+            coopChosen = true;
+            play();
+        });
+        chips = new LinearLayout(this);
+        support = saweriaButton(this);  // on the first screen (the user, 2026-11-28)
         primary.setVisibility(View.GONE);
+        skipPatch.setVisibility(View.GONE);
+        coop.setVisibility(View.GONE);
+        setup.setVisibility(View.GONE);
+
+        home = new HomePage(this, settings, this::refresh);
+        more = new LinearLayout(this);
+        more.setOrientation(LinearLayout.VERTICAL);
+        more.addView(home.gameView(), matchWidth(0));
+        more.addView(aboutPage(), matchWidth(dp(12)));
+        nav = new LinearLayout(this);
+        body = new android.widget.FrameLayout(this);
+        hadGame = AppFiles.hasGameData(this);
+        if (tab < 0) tab = TAB_PLAY;
 
         root = new android.widget.FrameLayout(this);
-        // A dark backdrop with a faint crimson glow from the top.
+        // A dark backdrop with a crimson glow from the top.
         root.setBackground(new android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[] {0xFF2A1114, Ui.BG, Ui.BG}));
+                new int[] {0xFF2B0D11, Ui.BG, Ui.BG}));
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             final android.graphics.Insets bars = SystemBars.bars(insets, true);
-            v.setPadding(bars.left + dp(24), bars.top + dp(24), bars.right + dp(24), bars.bottom + dp(24));
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
             return SystemBars.consumed(insets);
         });
         arrange(getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE);
         return root;
     }
 
+    private static void detach(View v) {
+        if (v.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) v.getParent()).removeView(v);
+    }
+
     /**
-     * Portrait: the card and the game's page under it, one column in the middle. Landscape: the card
-     * on the left, the game's page beside it, each scrolling on its own. The same views move between
-     * the two when the phone turns (the manifest keeps the activity), so a download or install shown
-     * on the page carries on.
+     * Portrait: the open page over the bar. Landscape: the bar is a rail on the left, the page beside it. The same views
+     * move between the two when the phone turns (the manifest keeps the activity), so a download or install shown on a
+     * page carries on.
      */
     private void arrange(boolean landscape) {
         landscapeLayout = landscape;
-        final View page = tabs;
-        for (View v : new View[] {card, page}) {
-            if (v.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) v.getParent()).removeView(v);
-        }
+        detach(nav);
+        detach(body);
         root.removeAllViews();
-        final int width = getResources().getDisplayMetrics().widthPixels;
-        if (!landscape) {
-            final android.widget.ScrollView scroll = scrolling();
-            final LinearLayout column = new LinearLayout(this);
-            column.setOrientation(LinearLayout.VERTICAL);
-            column.setGravity(Gravity.CENTER);
-            scroll.addView(column, new android.widget.FrameLayout.LayoutParams(
-                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT));
-            final int cardWidth = Math.min(dp(420), width - dp(48));
-            column.addView(card, new LinearLayout.LayoutParams(cardWidth, LinearLayout.LayoutParams.WRAP_CONTENT));
-            final LinearLayout.LayoutParams pageParams = new LinearLayout.LayoutParams(cardWidth,
-                    LinearLayout.LayoutParams.WRAP_CONTENT);
-            pageParams.topMargin = dp(14);
-            column.addView(page, pageParams);
-            root.addView(scroll);
-            return;
+        final LinearLayout frame = new LinearLayout(this);
+        frame.setOrientation(landscape ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        nav.setOrientation(landscape ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        nav.setGravity(landscape ? Gravity.CENTER_VERTICAL : Gravity.NO_GRAVITY);
+        nav.setPadding(dp(6), dp(5), dp(6), dp(5));
+        nav.setBackgroundColor(0xF0141012);
+        final LinearLayout.LayoutParams bodyParams = landscape
+                ? new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+                : new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
+        if (landscape) {
+            frame.addView(nav, new LinearLayout.LayoutParams(dp(88), LinearLayout.LayoutParams.MATCH_PARENT));
+            frame.addView(body, bodyParams);
+        } else {
+            frame.addView(body, bodyParams);
+            final View lace = new View(this);
+            lace.setBackground(new Shapes.Lace(this, 0xFF6B141A, 0xFF3D0D11, Ui.GOLD));
+            frame.addView(lace, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(5)));
+            frame.addView(nav, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
         }
-        final LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_HORIZONTAL);
-        // The card, centred top to bottom on the left.
-        final android.widget.ScrollView left = scrolling();
-        final LinearLayout leftColumn = new LinearLayout(this);
-        leftColumn.setOrientation(LinearLayout.VERTICAL);
-        leftColumn.setGravity(Gravity.CENTER);
-        left.addView(leftColumn, new android.widget.FrameLayout.LayoutParams(
+        root.addView(frame, new android.widget.FrameLayout.LayoutParams(
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
-        leftColumn.addView(card, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        final int leftWidth = Math.min(dp(380), Math.round(width * 0.42f));
-        row.addView(left, new LinearLayout.LayoutParams(leftWidth, LinearLayout.LayoutParams.MATCH_PARENT));
-        // The game and its patches beside it, as wide as they read well.
-        final android.widget.ScrollView right = scrolling();
-        right.addView(page, new android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT));
-        final LinearLayout.LayoutParams rightParams = new LinearLayout.LayoutParams(
-                Math.min(dp(520), width - leftWidth - dp(72)), LinearLayout.LayoutParams.MATCH_PARENT);
-        rightParams.leftMargin = dp(24);
-        row.addView(right, rightParams);
-        root.addView(row, new android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+        showTab(tab);
     }
 
-    // --- the tabs -----------------------------------------------------------------------------------------
+    /** `views` under each other in a scroller of their own, `maxDp` wide at most and in the middle. */
+    private View scrolled(int maxDp, View... views) {
+        final android.widget.ScrollView scroll = scrolling();
+        final LinearLayout column = new LinearLayout(this) {
+            @Override
+            protected void onMeasure(int widthSpec, int heightSpec) {
+                final int side = Math.max(dp(16), (MeasureSpec.getSize(widthSpec) - dp(maxDp)) / 2);
+                if (getPaddingLeft() != side) setPadding(side, dp(16), side, dp(20));
+                super.onMeasure(widthSpec, heightSpec);
+            }
+        };
+        column.setOrientation(LinearLayout.VERTICAL);
+        for (View v : views) {
+            detach(v);
+            column.addView(v, matchWidth(column.getChildCount() == 0 ? 0 : dp(12)));
+        }
+        scroll.addView(column, new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT));
+        return scroll;
+    }
+
+    /** The Play page: one column, or in landscape what to do on the left and what is set up on the right. */
+    private View playPage() {
+        if (!landscapeLayout) return scrolled(520, header, status, setup, primary, skipPatch, coop, chips, support);
+        final LinearLayout row = new LinearLayout(this);
+        row.addView(scrolled(460, header, status, primary, skipPatch, coop),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+        row.addView(scrolled(460, setup, chips, support),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+        return row;
+    }
+
+    /** The steps before the first game, the one to do now marked; gone once the game is set up. */
+    private void drawSetup(boolean ready, boolean patchStep) {
+        setup.setVisibility(ready && !patchStep ? View.GONE : View.VISIBLE);
+        setup.removeAllViews();
+        if (ready && !patchStep) return;
+        setup.addView(Ui.display(this, Tr.t("Set up the game"), 20, Ui.GOLD2));
+        setup.addView(Ui.text(this, Tr.t("Only once. After this, just tap Play."), 12.5f, Ui.SECONDARY), matchWidth(dp(2)));
+        final String[][] steps = {
+                {Tr.t("Choose your game file"), Tr.t("Your own ISO, RVZ or WBFS of the Japanese game (S3HJ08).")},
+                {Tr.t("Install a translation patch"), Tr.t("Skip it to play in Japanese.")},
+                {Tr.t("Play"), ""}};
+        final int now = ready ? 1 : 0;
+        for (int i = 0; i < steps.length; ++i) {
+            final LinearLayout row = new LinearLayout(this);
+            row.setPadding(0, dp(12), 0, 0);
+            final TextView number = Ui.text(this, i < now ? "✓" : String.valueOf(i + 1), 13,
+                    i == now ? Ui.ON_PLATE : i < now ? Ui.SUCCESS : Ui.MUTED);
+            number.setTypeface(Typeface.DEFAULT_BOLD);
+            number.setGravity(Gravity.CENTER);
+            number.setBackground(Ui.box(this, i == now ? 0xFF9E1B22 : 0, i == now ? Ui.GOLD2 : Ui.BORDER_STRONG, Ui.RADIUS_PILL));
+            row.addView(number, new LinearLayout.LayoutParams(dp(28), dp(28)));
+            final LinearLayout words = new LinearLayout(this);
+            words.setOrientation(LinearLayout.VERTICAL);
+            final TextView what = Ui.text(this, steps[i][0], 14.5f, i == now ? Ui.TEXT : Ui.SECONDARY);
+            what.setTypeface(Typeface.DEFAULT_BOLD);
+            words.addView(what);
+            if (!steps[i][1].isEmpty()) words.addView(Ui.text(this, steps[i][1], 12.5f, i == now ? Ui.SECONDARY : Ui.MUTED));
+            final LinearLayout.LayoutParams wordsParams = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            wordsParams.leftMargin = dp(12);
+            wordsParams.topMargin = dp(3);
+            row.addView(words, wordsParams);
+            setup.addView(row, matchWidth(0));
+        }
+    }
+
+    /** Game, Patch and Mods at a glance; a tap opens the place. */
+    private void drawChips(boolean present, String problem) {
+        chips.removeAllViews();
+        final boolean ok = present && problem == null;
+        chip(Tr.t("Game"), ok ? Tr.t("Ready") : present ? Tr.t("Needs a look") : Tr.t("Not chosen yet"), ok ? 1 : 0,
+                () -> { if (present) showTab(TAB_MORE); else onPrimary(); });
+        final String patch = home.patchName();
+        chip(Tr.t("Patch"), home.patchUpdate() ? Tr.t("Update available") : patch != null ? patch : Tr.t("None"),
+                home.patchUpdate() ? 0 : patch != null ? 1 : -1, () -> showTab(TAB_PATCH));
+        final int on = home.modsOn();
+        chip(Tr.t("Mods"), home.modUpdates() > 0 ? Tr.t("Update available") : on < 0 ? "…" : on == 0 ? Tr.t("None")
+                : String.format(java.util.Locale.ROOT, Tr.t("%d on"), on), home.modUpdates() > 0 ? 0 : on > 0 ? 1 : -1,
+                () -> showTab(TAB_MODS));
+    }
+
+    /** One chip: its name with a mark (1 a green check, 0 an amber exclamation mark, -1 none) over its value. */
+    private void chip(String name, String value, int state, Runnable open) {
+        final LinearLayout chip = new LinearLayout(this);
+        chip.setOrientation(LinearLayout.VERTICAL);
+        chip.setPadding(dp(11), dp(9), dp(9), dp(10));
+        chip.setMinimumHeight(dp(56));
+        chip.setBackground(Ui.touchBox(this, Ui.CARD, Ui.BORDER, Ui.RADIUS_CARD));
+        final TextView head = Ui.text(this, (state == 1 ? "✓ " : state == 0 ? "! " : "") + name, 12,
+                state == 1 ? Ui.SUCCESS : state == 0 ? Ui.PENDING : Ui.MUTED);
+        head.setTypeface(Typeface.DEFAULT_BOLD);
+        chip.addView(head);
+        final TextView text = Ui.text(this, value, 13, Ui.TEXT);
+        text.setTypeface(Ui.MEDIUM);
+        text.setMaxLines(2);
+        text.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        chip.addView(text, matchWidth(dp(2)));
+        chip.setContentDescription(name + ": " + value);
+        chip.setOnClickListener(v -> open.run());
+        final boolean first = chips.getChildCount() == 0;
+        final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
+        if (!first) params.leftMargin = dp(8);
+        chips.addView(chip, params);
+    }
+
+    // --- the bar and its pages ----------------------------------------------------------------------------
 
     /** A row of `labels` on one rounded bar, `active` in the accent; a tap on another runs `pick`. */
     private LinearLayout segments(String[] labels, int active, java.util.function.IntConsumer pick) {
@@ -510,27 +637,89 @@ public final class LauncherActivity extends Activity {
             item.setTypeface(i == active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             item.setPadding(dp(12), dp(6), dp(12), dp(6));
             item.setMinHeight(dp(32));
-            if (i == active) item.setBackground(Ui.box(this, Ui.ACCENT, 0, Ui.RADIUS_PILL));
+            item.setMinWidth(dp(48));  // each as wide as its own text needs: a shared width cut "EN" short
+            if (i == active) item.setBackground(Ui.box(this, 0xFF9E1B22, 0, Ui.RADIUS_PILL));
             else item.setBackground(Ui.touchBox(this, 0, 0, Ui.RADIUS_PILL));
             item.setOnClickListener(v -> {
                 if (index != active) pick.accept(index);
             });
-            bar.addView(item, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            bar.addView(item, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         }
         return bar;
     }
 
-    /** Opens tab `which` (TAB_PATCH, TAB_MODS, TAB_GAME, TAB_ABOUT): the bar marks it and its page shows under it. */
+    private void drawNav() {
+        nav.removeAllViews();
+        final String[] names = {Tr.t("Play"), Tr.t("Patch"), Tr.t("Mods"), Tr.t("More")};
+        final int[] icons = {R.drawable.ic_play, R.drawable.ic_patch, R.drawable.ic_mods, R.drawable.ic_more};
+        for (int i = 0; i < names.length; ++i) {
+            final int which = i;
+            final boolean open = i == tab;
+            final LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER);
+            item.setMinimumHeight(dp(52));
+            item.setBackground(Ui.touchBox(this, open ? 0x479E1B22 : 0, 0, Ui.RADIUS_CONTROL));
+            item.addView(Ui.icon(this, icons[i], open ? Ui.GOLD2 : Ui.SECONDARY, 21));
+            final TextView name = Ui.text(this, names[i], 12, open ? Ui.GOLD2 : Ui.SECONDARY);
+            name.setSingleLine(true);
+            name.setTypeface(open ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            final LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            nameParams.topMargin = dp(2);
+            item.addView(name, nameParams);
+            item.setSelected(open);
+            item.setOnClickListener(v -> {
+                if (which == tab) return;
+                final boolean focused = v.isFocused();  // a gamepad: the bar is drawn anew, keep its place on it
+                showTab(which);
+                if (focused) nav.getChildAt(which).requestFocus();
+            });
+            final LinearLayout.LayoutParams params = landscapeLayout ? matchWidth(i == 0 ? 0 : dp(8))
+                    : new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            nav.addView(item, params);
+        }
+    }
+
+    /** Opens `which` (TAB_PLAY, TAB_PATCH, TAB_MODS, TAB_MORE): the bar marks it and its page fills the rest. */
     private void showTab(int which) {
         tab = which;
-        tabBar.removeAllViews();
-        tabBar.addView(segments(new String[] {Tr.t("Patch"), Tr.t("Mods"), Tr.t("Game"), Tr.t("About")}, which, this::showTab),
-                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        final View page = which == TAB_PATCH ? home.patchView() : which == TAB_MODS ? home.modsView()
-                : which == TAB_GAME ? home.gameView() : about;
-        tabBody.removeAllViews();
-        if (page.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) page.getParent()).removeView(page);
-        tabBody.addView(page, matchWidth(0));
+        LauncherTimes.page(which);
+        drawNav();
+        body.removeAllViews();
+        final View page = which == TAB_PLAY ? playPage() : which == TAB_PATCH
+                ? scrolled(640, Ui.display(this, Tr.t("Patch"), 24, Ui.GOLD2), home.patchView()) : which == TAB_MODS
+                ? scrolled(640, Ui.display(this, Tr.t("Mods"), 24, Ui.GOLD2), home.modsView())
+                : scrolled(640, Ui.display(this, Tr.t("More"), 24, Ui.GOLD2), more);
+        body.addView(page, new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+        refresh();
+    }
+
+    /** Back goes to the Play page first. */
+    @Override
+    public void onBackPressed() {
+        if (nav != null && tab != TAB_PLAY) showTab(TAB_PLAY);
+        else super.onBackPressed();
+    }
+
+    /** A gamepad: L1 and R1 change the page, Start plays. A, B and the D-pad are Android's own (press, back, move). */
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        final int code = event.getKeyCode();
+        final boolean step = code == android.view.KeyEvent.KEYCODE_BUTTON_L1 || code == android.view.KeyEvent.KEYCODE_BUTTON_R1;
+        if (nav == null || !step && code != android.view.KeyEvent.KEYCODE_BUTTON_START) return super.dispatchKeyEvent(event);
+        if (event.getAction() == android.view.KeyEvent.ACTION_UP) {
+            if (step) {
+                showTab((tab + (code == android.view.KeyEvent.KEYCODE_BUTTON_R1 ? 1 : TAB_COUNT - 1)) % TAB_COUNT);
+                nav.getChildAt(tab).requestFocusFromTouch();
+            } else {
+                showTab(TAB_PLAY);
+                if (primary.getVisibility() == View.VISIBLE) onPrimary();
+            }
+        }
+        return true;
     }
 
     /** The About tab: who made it, Telegram, what each version brought and the source (Saweria: the hero). */
@@ -641,13 +830,17 @@ public final class LauncherActivity extends Activity {
     /** The button under the state line: choose the game file, or play once one is there. */
     private void onPrimary() {
         if (importing || home.busy()) return;
-        if (AppFiles.gameReady(this)) {
-            playChosen = true;
-            launched = false;
-            next();
-        } else {
-            pickDisc();
-        }
+        if (!AppFiles.gameReady(this)) pickDisc();
+        else if (patchStep) showTab(TAB_PATCH);
+        else play();
+    }
+
+    private void play() {
+        if (importing || home.busy() || !AppFiles.gameReady(this)) return;
+        settings.setSetupDone();
+        playChosen = true;
+        launched = false;
+        next();
     }
 
     private void showState(String text) {
@@ -662,8 +855,7 @@ public final class LauncherActivity extends Activity {
         if (importing) {
             showState(Tr.t("Loading your game…"));
         } else if (!present) {
-            showState(Tr.t("Choose your own ISO, RVZ or WBFS of the game (Japan, S3HJ08). Unpack it once (about 4 GB), "
-                    + "or play it straight from the file."));
+            showState("");  // the setup steps say it
         } else if (problem != null) {
             showState(Tr.t("The game can't be played. ") + problem);
         } else if (updating) {
@@ -671,14 +863,24 @@ public final class LauncherActivity extends Activity {
         } else {
             showState(Tr.t("Ready to play"));
         }
+        if (ready && home.patchName() != null) settings.setSetupDone();
+        patchStep = ready && !settings.setupDone() && home.listed() && home.patchName() == null;
+        if (patchStep && !importing && !updating) showState("");  // the setup steps say what is next
+        status.setVisibility(status.length() == 0 ? View.GONE : View.VISIBLE);
+        status.setTextColor(problem != null ? Ui.WARNING : ready && !importing && !updating ? Ui.SUCCESS : MUTED);
         // Hidden while something runs: the game file loads, an update, a patch installs, the game starts.
         final boolean act = !importing && !updating && !launched && (home == null || !home.busy());
         primary.setVisibility(act ? View.VISIBLE : View.GONE);
-        if (primaryLabel != null) primaryLabel.setText(ready ? Tr.t("Play") : Tr.t("Choose Game File"));
-        // The game file just loaded: on to the patches.
-        if (present && !hadGame && tab == TAB_GAME && tabBar != null) showTab(TAB_PATCH);
+        skipPatch.setVisibility(act && patchStep ? View.VISIBLE : View.GONE);
+        coop.setVisibility(act && ready && !patchStep ? View.VISIBLE : View.GONE);
+        primaryLabel.setText(!ready ? Tr.t("Choose Game File") : patchStep ? Tr.t("Choose a Patch") : Tr.t("Play"));
+        primaryIcon.setImageResource(!ready ? R.drawable.ic_folder : patchStep ? R.drawable.ic_patch : R.drawable.ic_play);
+        drawSetup(ready, patchStep);
+        drawChips(present, problem);
+        // The game file just loaded, chosen on the More page: back to Play, which has the next step.
+        final boolean loaded = present && !hadGame;
         hadGame = present;
-        primaryIcon.setImageResource(ready ? R.drawable.ic_play : R.drawable.ic_folder);
+        if (loaded && tab == TAB_MORE) showTab(TAB_PLAY);
     }
 
     @Override
@@ -690,6 +892,12 @@ public final class LauncherActivity extends Activity {
         outState.putBoolean(STATE_WAITING_FILE_ACCESS, waitingFileAccess);
         outState.putBoolean(STATE_WAITING_PLAY_ACCESS, waitingPlayAccess);
         outState.putBoolean(STATE_RECOMPLAUNCHER, byRecompLauncher);
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        LauncherTimes.save(this);
     }
 
     @Override
@@ -782,7 +990,7 @@ public final class LauncherActivity extends Activity {
     }
 
     /** A task of this app still holds the game (paused behind this screen, or in a task of its own). */
-    private boolean gameTaskAlive(ActivityManager am) {
+    static boolean gameTaskAlive(ActivityManager am) {
         final String game = GameActivity.class.getName();
         for (ActivityManager.AppTask task : am.getAppTasks()) {
             try {

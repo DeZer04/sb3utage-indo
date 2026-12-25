@@ -37,6 +37,10 @@ Kind KindForName(const char* gamepadName);
 Kind KindForPort(uint32_t port);
 const char* KindLabel(Kind kind);
 
+// In clHold, a bit no Classic Controller has: the arrows beside it switch the player's 固有奥義 (virtual_remote.cpp,
+// Settings > Controls > Gamepad) and never reach the game.
+inline constexpr uint32_t kClRosterSwitch = 0x0100;
+
 // One frame of a Wii Remote in the units KPAD uses.
 struct KpadSample {
     uint32_t hold = 0;      // WPAD button bits (WPAD_BUTTON_*), Nunchuk C/Z included

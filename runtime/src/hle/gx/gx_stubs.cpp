@@ -1,6 +1,7 @@
 #include "gx_internal.h"
 #include "runtime_log.h"
 #include "isa/ppc_isa_context.h"
+#include "det_clock.h"
 #include <chrono>
 #include <limits>
 
@@ -74,6 +75,9 @@ extern "C" uint64_t AuroraGxThreadMark();
 extern "C" bool AuroraGxThreadMarkReached(uint64_t ticket);
 uint64_t VI_HLE_SinceRetraceNanos();
 static void UtageYieldWhileGpuDrains() {
+    // Deterministic mode (network play): how long the GPU takes to drain is the host's, so the guest
+    // sleeps it would decide on here could differ between devices. None.
+    if (DetClock::Enabled()) return;
     CpuContext* cpu = TryGetCpuContext();
     if (!cpu) return;
     const bool gxThread = AuroraGxThreadEnabled();

@@ -1,7 +1,12 @@
 #include "netplay_lobby.h"
 
+#include "cheats.h"
+#include "utage_talk_box.h"
 #include "nand_path.h"
+#include "netplay/net_relay.h"
 #include "netplay/net_socket.h"
+#include "netplay_files.h"
+#include "netplay_session.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
 
@@ -14,6 +19,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <mutex>
 #include <random>
 #include <set>
@@ -27,6 +33,9 @@
 #include <windows.h>
 #endif
 
+bool UtageRosterOwnOugiChosen();  // hle/utage_own_ougi.inc
+int BasaraFrameskip_PlayerMode();  // hle/basara_frameskip.cpp: the frameskip mode this device plays with
+
 namespace NetplayLobby {
 namespace {
 
@@ -34,9 +43,13 @@ using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 
 constexpr uint32_t kMagic = 0x4C50574Eu;  // "NWPL"
-constexpr uint8_t kVersion = 1;
+// 2 (Utage): the start carries the host's frameskip mode and Cutscene 60 (netplay_session.h).
+// 3: room answers and join requests carry what each device runs (NetplayCompat); a join from a
+// device that runs something else is refused with the first difference, and with the mods the host plays (WriteMods).
+constexpr uint8_t kVersion = 3;
+constexpr size_t kHeader = 16;  // Header()
 constexpr size_t kChunk = 1024;
-constexpr size_t kMaxChunks = 128;  // 128 KiB of save data at most
+constexpr size_t kMaxChunks = 256;  // 256 KiB of save data at most (Utage's save and banner: 142 KiB)
 constexpr auto kTimeout = 6s;
 
 enum Type : uint8_t {
@@ -53,12 +66,11 @@ enum Type : uint8_t {
     kGo = 11,
 };
 
-// The save-related NAND files every device must start from.
-const char* const kNandFiles[] = {
-    "title/00010000/534d4e45/data/wiimj2d.sav",
-    "title/00010000/534d4e45/data/banner.bin",
-    "title/00000001/00000002/data/setting.txt",
-};
+// The input delay the developer's test entry chose (SetInputDelay), 0 = from the round trips.
+std::atomic<uint32_t> g_inputDelay{0};
+
+// The save-related NAND files every device must start from (netplay_files.h).
+constexpr const auto& kNandFiles = NetplayFiles::kStart;
 
 struct Writer {
     std::vector<uint8_t> data;
@@ -105,6 +117,89 @@ struct Reader {
     }
 };
 
+// A player's name as another device sent it (it is shown, and written into session.txt a line each).
+std::string ReadName(Reader& r) {
+    const std::string name = Netplay::CleanText(r.Str(), Netplay::kMaxPlayerName);
+    return name.empty() ? "Player" : name;
+}
+
+bool IsSessionFile(const std::string& path) {
+    return std::any_of(std::begin(kNandFiles), std::end(kNandFiles), [&](const char* known) { return path == known; });
+}
+
+// What a device runs (NetplayCompat), in room answers and join requests.
+void WriteCompat(Writer& w, const NetplayCompat::Info& c) {
+    w.Str(c.app);
+    w.Str(c.patch);
+    w.Str(c.mods);
+    w.Str(c.modsList);
+    w.Str(c.game);
+    w.U64(c.files);
+    w.U32(c.appCode);
+    w.U8(c.crossPlay ? 1 : 0);
+    w.Str(c.sim);
+}
+
+NetplayCompat::Info ReadCompat(Reader& r) {
+    NetplayCompat::Info c;
+    c.app = r.Str();
+    c.patch = r.Str();
+    c.mods = r.Str();
+    c.modsList = r.Str();
+    c.game = r.Str();
+    c.files = r.U64();
+    c.appCode = r.U32();
+    c.crossPlay = r.U8() != 0;
+    c.sim = r.Str();
+    return c;
+}
+
+// The mods the host plays, after everything else in its refusal (an app before 1.0.9 reads up to there and leaves it): their
+// number, then id, version and SHA-256 half each. kModsUnknown: the host can't say them, or they don't fit `most` bytes (about
+// 25 mods, one datagram through the relay); the names in the refusal have to do then.
+constexpr uint8_t kModsUnknown = 0xFF;
+
+void WriteMods(Writer& w, const NetplayCompat::Info& c, size_t most) {
+    Writer list;
+    list.U8(static_cast<uint8_t>(c.modSet.size()));
+    for (const NetplayCompat::Mod& mod : c.modSet) {
+        list.Str(mod.id);
+        list.Str(mod.version);
+        list.Raw(mod.sha.data(), mod.sha.size());
+    }
+    const bool cut = std::any_of(c.modSet.begin(), c.modSet.end(),
+                                 [](const NetplayCompat::Mod& mod) { return mod.id.size() > 63 || mod.version.size() > 63; });
+    if (!c.modSetKnown || cut || c.modSet.size() >= kModsUnknown || w.data.size() + list.data.size() > most) {
+        w.U8(kModsUnknown);
+        return;
+    }
+    w.Raw(list.data.data(), list.data.size());
+}
+
+void ReadMods(Reader& r, NetplayCompat::Difference& d) {
+    d.hostModsKnown = false;
+    d.hostMods.clear();
+    if (r.pos >= r.n) {
+        return;
+    }
+    const uint8_t count = r.U8();
+    for (uint8_t i = 0; count != kModsUnknown && i < count && !r.bad; ++i) {
+        NetplayCompat::Mod mod;
+        mod.id = Netplay::CleanText(r.Str(), 63);
+        mod.version = Netplay::CleanText(r.Str(), 63);
+        r.Raw(mod.sha.data(), mod.sha.size());
+        d.hostMods.push_back(std::move(mod));
+    }
+    d.hostModsKnown = count != kModsUnknown && !r.bad;
+    if (!d.hostModsKnown) {
+        d.hostMods.clear();
+    }
+}
+
+std::string DescribeDifference(const NetplayCompat::Difference& d) {
+    return d.field + ": " + d.ours + " / " + d.theirs;
+}
+
 struct HostMember {
     uint8_t slot = 0;
     std::string name;
@@ -112,8 +207,10 @@ struct HostMember {
     uint32_t nonce = 0;
     Clock::time_point lastHeard{};
     uint32_t rttMs = 0;
+    bool rttMeasured = false;  // rttMs holds a measurement (0 ms is one on a LAN)
     // Start: which chunks it has, and whether it stored everything.
     std::vector<bool> chunks;
+    std::vector<Clock::time_point> chunkSent;  // relay mode: when each chunk last went out
     bool started = false;
     bool ready = false;
     Clock::time_point lastRound{};
@@ -165,6 +262,28 @@ struct State {
     Clock::time_point startedAt{};
     Clock::time_point goAt{};
     int goSent = 0;
+    // What this device runs (taken when the room opens or the search starts), and who was refused.
+    NetplayCompat::Info compat;
+    NetplayCompat::Difference mismatch;  // this device was refused (or saw it): ours = this device
+    std::string refusedName;             // host: the last device refused
+    NetplayCompat::Difference refused;   // ours = the host's value
+    Clock::time_point browseStart{};
+    Clock::time_point lastSweep{};
+    // Relay mode (net_relay.h): the room is on the relay server, members are its slots' addresses.
+    std::string relayServer;                 // as given ("host:port"); resolved by the lobby thread
+    std::shared_ptr<Netplay::RelayLink> relay;
+    std::string relayCode;                   // host: from CREATED; member: as typed
+    bool relayPublic = false;                // host: shown in the relay's list
+    uint64_t relayNonce = 0;
+    bool relayWaiting = false;               // CREATE / JOIN sent, no answer yet
+    Clock::time_point relayAsked{};
+    Clock::time_point relayStart{};
+    bool relayAutoJoin = false;              // member: join the host's room as soon as it answers
+    // Start asked for before every member's round trip was measured (Auto input delay needs it): it happens
+    // in HostTickLocked once they are, or after 3 s.
+    Clock::time_point startWanted{};
+    std::string relayError;                  // Snapshot::relayError
+    uint32_t relayDetail = 0;
 };
 
 State& S() {
@@ -273,6 +392,10 @@ bool RememberHostText(const std::string& text) {
 }
 
 void RememberHost(const Netplay::Address& address) {
+    uint8_t slot = 0;
+    if (Netplay::RelaySlotOf(address, slot)) {
+        return;  // a room member through the relay, not a device to ask again
+    }
     RememberHostText(Netplay::IpToString(address.ip));
 }
 
@@ -395,15 +518,18 @@ bool LoadNandFiles(std::vector<uint8_t>& blob, std::vector<std::pair<std::string
 void FillPlanFiles(Plan& plan, const std::vector<uint8_t>& blob, const std::vector<std::pair<std::string, uint32_t>>& manifest) {
     size_t offset = 0;
     for (const auto& [path, size] : manifest) {
+        if (size > blob.size() - offset) {
+            return;
+        }
         plan.nandFiles[path] = std::vector<uint8_t>(blob.begin() + offset, blob.begin() + offset + size);
         offset += size;
     }
 }
 
 std::vector<Member> HostMembersLocked(const State& s) {
-    std::vector<Member> list{{0, Netplay::DeviceName()}};
+    std::vector<Member> list{{0, Netplay::DeviceName(), 0}};
     for (const auto& m : s.members) {
-        list.push_back({m.slot, m.name});
+        list.push_back({m.slot, m.name, m.rttMs});
     }
     std::sort(list.begin(), list.end(), [](const Member& a, const Member& b) { return a.slot < b.slot; });
     return list;
@@ -440,12 +566,19 @@ std::vector<uint8_t> StartBody(const State& s, const HostMember& member) {
         w.U32(size);
     }
     w.U64(s.blobHash);
+    w.U8(static_cast<uint8_t>(s.plan.frameskip));
+    w.U8(s.plan.cutscene60 ? 1 : 0);
+    w.U8(s.plan.cameraPercent);
+    w.U8((s.plan.hideTalk ? 1 : 0) | (s.plan.ownOugi ? 2 : 0));
     return w.data;
 }
 
 // A device that runs the game, met over Tailscale or passed on by one: ask it for rooms (and tell
 // it about ours) from now on, this time and next time.
 void LearnLocked(State& s, uint32_t ip) {
+    if (!s.relayServer.empty()) {
+        return;  // whoever plays through the relay may be a stranger: their devices are not ours to ask
+    }
     if (!Netplay::IsTailscaleIp(ip) || std::find(s.ownIps.begin(), s.ownIps.end(), ip) != s.ownIps.end()) {
         return;
     }
@@ -478,14 +611,23 @@ std::vector<uint8_t> RoomInfoBody(const State& s) {
     w.U8(static_cast<uint8_t>(1 + s.members.size()));
     w.U8(s.phase == Phase::Hosting ? 1 : 0);
     // Every address this device has (LAN and Tailscale): whoever joins remembers them all, so
-    // the room is found again from elsewhere, where broadcasts don't reach.
-    w.U8(static_cast<uint8_t>(std::min<size_t>(s.ownIps.size(), 8)));
-    for (size_t i = 0; i < s.ownIps.size() && i < 8; ++i) {
-        w.U32(s.ownIps[i]);
+    // the room is found again from elsewhere, where broadcasts don't reach. Not through the relay: that player
+    // may be a stranger, who gets no addresses.
+    if (!s.relayServer.empty()) {
+        w.U8(0);
+        w.U8(0);
+    } else {
+        w.U8(static_cast<uint8_t>(std::min<size_t>(s.ownIps.size(), 8)));
+        for (size_t i = 0; i < s.ownIps.size() && i < 8; ++i) {
+            w.U32(s.ownIps[i]);
+        }
+        WriteSharedDevices(w);
     }
-    WriteSharedDevices(w);
+    WriteCompat(w, s.compat);
     return w.data;
 }
+
+void StartLocked(State& s);
 
 // ---------------------------------------------------------------- host
 void HostPacketLocked(State& s, const Netplay::Address& from, uint8_t type, uint64_t roomId, Reader& r) {
@@ -500,9 +642,30 @@ void HostPacketLocked(State& s, const Netplay::Address& from, uint8_t type, uint
     }
     auto member = std::find_if(s.members.begin(), s.members.end(), [&](const HostMember& m) { return m.address == from; });
     if (type == kJoin) {
-        const std::string name = r.Str();
+        const std::string name = ReadName(r);
         const uint32_t nonce = r.U32();
+        const NetplayCompat::Info theirs = ReadCompat(r);
         Writer reply;
+        // A device that runs something else would desync at once: refused, with the first difference.
+        if (const NetplayCompat::Difference diff = NetplayCompat::Compare(s.compat, theirs);
+            !r.bad && diff.Any() && member == s.members.end()) {
+            reply.U8(3);
+            reply.U8(0);
+            reply.U32(nonce);
+            reply.Str(diff.field);
+            reply.Str(diff.ours);
+            reply.Str(diff.theirs);
+            reply.Str(diff.theirMods.empty() ? std::string() : NetplayCompat::ModsText(s.compat));
+            WriteMods(reply, s.compat, Netplay::kRelayMaxPayload - kHeader);
+            Send(s, from, kJoinReply, s.roomId, reply.data);
+            if (s.refusedName != name || s.refused.field != diff.field) {
+                RT_LOGF(RT_TAG_RUNTIME, "netplay: refused %s (%s): %s\n", name.c_str(), Netplay::ToString(from).c_str(),
+                        DescribeDifference(diff).c_str());
+            }
+            s.refusedName = name;
+            s.refused = diff;
+            return;
+        }
         if (member == s.members.end()) {
             if (s.phase != Phase::Hosting || 1 + s.members.size() >= s.maxPlayers) {
                 reply.U8(s.phase != Phase::Hosting ? 2 : 1);  // started / full
@@ -517,7 +680,7 @@ void HostPacketLocked(State& s, const Netplay::Address& from, uint8_t type, uint
             }
             HostMember added;
             added.slot = slot;
-            added.name = name.empty() ? "Player" : name;
+            added.name = name;
             added.address = from;
             added.nonce = nonce;
             added.lastHeard = Clock::now();
@@ -537,6 +700,9 @@ void HostPacketLocked(State& s, const Netplay::Address& from, uint8_t type, uint
         return;
     }
     if (member == s.members.end()) {
+        if (type == kKeepAlive) {
+            Send(s, from, kState, s.roomId, StateBody(s));  // removed, and the message about it was lost
+        }
         return;
     }
     member->lastHeard = Clock::now();
@@ -562,6 +728,7 @@ void HostPacketLocked(State& s, const Netplay::Address& from, uint8_t type, uint
         }
         if (echo != 0 && NowMs() >= echo + echoDelay) {
             member->rttMs = NowMs() - echo - echoDelay;
+            member->rttMeasured = true;
         }
         if (phase >= static_cast<uint8_t>(Phase::Starting)) {
             member->started = true;
@@ -581,6 +748,15 @@ void HostPacketLocked(State& s, const Netplay::Address& from, uint8_t type, uint
 
 void HostTickLocked(State& s) {
     const auto now = Clock::now();
+    if (s.startWanted != Clock::time_point{}) {
+        const bool measured = std::all_of(s.members.begin(), s.members.end(), [](const HostMember& m) { return m.rttMeasured; });
+        if (s.phase != Phase::Hosting || s.members.empty()) {
+            s.startWanted = {};
+        } else if (measured || now - s.startWanted > 3s) {
+            s.startWanted = {};
+            StartLocked(s);
+        }
+    }
     // Drop members that went quiet (not once the session is being handed out: they restart).
     if (s.phase == Phase::Hosting) {
         const size_t before = s.members.size();
@@ -594,7 +770,7 @@ void HostTickLocked(State& s) {
     // Announce the room to the known and Tailscale devices (and the local networks): a phone looking
     // for rooms listens on the room port, so it sees this room without knowing this device.
     static Clock::time_point lastAnnounce{};
-    if (s.phase == Phase::Hosting && now - lastAnnounce > 1s) {
+    if (s.phase == Phase::Hosting && !s.relay && now - lastAnnounce > 1s) {
         lastAnnounce = now;
         const auto body = RoomInfoBody(s);
         for (const auto& target : s.unicastTargets) {
@@ -628,9 +804,22 @@ void HostTickLocked(State& s) {
                 continue;
             }
             m.lastRound = now;
+            // Through the relay: each chunk again only after 600 ms, and at most 40 a round (40 KiB every 120 ms),
+            // inside the relay's 100 KB/s with its 400 KB burst; on a LAN every missing chunk every round.
+            int sentThisRound = 0;
             for (size_t i = 0; i < m.chunks.size(); ++i) {
                 if (m.chunks[i]) {
                     continue;
+                }
+                if (s.relay) {
+                    if (m.chunkSent.size() != m.chunks.size()) {
+                        m.chunkSent.assign(m.chunks.size(), Clock::time_point{});
+                    }
+                    if (sentThisRound >= 40 || (m.chunkSent[i] != Clock::time_point{} && now - m.chunkSent[i] < 600ms)) {
+                        continue;
+                    }
+                    m.chunkSent[i] = now;
+                    ++sentThisRound;
                 }
                 Writer w;
                 w.U32(static_cast<uint32_t>(i * kChunk));
@@ -668,10 +857,15 @@ void HostTickLocked(State& s) {
 // ---------------------------------------------------------------- browser / member
 void MemberPacketLocked(State& s, const Netplay::Address& from, uint8_t type, uint64_t roomId, Reader& r) {
     if (type == kRoomInfo && s.phase == Phase::Browsing) {
+        // In a relay room only the host's answer counts, not another member's.
+        uint8_t relaySlot = 0;
+        if (!s.relayServer.empty() && (!Netplay::RelaySlotOf(from, relaySlot) || relaySlot != 0)) {
+            return;
+        }
         FoundRoom found;
         found.room.id = roomId;
-        found.room.name = r.Str();
-        found.room.host = r.Str();
+        found.room.name = Netplay::CleanText(r.Str(), Netplay::kMaxPlayerName + 8);
+        found.room.host = ReadName(r);
         found.room.maxPlayers = r.U8();
         found.room.players = r.U8();
         const bool accepting = r.U8() != 0;
@@ -692,6 +886,12 @@ void MemberPacketLocked(State& s, const Netplay::Address& from, uint8_t type, ui
             LearnLocked(s, ip);
         }
         ReadSharedLocked(s, r);
+        // What the host runs: a room this device can't play in is listed with the reason.
+        const NetplayCompat::Info theirs = ReadCompat(r);
+        if (r.bad) {
+            return;
+        }
+        found.room.difference = NetplayCompat::Compare(s.compat, theirs);
         found.room.full = !accepting || found.room.players >= found.room.maxPlayers;
         found.room.address = Netplay::ToString(from);
         found.room.tailscale = Netplay::IsTailscaleIp(from.ip);
@@ -700,6 +900,9 @@ void MemberPacketLocked(State& s, const Netplay::Address& from, uint8_t type, ui
         // One entry per room; prefer the LAN address over a Tailscale one for the same room.
         auto existing = std::find_if(s.rooms.begin(), s.rooms.end(), [&](const FoundRoom& f) { return f.room.id == roomId; });
         if (existing == s.rooms.end()) {
+            if (s.rooms.size() >= 64) {
+                return;
+            }
             s.rooms.push_back(found);
         } else if (!found.room.tailscale || existing->room.tailscale) {
             *existing = found;
@@ -716,6 +919,23 @@ void MemberPacketLocked(State& s, const Netplay::Address& from, uint8_t type, ui
         const uint8_t result = r.U8();
         const uint8_t slot = r.U8();
         if (r.bad) {
+            return;
+        }
+        if (result == 3) {
+            // The host runs something else: its value and this device's (after the request's nonce).
+            r.U32();
+            const std::string field = r.Str();
+            const std::string hostValue = r.Str();
+            const std::string ownValue = r.Str();
+            const std::string hostMods = r.pos < r.n ? r.Str() : std::string();
+            s.mismatch = {field, ownValue, hostValue, hostMods};
+            ReadMods(r, s.mismatch);
+            if (s.relay) {
+                s.relay->SendLeave(s.socket);  // not in the host's room: its place at the relay is free again
+            }
+            s.phase = Phase::Failed;
+            s.message = "The host's game is set up differently.";
+            RT_LOGF(RT_TAG_RUNTIME, "netplay: the host refused the join: %s\n", DescribeDifference(s.mismatch).c_str());
             return;
         }
         if (result != 0) {
@@ -736,14 +956,17 @@ void MemberPacketLocked(State& s, const Netplay::Address& from, uint8_t type, ui
     if (type == kState) {
         const uint8_t maxPlayers = r.U8();
         const uint8_t count = r.U8();
+        if (count > NetplaySession::kMaxSlots) {
+            return;
+        }
         std::vector<Member> list;
         for (uint8_t i = 0; i < count; ++i) {
             Member m;
             m.slot = r.U8();
-            m.name = r.Str();
+            m.name = ReadName(r);
             list.push_back(m);
         }
-        const std::string name = r.Str();
+        const std::string name = Netplay::CleanText(r.Str(), Netplay::kMaxPlayerName + 8);
         const uint32_t hostTime = r.U32();
         if (r.bad) {
             return;
@@ -757,6 +980,9 @@ void MemberPacketLocked(State& s, const Netplay::Address& from, uint8_t type, ui
             std::none_of(list.begin(), list.end(), [&](const Member& m) { return m.slot == s.localSlot; })) {
             s.phase = Phase::Failed;
             s.message = "You are no longer in the room.";
+            if (s.relay) {
+                s.relay->SendLeave(s.socket);
+            }
         }
         return;
     }
@@ -777,19 +1003,31 @@ void MemberPacketLocked(State& s, const Netplay::Address& from, uint8_t type, ui
         plan.saveFile = r.U8();
         const uint8_t names = r.U8();
         for (uint8_t i = 0; i < names; ++i) {
-            plan.names.push_back(r.Str());
+            plan.names.push_back(ReadName(r));
         }
         const uint8_t files = r.U8();
         std::vector<std::pair<std::string, uint32_t>> manifest;
-        uint32_t total = 0;
-        for (uint8_t i = 0; i < files; ++i) {
+        uint64_t total = 0;
+        bool known = true;
+        for (uint8_t i = 0; i < files && !r.bad; ++i) {
             const std::string path = r.Str();
             const uint32_t size = r.U32();
+            // Written under the session's NAND: only the files a session has, never a path of the host's choice.
+            known = known && IsSessionFile(path);
             manifest.emplace_back(path, size);
             total += size;
         }
         const uint64_t hash = r.U64();
-        if (r.bad || total > kMaxChunks * kChunk) {
+        plan.frameskip = r.U8();
+        plan.cutscene60 = r.U8() != 0;
+        plan.cameraPercent = r.U8();
+        const uint8_t choices = r.U8();
+        plan.hideTalk = (choices & 1) != 0;
+        plan.ownOugi = (choices & 2) != 0;
+        if (r.bad || !known || total > kMaxChunks * kChunk || plan.sessionId == 0 || plan.players < 2 ||
+            plan.players > NetplaySession::kMaxSlots || plan.localSlot == 0 || plan.localSlot >= plan.players ||
+            names > plan.players || plan.inputDelay < 1 || plan.inputDelay > 30 || plan.saveFile > 2) {
+            RT_LOGF(RT_TAG_RUNTIME, "netplay: ignoring a malformed start from the host\n");
             return;
         }
         plan.host = Netplay::ToString(s.hostAddress);
@@ -805,9 +1043,10 @@ void MemberPacketLocked(State& s, const Netplay::Address& from, uint8_t type, ui
         return;
     }
     if (type == kData && s.phase == Phase::Starting) {
-        const uint32_t offset = r.U32();
-        const uint16_t size = r.U16();
-        if (r.bad || offset % kChunk != 0 || offset + size > s.blob.size() || r.pos + size > r.n) {
+        const size_t offset = r.U32();
+        const size_t size = r.U16();
+        if (r.bad || offset % kChunk != 0 || offset >= s.blob.size() ||
+            size != std::min(kChunk, s.blob.size() - offset) || r.pos + size > r.n) {
             return;
         }
         std::memcpy(s.blob.data() + offset, r.p + r.pos, size);
@@ -840,6 +1079,24 @@ void MemberTickLocked(State& s) {
                 Send(s, target, kDiscover, 0, shared.data);
             }
         }
+        // Every 3 s, each address of this device's own private /24 networks too, one by one: some routers
+        // and phone hotspots drop broadcasts between their devices but pass plain packets.
+        if (!s.relay && now - s.lastSweep > 3s) {
+            s.lastSweep = now;
+            for (const auto& itf : Netplay::LocalInterfaces()) {
+                const uint32_t ip = itf.ip;
+                const bool privateNet = (ip >> 24) == 10 || (ip >> 20) == 0xAC1 || (ip >> 16) == 0xC0A8;
+                if (itf.broadcast == 0 || !privateNet || (itf.broadcast ^ ip) > 0xFFu) {
+                    continue;  // not a private network of 256 addresses or fewer
+                }
+                for (uint32_t host = 1; host < 255; ++host) {
+                    const uint32_t to = (ip & 0xFFFFFF00u) | host;
+                    if (to != ip) {
+                        Send(s, Netplay::Address{to, Netplay::kDefaultPort}, kDiscover, 0, {});
+                    }
+                }
+            }
+        }
         std::erase_if(s.rooms, [&](const FoundRoom& f) { return now - f.lastSeen > 4s; });
         return;
     }
@@ -848,6 +1105,7 @@ void MemberTickLocked(State& s) {
         Writer w;
         w.Str(Netplay::DeviceName());
         w.U32(s.nonce);
+        WriteCompat(w, s.compat);
         Send(s, s.hostAddress, kJoin, s.joinRoomId, w.data);
         if (now - s.startedAt > kTimeout) {
             s.phase = Phase::Failed;
@@ -898,9 +1156,144 @@ void MemberTickLocked(State& s) {
 }
 
 void RefreshTargets();
+void JoinLocked(State& s, uint64_t roomId);
+
+void RelayFailLocked(State& s, const char* error, uint32_t detail, const char* message) {
+    s.phase = Phase::Failed;
+    s.relayWaiting = false;
+    s.relayAutoJoin = false;
+    s.relayError = error;
+    s.relayDetail = detail;
+    s.message = message;
+    RT_LOGF(RT_TAG_RUNTIME, "netplay: relay: %s (%s %u)\n", message, error, detail);
+}
+
+// Relay mode, every pass of the lobby thread: the relay's answers to CREATE / JOIN (repeated each second until
+// one comes), members leaving or timing out there, and a member joining the host's room once it answers.
+void RelayTickLocked(State& s) {
+    if (!s.relay) {
+        return;
+    }
+    const auto now = Clock::now();
+    const bool hosting = s.roomId != 0;
+    Netplay::RelayLink::Answer answer;
+    while (s.relay->TakeAnswer(answer)) {
+        if (!s.relayWaiting || answer.nonce != s.relayNonce) {
+            continue;
+        }
+        using Kind = Netplay::RelayLink::Answer::Kind;
+        if (answer.kind == Kind::Created && hosting) {
+            s.relayWaiting = false;
+            s.relay->SetMember(answer.token, answer.slot);
+            s.relayCode = answer.code;
+            RT_LOGF(RT_TAG_RUNTIME, "netplay: the relay made room %s (relay round trip %u ms)\n", s.relayCode.c_str(),
+                    s.relay->RttMs());
+        } else if (answer.kind == Kind::Joined && !hosting) {
+            s.relayWaiting = false;
+            s.relay->SetMember(answer.token, answer.slot);
+            // The host's own room next, through the relay: asked like a LAN device, joined as soon as it answers.
+            s.rooms.clear();
+            s.unicastTargets = {Netplay::RelaySlotAddress(0)};
+            s.relayAutoJoin = true;
+            s.browseStart = now;
+            RT_LOGF(RT_TAG_RUNTIME, "netplay: in room %s at the relay as player %u; asking the host for its room\n",
+                    s.relayCode.c_str(), answer.slot + 1);
+        } else if (answer.kind == Kind::Error) {
+            switch (answer.error) {
+            case Netplay::RelayError::NoRoom: RelayFailLocked(s, "no_room", 0, "No room has that code."); break;
+            case Netplay::RelayError::Full: RelayFailLocked(s, "full", 0, "That room is full."); break;
+            case Netplay::RelayError::Mismatch: {
+                RelayFailLocked(s, "mismatch", answer.detail, "The host's game is set up differently.");
+                // The relay compares the app and the game file (NetplayCompat::Hash); the host's own answer says the rest.
+                if (answer.detail != 0 && answer.detail == NetplayCompat::RelayAppVersion(s.compat)) {  // 0: not known
+                    s.mismatch = {"game", s.compat.game, s.compat.game};
+                }
+                break;
+            }
+            case Netplay::RelayError::Removed:
+                RelayFailLocked(s, "removed", 0, "The host removed you from this room.");
+                break;
+            case Netplay::RelayError::RateLimit:
+                RelayFailLocked(s, "rate_limit", 0, "Too many tries. Wait a minute and try again.");
+                break;
+            case Netplay::RelayError::OldVersion:
+                RelayFailLocked(s, "old_version", answer.detail, "The co-op server needs a newer app.");
+                break;
+            case Netplay::RelayError::ServerFull:
+                RelayFailLocked(s, "server_full", 0, "The co-op server is full. Try again later.");
+                break;
+            default: RelayFailLocked(s, "bad_request", answer.detail, "The co-op server refused the request."); break;
+            }
+        }
+    }
+    if (hosting) {
+        s.relay->SetListed(s.relayPublic && s.phase == Phase::Hosting);
+    }
+    Netplay::RelayLink::PeerEvent event;
+    while (s.relay->TakePeerEvent(event)) {
+        RT_LOGF(RT_TAG_RUNTIME, "netplay: relay: player %u %s\n", event.slot + 1, event.joined ? "joined" : "left");
+        if (event.joined) {
+            continue;  // the lobby's own join comes next
+        }
+        const Netplay::Address who = Netplay::RelaySlotAddress(event.slot);
+        if (hosting) {
+            const size_t before = s.members.size();
+            std::erase_if(s.members, [&](const HostMember& m) { return m.address == who; });
+            if (s.members.size() != before) {
+                for (const auto& m : s.members) {
+                    Send(s, m.address, kState, s.roomId, StateBody(s));
+                }
+                if (s.phase == Phase::Starting) {
+                    s.phase = Phase::Hosting;
+                    s.message = "A player didn't answer. Try starting again.";
+                }
+            }
+        } else if (event.slot == 0 && s.phase != Phase::Restarting && s.phase != Phase::Failed) {
+            s.phase = Phase::Failed;
+            s.message = "The host closed the room.";
+        }
+    }
+    if (s.relayWaiting) {
+        if (now - s.relayStart > 10s) {
+            RelayFailLocked(s, "unreachable", 0, "Can't reach the co-op server.");
+        } else if (now - s.relayAsked >= 1s) {
+            s.relayAsked = now;
+            const uint64_t compat = NetplayCompat::Hash(s.compat);
+            if (hosting) {
+                s.relay->SendCreate(s.socket, s.relayNonce, NetplayCompat::RelayAppVersion(s.compat), compat, s.maxPlayers,
+                                    Netplay::DeviceName(), s.relayPublic, s.compat.patch,
+                                    NetplayCompat::ModsText(s.compat));
+            } else {
+                s.relay->SendJoin(s.socket, s.relayNonce, s.relayCode, NetplayCompat::RelayAppVersion(s.compat), compat,
+                                  Netplay::DeviceName());
+            }
+        }
+    }
+    if (!hosting && s.relayAutoJoin && s.phase == Phase::Browsing) {
+        if (!s.rooms.empty()) {
+            s.relayAutoJoin = false;
+            JoinLocked(s, s.rooms.front().room.id);
+        } else if (now - s.browseStart > 10s) {
+            RelayFailLocked(s, "no_answer", 0, "The room didn't answer.");
+        }
+    }
+}
 
 void Thread() {
     State& s = S();
+    // Relay mode: the relay's address first, outside the lock (a name can keep the resolver a moment).
+    if (!s.relayServer.empty()) {
+        Netplay::Address server;
+        const bool resolved = Netplay::ResolveAddress(s.relayServer, Netplay::kRelayPort, server);
+        std::lock_guard<std::mutex> lock(s.mutex);
+        if (resolved) {
+            s.relay = std::make_shared<Netplay::RelayLink>(server);
+            s.socket.SetTransport(s.relay);
+            RT_LOGF(RT_TAG_RUNTIME, "netplay: relay %s at %s\n", s.relayServer.c_str(), Netplay::ToString(server).c_str());
+        } else {
+            RelayFailLocked(s, "unreachable", 0, "Can't reach the co-op server.");
+        }
+    }
     std::vector<uint8_t> buffer(2048);
     while (!s.stop.load(std::memory_order_relaxed)) {
         Netplay::Address from;
@@ -921,29 +1314,39 @@ void Thread() {
                 }
             }
         }
+        RelayTickLocked(s);
         if (s.roomId != 0) {
             HostTickLocked(s);
         } else {
             MemberTickLocked(s);
         }
         static Clock::time_point lastRefresh = Clock::now();
-        if ((s.phase == Phase::Hosting || s.phase == Phase::Browsing) && Clock::now() - lastRefresh > 15s) {
+        if ((s.phase == Phase::Hosting || s.phase == Phase::Browsing) && s.relayServer.empty() &&
+            Clock::now() - lastRefresh > 15s) {
             lastRefresh = Clock::now();
             RefreshTargets();
         }
     }
 }
 
+// So the others don't wait out a timeout.
+void GoodbyeLocked(State& s) {
+    if (s.roomId != 0 && s.phase != Phase::Restarting) {
+        for (const auto& m : s.members) {
+            Send(s, m.address, kLeave, s.roomId);
+        }
+    } else if (s.joinRoomId != 0 && (s.phase == Phase::InRoom || s.phase == Phase::Joining)) {
+        Send(s, s.hostAddress, kLeave, s.joinRoomId);
+    }
+    // The relay's room too, unless the room goes on into the session (the restarted game keeps the token).
+    if (s.relay && s.phase != Phase::Restarting) {
+        s.relay->SendLeave(s.socket);
+    }
+}
+
 void StopLocked(State& s, std::unique_lock<std::mutex>& lock) {
     if (s.thread.joinable()) {
-        // Say goodbye first, so the others don't wait out a timeout.
-        if (s.roomId != 0 && s.phase != Phase::Restarting) {
-            for (const auto& m : s.members) {
-                Send(s, m.address, kLeave, s.roomId);
-            }
-        } else if (s.joinRoomId != 0 && (s.phase == Phase::InRoom || s.phase == Phase::Joining)) {
-            Send(s, s.hostAddress, kLeave, s.joinRoomId);
-        }
+        GoodbyeLocked(s);
         s.stop = true;
         lock.unlock();
         s.thread.join();
@@ -964,6 +1367,14 @@ void StopLocked(State& s, std::unique_lock<std::mutex>& lock) {
     s.blob.clear();
     s.received.clear();
     s.manifest.clear();
+    s.relay.reset();
+    s.relayServer.clear();
+    s.relayCode.clear();
+    s.relayPublic = false;
+    s.relayWaiting = false;
+    s.relayAutoJoin = false;
+    s.relayError.clear();
+    s.relayDetail = 0;
 }
 
 // The devices to ask (and announce rooms to) one by one: the known ones plus the Tailscale CLI's
@@ -1051,7 +1462,36 @@ Snapshot Get() {
     for (auto it = s.rooms.rbegin(); it != s.rooms.rend(); ++it) {
         snap.rooms.push_back(it->room);
     }
+    snap.mismatch = s.mismatch;
+    snap.refusedName = s.refusedName;
+    snap.refused = s.refused;
+    if (s.phase == Phase::Browsing) {
+        snap.browsingMs = static_cast<uint32_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - s.browseStart).count());
+    }
+    snap.relay = !s.relayServer.empty();
+    snap.isPublic = s.relayPublic;
+    snap.code = s.relayCode;
+    snap.relayRttMs = s.relay ? s.relay->RttMs() : 0;
+    snap.relayError = s.relayError;
+    snap.relayDetail = s.relayDetail;
     return snap;
+}
+
+// What this device runs, and the networks it looks on (for a player's log: hotspot or Wi-Fi).
+void NoteCompatLocked(State& s) {
+    s.compat = NetplayCompat::Local();
+    s.mismatch = {};
+    s.refusedName.clear();
+    s.refused = {};
+    std::string nets;
+    for (const auto& itf : Netplay::LocalInterfaces()) {
+        nets += (nets.empty() ? "" : ", ") + Netplay::IpToString(itf.ip) +
+                (itf.broadcast != 0 ? " (broadcast " + Netplay::IpToString(itf.broadcast) + ")" : " (no broadcast)");
+    }
+    RT_LOGF(RT_TAG_RUNTIME, "netplay: this device runs app %s, patch %s, mods %s, game %s, files %016llx; networks: %s\n",
+            s.compat.app.c_str(), s.compat.patch.c_str(), s.compat.mods.empty() ? "none" : s.compat.mods.c_str(),
+            s.compat.game.c_str(), static_cast<unsigned long long>(s.compat.files), nets.empty() ? "none" : nets.c_str());
 }
 
 void Host(uint8_t maxPlayers, int saveFile) {
@@ -1068,6 +1508,7 @@ void Host(uint8_t maxPlayers, int saveFile) {
         s.roomId = 0;
         return;
     }
+    NoteCompatLocked(s);
     NoteOwnAddresses(s);
     s.unicastTargets.clear();
     s.phase = Phase::Hosting;
@@ -1095,7 +1536,10 @@ void Browse() {
         return;
     }
 #endif
+    NoteCompatLocked(s);
     NoteOwnAddresses(s);
+    s.browseStart = Clock::now();
+    s.lastSweep = {};
     s.phase = Phase::Browsing;
     s.unicastTargets.clear();
     s.thread = std::thread(Thread);
@@ -1136,10 +1580,17 @@ std::vector<std::string> OwnAddresses() {
 void Join(uint64_t roomId) {
     State& s = S();
     std::lock_guard<std::mutex> lock(s.mutex);
+    JoinLocked(s, roomId);
+}
+
+namespace {
+void JoinLocked(State& s, uint64_t roomId) {
     const auto it = std::find_if(s.rooms.begin(), s.rooms.end(), [&](const FoundRoom& f) { return f.room.id == roomId; });
     if (it == s.rooms.end() || s.phase != Phase::Browsing) {
         return;
     }
+    // A room whose host runs something else (it->room.difference) is asked all the same: the host refuses
+    // with the reason, so both phones show why.
     s.hostAddress = it->address;
     s.joinRoomId = roomId;
     s.joinHostIps = it->hostIps;
@@ -1152,6 +1603,77 @@ void Join(uint64_t roomId) {
     s.lastFromHost = Clock::now();
     s.message.clear();
 }
+} // namespace
+
+void HostRelay(const std::string& server, uint8_t maxPlayers, bool isPublic) {
+    State& s = S();
+    std::unique_lock<std::mutex> lock(s.mutex);
+    StopLocked(s, lock);
+    std::random_device random;
+    s.roomId = (static_cast<uint64_t>(random()) << 32) | random() | 1u;
+    s.maxPlayers = std::clamp<uint8_t>(maxPlayers, 2, 4);
+    s.saveFile = 0;
+    s.roomName = Netplay::DeviceName() + "'s room";
+    s.message.clear();
+    Netplay::SetPreferredNetwork(0);  // the internet: the phone's default network, not a hotspot's Wi-Fi
+    if (!OpenSocket(s, 0)) {
+        s.roomId = 0;
+        return;
+    }
+    NoteCompatLocked(s);
+    s.ownIps.clear();
+    s.unicastTargets.clear();
+    s.relayServer = server;
+    s.relayPublic = isPublic;
+    s.relayNonce = (static_cast<uint64_t>(random()) << 32) | random();
+    s.relayWaiting = true;
+    s.relayStart = Clock::now();
+    s.relayAsked = {};
+    s.phase = Phase::Hosting;
+    s.thread = std::thread(Thread);
+    RT_LOGF(RT_TAG_RUNTIME, "netplay: making a %s room for %u players on the relay %s\n", isPublic ? "public" : "private",
+            s.maxPlayers, server.c_str());
+}
+
+void SetRoomPublic(bool isPublic) {
+    State& s = S();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    if (s.roomId == 0 || s.relayServer.empty() || s.relayPublic == isPublic) {
+        return;
+    }
+    s.relayPublic = isPublic;
+    RT_LOGF(RT_TAG_RUNTIME, "netplay: the room is %s now\n", isPublic ? "public" : "private");
+}
+
+void JoinRelay(const std::string& server, const std::string& code) {
+    State& s = S();
+    std::unique_lock<std::mutex> lock(s.mutex);
+    StopLocked(s, lock);
+    s.message.clear();
+    Netplay::SetPreferredNetwork(0);
+    if (!OpenSocket(s, 0)) {
+        return;
+    }
+    NoteCompatLocked(s);
+    s.ownIps.clear();
+    s.unicastTargets.clear();
+    s.relayServer = server;
+    for (const char c : code) {
+        if (c != ' ' && c != '-') {
+            s.relayCode.push_back(static_cast<char>(c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c));
+        }
+    }
+    std::random_device random;
+    s.relayNonce = (static_cast<uint64_t>(random()) << 32) | random();
+    s.relayWaiting = true;
+    s.relayStart = Clock::now();
+    s.relayAsked = {};
+    s.browseStart = Clock::now();
+    s.lastSweep = {};
+    s.phase = Phase::Browsing;
+    s.thread = std::thread(Thread);
+    RT_LOGF(RT_TAG_RUNTIME, "netplay: joining room %s on the relay %s\n", s.relayCode.c_str(), server.c_str());
+}
 
 void Start() {
     State& s = S();
@@ -1159,6 +1681,21 @@ void Start() {
     if (s.roomId == 0 || s.phase != Phase::Hosting || s.members.empty()) {
         return;
     }
+    // Auto input delay comes from the round trips: wait (up to 3 s, HostTickLocked) until every member has one.
+    // A Start tapped (or a test's start) right after the join otherwise got delay 2 over a 200 ms link.
+    if (g_inputDelay.load(std::memory_order_relaxed) == 0 &&
+        std::any_of(s.members.begin(), s.members.end(), [](const HostMember& m) { return !m.rttMeasured; })) {
+        if (s.startWanted == Clock::time_point{}) {
+            s.startWanted = Clock::now();
+            RT_LOGF(RT_TAG_RUNTIME, "netplay: start asked for; measuring the connection first\n");
+        }
+        return;
+    }
+    StartLocked(s);
+}
+
+namespace {
+void StartLocked(State& s) {
     std::vector<uint8_t> blob;
     std::vector<std::pair<std::string, uint32_t>> manifest;
     if (!LoadNandFiles(blob, manifest)) {
@@ -1179,9 +1716,18 @@ void Start() {
     }
     plan.players = static_cast<uint8_t>(1 + s.members.size());
     plan.localSlot = 0;
-    // Enough frames of input delay to cover half a round trip (clients' input goes through the host).
-    plan.inputDelay = std::clamp<uint32_t>((worstRtt / 2 + 12 + 16) / 17, 2, 8);
+    // Enough frames of input delay to cover half a round trip (clients' input goes through the host),
+    // or the developer's choice (SetInputDelay).
+    const uint32_t chosenDelay = g_inputDelay.load(std::memory_order_relaxed);
+    plan.inputDelay = chosenDelay != 0 ? chosenDelay : std::clamp<uint32_t>((worstRtt / 2 + 12 + 16) / 17, 2, 8);
     plan.saveFile = s.saveFile;
+    // The host's frameskip mode, Cutscene 60, Camera Distance and talk box for every device (they change the game's memory).
+    plan.frameskip = BasaraFrameskip_PlayerMode();
+    plan.cutscene60 = RuntimeConfigFile::Cutscene60();
+    plan.cameraPercent =
+        static_cast<uint8_t>(std::clamp(Cheats::ChosenCameraPercent(), 100, NetplaySession::kMaxCameraPercent));
+    plan.hideTalk = UtageTalkBox::Chosen();
+    plan.ownOugi = UtageRosterOwnOugiChosen();
     plan.names = {Netplay::DeviceName()};
     for (const auto& m : s.members) {
         plan.names.push_back(m.name);
@@ -1197,6 +1743,34 @@ void Start() {
     RT_LOGF(RT_TAG_RUNTIME, "netplay: starting session %llu with %u players, input delay %u (worst RTT %u ms)\n",
             static_cast<unsigned long long>(plan.sessionId), plan.players, plan.inputDelay, worstRtt);
 }
+} // namespace
+
+void Kick(uint8_t slot) {
+    State& s = S();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    const auto member = std::find_if(s.members.begin(), s.members.end(), [&](const HostMember& m) { return m.slot == slot; });
+    if (s.roomId == 0 || s.phase != Phase::Hosting || member == s.members.end()) {
+        return;
+    }
+    const HostMember gone = *member;
+    s.members.erase(member);
+    s.startWanted = {};
+    RT_LOGF(RT_TAG_RUNTIME, "netplay: removed %s from the room\n", gone.name.c_str());
+    // Without itself in the room's state it knows, and the others see it go.
+    const auto body = StateBody(s);
+    Send(s, gone.address, kState, s.roomId, body);
+    for (const auto& m : s.members) {
+        Send(s, m.address, kState, s.roomId, body);
+    }
+    uint8_t relaySlot = 0;
+    if (s.relay && Netplay::RelaySlotOf(gone.address, relaySlot)) {
+        s.relay->SendKick(s.socket, relaySlot);
+    }
+}
+
+void SetInputDelay(uint32_t frames) {
+    g_inputDelay.store(std::min<uint32_t>(frames, 30), std::memory_order_relaxed);
+}
 
 void Stop() {
     State& s = S();
@@ -1204,13 +1778,32 @@ void Stop() {
     StopLocked(s, lock);
 }
 
+void Fail(const std::string& message) {
+    State& s = S();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    if (s.phase != Phase::Restarting) {
+        return;
+    }
+    s.phase = Phase::Failed;
+    s.message = message;
+    s.planReady = false;
+    GoodbyeLocked(s);
+    s.members.clear();
+}
+
 bool TakePlan(Plan& out) {
     State& s = S();
     std::lock_guard<std::mutex> lock(s.mutex);
-    if (!s.planReady) {
+    if (!s.planReady || s.phase != Phase::Restarting) {  // (the host can still say goodbye: Fail)
         return false;
     }
     out = s.plan;
+    if (s.relay) {
+        out.relay = s.relayServer;
+        out.relayToken = s.relay->Token();
+        out.relaySlot = s.relay->Slot();
+        out.relayCode = s.relayCode;
+    }
     return true;
 }
 

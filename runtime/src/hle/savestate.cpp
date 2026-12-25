@@ -1,5 +1,5 @@
 // Save states (test build, feature/savestate): save the whole game into a slot and load it back, from the
-// in-game menu. Design: D:/basara_scratch/savestate_research_v2.md, option (g), the "rendezvous load".
+// in-game menu. Design: option (g), the "rendezvous load".
 //
 // Where: only at the frame head, sMain's update calling the fps apply 0x800EA558 from 0x800CC6D4
 // (basara_frameskip.cpp calls SaveState_FrameHead there). At that point every other guest thread is parked
@@ -23,6 +23,7 @@
 // survives an app restart. Before a load the game's NAND save is copied to States/nand_backup.
 //
 // Cost when unused: one relaxed atomic load per frame head, plus a few stores per guest thread park.
+#include "cheats_extra.h"
 #include "abi_bridge.h"
 #include "det_clock.h"
 #include "fiber_manager.h"
@@ -66,6 +67,16 @@
 // Elsewhere in the runtime (FIXes in tools/u_manual.py).
 uint64_t SaveStateTimeBase();
 void SaveStateSetTimeBase(uint64_t value);
+// utage_roster.cpp: the extra characters' side of a state (its own chunk "ROST", only with extra characters installed)
+namespace UtageRoster {
+void StateBeforeSave();
+void StateWrite(std::vector<uint8_t>& out);
+bool StateCheck(const uint8_t* p, size_t n, const std::function<uint32_t(uint32_t)>& word, std::string& why);
+void StateLoaded(const uint8_t* p, size_t n);
+// the game's own generals' switching (utage_own_ougi.inc), chunk "OWNZ": only while one has his packs
+void OwnOugiStateWrite(std::vector<uint8_t>& out);
+void OwnOugiStateLoaded(const uint8_t* p, size_t n);
+}
 bool VI_SaveStateWords(bool restore, uint32_t* w, size_t n);
 bool Audio_SaveStateWords(bool restore, uint32_t* w, size_t n);
 namespace AxDspHle {
@@ -271,6 +282,8 @@ fs::path StateDir() {
     return dir;
 }
 
+fs::path BackupDir() { return StateDir() / "nand_backup"; }
+
 fs::path SlotPath(int slot, const char* ext) {
     return StateDir() / ("slot" + std::to_string(slot) + ext);
 }
@@ -293,7 +306,8 @@ struct FileHeader {
     uint32_t level;
     uint32_t slot;
     double saveMs;
-    uint8_t reserved[512 - 8 - 4 - 4 - 8 - 48 - 32 - 96 - 16 - 8 - 8 - 8 - 8 - 4 - 4 - 8];
+    uint8_t rosterKept;  // 1: saved by an app that keeps the extra characters' side (chunk "ROST" when there is one); 0: older
+    uint8_t reserved[512 - 8 - 4 - 4 - 8 - 48 - 32 - 96 - 16 - 8 - 8 - 8 - 8 - 4 - 4 - 8 - 1];
 };
 static_assert(sizeof(FileHeader) == 512);
 
@@ -554,6 +568,31 @@ bool CheckRam(const uint8_t* p, size_t n, std::string& why) {
         return false;
     }
     return true;
+}
+
+// One big-endian word of a state's memory image (0: not in it, or a block left out because it was all zero).
+uint32_t RamWord(const uint8_t* p, size_t n, uint32_t addr) {
+    Reader rd{p, n};
+    uint32_t regions = 0;
+    rd.Pod(regions);
+    for (uint32_t k = 0; k < regions && rd.ok; ++k) {
+        uint32_t base = 0, size = 0, block = 0, count = 0;
+        rd.Pod(base);
+        rd.Pod(size);
+        rd.Pod(block);
+        rd.Pod(count);
+        const uint8_t* bitmap = rd.Skip((count + 7) / 8);
+        if (bitmap == nullptr) break;
+        const bool here = addr >= base && addr - base + 4u <= size;
+        for (uint32_t i = 0; i < count; ++i) {
+            const uint8_t* data = (bitmap[i / 8] & (1u << (i % 8))) != 0 ? rd.Skip(std::min(block, size - i * block)) : nullptr;
+            if (!here || (addr - base) / block != i) continue;
+            const uint32_t at = (addr - base) % block;
+            if (data == nullptr || at + 4u > block) return 0;
+            return uint32_t(data[at]) << 24 | uint32_t(data[at + 1]) << 16 | uint32_t(data[at + 2]) << 8 | data[at + 3];
+        }
+    }
+    return 0;
 }
 
 void RestoreRam(const uint8_t* p, size_t n) {
@@ -840,7 +879,7 @@ bool BackupNandSave(std::string& where) {
     localtime_r(&now, &tm);
 #endif
     std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tm);
-    const fs::path backups = StateDir() / "nand_backup";
+    const fs::path backups = BackupDir();
     const fs::path dst = backups / stamp;
     fs::create_directories(dst, ec);
     fs::copy(data, dst, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
@@ -877,10 +916,19 @@ struct State {
     size_t gxHleSize = 0;
     const uint8_t* gxAurora = nullptr;
     size_t gxAuroraSize = 0;
+    const uint8_t* roster = nullptr;
+    size_t rosterSize = 0;
+    const uint8_t* own = nullptr;
+    size_t ownSize = 0;
     float fps = 60.0f;
     uint8_t mirrorFlags[4] = {};
     std::vector<TmpEntry> tmp;
 };
+
+// "1.0.8.1": digits and dots, as app/build.gradle tells a release from a test build.
+bool ReleaseVersion(const std::string& v) {
+    return !v.empty() && v.find_first_not_of("0123456789.") == std::string::npos;
+}
 
 bool ParsePayload(State& s, std::string& why) {
     Reader rd{s.payload.data(), s.payload.size()};
@@ -936,6 +984,12 @@ bool ParsePayload(State& s, std::string& why) {
         } else if (fourcc == Fourcc("HOOK")) {
             c.Pod(s.fps);
             c.Bytes(s.mirrorFlags, sizeof(s.mirrorFlags));
+        } else if (fourcc == Fourcc("ROST")) {
+            s.roster = body;
+            s.rosterSize = static_cast<size_t>(size);
+        } else if (fourcc == Fourcc("OWNZ")) {
+            s.own = body;
+            s.ownSize = static_cast<size_t>(size);
         } else if (fourcc == Fourcc("TMP ")) {
             if (!ParseTmp(body, static_cast<size_t>(size), s.tmp)) {
                 why = "the state is damaged (NAND manifest)";
@@ -955,7 +1009,14 @@ bool ParsePayload(State& s, std::string& why) {
         why = "the state is from another build (GX state)";
         return false;
     }
-    return true;
+    // Test builds with the extra characters saved states without a word about them: a character's records may sit in the place of
+    // one of the game's own there, and the next save would write them as that one's progress. Nothing in the memory tells it, so
+    // such a state is refused. No release without the mark above had the characters.
+    if (s.roster == nullptr && s.header.rosterKept == 0 && !ReleaseVersion(Text(s.header.appVersion))) {
+        why = "the state is from an older test version and could put wrong progress into the save|roster-unsafe";
+        return false;
+    }
+    return UtageRoster::StateCheck(s.roster, s.rosterSize, [&](uint32_t addr) { return RamWord(s.ram, s.ramSize, addr); }, why);
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -1019,6 +1080,10 @@ std::string g_shotDir;
 std::string g_reqFile;
 Clock::time_point g_firstFrameHead{};
 double g_shotEvery = 0.0;  // BASARA_STATE_SHOT_EVERY: a frame capture every this many seconds
+// BASARA_STATE_SHOT_BURST=<seconds>: while a burst runs (SaveState_ShotBurst, e.g. the roster runtime at a BASARA art),
+// a capture every that many seconds, named b<milliseconds>.bmp (dense frame sheets; the t<tenths> captures go on)
+double g_burstEvery = 0.0, g_burstUntil = -1.0, g_nextBurst = 0.0;
+double g_lastPollT = 0.0;
 double g_nextShot = 0.0;
 
 void Finish(const std::string& status) {
@@ -1138,6 +1203,7 @@ Try DoSave(CpuContext* ctx, int slot) {
         }
     }
     const auto t0 = Clock::now();
+    UtageRoster::StateBeforeSave();
     Quiesce();
     aurora_flush_efb_copies_to_ram();
     float fps = 60.0f;
@@ -1215,6 +1281,12 @@ Try DoSave(CpuContext* ctx, int slot) {
     body.clear();
     SerializeTmp(body, manifest);
     PutChunk(payload, Fourcc("TMP "), body);
+    body.clear();
+    UtageRoster::StateWrite(body);
+    if (!body.empty()) PutChunk(payload, Fourcc("ROST"), body);
+    body.clear();
+    UtageRoster::OwnOugiStateWrite(body);
+    if (!body.empty()) PutChunk(payload, Fourcc("OWNZ"), body);
     const auto t1 = Clock::now();
 
     auto header = std::make_shared<FileHeader>();
@@ -1223,6 +1295,7 @@ Try DoSave(CpuContext* ctx, int slot) {
     header->schema = kSchema;
     header->headerBytes = sizeof(FileHeader);
     CopyText(header->gameId, "S3HJ08");
+    header->rosterKept = 1;
     CopyText(header->buildId, BuildId());
     CopyText(header->appVersion, AppVersion());
     CopyText(header->patch, PatchIdentity());
@@ -1341,6 +1414,8 @@ Try DoLoad(CpuContext* ctx, int slot) {
     const auto t1 = Clock::now();
 
     RestoreRam(s.ram, s.ramSize);
+    UtageRoster::StateLoaded(s.roster, s.rosterSize);  // taken up at the roster's frame head, right after this one
+    UtageRoster::OwnOugiStateLoaded(s.own, s.ownSize);
     const auto t2 = Clock::now();
     GxSaveStateResetCaches();
     GxHleBlob gx{};
@@ -1399,6 +1474,16 @@ void PollTestDriver() {
     if (g_firstFrameHead == Clock::time_point{}) g_firstFrameHead = now;
     if (g_op.load(std::memory_order_relaxed) != kOpNone) return;
     const double t = Seconds(g_firstFrameHead, now);
+    g_lastPollT = t;
+    if (g_burstEvery > 0.0 && !g_shotDir.empty() && t < g_burstUntil && t >= g_nextBurst) {
+        g_nextBurst = t + g_burstEvery;
+        static std::string s_burstPath;
+        char name[64];
+        std::snprintf(name, sizeof(name), "/b%07.0f.bmp", t * 1000.0);
+        s_burstPath = g_shotDir + name;
+        aurora_request_frame_capture(aurora_current_frame() + 1, s_burstPath.c_str());
+        return;
+    }
     if (g_shotEvery > 0.0 && !g_shotDir.empty() && t >= g_nextShot) {
         g_nextShot = t + g_shotEvery;
         static std::string s_path;
@@ -1445,6 +1530,7 @@ bool InitTestDriver() {
     if (const char* v = std::getenv("BASARA_STATE_SHOTS"); v != nullptr) g_shotDir = v;
     if (const char* v = std::getenv("BASARA_STATE_REQ"); v != nullptr) g_reqFile = v;
     if (const char* v = std::getenv("BASARA_STATE_SHOT_EVERY"); v != nullptr) g_shotEvery = std::atof(v);
+    if (const char* v = std::getenv("BASARA_STATE_SHOT_BURST"); v != nullptr) g_burstEvery = std::atof(v);
     if (!g_script.empty() || !g_reqFile.empty() || g_shotEvery > 0.0) g_frameWork.store(1, std::memory_order_relaxed);
     return true;
 }
@@ -1462,6 +1548,7 @@ void FrameHeadSlow(CpuContext* ctx) {
     }
     // As a real save would: due sleep timers delivered and higher-priority ready threads run first.
     OsHleInternal::PreemptAtSafePoint(OsHleInternal::kPreemptGetTime);
+    if (op == kOpSave) CheatsExtra::BeforeState();
     const Try result = op == kOpSave ? DoSave(ctx, slot) : DoLoad(ctx, slot);
     if (result == Try::Done) return;
     const double waited = Seconds(OpSince(), Clock::now());
@@ -1494,6 +1581,17 @@ void SaveState_FrameHead(CpuContext* ctx) {
     SaveStateImpl::FrameHeadSlow(ctx);
 }
 
+// The save folders kept before a load (each the title's "data" folder), for the extra characters' side file (utage_roster.cpp).
+std::vector<std::filesystem::path> SaveStateFoldersKept() {
+    std::vector<std::filesystem::path> all;
+    std::error_code ec;
+    for (const auto& e : std::filesystem::directory_iterator(SaveStateImpl::BackupDir(), ec)) all.push_back(e.path());
+    return all;
+}
+
+// States loaded since the start: host-side state tied to the old session is dropped when it changes (screen clips).
+extern "C" int SaveState_LoadsDone() { return SaveStateImpl::g_loadsDone; }
+
 #if defined(__ANDROID__)
 extern "C" {
 // GameActivity.nativeStateRequest(op, slot): op 1 save, 2 load. False when another one is still running.
@@ -1513,3 +1611,10 @@ JNIEXPORT jstring JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSta
 }
 } // extern "C"
 #endif
+
+// The roster runtime's frame-sheet bursts (BASARA_STATE_SHOT_BURST): dense captures for this many seconds from now.
+extern "C" void SaveState_ShotBurst(double seconds) {
+    if (SaveStateImpl::g_burstEvery <= 0.0) return;
+    SaveStateImpl::g_burstUntil = SaveStateImpl::g_lastPollT + seconds;
+    SaveStateImpl::g_nextBurst = SaveStateImpl::g_lastPollT;
+}

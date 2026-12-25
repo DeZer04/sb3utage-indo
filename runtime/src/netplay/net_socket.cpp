@@ -3,6 +3,7 @@
 #include "runtime_log.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <atomic>
 #include <chrono>
@@ -27,6 +28,9 @@
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
+#if defined(__ANDROID__)
+#include <android/multinetwork.h>
 #endif
 
 namespace Netplay {
@@ -64,7 +68,42 @@ sockaddr_in ToSockaddr(const Address& address) {
 std::mutex g_nameMutex;
 std::string g_deviceName;
 
+constexpr uint64_t kNetworkUnset = ~0ull;
+std::atomic<uint64_t> g_network{kNetworkUnset};
+
+// SetPreferredNetwork's handle, else BASARA_NET_HANDLE (the app sets it before the game starts), else 0.
+uint64_t PreferredNetwork() {
+    uint64_t handle = g_network.load(std::memory_order_relaxed);
+    if (handle == kNetworkUnset) {
+        const char* value = std::getenv("BASARA_NET_HANDLE");
+        handle = value != nullptr ? std::strtoull(value, nullptr, 10) : 0;
+        g_network.store(handle, std::memory_order_relaxed);
+    }
+    return handle;
+}
+
+// Marks the socket's packets as voice does (DSCP 46, expedited forwarding): Wi-Fi sends such packets ahead of
+// downloads and videos on the same phone, and a router that reads the mark does so on its side. Only a wish, so a
+// refusal is no error. BASARA_NET_DSCP=0 leaves the mark out. (Windows ignores it without a system policy.)
+void MarkAsVoice(NativeSocket s) {
+    const char* value = std::getenv("BASARA_NET_DSCP");
+    const int dscp = value != nullptr && *value != '\0' ? static_cast<int>(std::strtol(value, nullptr, 10)) & 63 : 46;
+    if (dscp == 0) {
+        return;
+    }
+    const int tos = dscp << 2;
+    const bool ok = setsockopt(s, IPPROTO_IP, IP_TOS, reinterpret_cast<const char*>(&tos), sizeof(tos)) == 0;
+    static std::atomic<bool> s_logged{false};
+    if (!s_logged.exchange(true)) {
+        RT_LOGF(RT_TAG_RUNTIME, "netplay: packets marked for Wi-Fi priority (DSCP %d)%s\n", dscp, ok ? "" : ": refused");
+    }
+}
+
 } // namespace
+
+void SetPreferredNetwork(uint64_t handle) {
+    g_network.store(handle, std::memory_order_relaxed);
+}
 
 std::string IpToString(uint32_t ip) {
     char text[16];
@@ -170,6 +209,18 @@ bool UdpSocket::Open(uint16_t port) {
     }
     const int one = 1;
     setsockopt(s, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&one), sizeof(one));
+    MarkAsVoice(s);
+#if defined(__ANDROID__)
+    // The Wi-Fi the app picked when it isn't the phone's default network (a hotspot without internet).
+    if (const uint64_t network = PreferredNetwork(); network != 0) {
+        const int bound = android_setsocknetwork(static_cast<net_handle_t>(network), s);
+        static std::atomic<int> logged{0};
+        if (logged.fetch_add(1, std::memory_order_relaxed) < 4) {
+            RT_LOGF(RT_TAG_NET, "udp: socket bound to network %llu (%s)\n", static_cast<unsigned long long>(network),
+                    bound == 0 ? "ok" : std::strerror(errno));
+        }
+    }
+#endif
 #ifdef _WIN32
     // A datagram to a port nobody listens on would otherwise fail the next recvfrom with
     // WSAECONNRESET; a peer that quit is not an error for us.
@@ -209,6 +260,7 @@ bool UdpSocket::Open(uint16_t port) {
 }
 
 void UdpSocket::Close() {
+    m_transport.reset();
     if (m_socket != -1) {
         CloseNative(Native(m_socket));
         m_socket = -1;
@@ -222,6 +274,20 @@ bool UdpSocket::IsOpen() const {
 }
 
 bool UdpSocket::SendTo(const Address& to, const void* data, size_t size) {
+    if (m_transport) {
+        return m_transport->Send(*this, to, data, size);
+    }
+    return SendRaw(to, data, size);
+}
+
+int UdpSocket::ReceiveFrom(Address& from, void* buffer, size_t capacity, int timeoutMs) {
+    if (m_transport) {
+        return m_transport->Receive(*this, from, buffer, capacity, timeoutMs);
+    }
+    return ReceiveRaw(from, buffer, capacity, timeoutMs);
+}
+
+bool UdpSocket::SendRaw(const Address& to, const void* data, size_t size) {
     if (!IsOpen() || !to.Valid()) {
         return false;
     }
@@ -251,7 +317,7 @@ bool UdpSocket::SendTo(const Address& to, const void* data, size_t size) {
     return sent == static_cast<decltype(sent)>(size);
 }
 
-int UdpSocket::ReceiveFrom(Address& from, void* buffer, size_t capacity, int timeoutMs) {
+int UdpSocket::ReceiveRaw(Address& from, void* buffer, size_t capacity, int timeoutMs) {
     if (!IsOpen()) {
         return -1;
     }
@@ -359,6 +425,85 @@ std::vector<LocalInterface> LocalInterfaces() {
     return result;
 }
 
+bool NextLetter(const std::string& text, size_t& at, uint32_t& code) {
+    const auto unit = [&text](size_t i, uint32_t& value, size_t& used) {
+        const auto byte = [&text](size_t k) { return static_cast<uint32_t>(static_cast<uint8_t>(text[k])); };
+        const uint32_t first = byte(i);
+        const size_t length = first < 0x80 ? 1 : first >= 0xC2 && first < 0xE0 ? 2 : (first & 0xF0u) == 0xE0 ? 3
+                              : first >= 0xF0 && first < 0xF5 ? 4 : 0;
+        if (length == 0 || i + length > text.size()) {
+            return false;
+        }
+        value = length == 1 ? first : first & (0x7Fu >> length);
+        for (size_t k = 1; k < length; ++k) {
+            if ((byte(i + k) & 0xC0u) != 0x80u) {
+                return false;
+            }
+            value = (value << 6) | (byte(i + k) & 0x3Fu);
+        }
+        used = length;
+        return !(length == 3 && value < 0x800) && !(length == 4 && (value < 0x10000 || value > 0x10FFFF));
+    };
+    size_t used = 0;
+    if (!unit(at, code, used)) {
+        ++at;
+        return false;
+    }
+    if (code >= 0xD800 && code < 0xE000) {
+        uint32_t low = 0;
+        size_t lowUsed = 0;
+        if (code >= 0xDC00 || at + used >= text.size() || !unit(at + used, low, lowUsed) || low < 0xDC00 || low >= 0xE000) {
+            at += used;
+            return false;
+        }
+        code = 0x10000u + ((code - 0xD800u) << 10) + (low - 0xDC00u);
+        used += lowUsed;
+    }
+    at += used;
+    return true;
+}
+
+std::string CleanText(const std::string& text, size_t most) {
+    std::string out;
+    size_t at = 0;
+    while (at < text.size()) {
+        uint32_t c = 0;
+        if (!NextLetter(text, at, c) || c < 0x20 || (c >= 0x7F && c < 0xA0) || c == 0x61C || (c >= 0x200B && c <= 0x200F) ||
+            (c >= 0x2028 && c <= 0x202E) || (c >= 0x2060 && c <= 0x206F) || c == 0xFEFF || (c >= 0xFFF9 && c <= 0xFFFF) ||
+            c >= 0xE0000) {
+            continue;
+        }
+        if (out.empty() && c == ' ') {
+            continue;
+        }
+        char letter[4];
+        size_t n = 0;
+        if (c < 0x80) {
+            letter[n++] = static_cast<char>(c);
+        } else if (c < 0x800) {
+            letter[n++] = static_cast<char>(0xC0 | (c >> 6));
+            letter[n++] = static_cast<char>(0x80 | (c & 0x3F));
+        } else if (c < 0x10000) {
+            letter[n++] = static_cast<char>(0xE0 | (c >> 12));
+            letter[n++] = static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+            letter[n++] = static_cast<char>(0x80 | (c & 0x3F));
+        } else {
+            letter[n++] = static_cast<char>(0xF0 | (c >> 18));
+            letter[n++] = static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+            letter[n++] = static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+            letter[n++] = static_cast<char>(0x80 | (c & 0x3F));
+        }
+        if (out.size() + n > most) {
+            break;
+        }
+        out.append(letter, n);
+    }
+    while (!out.empty() && out.back() == ' ') {
+        out.pop_back();
+    }
+    return out;
+}
+
 std::string DeviceName() {
     {
         std::lock_guard<std::mutex> lock(g_nameMutex);
@@ -383,7 +528,7 @@ std::string DeviceName() {
 
 void SetDeviceName(std::string name) {
     std::lock_guard<std::mutex> lock(g_nameMutex);
-    g_deviceName = std::move(name);
+    g_deviceName = CleanText(name, kMaxPlayerName);
 }
 
 } // namespace Netplay

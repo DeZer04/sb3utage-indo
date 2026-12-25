@@ -9,6 +9,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -27,13 +28,16 @@ final class Ui {
     private Ui() {}
 
     // Surfaces, darkest to lightest
-    static final int BG = 0xFF0C0D11;        // the start screen behind everything
-    static final int WINDOW = 0xF5121318;    // a panel over the game (slightly see-through)
-    static final int CARD = 0xFF1A1C23;      // one setting, one group
-    static final int RAISED = 0xFF242731;    // controls inside a card (stepper value, slider track)
-    static final int HOVER = 0xFF2E3240;     // a plain button
-    static final int BORDER = 0xFF2C2F3A;
-    static final int BORDER_STRONG = 0xFF3A3E4C;
+    static final int BG = 0xFF0C0A0B;        // the start screen behind everything
+    static final int WINDOW = 0xF5141012;    // a panel over the game (slightly see-through)
+    static final int CARD = 0xFF181315;      // one setting, one group
+    static final int RAISED = 0xFF241C1E;    // controls inside a card (stepper value, slider track)
+    static final int HOVER = 0xFF30262A;     // a plain button
+    static final int BORDER = 0xFF3A2D25;
+    static final int BORDER_STRONG = 0xFF4A3A2C;
+
+    // The launcher's plates and marks, as in Basara 4 Sumeragi: blood red with a gold edge
+    static final int GOLD = 0xFFCFA954, GOLD2 = 0xFFECD089, ON_PLATE = 0xFFF8ECD2;
 
     // The accent: Basara crimson, brighter while pressed or on
     static final int ACCENT = 0xFFE5484D;
@@ -80,8 +84,45 @@ final class Ui {
 
     /** `box`, with a ripple in the accent while pressed. */
     static Drawable touchBox(Context context, int fill, int border, float radiusDp) {
+        // Focused by a gamepad's D-pad: a gold ring (a finger never focuses these).
+        final GradientDrawable ring = box(context, fill == 0 ? 0x1FFFFFFF : fill, 0, radiusDp);
+        ring.setStroke(dp(context, 2), GOLD2);
+        final StateListDrawable states = new StateListDrawable();
+        states.addState(new int[] {android.R.attr.state_focused}, ring);
+        states.addState(new int[0], box(context, fill, border, radiusDp));
         return new RippleDrawable(ColorStateList.valueOf(Color.argb(70, 255, 99, 105)),
-                box(context, fill, border, radiusDp), box(context, Color.WHITE, 0, radiusDp));
+                states, box(context, Color.WHITE, 0, radiusDp));
+    }
+
+    /** A cut-corner plate for a button: PRIMARY red with a gold edge, the others dark with a bronze one; `large` is Play's. */
+    static Drawable plate(Context context, int style, boolean large) {
+        final boolean primary = style == PRIMARY;
+        final float cut = dp(context, large ? 12 : 8), line = Math.max(1f, dp(context, 1));
+        final int[] colors = primary ? new int[] {0xFFC4272E, 0xFF9E1B22, 0xFF6E1016} : new int[] {0xFF2A2023, 0xFF1E1719};
+        final float[] stops = primary ? new float[] {0f, 0.55f, 1f} : null;
+        final int edge = primary ? GOLD2 : BORDER_STRONG, inner = primary && large ? 0x99ECD089 : 0;
+        final StateListDrawable states = new StateListDrawable();
+        states.addState(new int[] {android.R.attr.state_focused},
+                new Shapes.Plate(colors, stops, cut, edge, inner, line, GOLD2, dp(context, 2)));
+        states.addState(new int[0], new Shapes.Plate(colors, stops, cut, edge, inner, line, 0, 0));
+        return new RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), states,
+                new Shapes.Plate(new int[] {Color.WHITE}, null, cut, 0, 0, line, 0, 0));
+    }
+
+    private static Typeface display;
+
+    /** A title in the display face (Shippori Mincho B1, OFL; Latin only: a bold serif when it can't be read). */
+    static TextView display(Context context, String value, float sp, int color) {
+        if (display == null) {
+            try {
+                display = context.getResources().getFont(R.font.sb3_display);
+            } catch (RuntimeException e) {
+                display = Typeface.create(Typeface.SERIF, Typeface.BOLD);
+            }
+        }
+        final TextView view = text(context, value, sp, color);
+        view.setTypeface(display);
+        return view;
     }
 
     static TextView text(Context context, String value, float sp, int color) {
@@ -157,9 +198,8 @@ final class Ui {
         row.setGravity(Gravity.CENTER);
         row.setPadding(dp(context, 18), dp(context, 10), dp(context, 18), dp(context, 10));
         row.setMinimumHeight(dp(context, 44));
-        row.setBackground(touchBox(context, style == PRIMARY ? ACCENT : RAISED, style == PRIMARY ? 0 : BORDER,
-                RADIUS_CONTROL + 2));
-        final int color = style == DANGER ? DANGER_TEXT : style == PRIMARY ? Color.WHITE : TEXT;
+        row.setBackground(plate(context, style, false));
+        final int color = style == DANGER ? DANGER_TEXT : style == PRIMARY ? ON_PLATE : TEXT;
         if (iconRes != 0) row.addView(icon(context, iconRes, color, 18));
         final TextView name = text(context, label, 14, color);
         name.setTypeface(MEDIUM);

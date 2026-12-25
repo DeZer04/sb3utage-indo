@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -33,6 +34,7 @@ constexpr size_t kMaxAsyncSlots = MaxAsyncReadbackSlots;
 // NSMBW: texture patches (animated tiles) are read back every frame, one slot per patch position.
 constexpr size_t kAsyncPatchMaxBytes = 16384;
 constexpr size_t kMaxAsyncPatchSlots = 512;
+std::atomic<bool> g_deterministic{false};  // set_deterministic
 
 struct PendingCopy {
   void* dest = nullptr;
@@ -203,6 +205,12 @@ void drain_async_events() noexcept {
 
 } // namespace
 
+void set_deterministic(bool on) noexcept {
+  if (g_deterministic.exchange(on, std::memory_order_relaxed) != on) {
+    Log.info("CPU-visible EFB copies: {}", on ? "deterministic (none read back by themselves)" : "async readback");
+  }
+}
+
 void schedule(void* dest, uint32_t width, uint32_t height, GXTexFmt format, TextureHandle texture,
               uint32_t strideWidth) noexcept {
   if (dest == nullptr || width == 0 || height == 0 || !texture) {
@@ -224,8 +232,9 @@ void schedule(void* dest, uint32_t width, uint32_t height, GXTexFmt format, Text
 
   const size_t encodedSize = encoded_size(format, width, height);
   // Offscreen copies resolve on a separate pass list that the sealed frame's
-  // native render does not replay, so they stay on the lazy path.
-  bool async = !is_offscreen() && encodedSize != 0 &&
+  // native render does not replay, so they stay on the lazy path. So does every
+  // copy in deterministic mode (set_deterministic).
+  bool async = !g_deterministic.load(std::memory_order_relaxed) && !is_offscreen() && encodedSize != 0 &&
                encodedSize <= (patch ? kAsyncPatchMaxBytes : kAsyncReadbackMaxBytes);
   if (async) {
     std::lock_guard lock{g_asyncMutex};

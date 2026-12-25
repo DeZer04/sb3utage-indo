@@ -2,6 +2,90 @@
 
 The app shows these under **What's New** (in Indonesian or English, as the app is set). Earlier versions: the [Releases](../../releases) page and What's New in the app.
 
+## 1.0.9 — Mabar 2 pemain, Library Mod, halaman awal baru (2026-12-26)
+
+### Bahasa Indonesia
+
+#### Baru
+- Mabar (Beta): main berdua, masing-masing di HP sendiri. Bisa lewat Wi-Fi yang sama, atau lewat internet dengan kode room. Pemain 1 mengetuk Buat Room dan yang dimainkan adalah save-nya; save pemain 2 tidak berubah. Setiap HP menampilkan karakternya sendiri satu layar penuh, bukan layar terbagi dua.
+- Mabar: kalau patch atau mod pemain 2 berbeda, HP-nya bisa memakai patch dan mod pemain 1 selama sesi, asal sudah terpasang. Urutan mod tidak perlu disamakan lagi, dan setelah selesai pilihan pemain 2 kembali seperti semula.
+- Room bisa publik (muncul di daftar) atau privat dengan kode, dan pemain 1 bisa mengeluarkan pemain.
+- Library Mod: cari, pasang, dan update mod langsung dari aplikasi. Setiap mod punya halaman sendiri dengan gambar, jumlah suka dan unduhan, tombol Bagikan, dan link donasi kreatornya. Link mod yang dibagikan teman bisa langsung dibuka di aplikasi.
+- Mod karakter tambahan: karakter baru punya tempat sendiri di layar pilih karakter dan tidak menggantikan siapa pun. Progresnya ikut saat save dicadangkan.
+- Halaman awal baru dengan empat bagian: Main, Patch, Mod, dan Lainnya. Bisa dipakai dengan gamepad.
+- Rekomendasi untuk HP ini: pengaturan battle yang cocok untuk kelas HP-mu, sekali ketuk, dan bisa dibatalkan.
+- Kotak dialog disembunyikan di battle 2 pemain supaya layar lebih lega. Suara dan pengumuman misi tetap ada. Mau menampilkannya lagi: Pengaturan > Tampilan > Kotak dialog saat 2 pemain.
+- Azai Nagamasa, karakter tambahan pertama: gratis untuk semua orang di Library Mod.
+- Karakter tambahan bisa dipakai di Tag Mode, dan juga jalan di ISO yang sudah dipatch dengan patch kami (Indonesia 1.3.2 dan 1.4.1, Deskripsi 1.0, Inggris 1.0 dan 1.0.1).
+- Semua 固有奥義 saat battle (Eksperimental, mati dari awal): karakter bawaan game membawa semua 固有奥義 yang sudah dipelajari. Tekan L1+R2 untuk memilih yang berikutnya. Ada di Pengaturan > Kontrol.
+- Karakter yang akan datang tampil di Library Mod dengan hitung mundur sampai terbuka untuk semua orang. Member bisa memasangnya lebih awal.
+
+#### Diperbaiki
+- Battle 2 pemain di satu HP (layar sentuh + gamepad) tidak lagi berjalan setengah kecepatan saat Cutscene 60 FPS menyala.
+- Mabar: tampilan jurus R2 tiap pemain kini diam di samping bar nyawanya sendiri.
+- Saat HP panas dan menutup inti CPU tercepatnya, game pindah ke inti menengah: jauh lebih lancar daripada 15 fps selama satu menit.
+- Kunci target berfungsi di battle 2 pemain.
+- Di battle 2 pemain, aplikasi tidak lagi meminta prosesor bekerja lebih kencang dari yang diperlukan.
+- Buka Semua kini juga membuka Tag Mode.
+- Cheat Tambahan: hasil Semua Level MAX, Semua Senjata MAX, dan undian BASARA 999 kali kini benar-benar tersimpan ke save.
+- Semua Level MAX dan Semua Senjata MAX kini juga berlaku untuk karakter tambahan.
+- Unduhan mod yang sudah selesai sebelum aplikasi ditutup kini bisa dipasang.
+- Di sebagian HP dengan GPU PowerVR (misalnya TECNO BG7), game bisa tertutup saat baru dibuka.
+- Menggeser urutan mod yang tidak saling memengaruhi tidak lagi membuat file mod disiapkan ulang.
+- Gamepad: L2 atau R2 yang ditahan setengah jalan tidak lagi terbaca ditekan berulang kali.
+- Mengimpor save dua kali berturut-turut kini menyimpan kedua cadangannya.
+- Cheat Karakter Besar dan Lompat Tinggi: saat dimatikan, karakter kembali seperti semula.
+- Cheat 99 Kotak Hatena tetap 99 setelah menemukan kotak lagi.
+
+#### Masalah yang diketahui
+- Mabar masih Beta. Kedua HP perlu versi aplikasi dan file game yang sama. Patch dan mod pemain 1 harus sudah terpasang juga di HP pemain 2, dengan versi yang sama.
+- Mabar lewat internet terasa sedikit lebih lambat merespons tombol daripada main sendiri; besarnya mengikuti koneksi kedua pemain.
+- Save state dari versi sebelumnya mungkin tidak bisa dimuat. Save biasa tidak terpengaruh.
+- Save state yang dibuat di dalam battle dengan karakter tambahan tidak bisa dimuat lagi setelah karakter itu diperbarui. Save biasa tidak terpengaruh.
+- Battle yang ramai masih bisa turun di bawah 30 FPS di HP yang lebih lambat.
+- Karakter tambahan disimpan di dalam aplikasi. Kalau aplikasinya dihapus, karakternya ikut terhapus dan bisa diunduh lagi dari Library Mod; cadangkan save-mu dulu.
+
+### English — Two-player co-op, Mod Library, new first page
+
+#### New
+- Co-op (Beta): two players, each on their own phone, on the same Wi-Fi or over the internet with a room code. Player 1 taps Host a Room and their save is played; player 2's save is not changed. Each phone shows its own character on the whole screen instead of a split screen.
+- Co-op: when player 2 has another patch or other mods on, their phone can play player 1's for the session, as long as they are installed. The order of the mods no longer has to match, and player 2's own choice is back afterwards.
+- Rooms can be public (shown in a list) or private with a code, and player 1 can remove a player.
+- Mod Library: find, install and update mods inside the app. Every mod has a page of its own with pictures, likes and downloads, a Share button and its creator's donation link. A mod link from a friend opens right in the app.
+- Extra character mods: a new character has a place of its own on the character select screen and replaces nobody. Their progress is included when you back up your save.
+- A new first page with four places: Play, Patch, Mods and More. It works with a gamepad.
+- Recommended for This Phone: battle settings that suit your phone's class, with one tap, and an Undo.
+- The talk box is hidden in 2-player battles for a clearer view. Voices and mission announcements stay. To show it again: Settings > Display > Talk Box with 2 Players.
+- Azai Nagamasa, the first extra character: free for everybody in the Mod Library.
+- Extra characters can be used in Tag Mode, and they also run on an ISO patched with one of our patches (Indonesian 1.3.2 and 1.4.1, Deskripsi 1.0, English 1.0 and 1.0.1).
+- All 固有奥義 in Battle (Experimental, off at first): the game's own characters carry every 固有奥義 they have learned. Press L1+R2 to pick the next one. It is in Settings > Controls.
+- Characters that are coming show in the Mod Library with the days left until they open to everybody. Members can install them earlier.
+
+#### Fixed
+- 2-player battles on one phone (touch + gamepad) no longer run at half speed with Cutscene 60 FPS on.
+- Co-op: each player's R2 skill display now sits still beside their own health gauge.
+- When a hot phone closes its fastest CPU cores, the game moves to the middle ones: far smoother than a minute at 15 fps.
+- Lock-on works in 2-player battles.
+- In 2-player battles the app no longer asks the processor for more speed than it needs.
+- Unlock All opens Tag Mode too.
+- More Cheats: what Max All Levels, Max All Weapons and the 999 BASARA lottery draws change is now really kept in the save.
+- Max All Levels and Max All Weapons now count for extra characters too.
+- A mod download that had finished before the app was closed can now be installed.
+- On some phones with a PowerVR GPU (such as the TECNO BG7) the game could close right after opening.
+- Moving mods that have nothing to do with each other no longer prepares the mods' files again.
+- Gamepad: holding L2 or R2 about half-way is no longer read as pressing it again and again.
+- Importing a save twice in a row now keeps both backups.
+- The Big Character and High Jump cheats: when switched off, the character is as before again.
+- The 99 Hatena Boxes cheat stays at 99 when you find another box.
+
+#### Known issues
+- Co-op is still Beta. Both phones need the same version of the app and the same game file. Player 1's patch and mods must be installed on player 2's phone too, in the same versions.
+- Over the internet, buttons answer a little later than when you play alone; how much depends on both players' connection.
+- A save state from an earlier version may not load. Normal saves are not affected.
+- A save state made inside a battle with an extra character can't be loaded any more after that character is updated. Normal saves are not affected.
+- Busy battles may still drop below 30 FPS on slower phones.
+- Extra characters are kept inside the app. Removing the app removes them too; you can download them again from the Mod Library. Back up your save first.
+
 ## 1.0.8.1 — Mod, file ISO dan RVZ dibaca lebih cepat, HP memori kecil (2026-12-13)
 
 ### Bahasa Indonesia

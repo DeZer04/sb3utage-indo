@@ -1,5 +1,7 @@
 ﻿#include "cpu_boost.h"
 
+#include "cpu_pin_watch.h"
+
 #include "runtime_log.h"
 #include "thermal.h"
 
@@ -14,6 +16,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -26,6 +29,11 @@ namespace {
 
 constexpr int kMaxCpus = 32;
 constexpr int64_t kFrameTargetNanos = 16'666'667;
+// A scene the game itself runs at 30 pictures a second (a 2-player battle, a cutscene without Cutscene 60) has twice
+// the time for each. Against the 60 fps target its normal work (about 20 ms on a Snapdragon 8 Elite) counted as late in
+// every frame, and the system was asked for more clock all through the battle: heat for nothing. Not the whole 33 ms:
+// the rest is for the GX thread and the GPU, which come after the game thread, and for a sudden heavy frame.
+constexpr int64_t kSlowSceneTargetNanos = 25'000'000;
 
 long long MaxFreqKhz(int cpu) {
     char path[96];
@@ -48,6 +56,10 @@ long long MaxFreqKhz(int cpu) {
 // the fastest cluster, or, where the kernel refuses that (some vendors reject a prime-core-only mask),
 // to every core but the slowest cluster. Everything else keeps the default placement.
 cpu_set_t g_pinMask;
+cpu_set_t g_wideMask;  // where it may run while the phone keeps those cores closed (PinWatch)
+PinWatch g_watch;
+int g_widened = 0;
+int64_t g_widenedAt = 0;
 bool g_pinned = false;
 int g_repins = 0;
 
@@ -72,6 +84,23 @@ bool PinTo(const long long* freq, long long minKhz, int known) {
     RT_LOGF(RT_TAG_RUNTIME, "cpu boost: game thread %d on %d of %d cores (%lld MHz and up)\n", gettid(),
             chosen, known, minKhz / 1000);
     g_pinMask = set;
+    // Closed cores: every core but the slowest cluster; with only two core types, every core.
+    CPU_ZERO(&g_wideMask);
+    long long slowest = -1;
+    for (int cpu = 0; cpu < kMaxCpus; ++cpu) {
+        if (freq[cpu] > 0) {
+            slowest = slowest < 0 ? freq[cpu] : std::min(slowest, freq[cpu]);
+        }
+    }
+    for (int pass = 0; pass < 2 && (pass == 0 || CPU_EQUAL(&g_wideMask, &g_pinMask)); ++pass) {
+        for (int cpu = 0; cpu < kMaxCpus; ++cpu) {
+            if (freq[cpu] > (pass == 0 ? slowest : 0)) {
+                CPU_SET(cpu, &g_wideMask);
+            }
+        }
+    }
+    g_watch = PinWatch();
+    g_widenedAt = 0;  // closed cores before Sustained Performance was on are no longer being timed
     g_pinned = true;
     return true;
 }
@@ -155,6 +184,32 @@ void PinHelpers() {
         }
         return android_get_device_api_level() < 30 && CPU_COUNT(&g_pinMask) >= 4;
     }();
+    // The AX mix worker where the game thread has a core of its own (a POCO F4: the prime core). The game
+    // thread wakes it about six times a frame and the scheduler kept it on the waker's core: on a 1.0.9-perf1
+    // log every mix ran there and pre-empted the game thread, 0.9 ms a frame. It goes to the next fastest
+    // cores instead (the F4's three 2.4 GHz ones) rather than to any other core, where a little one would
+    // make each mix slower. BASARA_MIX_WORKER_OFFCORE=0 leaves it to the scheduler, 1 keeps it off the game
+    // thread's cores on every phone (IsHelperThread).
+    static const cpu_set_t nextFastest = [] {
+        long long best = -1;
+        for (int cpu = 0; cpu < kMaxCpus; ++cpu) {
+            if (!CPU_ISSET(cpu, &g_pinMask)) {
+                best = std::max(best, MaxFreqKhz(cpu));
+            }
+        }
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        for (int cpu = 0; cpu < kMaxCpus; ++cpu) {
+            if (best > 0 && !CPU_ISSET(cpu, &g_pinMask) && MaxFreqKhz(cpu) == best) {
+                CPU_SET(cpu, &set);
+            }
+        }
+        return set;
+    }();
+    static const bool s_mixNextFastest = [] {
+        return std::getenv("BASARA_MIX_WORKER_OFFCORE") == nullptr && CPU_COUNT(&g_pinMask) == 1 &&
+               CPU_COUNT(&nextFastest) > 0;
+    }();
     if (!s_enabled || CPU_COUNT(&others) == 0) {
         return;
     }
@@ -164,6 +219,8 @@ void PinHelpers() {
         const cpu_set_t* target = nullptr;
         if (s_shareFast && (worker || gx)) {
             target = &g_pinMask;
+        } else if (s_mixNextFastest && std::strncmp(name, "AXMixWorker", 11) == 0) {
+            target = &nextFastest;
         } else if (IsHelperThread(name)) {
             target = &others;
         } else {
@@ -175,7 +232,9 @@ void PinHelpers() {
         }
         if (sched_setaffinity(tid, sizeof(*target), target) == 0 && ++g_helperPins <= 6) {
             RT_LOGF(RT_TAG_RUNTIME, "cpu boost: %s (%d) %s (%d cores)\n", name, tid,
-                    target == &g_pinMask ? "shares the game thread's cluster" : "kept off the game thread's cores",
+                    target == &g_pinMask     ? "shares the game thread's cluster"
+                    : target == &nextFastest ? "on the next fastest cores"
+                                             : "kept off the game thread's cores",
                     CPU_COUNT(target));
         }
     });
@@ -183,11 +242,87 @@ void PinHelpers() {
 
 void UpdateHintThreads();
 
+bool Place(const cpu_set_t& mask) {
+    return sched_setaffinity(0, sizeof(mask), &mask) == 0;
+}
+
+// Every frame: whether the thread still runs on the pinned cores (PinWatch). BASARA_CPU_PIN=strict never lets go.
+void FollowClosedCores() {
+    static const bool s_strict = [] {
+        const char* value = std::getenv("BASARA_CPU_PIN");
+        return value != nullptr && std::strcmp(value, "strict") == 0;
+    }();
+    if (!g_pinned || s_strict) {
+        return;
+    }
+    const int cpu = sched_getcpu();
+    if (cpu < 0 || cpu >= kMaxCpus) {
+        return;
+    }
+    const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch())
+                            .count();
+    const PinWatch::Step step = g_watch.Frame(CPU_ISSET(cpu, &g_pinMask), now);
+    if (step == PinWatch::Step::Keep) {
+        return;
+    }
+    if (step == PinWatch::Step::Narrow) {
+        // The kernel moves the thread before it returns: still elsewhere, or refused, is still closed, and no frame is
+        // spent on a little core to find out.
+        const bool set = Place(g_pinMask);
+        const int there = sched_getcpu();
+        if (!set || (there >= 0 && there < kMaxCpus && !CPU_ISSET(there, &g_pinMask))) {
+            g_watch.Closed(now);
+            Place(g_wideMask);
+        }
+        return;
+    }
+    // Off the fastest cores with another mask than ours: Android reset it with a move between cgroups (KeepPinned), which
+    // says nothing about the cores. Pinned again at once; closed ones are found 20 frames later.
+    cpu_set_t current;
+    if (sched_getaffinity(0, sizeof(current), &current) == 0 && !CPU_EQUAL(&current, &g_pinMask) && Place(g_pinMask)) {
+        g_watch.Repinned();
+        if (++g_repins <= 3 || g_repins % 100 == 0) {
+            RT_LOGF(RT_TAG_RUNTIME, "cpu boost: affinity was reset (%d cores allowed), pinned again (%d times)\n",
+                    CPU_COUNT(&current), g_repins);
+        }
+        return;
+    }
+    if (!Place(g_wideMask)) {
+        g_watch.Repinned();  // neither: the app is in the background and has the little cores only; KeepPinned waits for it
+        return;
+    }
+    if (g_widenedAt == 0) {
+        g_widenedAt = now;
+    }
+    if (++g_widened <= 8 || g_widened % 50 == 0) {
+        RT_LOGF(RT_TAG_RUNTIME, "cpu boost: the phone closed the fastest cores (the game thread ran on core %d): %d cores "
+                "allowed (%d times)\n", cpu, CPU_COUNT(&g_wideMask), g_widened);
+    }
+}
+
+// The fastest cores are open again (the frames since the last try ran there): one line with how long they were gone.
+void ReportOpenCores() {
+    if (g_widenedAt == 0 || g_watch.wide() || !g_watch.settled()) {
+        return;
+    }
+    const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch())
+                            .count();
+    if (g_widened <= 8 || g_widened % 50 == 0) {
+        RT_LOGF(RT_TAG_RUNTIME, "cpu boost: the fastest cores are open again after %lld s\n",
+                static_cast<long long>((now - g_widenedAt) / 1000));
+    }
+    g_widenedAt = 0;
+}
+
 // Android resets a thread's affinity to its cpuset when the app moves between cgroups (top-app,
 // foreground): the logs of a Dimensity 7300 and a Snapdragon 8 Gen 2 show the game thread back on
 // little cores minutes after a successful pin. Check about once a second and pin again; the helper
 // threads and the hint session's thread list are refreshed at the same time.
 void KeepPinned() {
+    FollowClosedCores();
+    ReportOpenCores();
     static int s_frames = 0;
     if (++s_frames < 60) {
         return;
@@ -198,11 +333,12 @@ void KeepPinned() {
         return;
     }
     PinHelpers();
+    const cpu_set_t& wanted = g_watch.wide() ? g_wideMask : g_pinMask;
     cpu_set_t current;
-    if (sched_getaffinity(0, sizeof(current), &current) != 0 || CPU_EQUAL(&current, &g_pinMask)) {
+    if (sched_getaffinity(0, sizeof(current), &current) != 0 || CPU_EQUAL(&current, &wanted)) {
         return;
     }
-    if (sched_setaffinity(0, sizeof(g_pinMask), &g_pinMask) != 0) {
+    if (sched_setaffinity(0, sizeof(wanted), &wanted) != 0) {
         return;
     }
     if (++g_repins <= 3 || g_repins % 100 == 0) {
@@ -238,6 +374,7 @@ using CreateSessionFn = void* (*)(void*, const int32_t*, size_t, int64_t);
 using ReportFn = int (*)(void*, int64_t);
 using SetThreadsFn = int (*)(void*, const int32_t*, size_t);
 using CloseFn = void (*)(void*);
+using UpdateTargetFn = int (*)(void*, int64_t);
 
 void* g_manager = nullptr;
 void* g_session = nullptr;
@@ -245,6 +382,8 @@ CreateSessionFn g_create = nullptr;
 ReportFn g_report = nullptr;
 SetThreadsFn g_setThreads = nullptr;  // Android 14+
 CloseFn g_close = nullptr;
+UpdateTargetFn g_updateTarget = nullptr;
+int64_t g_target = kFrameTargetNanos;  // the session's target now
 int32_t g_gameTid = 0;
 int32_t g_gxTid = 0;  // the GX thread in the session, 0 when it is not
 
@@ -278,7 +417,7 @@ void UpdateHintThreads() {
         if (g_session != nullptr && g_close != nullptr) {
             g_close(g_session);
         }
-        g_session = g_create(g_manager, tids, count, kFrameTargetNanos);
+        g_session = g_create(g_manager, tids, count, g_target);
     }
     g_gxTid = g_session != nullptr ? gx : 0;
     if (g_session == nullptr) {
@@ -286,6 +425,28 @@ void UpdateHintThreads() {
     }
     RT_LOGF(RT_TAG_RUNTIME, "cpu boost: performance hint session %s (game thread%s)\n",
             g_session ? "on" : "unavailable", g_gxTid ? " + GX thread" : "");
+}
+
+// BASARA_HINT_TARGET=0 keeps the 60 fps target in every scene, as before 1.0.9 (for comparing heat and frame rates).
+void FollowSceneRate(bool thirtyFps) {
+    static const bool s_follow = [] {
+        const char* value = std::getenv("BASARA_HINT_TARGET");
+        return value == nullptr || std::strcmp(value, "0") != 0;
+    }();
+    const int64_t target = s_follow && thirtyFps ? kSlowSceneTargetNanos : kFrameTargetNanos;
+    if (target == g_target || g_session == nullptr || g_updateTarget == nullptr) {
+        return;
+    }
+    if (g_updateTarget(g_session, target) != 0) {
+        g_updateTarget = nullptr;  // refused: the session keeps its target
+        return;
+    }
+    g_target = target;
+    static int s_logged = 0;
+    if (++s_logged <= 6) {
+        RT_LOGF(RT_TAG_RUNTIME, "cpu boost: performance hint target %.1f ms (scene at %d fps)\n", target / 1e6,
+                thirtyFps ? 30 : 60);
+    }
 }
 
 void CreateHintSession() {
@@ -298,6 +459,7 @@ void CreateHintSession() {
     g_report = reinterpret_cast<ReportFn>(dlsym(lib, "APerformanceHint_reportActualWorkDuration"));
     g_setThreads = reinterpret_cast<SetThreadsFn>(dlsym(lib, "APerformanceHint_setThreads"));
     g_close = reinterpret_cast<CloseFn>(dlsym(lib, "APerformanceHint_closeSession"));
+    g_updateTarget = reinterpret_cast<UpdateTargetFn>(dlsym(lib, "APerformanceHint_updateTargetWorkDuration"));
     if (getManager == nullptr || g_create == nullptr || g_report == nullptr) {
         RT_LOGF(RT_TAG_RUNTIME, "cpu boost: no performance hint API on this system\n");
         g_create = nullptr;
@@ -423,7 +585,7 @@ void SetEnabled(bool enabled) {
     g_request.store(enabled ? 1 : 0, std::memory_order_release);
 }
 
-void ReportFrameWork(uint64_t workNanos) {
+void ReportFrameWork(uint64_t workNanos, bool thirtyFps) {
     static bool s_started = false;
     static bool s_active = false;
     if (!s_started) {
@@ -474,6 +636,9 @@ void ReportFrameWork(uint64_t workNanos) {
     if (s_active) {
         KeepPinned();
     }
+    if (s_active) {
+        FollowSceneRate(thirtyFps);
+    }
     if (s_active && g_session != nullptr && workNanos > 0) {
         g_report(g_session, static_cast<int64_t>(workNanos));
     }
@@ -481,7 +646,7 @@ void ReportFrameWork(uint64_t workNanos) {
 }
 #else
 void SetEnabled(bool) {}
-void ReportFrameWork(uint64_t) {}
+void ReportFrameWork(uint64_t, bool) {}
 #endif
 
 } // namespace CpuBoost

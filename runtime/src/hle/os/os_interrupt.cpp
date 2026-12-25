@@ -19,6 +19,8 @@
 #include "os_internal.h"
 
 extern "C" uint32_t SetInterruptMask_801a66e0(uint32_t mask, uint32_t enable);
+extern "C" void OS_HLE_ProcessNandCallbacksDeterministic(int maxToProcess);
+size_t NandPendingCallbackCount();
 
 namespace OsHleInternal {
 std::atomic<bool> g_interrupts_enabled{true};
@@ -62,7 +64,22 @@ thread_local uint32_t g_enablePumpCalls = 0;
 
 void ServicePendingInterruptsOnEnable()
 {
-    if (g_inEnablePump || DetClock::Enabled() || !Fiber::GuestFiberManager::IsInitialized() ||
+    if (DetClock::Enabled()) {
+        // Deterministic mode: no wall-clock pump, only the NAND completions the guest's own calls
+        // queued (os_alarm.cpp). OSInit busy-polls SCCheckStatus for the SYSCONF read and spun forever.
+        if (!g_inEnablePump && Fiber::GuestFiberManager::IsInitialized() && NandPendingCallbackCount() != 0) {
+            g_inEnablePump = true;
+            try {
+                OS_HLE_ProcessNandCallbacksDeterministic(8);
+            } catch (...) {
+                g_inEnablePump = false;
+                throw;
+            }
+            g_inEnablePump = false;
+        }
+        return;
+    }
+    if (g_inEnablePump || !Fiber::GuestFiberManager::IsInitialized() ||
         ::Memory::Read32(kSchedulerIdleFlagAddr) != 0) {
         return;
     }

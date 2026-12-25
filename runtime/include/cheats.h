@@ -25,8 +25,12 @@ void SetFromLauncher(int32_t money, uint32_t amount, uint32_t onceSeq, bool infi
 
 // Camera distance (1 = the game's own camera, up to 2 = twice as far from what it looks at).
 // Config.toml [cheats] camera_distance, env BASARA_CAMERA_DISTANCE, or the launcher.
+// In a co-op session the host's choice counts on every device (NetplaySession::SessionCameraDistance): the
+// view is part of the game's own state, which must be the same everywhere.
 float CameraDistance();
 void SetCameraDistance(float distance);
+// What this device's player chose, whatever counts now, in percent (100-200): the lobby sends the host's.
+int ChosenCameraPercent();
 
 // Keeps the enabled cheats applied. Call once a frame on the guest thread. Unlock all opens the
 // generals, extra costumes, Japan game destinations and gallery; what the game saves with them stays

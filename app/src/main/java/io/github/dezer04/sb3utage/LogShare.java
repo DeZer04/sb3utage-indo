@@ -23,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -42,8 +43,11 @@ import java.util.zip.ZipOutputStream;
 final class LogShare {
     private LogShare() {}
 
-    /** Files bigger than this (memory dumps) are left out of the zip and listed in skipped.txt. */
-    private static final long MAX_FILE = 8L << 20;
+    /**
+     * Files bigger than this (memory dumps) are left out of the zip and listed in skipped.txt. 32 MB: with the
+     * frame log on (the perf builds, BASARA_LOG_FPS) console.log grows ~8 MB an hour and compresses ~10 times.
+     */
+    private static final long MAX_FILE = 32L << 20;
     /** The shader list goes in whole up to this size (it compresses well). */
     private static final long SHADER_LIST_MAX = 64L << 20;
     /** Discord's upload limit without Nitro: a bigger zip gets a warning. */
@@ -180,7 +184,76 @@ final class LogShare {
                 + ", translation patch: " + GamePatch.logName(settings.activePatch())
                 + ", graphics compatibility: " + settings.gpuCompat() + "\n"
                 + "mods: " + Mods.logLine(context, settings) + "\n"
+                + "launcher: " + LauncherTimes.logLine(context) + "\n"
                 + controllers();
+    }
+
+    /**
+     * A fingerprint each of the game file's, the active patch's and the mods' layer's files (names and sizes, what co-op
+     * compares between two phones): two logs side by side show which of them differs. Reads the folders: off the UI thread.
+     */
+    private static String gameFiles(Context context) {
+        final AppSettings settings = new AppSettings(context);
+        final String active = settings.activePatch();
+        String game, patch = "none", mods = "none";
+        try (GamePatch.Originals originals = GamePatch.Originals.open(context)) {
+            game = fingerprint(originals.read("sys/fst.bin"));
+        } catch (IOException | RuntimeException | UnsatisfiedLinkError e) {
+            game = "? " + e;
+        }
+        try {
+            if (!active.isEmpty()) patch = fingerprint(GamePatch.root(active));
+            mods = fingerprint(Mods.overlayRoot(context, settings));
+        } catch (RuntimeException e) {
+            mods = "? " + e;
+        }
+        return "game files: " + game + "\npatch files: " + patch + "\nmod layer files: " + mods + "\n";
+    }
+
+    /** The same of a disc's file table: every entry but where its file lies (a dump made anew may move them). */
+    static String fingerprint(byte[] fst) {
+        if (fst == null || fst.length < 12) return "none";
+        final java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(fst);
+        final int entries = b.getInt(8);
+        if (entries <= 0 || entries > fst.length / 12) return "?";
+        final java.util.zip.CRC32 sum = new java.util.zip.CRC32();
+        int files = 0;
+        long total = 0;
+        for (int i = 0; i < entries; ++i) {
+            final boolean file = fst[i * 12] == 0;
+            sum.update(fst, i * 12, 4);
+            if (!file) sum.update(fst, i * 12 + 4, 4);
+            sum.update(fst, i * 12 + 8, 4);
+            if (!file) continue;
+            ++files;
+            total += b.getInt(i * 12 + 8) & 0xFFFFFFFFL;
+        }
+        sum.update(fst, entries * 12, fst.length - entries * 12);
+        return String.format(Locale.ROOT, "%08x (%d files, %d B)", sum.getValue(), files, total);
+    }
+
+    /** "1a2b3c4d (2179 files, 412345678 B)" of the folders in `root`; the notes beside them (installed.json) differ. */
+    static String fingerprint(File root) {
+        if (root == null || !root.isDirectory()) return "none";
+        final java.util.TreeMap<String, Long> files = new java.util.TreeMap<>();
+        final File[] folders = root.listFiles(File::isDirectory);
+        if (folders != null) for (File f : folders) sizes(f, f.getName(), files);
+        final java.util.zip.CRC32 sum = new java.util.zip.CRC32();
+        long total = 0;
+        for (Map.Entry<String, Long> e : files.entrySet()) {
+            sum.update((e.getKey() + '\t' + e.getValue() + '\n').getBytes(StandardCharsets.UTF_8));
+            total += e.getValue();
+        }
+        return String.format(Locale.ROOT, "%08x (%d files, %d B)", sum.getValue(), files.size(), total);
+    }
+
+    private static void sizes(File dir, String path, Map<String, Long> out) {
+        final File[] children = dir.listFiles();
+        if (children == null) return;
+        for (File f : children) {
+            if (f.isDirectory()) sizes(f, path + '/' + f.getName(), out);
+            else out.put(path + '/' + f.getName(), f.length());
+        }
     }
 
     /**
@@ -374,6 +447,11 @@ final class LogShare {
         }, "log-telegram").start();
     }
 
+    /** A zip made elsewhere (PgoRecorder's) to deoexp's chat in Telegram, as Send Log to Telegram sends its own. */
+    static void sendZip(Activity activity, File zip, String title) {
+        toTelegram(activity, zip, caption(activity, title));
+    }
+
     /** The message under the zip: the app, the phone and the error's first lines. */
     private static String caption(Context context, String error) {
         final StringBuilder text = new StringBuilder("SB3Utage log (t.me/deoexp)\n");
@@ -476,7 +554,7 @@ final class LogShare {
         final File zip = new File(dir, "basara-log-" + stamp + ".zip");
         final StringBuilder skipped = new StringBuilder();
         try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(zip))) {
-            put(out, "device.txt", deviceInfo(context).getBytes(StandardCharsets.UTF_8));
+            put(out, "device.txt", (deviceInfo(context) + gameFiles(context)).getBytes(StandardCharsets.UTF_8));
             if (error != null) put(out, "error.txt", error.getBytes(StandardCharsets.UTF_8));
             final File errors = ErrorLog.file(context);
             if (errors.isFile()) addFile(out, errors, ErrorLog.NAME, skipped);

@@ -874,17 +874,23 @@ bool AdvanceDueRetraces(CpuContext* ctx, int maxToProcess, bool serviceAurora, b
 
     if (DetClock::Enabled()) {
         for (int catchUpCount = 0; catchUpCount < maxToProcess; ++catchUpCount) {
+            uint64_t due = 0;
             {
                 std::lock_guard<std::mutex> lock(g_viMutex);
                 if (!g_vi.initialized) {
                     return advancedAny;
                 }
-                const uint64_t due = g_vi.detLastRetraceTicks + IntervalTicks(g_vi.retraceInterval);
+                due = g_vi.detLastRetraceTicks + IntervalTicks(g_vi.retraceInterval);
                 if (DetClock::Now() < due) {
                     return advancedAny;
                 }
                 g_vi.detLastRetraceTicks = due;
             }
+            // With frame wait 1 (the pages after a battle, movies) sMain spins on OSGetTime until its next frame. The
+            // reads take the timeline past the retrace in a fraction of the real time, the idle loop finds it due and
+            // never comes to its own wait: those pages ran 3 to 4 times too fast. Only this device's real time waits
+            // here. The boot's logos stay quick.
+            if (UtageBootOver()) DetClock::PaceTo(due);
             AdvanceRetrace(ctx, Clock::now(), serviceAurora);
             advancedAny = true;
         }
@@ -1252,6 +1258,42 @@ void TakeMailPartNanos(uint64_t parts[3]);
 uint64_t DvdReadNanosTotal();
 uint32_t DvdReadCount();
 
+// Co-op (deterministic mode) has no display boundary to hold a finished frame to, so a picture came as soon as the
+// game was done with it. A scene whose frames take turns between short and long work then showed them unevenly: on
+// one of two phones 25 and 42 ms in turn at a full 30 fps (net12, 2026-12-22), a stutter on a 120 Hz screen. So a
+// picture that comes early waits until one frame time after the one before; a late one is shown at once and the
+// following ones keep its distance, which wears off by half a millisecond a frame.
+static uint64_t EvenPictureNanos(Clock::time_point now) {
+    constexpr size_t kFrames = 8;
+    constexpr auto kWearOff = std::chrono::microseconds(500);
+    constexpr auto kLongestHold = std::chrono::milliseconds(12);
+    static std::array<uint32_t, kFrames> s_retraces{};  // the retrace count at the last pictures
+    static size_t s_next = 0;
+    static Clock::time_point s_shown{};
+    uint32_t retrace = 0;
+    std::chrono::nanoseconds interval{};
+    {
+        std::lock_guard<std::mutex> lock(g_viMutex);
+        retrace = g_vi.retraceCount;
+        interval = ActiveIntervalLocked();
+    }
+    const uint32_t span = retrace - s_retraces[s_next];
+    s_retraces[s_next] = retrace;
+    s_next = (s_next + 1) % kFrames;
+    // The scene's own frame time, over the last pictures. Loading and menus that show several a retrace, or fewer
+    // than one in four, are left alone.
+    Clock::time_point show = now;
+    if (span >= kFrames && span <= 4 * kFrames) {
+        const auto frame = interval * span / static_cast<int64_t>(kFrames);
+        show = std::clamp<Clock::time_point>(s_shown + frame - kWearOff, now, now + kLongestHold);
+    }
+    s_shown = show;
+    if (show == now) {
+        return 0;
+    }
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(show.time_since_epoch()).count());
+}
+
 void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
     if (s_presentSequenceActive.exchange(true, std::memory_order_acq_rel)) {
         return;
@@ -1334,6 +1376,7 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
         s_lastPresentAnchorNanos = 0;
         aurora_set_present_schedule(0, 0);
     }
+    aurora_set_present_not_before(presentedXfb && DetClock::Enabled() ? EvenPictureNanos(presentStart) : 0);
 
     const Clock::time_point endFrameStart = Clock::now();
     aurora_end_frame();
@@ -1354,7 +1397,8 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
                 std::chrono::duration_cast<std::chrono::nanoseconds>(paceStart - s_boostLastEnd).count();
             const int64_t work = span - static_cast<int64_t>(idle - s_boostLastIdle);
             // Per game frame: with render frameskip a picture spans 1 + N of them.
-            CpuBoost::ReportFrameWork(work > 0 ? static_cast<uint64_t>(work) / (1u + BasaraRenderSkip_Effective()) : 0);
+            CpuBoost::ReportFrameWork(work > 0 ? static_cast<uint64_t>(work) / (1u + BasaraRenderSkip_Effective()) : 0,
+                                      BasaraFrameskip_ThirtyFpsScene());
         }
         s_boostLastEnd = Clock::now();
         s_boostLastIdle = idle;
@@ -1426,6 +1470,7 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
                 static uint32_t s_sumFrames = 0, s_sumSlow = 0;
                 static double s_sumMs = 0, s_sumCpu = 0;
                 static uint64_t s_sumPausedBase = 0;
+                static uint64_t s_sumIdleBase = 0;  // the scheduler's waits: the retrace, and in co-op the others' input
                 if (s_sumStart == Clock::time_point{}) {
                     s_sumStart = now;
                     s_sumPausedBase = pausedTotal;
@@ -1439,11 +1484,13 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
                 if (span >= 10.0) {
                     char paused[48] = "";
                     if (pausedSpan >= 0.5) std::snprintf(paused, sizeof(paused), " (%.0f s paused left out)", pausedSpan);
+                    const uint64_t idleTotal = g_schedulerIdleNanos.load(std::memory_order_relaxed);
                     RT_LOGF(RT_TAG_VI,
                             "summary %.0f s: %.1f fps shown, frame %.1f ms, "
-                            "thread cpu %.1f ms, %u frames over 20 ms%s\n",
+                            "thread cpu %.1f ms, idle %.1f ms, %u frames over 20 ms%s\n",
                             span, s_sumFrames / span, s_sumMs / s_sumFrames,
-                            s_sumCpu / s_sumFrames, s_sumSlow, paused);
+                            s_sumCpu / s_sumFrames, (idleTotal - s_sumIdleBase) / 1e6 / s_sumFrames, s_sumSlow, paused);
+                    s_sumIdleBase = idleTotal;
                     s_sumStart = now;
                     s_sumPausedBase = pausedTotal;
                     s_sumFrames = s_sumSlow = 0;

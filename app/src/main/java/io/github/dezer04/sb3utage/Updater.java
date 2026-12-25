@@ -236,9 +236,11 @@ final class Updater {
             }
         }
         // Same numbers: the release "1.2.1-hotfix" is newer than a staging build "1.2.1-hotfix-staging1", and
-        // "1.0.7" than the test builds "1.0.7-devNN" before it (they read as 1.0.7: testers were never offered it).
+        // "1.0.7" than the test builds "1.0.7-devNN" before it (they read as 1.0.7: testers were never offered it);
+        // the same for a candidate, "1.0.9-rc7".
         return (local.contains("staging") && !remote.contains("staging"))
-                || (local.contains("-dev") && !remote.contains("-dev"));
+                || (local.contains("-dev") && !remote.contains("-dev"))
+                || (local.contains("-rc") && !remote.contains("-rc"));
     }
 
     /** May the app hand APKs to the installer? If not, the player turns it on in system settings. */

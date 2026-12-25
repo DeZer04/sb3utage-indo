@@ -424,6 +424,16 @@ uint64_t staging_storage_bytes(uint64_t bytes);
 bool staging_has_space(const StagingSizes& demand);
 void ensure_staging_space(const StagingSizes& demand);
 void split_staging_batch();
+// Soft edges (gx.hpp SoftEdge): a pass over the EFB whose depth is read-only, so its draws may read it. begin splits the
+// current pass (at most MaxSoftDepthPasses times a frame, after that it returns false and the layer is drawn hard); end goes
+// back to a pass that writes depth. A pass that has drawn nothing yet only changes its kind.
+inline constexpr uint32_t MaxSoftDepthPasses = 2;
+bool in_soft_depth_pass() noexcept;
+bool begin_soft_depth_pass();
+void end_soft_depth_pass();
+// What of the soft edges ran, for the log of AURORA_SOFT_EDGE_LOG=1: all of it must stay 0 without a marked layer.
+enum class SoftCount : uint32_t { Mark = 4, Draw = 5, Pipeline = 6 };
+void count_soft_edge(SoftCount what) noexcept;
 uint64_t staging_epoch() noexcept;
 StagingSizes staging_usage() noexcept;
 StagingSizes staging_high_water() noexcept;

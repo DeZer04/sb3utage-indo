@@ -25,6 +25,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- Co-op: the low-latency Wi-Fi lock (GameActivity.holdWifi). -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- GameSessionService: the game's process stays a foreground-service one while the game is in the
          background, so Android does not end it for memory when the player opens another app. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -64,6 +66,32 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- The same screen while the game restarts: landscape from its first frame, like the game before and after it. -->
+        <activity
+            android:name=".LauncherLandscape"
+            android:exported="false"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation" />
+
+        <!-- A mod's share link (https://basaraserver.ai.id/m/its-id): the launcher opens at that mod in the Library.
+             The site's /.well-known/assetlinks.json names this app and its key, so no "open with" question. -->
+        <activity
+            android:name=".ModLinkActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="basaraserver.ai.id" />
+                <data android:pathPrefix="/m/" />
             </intent-filter>
         </activity>
 

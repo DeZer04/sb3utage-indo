@@ -534,7 +534,7 @@ private:
     // dispatch storage. Header-inlined cache hits are enabled only after that
     // release publication, so a pre-finalization miss can never poison them.
     inline static std::atomic_bool lookupPublished_{false};
-    static constexpr size_t kMaxRuntimeRedirects = 4;
+    static constexpr size_t kMaxRuntimeRedirects = 128;  // the reverb's 2 + the roster class's trampolines and name hooks
     inline static const RawDispatchRecord* runtimeRedirects_[kMaxRuntimeRedirects]{};
     inline static size_t runtimeRedirectCount_ = 0;
     inline static std::atomic<uint64_t> rawDispatchMisses_{0};

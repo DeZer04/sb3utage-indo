@@ -29,21 +29,26 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * The launcher's Mods tab (Mods, docs/sb3umod-spec.md): the installed mods, ticked and ordered (the higher one
  * wins), each with what may keep it from working; the packages found in Download and SB3Utage/Mods and the online
  * list's mods to install; a .sb3umod chosen anywhere. Also the step before the game that merges the ticked mods
- * (prepare). HomePage owns it and hands it the online list.
+ * (prepare). HomePage owns it and hands it the online list. Its second tab is the mod library (LibraryPage).
  */
 final class ModsPage {
     private final LauncherActivity activity;
     private final AppSettings settings;
     private final Runnable changed;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final LinearLayout card, rows, available, actions;
-    private final TextView note;
-    private boolean busy;
+    private final LinearLayout card, tabs, installedView, rows, available, actions;
+    private final TextView note, updatesLine;
+    private final LibraryPage library;
+    private boolean busy, libraryShown;
     private String online;
     private boolean onlineFailed, onlineDone;
 
-    /** Packages on the phone not installed (or newer), read off the UI thread: file -> manifest. */
-    private Map<File, ModPackage.Manifest> local = new LinkedHashMap<>();
+    /** Packages on the phone not installed (or newer), read off the UI thread. */
+    private List<ModIndex.Pack> local = new ArrayList<>();
+    /** The packages are being read; asked for again meanwhile: once more when that is done, never two at a time. */
+    private boolean reading, readAgain;
+    /** Something changed while the page wasn't open: it is drawn when it opens. */
+    private boolean stale = true;
 
     ModsPage(LauncherActivity activity, AppSettings settings, Runnable changed) {
         this.activity = activity;
@@ -53,58 +58,140 @@ final class ModsPage {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(Ui.box(activity, Ui.CARD, Ui.BORDER, Ui.RADIUS_WINDOW));
         card.setPadding(dp(18), dp(16), dp(18), dp(16));
+        tabs = new LinearLayout(activity);
+        card.addView(tabs, Ui.matchWidth(0));
+        installedView = new LinearLayout(activity);
+        installedView.setOrientation(LinearLayout.VERTICAL);
+        card.addView(installedView, Ui.matchWidth(dp(12)));
         note = Ui.text(activity, "", 12, Ui.SECONDARY);
-        card.addView(note, Ui.matchWidth(0));
+        installedView.addView(note, Ui.matchWidth(0));
+        updatesLine = Ui.text(activity, "", 12.5f, Ui.PENDING);
+        updatesLine.setTypeface(Ui.MEDIUM);
+        updatesLine.setPadding(0, dp(8), 0, dp(2));
+        updatesLine.setOnClickListener(v -> showLibrary(true));
+        installedView.addView(updatesLine, Ui.matchWidth(0));
         rows = new LinearLayout(activity);
         rows.setOrientation(LinearLayout.VERTICAL);
-        card.addView(rows, Ui.matchWidth(dp(6)));
+        installedView.addView(rows, Ui.matchWidth(dp(6)));
         available = new LinearLayout(activity);
         available.setOrientation(LinearLayout.VERTICAL);
-        card.addView(available, Ui.matchWidth(0));
+        installedView.addView(available, Ui.matchWidth(0));
         actions = new LinearLayout(activity);
         actions.setOrientation(LinearLayout.VERTICAL);
-        card.addView(actions, Ui.matchWidth(dp(10)));
+        installedView.addView(actions, Ui.matchWidth(dp(10)));
+        library = new LibraryPage(activity, settings, this);
+        card.addView(library.view(), Ui.matchWidth(dp(12)));
+        library.view().setVisibility(View.GONE);
     }
 
-    View view() { return card; }
+    /** The page, drawn as things are now. */
+    View view() {
+        if (stale) draw();
+        return card;
+    }
 
     /** A mod is being downloaded or installed: the game must not start. */
     boolean busy() { return busy; }
+
+    /** A share link: the Library, and that mod's details once the list is read. */
+    void openShared(String id) {
+        library.openShared(id);
+        showLibrary(true);
+    }
+
+    void openLibrary(String id) {
+        if (!id.isEmpty()) library.openShared(id);
+        showLibrary(true);
+    }
 
     /** The online list's text (null: none or not yet), from HomePage's reload. */
     void online(String json, boolean failed, boolean done) {
         online = json;
         onlineFailed = failed;
         onlineDone = done;
+        library.catalog(json, done);
     }
 
-    /** Reads the packages on the phone (off the UI thread), then draws the page. */
+    /** The library's list came (or changed): the tabs' update count and the page. */
+    void libraryChanged() {
+        show();
+        changed.run();
+    }
+
+    /** Installed mods with a newer version in the library. */
+    int updates() { return library.updates(); }
+
+    /** Installed or Library. */
+    private void showLibrary(boolean on) {
+        libraryShown = on;
+        if (on) library.refresh(false);
+        show();
+    }
+
+    /** Reads the installed mods and the packages on the phone (off the UI thread), then draws the page. */
     void reload() {
+        library.refresh(false);
         if (!AppFiles.hasFileAccess(activity)) {
             show();
             return;
         }
+        readAgain = reading;
+        if (reading) return;
+        reading = true;
         new Thread(() -> {
-            final Map<File, ModPackage.Manifest> found = new LinkedHashMap<>();
-            for (File file : Mods.packageFiles()) {
-                try {
-                    found.put(file, Mods.read(file));
-                } catch (IOException ignored) {
-                    // not a package, or still downloading
-                }
+            Mods.warm();
+            main.post(this::show);  // the installed ones first, then what their rows warn of, then the packages
+            try {
+                Mods.prepareWarnings(activity, settings);
+                main.post(this::show);
+            } catch (RuntimeException e) {
+                android.util.Log.w("Basara", "the mods' warnings can't be worked out", e);
             }
+            // The packages may be many and big: behind everything the screen needs.
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            List<ModIndex.Pack> found = new ArrayList<>();
+            try {
+                found = Mods.offers(activity);
+            } catch (RuntimeException e) {
+                android.util.Log.w("Basara", "the mod packages can't be read", e);
+            }
+            final List<ModIndex.Pack> offers = found;
             main.post(() -> {
-                local = found;
+                reading = false;
+                local = offers;
                 show();
+                if (readAgain) reload();
             });
         }, "mods-list").start();
     }
 
+    /** Draws the page, or, while another one is open, when it opens. */
     void show() {
+        if (card.isAttachedToWindow()) draw();
+        else stale = true;
+    }
+
+    private void draw() {
         if (activity.isFinishing()) return;
+        stale = false;
+        showTabs();
+        if (!Mods.ready()) {  // the first read is under way (reload): the page is drawn when it is done
+            note.setText(Tr.t("Reading your mods…"));
+            return;
+        }
+        installedView.setVisibility(libraryShown ? View.GONE : View.VISIBLE);
+        library.view().setVisibility(libraryShown ? View.VISIBLE : View.GONE);
+        if (libraryShown) {
+            library.show();
+            return;
+        }
         rows.removeAllViews();
         available.removeAllViews();
         actions.removeAllViews();
+        final int updates = library.updates();
+        updatesLine.setVisibility(updates > 0 ? View.VISIBLE : View.GONE);
+        updatesLine.setText(updates == 1 ? Tr.t("1 mod has an update in the Library. Open it ›")
+                : String.format(Locale.ROOT, Tr.t("%d mods have an update in the Library. Open it ›"), updates));
         if (!AppFiles.hasFileAccess(activity)) {
             note.setText(Tr.t("Mods need \"All files access\" for this app: they are kept in SB3Utage/Mods."));
             note.setTextColor(Ui.WARNING);
@@ -115,16 +202,43 @@ final class ModsPage {
                 + "order: the higher one wins when two change the same part. They are laid over your game and the "
                 + "patch in use when the game starts; your game file isn't changed."));
         final Mods.Plan plan = Mods.plan(settings);
-        final Map<String, List<String>> warnings = Mods.warnings(activity, plan);
+        final Map<String, List<String>> warnings = Mods.warnings(activity, plan, this::show);
         if (plan.entries.isEmpty()) {
             rows.addView(Ui.text(activity, Tr.t("No mods installed yet."), 13, Ui.MUTED), Ui.matchWidth(dp(10)));
         }
         for (int i = 0; i < plan.entries.size(); ++i) rows.addView(modRow(plan.entries, i, warnings.get(plan.entries.get(i).mod.id)));
+        for (String left : Mods.refused()) {
+            rows.addView(Ui.text(activity, String.format(Tr.t("Not used here: %s"), left), 12, Ui.PENDING), Ui.matchWidth(dp(8)));
+        }
         showAvailable(plan);
         actions.addView(button(R.drawable.ic_folder, Tr.t("Choose a .sb3umod File"), Ui.PLAIN, this::chooseFile));
-        final TextView where = Ui.text(activity, Tr.t("Kept in SB3Utage/Mods. A change applies the next time the game "
-                + "starts."), 11.5f, Ui.MUTED);
+        final TextView where = Ui.text(activity, Tr.t("Mods are kept in SB3Utage/Mods, extra characters inside the app. "
+                + "A change applies the next time the game starts."), 11.5f, Ui.MUTED);
         actions.addView(where, Ui.matchWidth(dp(8)));
+    }
+
+    /** Installed | Library (with its update count), as the launcher's own tab bar. */
+    private void showTabs() {
+        tabs.removeAllViews();
+        tabs.setBackground(Ui.box(activity, Ui.RAISED, Ui.BORDER, Ui.RADIUS_PILL));
+        tabs.setPadding(dp(3), dp(3), dp(3), dp(3));
+        final int updates = library.updates();
+        final String[] labels = {Tr.t("Installed"), Tr.t("Library") + (updates > 0 ? " (" + updates + ")" : "")};
+        for (int i = 0; i < labels.length; ++i) {
+            final boolean active = (i == 1) == libraryShown;
+            final boolean toLibrary = i == 1;
+            final TextView item = Ui.text(activity, labels[i], 13, active ? android.graphics.Color.WHITE : Ui.SECONDARY);
+            item.setGravity(Gravity.CENTER);
+            item.setSingleLine(true);
+            item.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            item.setPadding(dp(12), dp(6), dp(12), dp(6));
+            item.setMinHeight(dp(32));
+            item.setBackground(active ? Ui.box(activity, 0xFF9E1B22, 0, Ui.RADIUS_PILL) : Ui.touchBox(activity, 0, 0, Ui.RADIUS_PILL));
+            item.setOnClickListener(v -> {
+                if (!active) showLibrary(toLibrary);
+            });
+            tabs.addView(item, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        }
     }
 
     // --- installed mods ---------------------------------------------------------------------------
@@ -246,7 +360,8 @@ final class ModsPage {
         // In the game's menu (remove null) a mod is not removed: the game reads its textures while it runs.
         if (remove != null) {
             sheet.action(Tr.t("Remove"), null, false, true, () -> new Sheet(activity, Tr.t("Remove ") + mf.name + "?",
-                    Tr.t("Its files are deleted from SB3Utage/Mods. You can install it again later."))
+                    mf.reserved() ? Tr.t("Its files are deleted from this phone. You can download it again from the Mod Library.")
+                            : Tr.t("Its files are deleted from SB3Utage/Mods. You can install it again later."))
                     .action(Tr.t("Remove"), null, true, true, remove)
                     .action(Tr.t("Cancel"), null, false, false, null)
                     .show());
@@ -278,17 +393,13 @@ final class ModsPage {
         for (Mods.Entry e : plan.entries) installed.put(e.mod.id, e.mod);
         final List<View> found = new ArrayList<>();
         final Map<String, String> offered = new LinkedHashMap<>();  // id -> version offered from the phone
-        for (Map.Entry<File, ModPackage.Manifest> e : local.entrySet()) {
-            final ModPackage.Manifest mf = e.getValue();
-            final Mods.Installed have = installed.get(mf.id);
-            if (have != null && ModPackage.compareVersions(mf.version, have.version()) <= 0) continue;
-            final String known = offered.get(mf.id);
-            if (known != null && ModPackage.compareVersions(mf.version, known) <= 0) continue;
-            offered.put(mf.id, mf.version);
-            final File file = e.getKey();
-            found.add(availableRow(mf.name, mf.version, mf.author, mf.description,
-                    (have != null ? Tr.t("Update · ") : "") + Tr.t("On this phone: ") + file.getName(),
-                    () -> confirmFile(file, mf)));
+        for (ModIndex.Pack p : local) {  // the newest of each mod
+            final Mods.Installed have = installed.get(p.id);
+            if (have != null && ModPackage.compareVersions(p.version, have.version()) <= 0) continue;
+            offered.put(p.id, p.version);
+            found.add(availableRow(p.name, p.version, p.author, p.description,
+                    (have != null ? Tr.t("Update · ") : "") + Tr.t("On this phone: ") + p.file.getName(),
+                    () -> confirmFile(p)));
         }
         for (PatchCatalog.OnlineMod m : PatchCatalog.mods(online)) {
             final Mods.Installed have = installed.get(m.id);
@@ -346,8 +457,8 @@ final class ModsPage {
                 file -> file.getName().toLowerCase(Locale.ROOT).endsWith(Mods.EXTENSION),
                 Tr.t("No folders or .sb3umod files here."), file -> new Thread(() -> {
                     try {
-                        final ModPackage.Manifest mf = Mods.read(file);
-                        main.post(() -> confirmFile(file, mf));
+                        final ModIndex.Pack pack = ModIndex.Pack.of(file, Mods.read(file));
+                        main.post(() -> confirmFile(pack));
                     } catch (IOException e) {
                         main.post(() -> LogShare.errorSheet(activity, Tr.t("Can't use this file"), e.getMessage(),
                                 file.getPath(), e).show());
@@ -355,7 +466,7 @@ final class ModsPage {
                 }, "mod-read").start());
     }
 
-    private void confirmFile(File file, ModPackage.Manifest mf) {
+    private void confirmFile(ModIndex.Pack mf) {
         final Mods.Installed have = Mods.installed(mf.id);
         final StringBuilder about = new StringBuilder();
         if (!mf.author.isEmpty()) about.append(Tr.t("by ")).append(mf.author);
@@ -371,7 +482,8 @@ final class ModsPage {
             sheet.warning(String.format(Tr.t("Needs SB3Utage %s or newer."), mf.appMin),
                     Tr.t("It installs, but stays off until the app is updated."));
         }
-        sheet.action(Tr.t("Install"), null, true, false, () -> install(file, null))
+        if (mf.heavy > 0) LibraryPage.heavyWarning(sheet, mf.heavy);
+        sheet.action(Tr.t("Install"), null, true, false, () -> install(mf.file, null))
                 .action(Tr.t("Cancel"), null, false, false, null)
                 .show();
     }
@@ -380,7 +492,12 @@ final class ModsPage {
         install(null, m);
     }
 
-    /** Installs `file`, or downloads `online` and installs it, with progress; the mod goes on top, ticked. */
+    /** A library mod: downloaded, its size and SHA-256 checked, installed as any other (Mods.download). */
+    void installFromLibrary(PatchCatalog.OnlineMod m) {
+        if (!busy) install(null, m);
+    }
+
+    /** Installs `file`, or downloads `online` and installs it, with progress; a new mod goes on top, ticked. */
     private void install(File file, PatchCatalog.OnlineMod online) {
         activity.endGame();
         final ProgressBar bar = progressBar(activity);
@@ -408,8 +525,11 @@ final class ModsPage {
             String failure = null;
             Throwable cause = null;
             Mods.Installed done = null;
+            boolean isOn = false;
             try {
                 if (online != null) {
+                    if (online.claimUrl != null) online.url = ModLibrary.claim(activity, online);
+                    if (online.appOnlyIndex != null) ModLibrary.appLink(activity, online);
                     done = Mods.download(online, (got, total) -> main.post(() -> {
                         if (cancel.get()) return;
                         bar.setIndeterminate(total <= 0);
@@ -420,7 +540,7 @@ final class ModsPage {
                     main.post(() -> label.setText(Tr.t("Checking the mod…")));
                     done = Mods.install(file);
                 }
-                if (done != null) Mods.addOnTop(settings, done.id);
+                if (done != null) isOn = Mods.addOnTop(settings, done.id);
             } catch (IOException e) {
                 failure = e.getMessage() != null ? e.getMessage() : e.toString();
                 cause = e;
@@ -431,6 +551,7 @@ final class ModsPage {
             final String error = failure;
             final Throwable why = cause;
             final Mods.Installed installed = done;
+            final boolean on = isOn;
             main.post(() -> {
                 busy = false;
                 activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -441,7 +562,8 @@ final class ModsPage {
                     LogShare.errorSheet(activity, Tr.t("The mod couldn't be installed"), error,
                             file != null ? file.getPath() : online.url, why).show();
                 } else if (installed != null) {
-                    Toast.makeText(activity, installed.name() + Tr.t(" is installed and on."), Toast.LENGTH_LONG).show();
+                    Toast.makeText(activity, on ? installed.name() + Tr.t(" is installed and on.")
+                            : Tr.t("Installed: ") + installed.name() + " v" + installed.version(), Toast.LENGTH_LONG).show();
                 } else if (cancel.get()) {
                     Toast.makeText(activity, Tr.t("Stopped. Install again to carry on."), Toast.LENGTH_LONG).show();
                 }
@@ -456,18 +578,29 @@ final class ModsPage {
      * runs `then`. A failure starts the game without mods and says why; Start Without Mods skips it this once.
      */
     static void prepare(LauncherActivity activity, AppSettings settings, Runnable then) {
-        final boolean needed;
-        try {
-            needed = AppFiles.hasFileAccess(activity) && Mods.needsBuild(activity, settings);
-        } catch (RuntimeException e) {
-            ErrorLog.write(activity, "Could not read the mods", null, e);
+        if (!AppFiles.hasFileAccess(activity)) {
             then.run();
             return;
         }
-        if (!needed) {
-            then.run();
-            return;
-        }
+        final Handler main = new Handler(Looper.getMainLooper());
+        new Thread(() -> {  // the mods' files and the layer's list: not on the UI thread
+            boolean needed = false;
+            try {
+                needed = Mods.needsBuild(activity, settings);
+            } catch (RuntimeException e) {
+                ErrorLog.write(activity, "Could not read the mods", null, e);
+            }
+            final boolean merge = needed;
+            main.post(() -> {
+                if (activity.isFinishing()) return;  // closed meanwhile
+                if (merge) merge(activity, settings, then);
+                else then.run();
+            });
+        }, "mods-check").start();
+    }
+
+    /** prepare(), when there is something to merge. */
+    private static void merge(LauncherActivity activity, AppSettings settings, Runnable then) {
         final Handler main = new Handler(Looper.getMainLooper());
         final ProgressBar bar = progressBar(activity);
         final TextView label = Ui.text(activity, Tr.t("Checking your game file…"), 14, Ui.SECONDARY);
@@ -476,9 +609,12 @@ final class ModsPage {
         box.addView(bar, Ui.matchWidth(Ui.dp(activity, 4)));
         box.addView(label, Ui.matchWidth(Ui.dp(activity, 6)));
         final AtomicBoolean cancel = new AtomicBoolean();
-        final Sheet sheet = new Sheet(activity, Tr.t("Preparing mods"), Tr.t("Done once after the mods or the patch "
-                + "change; the next starts are quick.")).view(box).cancelable(false);
-        sheet.actionStay(Tr.t("Start Without Mods"), false, button -> {
+        final boolean session = CoopFollow.mods(activity) != null;  // player 1's, for a co-op session
+        final Sheet sheet = new Sheet(activity, session ? Tr.t("Preparing player 1's mods") : Tr.t("Preparing mods"),
+                session ? Tr.t("For this co-op session only. Your own list doesn't change.")
+                        : Tr.t("Done once after the mods or the patch change; the next starts are quick."))
+                .view(box).cancelable(false);
+        sheet.actionStay(session ? Tr.t("Cancel") : Tr.t("Start Without Mods"), false, button -> {
             cancel.set(true);
             button.setText(Tr.t("Stopping…"));
         });
@@ -501,12 +637,28 @@ final class ModsPage {
                 failure = e.toString();
                 ErrorLog.write(activity, "Could not prepare the mods", failure, e);
             }
-            if (failure != null || cancel.get()) Mods.skipOnce(settings);
+            // Player 1's mods couldn't be prepared: back to the player's own, not into the room without any.
+            final CoopFollow follow = session && (failure != null || cancel.get()) ? CoopFollow.read(activity) : null;
+            if (follow != null) follow.restore(activity);
+            else if (failure != null || cancel.get()) Mods.skipOnce(activity, settings);
             final String error = failure;
             final ModLayer.Result made = result;
             main.post(() -> {
                 activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 sheet.dismiss();
+                if (follow != null) {
+                    final Runnable own = () -> prepare(activity, settings, then);
+                    if (error == null) {
+                        own.run();
+                        return;
+                    }
+                    new Sheet(activity, Tr.t("Player 1's mods couldn't be prepared"), error + "\n\n"
+                            + Tr.t("The game starts with your own mods."))
+                            .action(Tr.t("OK"), null, true, false, own)
+                            .onCancel(own)
+                            .show();
+                    return;
+                }
                 if (error != null) {
                     new Sheet(activity, Tr.t("Mods are off for this start"), error)
                             .action(Tr.t("Play"), null, true, false, then)

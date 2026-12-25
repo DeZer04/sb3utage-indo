@@ -134,11 +134,20 @@ checked-shield, fire-dash, explosion-rays, shouting, eye-target, crosshair, paus
 house, converted to absolute path data in
 `app/src/main/java/io/github/dezer04/sb3utage/TouchGlyphs.java`; the shapes are unchanged.
 
-### Roboto Medium - Apache-2.0
+### Fonts: Roboto Medium - Apache-2.0, Shippori Mincho B1 and Noto Sans SC - SIL OFL 1.1
 
 Roboto by Google, <https://fonts.google.com/specimen/Roboto>, licensed under the Apache License 2.0
 (<https://www.apache.org/licenses/LICENSE-2.0>). `app/src/main/assets/fonts/Roboto-Medium.ttf` is the
 unmodified copy shipped in Dear ImGui's `misc/fonts`; the performance overlay draws its text with it.
+
+Shippori Mincho B1 by FONTDASU, <https://fonts.google.com/specimen/Shippori+Mincho+B1>, licensed under the SIL
+Open Font License 1.1 (`app/src/main/assets/licenses/OFL-ShipporiMinchoB1.txt`). `app/src/main/res/font/sb3_display.ttf`
+is a subset of it; the launcher's titles use it.
+
+Noto Sans SC Bold by Google and Adobe, <https://fonts.google.com/noto/specimen/Noto+Sans+SC>, licensed under the SIL
+Open Font License 1.1 (copyright 2014-2021 Adobe, with Reserved Font Name 'Source'; the licence's text is in
+`app/src/main/assets/licenses/OFL-ShipporiMinchoB1.txt`). `runtime/src/hle/utage_own_ougi.inc` holds three of its
+characters (壱 弐 参) as 48x48 pictures; the game's display of the chosen 固有奥義 draws them. The font is not included.
 
 ### Feather icons - MIT
 

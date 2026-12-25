@@ -56,7 +56,7 @@ final class HomePage {
     /** After a failed fetch: told when the phone is online again (watchNetwork), so the list is asked at once. */
     private ConnectivityManager.NetworkCallback networkWatch;
     private long lastOnlineAsk;
-    private boolean busy;
+    private boolean busy, listed;
     private String fileName, fileSize;
 
     HomePage(LauncherActivity activity, AppSettings settings, Runnable changed) {
@@ -89,6 +89,37 @@ final class HomePage {
     /** The Mods tab. */
     View modsView() { return mods.view(); }
 
+    /** A share link: the Library at this mod. */
+    void openMod(String id) { mods.openShared(id); }
+    /** The Library, at the mod `id` when it isn't "". */
+    void openLibrary(String id) { mods.openLibrary(id); }
+
+    /** The patches were read at least once (before that patchName says nothing). */
+    boolean listed() { return listed; }
+
+    /** The patch in use, or null: none. */
+    String patchName() {
+        final PatchCatalog.Choice active = activeChoice();
+        return active != null ? active.name : null;
+    }
+
+    /** The patch in use has a newer version to install. */
+    boolean patchUpdate() {
+        final PatchCatalog.Choice active = activeChoice();
+        return active != null && active.installable();
+    }
+
+    /** The ticked mods; -1 while the installed ones are still being read. */
+    int modsOn() {
+        if (!Mods.ready()) return -1;
+        int on = 0;
+        if (AppFiles.hasFileAccess(activity)) for (Mods.Entry e : Mods.load(settings)) if (e.on) ++on;
+        return on;
+    }
+
+    /** Installed mods with a newer version in the library. */
+    int modUpdates() { return mods.updates(); }
+
     /** A patch or a mod is being downloaded or installed: the game must not start. */
     boolean busy() { return busy || mods.busy(); }
 
@@ -99,6 +130,7 @@ final class HomePage {
         if (askOnline) lastOnlineAsk = android.os.SystemClock.elapsedRealtime();
         mods.reload();
         new Thread(() -> {
+            Mods.warm();  // Mods.ready: the Play page's chip counts the ticked ones
             final List<PatchCatalog.Choice> local = PatchCatalog.local();
             describeGameFile();
             main.post(() -> show(local));
@@ -166,11 +198,14 @@ final class HomePage {
         if (activity.isFinishing()) return;
         PatchCatalog.merge(found, online);
         choices = found;
+        listed = true;
         showGame();
         showPatches();
         // The mods' rows say what the patch in use does to them, and the online list has mods too.
         mods.online(online, onlineFailed, onlineDone);
         mods.show();
+        changed.run();  // the Play page's chips and steps
+        if (forRoom) offerForRoom();
     }
 
     // --- the game ------------------------------------------------------------------------------
@@ -220,8 +255,7 @@ final class HomePage {
         gameRows.addView(infoRow(Tr.t("Patch"), active != null ? label(active.installed)
                 : Tr.t("None (original Japanese)"), null));
         if (AppFiles.hasFileAccess(activity)) {
-            int on = 0;
-            for (Mods.Entry e : Mods.load(settings)) if (e.on) ++on;
+            final int on = Mods.on(settings);
             gameRows.addView(infoRow(Tr.t("Mods"), on == 0 ? Tr.t("None") : String.format(Locale.ROOT,
                     Tr.t("%d on"), on), null));
         }
@@ -405,6 +439,7 @@ final class HomePage {
     /** Plays with patch `id` ("" none) from the next start; a game waiting in the background ends. */
     private void use(String id) {
         activity.endGame();
+        CoopFollow.forget(activity);  // the player's own choice from now on
         settings.setActivePatch(id);
         selected = null;
         reload();
@@ -588,11 +623,68 @@ final class HomePage {
                     failed.show();
                 } else if (cancel.get()) {
                     Toast.makeText(activity, Tr.t("Stopped. Install again to carry on."), Toast.LENGTH_LONG).show();
-                } else if (done != null) {
+                } else if (done != null && !installedForRoom(done)) {
                     Toast.makeText(activity, done.name + Tr.t(" is installed and in use."), Toast.LENGTH_LONG).show();
                 }
             });
         }, "patch-install").start();
+    }
+
+    // --- player 1's patch, for co-op (CoopFollow) ------------------------------------------------
+
+    private boolean forRoom;  // player 1's patch is waited for in the list
+
+    /** The co-op window sent the player here: player 1's patch chosen as soon as the list has it. */
+    void installForRoom() {
+        forRoom = CoopFollow.installing(activity) != null;
+    }
+
+    private void offerForRoom() {
+        final CoopFollow follow = CoopFollow.installing(activity);
+        PatchCatalog.Choice found = null;
+        for (PatchCatalog.Choice c : choices) if (follow != null && c.id.equals(follow.id)) found = c;
+        if (follow != null && found == null && !onlineDone) return;  // the online list is still to come
+        forRoom = false;
+        if (follow == null) return;
+        if (found == null) {
+            CoopFollow.forget(activity);
+            message(Tr.t("Player 1's patch isn't in the list"), Tr.t("Player 1 plays with \"{patch}\" version {version}. It can't be "
+                    + "installed from here: ask player 1 for their .patch file, or choose the same patch on both phones.")
+                    .replace("{patch}", follow.id).replace("{version}", follow.version));
+            return;
+        }
+        selected = follow.id;
+        showPatches();
+        new Sheet(activity, Tr.t("Player 1's patch"), Tr.t("Player 1 plays with {patch} version {version}. Install it below: the app "
+                + "then starts the game and goes back to the room by itself. Player 1 keeps the room open meanwhile.")
+                .replace("{patch}", found.name).replace("{version}", follow.version))
+                .action(Tr.t("OK"), null, true, false, null)
+                .action(Tr.t("Cancel"), null, false, false, () -> CoopFollow.forget(activity))
+                .show();
+    }
+
+    /** After an installation: back to the room when it was player 1's patch. False: an ordinary one. */
+    private boolean installedForRoom(GamePatch.Info done) {
+        final CoopFollow follow = CoopFollow.installing(activity);
+        if (follow == null || !follow.id.equals(done.id)) {
+            CoopFollow.forget(activity);
+            return false;
+        }
+        final GamePatch.Info now = GamePatch.installed(done.id);
+        if (now == null || !follow.version.equals(now.version)) {
+            // The list only has the newest version. An update of the player's own patch stays; another one was only for the room.
+            follow.restore(activity);
+            reload();
+            changed.run();
+            message(Tr.t("The versions still differ"), Tr.t("Player 1 has version {theirs}, this phone now has {ours}. Both players need "
+                    + "the same one: ask player 1 to update the patch too.").replace("{theirs}", follow.version)
+                    .replace("{ours}", now != null ? now.version : "?"));
+            return true;
+        }
+        follow.state(activity, CoopFollow.JOIN);
+        Toast.makeText(activity, Tr.t("Going back to the room…"), Toast.LENGTH_LONG).show();
+        activity.playForRoom();
+        return true;
     }
 
     // --- views ---------------------------------------------------------------------------------

@@ -5,7 +5,27 @@
 // Blend Mode
 // ============================================================================
 
+// The game keeps the logic operation (0..15) in a byte of its blend state. The roster's soft layers put their mark there
+// (utage_roster.cpp SoftDrawHook): this is the moment the recorded draw commands are played, right before the layer's draw.
+extern "C" void aurora_gx_set_soft_edge(uint32_t mark);
+
+static uint32_t s_softMark = 0;
+
+// A model comes next. Its material sets the blend mode in a display list, not below, so the mark of the layer before it would stay.
+extern "C" bool GXEndSoftEdge() {
+    if (s_softMark == 0) return false;
+    s_softMark = 0;
+    aurora_gx_set_soft_edge(0);
+    return true;
+}
+
 extern "C" void GX__SetBlendMode_8017277c(uint32_t t, uint32_t s, uint32_t d, uint32_t op) {
+    const uint32_t mark = op > 15u ? op : 0u;
+    if (mark != s_softMark) {
+        s_softMark = mark;
+        aurora_gx_set_soft_edge(mark);
+    }
+    if (mark != 0) op = 0;
     GXSetBlendMode(static_cast<GXBlendMode>(t), static_cast<GXBlendFactor>(s),
                    static_cast<GXBlendFactor>(d), static_cast<GXLogicOp>(op));
 }

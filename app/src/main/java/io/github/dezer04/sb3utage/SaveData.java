@@ -35,6 +35,18 @@ final class SaveData {
     private static final String SAVE = "share/save_h.bin";
     private static final String SAVE_NAME = "save_h.bin";
     private static final String BANNER = "banner.bin";
+    /** The extra characters' progress, beside the save (runtime utage_roster.cpp); only there once one was played. */
+    private static final String ROSTER = "share/roster_h.bin";
+    private static final String ROSTER_NAME = "roster_h.bin";
+    /**
+     * roster_h.bin on its way (runtime roster_side.h): written whole just before the game's save takes its place, renamed
+     * just after. It is there for that moment, or when the app was closed in it; then the save it names says whether it counts.
+     */
+    private static final String ROSTER_NEW = "share/roster_h.bin.new";
+    /** Its entry with the print of that save. */
+    private static final String SAVE_MARK = "save#";
+    /** What a backup holds, under data/. */
+    private static final String[] FILES = {SAVE, ROSTER, BANNER};
     /** save_h.bin is always this size: the game creates it whole. */
     private static final int SAVE_SIZE = 81920;
     /** Back Up's file name, before its date. */
@@ -150,7 +162,9 @@ final class SaveData {
     static File latestBackup(Context context) {
         final File[] all = backupDir(context).listFiles((d, name) -> name.startsWith("before-import-"));
         if (all == null || all.length == 0) return null;
-        Arrays.sort(all, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+        // The same time (storage that keeps whole seconds): by name, the session's save (SESSION_BACKUP) first.
+        Arrays.sort(all, (a, b) -> a.lastModified() != b.lastModified()
+                ? Long.compare(b.lastModified(), a.lastModified()) : b.getName().compareTo(a.getName()));
         return all[0];
     }
 
@@ -191,9 +205,13 @@ final class SaveData {
             final File dir = saveDir(activity);
             try {
                 Thread.sleep(600);  // let the ended game's process go before its files are removed
-                if (!new File(dir, SAVE).isFile()) throw new IOException(Tr.t("There is no save yet."));
+                if (!new File(dir, SAVE).isFile() && sessionDir(activity) == null) {
+                    throw new IOException(Tr.t("There is no save yet."));
+                }
                 backUpBeforeImport(activity, dir);
-                for (String path : new String[] {SAVE, BANNER}) {
+                endSession(activity);
+                finishSave(dir);
+                for (String path : FILES) {
                     final File file = new File(dir, path);
                     if (file.isFile() && !file.delete()) throw new IOException("cannot delete " + file);
                 }
@@ -223,6 +241,8 @@ final class SaveData {
     private static void run(Activity activity, boolean export, Uri uri, String shownPath, Runnable endGame,
                             Runnable done) {
         if (!export && endGame != null) endGame.run();
+        // Undo Last Import goes through the same import, from its cache copy.
+        final boolean restore = !export && "undo-import.zip".equals(uri.getLastPathSegment());
         new Thread(() -> {
             String error;
             Throwable cause = null;
@@ -231,7 +251,7 @@ final class SaveData {
                     export(activity, uri);
                 } else {
                     Thread.sleep(600);  // let the ended game's process go before its files are replaced
-                    importFrom(activity, uri);
+                    importFrom(activity, uri, true, restore);
                 }
                 error = null;
             } catch (Exception e) {
@@ -241,8 +261,6 @@ final class SaveData {
             }
             final String failure = error;
             final Throwable why = cause;
-            // Undo Last Import goes through the same import, from its cache copy.
-            final boolean restore = !export && "undo-import.zip".equals(uri.getLastPathSegment());
             activity.runOnUiThread(() -> {
                 final String title = failure == null
                         ? (export ? Tr.t("Save backed up") : restore ? Tr.t("Save restored") : Tr.t("Save imported"))
@@ -291,7 +309,9 @@ final class SaveData {
             final File dir = saveDir(context);
             final File save = new File(dir, SAVE);
             if (!save.isFile() || save.length() != SAVE_SIZE) return;
-            if (copy.isFile() && copy.lastModified() >= save.lastModified()) return;
+            // The game writes both at a save; the extra characters' file comes first.
+            final long newest = Math.max(save.lastModified(), new File(dir, ROSTER).lastModified());
+            if (copy.isFile() && copy.lastModified() >= newest) return;
             final File parent = copy.getParentFile();
             if (parent == null || (!parent.isDirectory() && !parent.mkdirs())) return;
             final File tmp = new File(parent, AUTO_COPY + ".tmp");
@@ -317,7 +337,7 @@ final class SaveData {
             if (hasSave(context)) return false;
             final File copy = autoCopy();
             if (copy == null || !copy.isFile()) return false;
-            importFrom(context, Uri.fromFile(copy));
+            importFrom(context, Uri.fromFile(copy), false, false);
             Log.i(TAG, "save restored from " + copy);
             return true;
         } catch (Exception e) {
@@ -326,24 +346,93 @@ final class SaveData {
         }
     }
 
-    /** save_h.bin (and banner.bin when there) as a .zip at their own names. */
+    /** save_h.bin (and roster_h.bin, banner.bin when there) as a .zip at their own names. */
     private static void zipSave(File dir, OutputStream out) throws IOException {
+        final byte[][] pair = readPair(dir);
         try (ZipOutputStream zip = new ZipOutputStream(out)) {
-            for (String path : new String[] {SAVE, BANNER}) {
+            for (String path : FILES) {
                 final File file = new File(dir, path);
-                if (!file.isFile()) continue;
+                final byte[] bytes = path.equals(SAVE) ? pair[0] : path.equals(ROSTER) ? pair[1] : bytesOf(file);
+                if (bytes == null) continue;
                 zip.putNextEntry(new ZipEntry(file.getName()));
-                try (InputStream in = new FileInputStream(file)) {
-                    copy(in, zip);
-                }
+                zip.write(bytes);
                 zip.closeEntry();
             }
         }
     }
 
-    /** A .zip from Back Up (or any .zip with save_h.bin in it), or a bare save_h.bin. */
-    private static void importFrom(Context context, Uri uri) throws IOException {
-        byte[] save = null, banner = null;
+    /**
+     * The save and the extra characters' progress that belongs to it (null when there is none), also while the game writes
+     * them (the automatic copy when it leaves the screen) or after it was closed in between: read again until neither the
+     * save nor the .new changed meanwhile.
+     */
+    private static byte[][] readPair(File dir) throws IOException {
+        for (int i = 0; ; ++i) {
+            final byte[] fresh = bytesOf(new File(dir, ROSTER_NEW)), save = bytesOf(new File(dir, SAVE));
+            final byte[] roster = bytesOf(new File(dir, ROSTER));
+            if (save != null && Arrays.equals(fresh, bytesOf(new File(dir, ROSTER_NEW))) && Arrays.equals(save, bytesOf(new File(dir, SAVE)))) {
+                return new byte[][] {save, fresh != null && belongsTo(fresh, save) ? fresh : roster};
+            }
+            if (i >= 100) throw new IOException("cannot read " + dir);  // 5 s: a save takes well under one
+            try {
+                Thread.sleep(50);
+            } catch (InterruptedException e) {
+                throw new IOException(e);
+            }
+        }
+    }
+
+    /** With the game closed: the save it was writing is finished or its leftover removed, as its next start does it. */
+    private static void finishSave(File dir) throws IOException {
+        final File fresh = new File(dir, ROSTER_NEW), roster = new File(dir, ROSTER);
+        final byte[] mine = bytesOf(fresh);
+        if (mine == null) return;
+        final byte[] save = bytesOf(new File(dir, SAVE));
+        final boolean done = save != null && belongsTo(mine, save) ? fresh.renameTo(roster) : fresh.delete();
+        if (!done) throw new IOException("cannot replace " + roster);
+    }
+
+    /** Whether the side file names this save: FNV-1a, 64 bits, of its bytes (runtime roster_side.h Print). */
+    private static boolean belongsTo(byte[] roster, byte[] save) {
+        if (!isRoster(roster)) return false;
+        long print = 0xCBF29CE484222325L;
+        for (byte b : save) print = (print ^ (b & 0xff)) * 0x100000001B3L;
+        final int count = be32(roster, 8);
+        int at = 12;
+        for (int i = 0; i < count; ++i) {
+            final int key = (roster[at] & 0xff) << 8 | (roster[at + 1] & 0xff);
+            final String name = new String(roster, at + 2, key, java.nio.charset.StandardCharsets.UTF_8);
+            at += 2 + key;
+            final int size = be32(roster, at);
+            at += 4;
+            if (name.equals(SAVE_MARK)) {
+                return size == 8 && be32(roster, at) == (int) (print >>> 32) && be32(roster, at + 4) == (int) print;
+            }
+            at += size;
+        }
+        return false;
+    }
+
+    /** A file's bytes, null when it isn't there. */
+    private static byte[] bytesOf(File file) throws IOException {
+        if (!file.isFile()) return null;
+        try (InputStream in = new FileInputStream(file)) {
+            return readAll(in);
+        } catch (java.io.FileNotFoundException e) {
+            if (file.isFile()) throw e;
+            return null;  // it took its place just now
+        }
+    }
+
+    /**
+     * A .zip from Back Up (or any .zip with save_h.bin in it), or a bare save_h.bin. The extra characters' progress comes
+     * with it when the .zip has it; from an older backup, or a Wii's save, theirs on this phone stays. `asked`: by the
+     * player (not autoRestore), so what it replaces is backed up and an unfinished session's save won't come over it.
+     * `undo`: the state before an import comes back whole: when no extra character had been played then, the progress
+     * that the import brought goes again.
+     */
+    private static void importFrom(Context context, Uri uri, boolean asked, boolean undo) throws IOException {
+        byte[] save = null, banner = null, roster = null;
         try (InputStream raw = context.getContentResolver().openInputStream(uri)) {
             if (raw == null) throw new IOException("cannot read " + uri);
             final byte[] head = new byte[4];
@@ -358,6 +447,7 @@ final class SaveData {
                         if (entry.isDirectory()) continue;
                         if (name.equals(SAVE_NAME)) save = readAll(zip);
                         else if (name.equals(BANNER)) banner = readAll(zip);
+                        else if (name.equals(ROSTER_NAME)) roster = readAll(zip);
                         else if (name.equalsIgnoreCase("data.bin") && save == null) save = readAll(zip);
                     }
                 }
@@ -381,7 +471,11 @@ final class SaveData {
         }
 
         final File dir = saveDir(context);
-        if (new File(dir, SAVE).isFile()) backUpBeforeImport(context, dir);
+        if (asked) {
+            backUpBeforeImport(context, dir);
+            endSession(context);
+        }
+        finishSave(dir);
         final File saveFile = new File(dir, SAVE);
         final File saveParent = saveFile.getParentFile();
         if (saveParent != null && !saveParent.isDirectory() && !saveParent.mkdirs()) {
@@ -389,6 +483,36 @@ final class SaveData {
         }
         write(saveFile, save);
         if (banner != null) write(new File(dir, BANNER), banner);
+        final File rosterFile = new File(dir, ROSTER);
+        if (roster != null && isRoster(roster)) write(rosterFile, roster);
+        else if (roster != null) Log.w(TAG, "the backup's roster_h.bin is damaged: left out");
+        else if (undo && rosterFile.isFile() && !rosterFile.delete()) throw new IOException("cannot delete " + rosterFile);
+    }
+
+    /**
+     * Whether `d` is a whole roster_h.bin (runtime utage_roster.cpp WriteSide): "SB3R", version 1, a count, then per entry
+     * a key and its bytes, each with its length, to the end of the file or to the sums behind them (roster_side.h: "SUMS",
+     * the count, a number for each entry, then the print of everything before), which have to fit.
+     */
+    static boolean isRoster(byte[] d) {
+        if (d.length < 12 || d[0] != 'S' || d[1] != 'B' || d[2] != '3' || d[3] != 'R' || be32(d, 4) != 1) return false;
+        final int count = be32(d, 8);
+        int at = 12;
+        for (int i = 0; i < count; ++i) {
+            if (at + 2 > d.length) return false;
+            at += 2 + ((d[at] & 0xff) << 8 | (d[at + 1] & 0xff));
+            if (at + 4 > d.length) return false;
+            final int size = be32(d, at);
+            at += 4;
+            if (size < 0 || size > d.length - at) return false;
+            at += size;
+        }
+        if (count < 0) return false;
+        if (at == d.length) return true;  // of an app before the sums
+        if (d.length - at != 16 + 4L * count || d[at] != 'S' || d[at + 1] != 'U' || d[at + 2] != 'M' || d[at + 3] != 'S' || be32(d, at + 4) != count) return false;
+        long print = 0xCBF29CE484222325L;
+        for (int i = 0; i < at; ++i) print = (print ^ (d[i] & 0xff)) * 0x100000001B3L;
+        return (((long) be32(d, d.length - 8)) << 32 | (be32(d, d.length - 4) & 0xffffffffL)) == print;
     }
 
     // Wii SD export (Data Management > copy to SD, or Dolphin's Export Wii Save): private/wii/title/S3HJ/data.bin.
@@ -448,11 +572,61 @@ final class SaveData {
         return ((b[off] & 0xff) << 24) | ((b[off + 1] & 0xff) << 16) | ((b[off + 2] & 0xff) << 8) | (b[off + 3] & 0xff);
     }
 
+    // --- a co-op session whose host closed the game in the middle ------------------------------------
+
+    /** The end of the name of the backup made of such a session's save: after ".zip" in the order of names. */
+    private static final String SESSION_BACKUP = "_coop.zip";
+
+    /**
+     * Its save, played on a copy (runtime netplay_start.cpp): at its next start the game puts it over the player's own,
+     * told by the file .host (RecoverHostSave). The data/ folder it is in, or null.
+     */
+    private static File sessionDir(Context context) {
+        final File nand = new File(AppFiles.dataDir(context), "Netplay/SessionNAND");
+        final File dir = new File(nand, TITLE.substring("NAND/".length()));
+        return new File(nand, ".host").isFile() && new File(dir, SAVE).length() == SAVE_SIZE ? dir : null;
+    }
+
+    /** That session is over: its save does not come back over the one the player chose. Backed up before. */
+    private static void endSession(Context context) throws IOException {
+        for (String name : new String[] {"SessionNAND/.host", "session.txt"}) {
+            final File file = new File(AppFiles.dataDir(context), "Netplay/" + name);
+            if (file.isFile() && !file.delete()) throw new IOException("cannot delete " + file);
+        }
+    }
+
+    /**
+     * "before-import-", the date and the time: a second no backup has yet, so that two imports in a row keep both. Those of
+     * older versions, named by the minute, come before it in the order of names too.
+     */
+    private static String backupName(File backups) {
+        final SimpleDateFormat form = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT);
+        for (long time = System.currentTimeMillis(); ; time += 1000) {
+            final String name = "before-import-" + form.format(new Date(time));
+            if (!new File(backups, name + ".zip").exists() && !new File(backups, name + SESSION_BACKUP).exists()) return name;
+        }
+    }
+
+    /**
+     * The save in use, and after it the one of a session closed in the middle: the later of the two, which the game would
+     * have gone on from, so Undo Last Import brings that one back.
+     */
     private static void backUpBeforeImport(Context context, File dir) throws IOException {
+        final File session = sessionDir(context);
+        final boolean own = new File(dir, SAVE).isFile();
+        if (!own && session == null) return;
         final File backups = backupDir(context);
         if (!backups.isDirectory() && !backups.mkdirs()) throw new IOException("cannot create " + backups);
-        try (OutputStream out = new FileOutputStream(new File(backups, "before-import-" + stamp() + ".zip"))) {
-            zipSave(dir, out);
+        final String start = backupName(backups);
+        if (own) {
+            try (OutputStream out = new FileOutputStream(new File(backups, start + ".zip"))) {
+                zipSave(dir, out);
+            }
+        }
+        if (session != null) {
+            try (OutputStream out = new FileOutputStream(new File(backups, start + SESSION_BACKUP))) {
+                zipSave(session, out);
+            }
         }
         final File[] old = backups.listFiles((d, name) -> name.startsWith("before-import-"));
         if (old != null && old.length > KEEP_BACKUPS) {

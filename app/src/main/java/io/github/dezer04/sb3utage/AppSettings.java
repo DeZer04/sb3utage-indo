@@ -329,6 +329,9 @@ final class AppSettings {
     int renderFrameskip() { return Math.max(0, Math.min(4, prefs.getInt("render_frameskip", 0))); }
     void setRenderFrameskip(int skip) { prefs.edit().putInt("render_frameskip", skip).commit(); }
     void setCutscene60(boolean on) { prefs.edit().putBoolean("cutscene_60", on).commit(); }
+    /** Talk Box with 2 Players: the battle HUD's talk box left out of 2-player battles (the default). */
+    boolean hideTalk2p() { return prefs.getBoolean("hide_talk_2p", true); }
+    void setHideTalk2p(boolean hide) { prefs.edit().putBoolean("hide_talk_2p", hide).commit(); }
     /** Game Speed (Settings > Performance): battles and menus at this many percent of normal. */
     static final int[] GAME_SPEEDS = {100, 110, 125, 150, 175, 200};
     int gameSpeedIndex() {
@@ -369,6 +372,10 @@ final class AppSettings {
     void setOfferedUpdate(String version) { prefs.edit().putString("offered_update", version).apply(); }
     void setAutoUpdate(boolean on) { prefs.edit().putBoolean("auto_update", on).commit(); }
     /** Start Game Directly: the app icon opens the game, past the first page (LauncherActivity), off by default. */
+    /** The first page's steps are done: a patch is in use, or the game was started without one. */
+    boolean setupDone() { return prefs.getBoolean("setup_done", false); }
+    void setSetupDone() { if (!setupDone()) prefs.edit().putBoolean("setup_done", true).apply(); }
+
     boolean directStart() { return prefs.getBoolean("direct_start", false); }
     void setDirectStart(boolean on) { prefs.edit().putBoolean("direct_start", on).commit(); }
     /** The patch update ("id version") a direct start last offered: each one is offered once, as offeredUpdate. */
@@ -426,6 +433,12 @@ final class AppSettings {
     }
     void setActivePatch(String id) { prefs.edit().putString("active_patch", id).commit(); }
     void setTouchPlusPad(boolean on) { prefs.edit().putBoolean("touch_plus_pad", on).commit(); }
+    /** The game's own generals carry every learned 固有奥義 into the battle and switch them (from the next start). */
+    boolean ownOugi() { return prefs.getBoolean("own_ougi", false); }
+    void setOwnOugi(boolean on) { prefs.edit().putBoolean("own_ougi", on).commit(); }
+    /** A gamepad's D-pad switches a new character's 固有奥義 in battle instead of walking (virtual_remote.cpp). */
+    boolean dpadSwitch() { return prefs.getBoolean("dpad_switch", false); }
+    void setDpadSwitch(boolean on) { prefs.edit().putBoolean("dpad_switch", on).commit(); }
     void setRumble(int mode) { prefs.edit().putInt("rumble", mode).commit(); }
     void setHaptics(boolean on) { prefs.edit().putBoolean("haptics", on).commit(); }
     boolean touchCamera() { return prefs.getBoolean("touch_camera", false); }
@@ -580,6 +593,12 @@ final class AppSettings {
      */
     String mods() { return prefs.getString("mods", ""); }
     void setMods(String value) { prefs.edit().putString("mods", value).commit(); }
+    /** Whether the project's own characters were moved out of SB3Utage/Mods (Mods.moveOwn). */
+    boolean ownModsMoved() { return prefs.getBoolean("own_mods_moved", false); }
+    void setOwnModsMoved() { prefs.edit().putBoolean("own_mods_moved", true).commit(); }
+    /** The order the ticked mods are merged in, and which list it is for (Mods.mergeOrder). */
+    String modsOrder() { return prefs.getString("mods_order", ""); }
+    void setModsOrder(String value) { prefs.edit().putString("mods_order", value).commit(); }
     /** With custom textures: every texture the game uses goes to Textures/Dump, named for its replacement. */
     boolean dumpTextures() { return prefs.getBoolean("dump_textures", false); }
     void setDumpTextures(boolean on) { prefs.edit().putBoolean("dump_textures", on).commit(); }
@@ -616,6 +635,10 @@ final class AppSettings {
     /** The build whose release notes the player has seen ("" before the first). */
     String notesSeen() { return prefs.getString("notes_seen", ""); }
     void setNotesSeen(String build) { prefs.edit().putString("notes_seen", build).commit(); }
+
+    /** What Recommended for This Phone's Use Recommended changed, "key=value" a line, for its Undo ("" none). */
+    String recommendBackup() { return prefs.getString("recommend_backup", ""); }
+    void setRecommendBackup(String backup) { prefs.edit().putString("recommend_backup", backup).commit(); }
 
     /** Lowers the render resolution while the GPU holds the game back (the chosen one is the ceiling). */
     boolean dynamicResolution() { return prefs.getBoolean("dynamic_resolution", false); }

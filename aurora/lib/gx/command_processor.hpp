@@ -15,4 +15,10 @@ uint32_t process(const uint8_t* data, uint32_t size, bool bigEndian);
 bool submit_raw_draw(GXPrimitive prim, GXVtxFmt fmt, const uint8_t* vertices, uint16_t vtxCount,
                      uint32_t vertexBytes);
 
+// Puts the decoded GX state aside / back around aurora_gx_draw_pictures' draws (in stream order).
+namespace pictures {
+void begin();
+void end();
+} // namespace pictures
+
 } // namespace aurora::gx::fifo

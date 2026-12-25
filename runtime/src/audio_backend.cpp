@@ -1,4 +1,5 @@
 #include "audio_backend.h"
+#include "det_clock.h"
 
 #include "runtime_log.h"
 
@@ -15,6 +16,16 @@
 extern "C" void aurora_recorder_audio(const int16_t* frames, uint32_t count, uint32_t sampleRate);
 
 namespace {
+
+// Co-op runs the sound on the session's clock, so a session a little under full speed delivers a little too little of it
+// (alone, the sound follows real time). BASARA_AUDIO_LOCKSTEP=0: the cushion and the dead band of a game alone.
+bool LockstepSound() {
+    static const bool s_off = [] {
+        const char* e = std::getenv("BASARA_AUDIO_LOCKSTEP");
+        return e != nullptr && std::strcmp(e, "0") == 0;
+    }();
+    return !s_off && DetClock::Enabled();
+}
 
 // BASARA_AUDIO_STRETCH=0: push straight into SDL's queue (the old path, no time stretching).
 bool StretchWanted() {
@@ -545,6 +556,7 @@ bool AudioBackend::PushFramesLocked(const int16_t* frames, size_t frameCount) {
         LogLatencyLocked();
 #endif
         std::lock_guard<std::mutex> lock(m_stretchMutex);
+        m_stretcher.SetLockstep(LockstepSound());
         m_stretcher.Push(frames, frameCount);
         ++m_statPushes;
         m_statPushedBytes += static_cast<uint64_t>(lenBytes);

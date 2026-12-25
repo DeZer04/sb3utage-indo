@@ -30,6 +30,12 @@ constexpr float kLumpDecay = 0.995f;
 constexpr float kRegularLumps = 1.5f;
 constexpr float kPullDecay = 0.995f;
 constexpr float kTempoDeadBand = 0.12f;
+// Co-op (SetLockstep). With the dead band above, a session at 0.88-0.99x played at tempo 1, drained the cushion and went silent.
+constexpr float kLockCushionSeconds = 0.09f;
+constexpr float kLockSmoothing = 0.1f;
+constexpr float kLockFillGain = 0.35f;
+constexpr float kLockDeadBand = 0.01f;
+constexpr float kLockMinRestartRate = 0.7f;
 
 int16_t ToSample(float value) {
     return static_cast<int16_t>(std::clamp(std::lround(value), -32768L, 32767L));
@@ -162,7 +168,8 @@ bool AudioStretcher::MakeSegment() {
     // Between two bursts the backlog drains by about one burst whatever the speed, and a slow game
     // pushes bigger ones (several frames of audio at once): hold a deeper cushion when it runs slow.
     // 40 ms at full speed (less delay behind the picture), the old 60 once the game runs slow.
-    const float base = m_inputRate < 1.0f - kTempoDeadBand ? static_cast<float>(m_rate) * 0.06f
+    const float base = m_lockstep ? static_cast<float>(m_rate) * kLockCushionSeconds
+                       : m_inputRate < 1.0f - kTempoDeadBand ? static_cast<float>(m_rate) * 0.06f
                                                            : static_cast<float>(m_target);
     const int64_t cushion = std::min<int64_t>(
         m_maxBacklog / 2,
@@ -178,8 +185,10 @@ bool AudioStretcher::MakeSegment() {
             return false;
         }
         // The game is back (after a load, say): taken at full rate, and the average starts from here.
-        std::fill(m_rateHops.begin(), m_rateHops.end(), m_hop);
-        m_rateSum = m_hop * static_cast<int64_t>(m_rateHops.size());
+        if (!m_lockstep || m_inputRate < kLockMinRestartRate) {
+            std::fill(m_rateHops.begin(), m_rateHops.end(), m_hop);
+            m_rateSum = m_hop * static_cast<int64_t>(m_rateHops.size());
+        }
         m_avgBacklog = static_cast<float>(backlog);
         const int64_t c = static_cast<int64_t>(m_nominal);
         const size_t start = m_out.size();
@@ -217,9 +226,10 @@ bool AudioStretcher::MakeSegment() {
     // Tempo 1 only while that dip still clears the segment's need.
     const bool fullSpeed = std::fabs(m_inputRate - 1.0f) < kTempoDeadBand && avgFill > std::max(0.3f, halfBurst + 0.15f) &&
                            !m_draining;
-    const float raw = fullSpeed ? 1.0f : std::clamp(m_inputRate * fill, kMinTempo, kMaxTempo);
-    m_tempo += (raw - m_tempo) * kTempoSmoothing;
-    const float tempo = std::fabs(m_tempo - 1.0f) < kTempoDeadBand ? 1.0f : m_tempo;
+    const float raw = m_lockstep ? std::clamp(m_inputRate * (1.0f + kLockFillGain * (std::clamp(avgFill, 0.0f, 2.5f) - 1.0f)), kMinTempo, kMaxTempo)
+                      : fullSpeed ? 1.0f : std::clamp(m_inputRate * fill, kMinTempo, kMaxTempo);
+    m_tempo += (raw - m_tempo) * (m_lockstep ? kLockSmoothing : kTempoSmoothing);
+    const float tempo = std::fabs(m_tempo - 1.0f) < (m_lockstep ? kLockDeadBand : kTempoDeadBand) ? 1.0f : m_tempo;
     if (m_statsFresh) {
         m_stats.minTempo = m_stats.maxTempo = tempo;
         m_statsFresh = false;

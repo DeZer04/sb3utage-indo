@@ -2,10 +2,14 @@
 #include "netplay_session.h"
 
 #include "det_clock.h"
+#include "det_hash.h"
 #include "frame_input.h"
 #include "hle/audio/ax_dsp.h"
 #include "memory.h"
+#include "netplay/net_relay.h"
 #include "netplay/net_socket.h"
+#include "netplay_replay.h"
+#include "runtime_config.h"
 #include "runtime_log.h"
 
 #include <xxhash.h>
@@ -15,15 +19,23 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
 #if defined(__ANDROID__)
 #include <sys/system_properties.h>
 #endif
+
+uint64_t UtageRosterOwnPrint();  // hle/utage_roster.cpp
 
 namespace NetplaySession {
 namespace {
@@ -35,12 +47,23 @@ using WiiRemoteInput::KpadSample;
 constexpr uint32_t kMagic = 0x4E50574Eu;  // "NWPN"
 constexpr uint8_t kVersion = 1;
 constexpr uint32_t kNone = 0xFFFFFFFFu;
-constexpr int kMaxSlots = 4;
 constexpr uint32_t kRing = 512;          // frames of input kept per slot
 constexpr uint32_t kMaxFramesPerBlock = 48;
 constexpr uint32_t kHashSlices = 64;     // one slice of guest memory fingerprinted per frame
 constexpr size_t kMaxPacket = 1400;
 constexpr uint16_t kWpadHome = 0x8000;
+constexpr uint16_t kClHome = 0x0800;               // WPAD_CL_BUTTON_HOME
+constexpr uint32_t kLastFullCheckFrame = 1800;     // the last whole-memory check (FullCheckFrame)
+// The input delay follows the ping during play (AdaptDelayLocked).
+constexpr uint32_t kMaxInputDelay = 12;            // frames: 200 ms
+// Over the internet never below this: at a calm 65 ms ping the rule went down to 4 (net14, 2026-12-22), and then
+// every small peak and every heavy frame of one phone held up the other.
+constexpr uint32_t kLeastRelayDelay = 6;
+constexpr uint32_t kDelayMarginMs = 20;            // a sender busy with its frame, and the receiver's thread
+constexpr auto kPingWindow = std::chrono::seconds(1);
+constexpr int kCalmWindows = 10;                   // this many calm seconds before the delay goes down a frame
+// The biggest datagram a session sends: kMaxPacket, or what the relay forwards in relay mode.
+size_t g_packetLimit = kMaxPacket;
 
 enum PacketType : uint8_t {
     kHello = 1,   // client -> host until the host answers
@@ -71,11 +94,15 @@ bool SameRecord(const InputRecord& a, const InputRecord& b) {
     return std::memcmp(&a.sample, &b.sample, sizeof(KpadSample)) == 0;
 }
 
-// A neutral, connected sideways remote: what every player holds before their first input arrives.
+// A neutral, connected remote with a Classic Controller: what every player holds before their first
+// input arrives. Utage plays only with an extension (a plain remote stops it at its controller
+// screen), and the app's own controllers are all a Classic Controller (virtual_remote.cpp).
 InputRecord Neutral() {
     InputRecord record;
     record.connected = true;
+    record.kind = 2;
     record.sample.acc[1] = -1.0f;
+    record.sample.hasClassic = true;
     return record;
 }
 
@@ -93,7 +120,7 @@ struct Writer {
     size_t size = 0;
     bool overflow = false;
     void Raw(const void* p, size_t n) {
-        if (size + n > sizeof(data)) {
+        if (size + n > std::min(sizeof(data), g_packetLimit)) {
             overflow = true;
             return;
         }
@@ -191,6 +218,19 @@ bool ReadRecord(Reader& r, InputRecord& record, const InputRecord* previous) {
     return !r.bad;
 }
 
+// The record as the other devices decode it: what the wire leaves out (a Classic sample's Nunchuk
+// fields, bits above 16) goes here too, so this device's guest reads exactly their input.
+InputRecord Normalized(const InputRecord& record) {
+    Writer w;
+    WriteRecord(w, record, nullptr);
+    Reader r{w.data, w.size};
+    InputRecord out;
+    if (w.overflow || !ReadRecord(r, out, nullptr)) {
+        return record;
+    }
+    return out;
+}
+
 // ---- session state ----
 struct SlotState {
     SlotState() { frames.fill(kNone); }
@@ -219,12 +259,27 @@ struct RemoteState {
     Clock::time_point theirTimeAt{};
     uint32_t rttMs = 0;
     Clock::time_point lastSent{};
+    // The round trips of the running second: the three longest. The third counts, so two stray packets do not.
+    std::array<uint32_t, 3> rttTop{};
+    uint32_t rttPeak = 0;                // of the last full second, 0 before the first
+    Clock::time_point rttWindow{};
+    // For the log, since its last line.
+    uint32_t rttMin = 0, rttMax = 0, rttCount = 0;
+    uint64_t rttSum = 0;
+};
+
+// What the log says of the link every ten seconds.
+struct LinkStats {
+    Clock::time_point since{};
+    uint32_t waits = 0;
+    double waitedMs = 0, longestMs = 0;
 };
 
 struct Session {
     Session() { hashFrames.fill(kNone); }
     Config config;
     Netplay::UdpSocket socket;
+    std::shared_ptr<Netplay::RelayLink> relay;  // relay mode
     Netplay::Address hostAddress{};
     std::mutex mutex;
     std::condition_variable inputArrived;
@@ -233,12 +288,23 @@ struct Session {
     std::array<RemoteState, kMaxSlots> remotes{};
     std::array<uint64_t, kRing> hashes{};
     std::array<uint32_t, kRing> hashFrames{};
+    std::array<uint64_t, kRing> ownRecords{};  // the part of `hashes` that isn't guest memory: UtageRosterOwnPrint
     uint32_t latestHashFrame = kNone;
     uint32_t desyncFrame = 0;
     uint32_t frame = 0;
+    uint32_t delay = 0;             // this device's input delay now: config.inputDelay at first, never below it
+    uint32_t delayNeeded = 0;       // by the ping of the second before
+    int calmWindows = 0;
+    Clock::time_point delayChecked{};
+    LinkStats link{};
     int waitingFor = -1;
     Clock::time_point waitStart{};
     int lostSlot = -1;
+    int leftSlot = -1;              // a player said goodbye (kBye)
+    uint8_t awaySlots = 0;          // bit per slot: the other players whose app is not on the screen now
+    std::array<Clock::time_point, kMaxSlots> awaySince{};
+    bool awaySent = false;          // what the others were last told of this device (g_away)
+    Clock::time_point endedAt{};    // when the first player was lost or left
     std::atomic<bool> stop{false};
     std::thread thread;
     Clock::time_point start = Clock::now();
@@ -252,14 +318,63 @@ struct Session {
 
 Session* g_session = nullptr;
 std::atomic<bool> g_active{false};
+std::atomic<bool> g_away{false};  // SetAway
 StallHandler g_stallHandler = nullptr;
+
+// Every packet's header says who is away, so a lost one or a late start needs no care: a client says it of itself, the
+// host of everyone it knows (clients hear only the host).
+uint8_t AwaySlots(const Session& s) {
+    const uint8_t own = g_away.load(std::memory_order_relaxed) ? static_cast<uint8_t>(1u << s.config.localSlot) : uint8_t{0};
+    return static_cast<uint8_t>(own | (s.IsHost() ? s.awaySlots : 0u));
+}
+
+void NoteAwayLocked(Session& s, int fromSlot, uint8_t said) {
+    const auto others = static_cast<uint8_t>(((1u << s.config.playerCount) - 1u) & ~(1u << s.config.localSlot));
+    const auto known = static_cast<uint8_t>(s.IsHost() ? (1u << fromSlot) & others : others);  // whom this packet speaks for
+    const auto now = static_cast<uint8_t>((s.awaySlots & ~known) | (said & known));
+    if (now == s.awaySlots) {
+        return;
+    }
+    for (int slot = 0; slot < s.config.playerCount; ++slot) {
+        const uint8_t bit = static_cast<uint8_t>(1u << slot);
+        if (((now ^ s.awaySlots) & bit) == 0) {
+            continue;
+        }
+        if ((now & bit) != 0) {
+            s.awaySince[slot] = Clock::now();
+            RT_LOGF(RT_TAG_RUNTIME, "netplay: player %d left the app (the game waits)\n", slot + 1);
+        } else {
+            RT_LOGF(RT_TAG_RUNTIME, "netplay: player %d is back in the app after %.1f s\n", slot + 1,
+                    std::chrono::duration<double>(Clock::now() - s.awaySince[slot]).count());
+        }
+    }
+    s.awaySlots = now;
+}
+
+void NoteRoundTrip(RemoteState& remote, uint32_t ms) {
+    const auto now = Clock::now();
+    if (now - remote.rttWindow >= kPingWindow) {
+        // The third longest, or the longest of a second with fewer packets than that.
+        remote.rttPeak = remote.rttTop[2] != 0 ? remote.rttTop[2] : remote.rttTop[0];
+        remote.rttTop = {};
+        remote.rttWindow = now;
+    }
+    if (ms > remote.rttTop[2]) {
+        remote.rttTop[2] = ms;
+        std::sort(remote.rttTop.begin(), remote.rttTop.end(), std::greater<>());
+    }
+    remote.rttMin = remote.rttCount == 0 ? ms : std::min(remote.rttMin, ms);
+    remote.rttMax = std::max(remote.rttMax, ms);
+    remote.rttSum += ms;
+    ++remote.rttCount;
+}
 
 void WriteHeader(Writer& w, const Session& s, PacketType type) {
     w.U32(kMagic);
     w.U8(kVersion);
     w.U8(type);
     w.U8(s.config.localSlot);
-    w.U8(0);
+    w.U8(AwaySlots(s));
     w.U64(s.config.sessionId);
 }
 
@@ -346,14 +461,27 @@ void SendAllLocked(Session& s) {
     }
 }
 
+// For the log of a desync: a pair's own records are compared too, but only the devices' logs side by side say whether it is
+// they that differ.
+std::string OwnRecordsNote(const Session& s, uint32_t frame) {
+    if (s.hashFrames[frame % kRing] != frame || s.ownRecords[frame % kRing] == 0) {
+        return {};
+    }
+    char text[96];
+    std::snprintf(text, sizeof(text), " [the two characters' own records on this device: %016llx]",
+                  static_cast<unsigned long long>(s.ownRecords[frame % kRing]));
+    return text;
+}
+
 void NoteHash(Session& s, uint32_t frame, uint64_t hash, int fromSlot) {
     if (frame == kNone || s.hashFrames[frame % kRing] != frame) {
         return;  // not computed here yet (or too old to compare)
     }
     if (s.hashes[frame % kRing] != hash && (s.desyncFrame == 0 || frame < s.desyncFrame)) {
         s.desyncFrame = frame == 0 ? 1 : frame;
-        RT_LOGF(RT_TAG_RUNTIME, "netplay: DESYNC - player %d's memory differs from ours at frame %u\n", fromSlot + 1,
-                frame);
+        RT_LOGF(RT_TAG_RUNTIME, "netplay: DESYNC - player %d's memory differs from ours at frame %u%s%s\n", fromSlot + 1,
+                frame, frame <= kLastFullCheckFrame ? " (early: the devices started from a different game file, patch, "
+                                                      "mods, save or app version)" : "", OwnRecordsNote(s, frame).c_str());
     }
 }
 
@@ -364,7 +492,7 @@ void HandlePacket(Session& s, const Netplay::Address& from, const uint8_t* data,
     }
     const uint8_t type = r.U8();
     const uint8_t fromSlot = r.U8();
-    r.U8();
+    const uint8_t away = r.U8();
     const uint64_t sessionId = r.U64();
     if (r.bad || sessionId != s.config.sessionId || fromSlot >= s.config.playerCount ||
         fromSlot == s.config.localSlot) {
@@ -382,6 +510,7 @@ void HandlePacket(Session& s, const Netplay::Address& from, const uint8_t* data,
     remote.address = from;
     remote.heard = true;
     remote.lastHeard = Clock::now();
+    NoteAwayLocked(s, fromSlot, away);
 
     if (type == kHello) {
         if (s.IsHost()) {
@@ -390,7 +519,15 @@ void HandlePacket(Session& s, const Netplay::Address& from, const uint8_t* data,
         return;
     }
     if (type == kBye) {
-        RT_LOGF(RT_TAG_RUNTIME, "netplay: player %u left\n", fromSlot + 1);
+        if (s.leftSlot < 0) {
+            // A client hears everyone through the host: the host leaving ends it for all.
+            s.leftSlot = fromSlot;
+            if (s.endedAt == Clock::time_point{}) {
+                s.endedAt = Clock::now();
+            }
+            RT_LOGF(RT_TAG_RUNTIME, "netplay: player %u left\n", fromSlot + 1);
+            s.inputArrived.notify_all();
+        }
         return;
     }
     if (type != kInput) {
@@ -437,7 +574,8 @@ void HandlePacket(Session& s, const Netplay::Address& from, const uint8_t* data,
     NoteHash(s, hashFrame, hash, fromSlot);
     if (!s.IsHost() && reportedDesync != 0 && s.desyncFrame == 0) {
         s.desyncFrame = reportedDesync;
-        RT_LOGF(RT_TAG_RUNTIME, "netplay: DESYNC reported by the host at frame %u\n", reportedDesync);
+        RT_LOGF(RT_TAG_RUNTIME, "netplay: DESYNC reported by the host at frame %u%s\n", reportedDesync,
+                OwnRecordsNote(s, reportedDesync).c_str());
     }
     remote.theirTimeMs = theirTime;
     remote.theirTimeAt = Clock::now();
@@ -445,12 +583,15 @@ void HandlePacket(Session& s, const Netplay::Address& from, const uint8_t* data,
         const uint32_t now = s.NowMs();
         if (now >= echo + echoDelay) {
             remote.rttMs = now - echo - echoDelay;
+            NoteRoundTrip(remote, remote.rttMs);
         }
     }
     if (newInput) {
         s.inputArrived.notify_all();
-        if (s.IsHost()) {
-            SendAllLocked(s);  // relay at once rather than at the next resend tick
+        // Relay at once rather than at the next resend tick. With two players there is nobody to relay to (the
+        // only other device sent this input itself), and the next frame's packet carries the acknowledgement.
+        if (s.IsHost() && s.config.playerCount > 2) {
+            SendAllLocked(s);
         }
     }
 }
@@ -466,7 +607,39 @@ void NetworkThread(Session* s) {
         if (received > 0) {
             HandlePacket(*s, from, buffer.data(), static_cast<size_t>(received));
         }
+        // Relay mode: a player the relay saw leave (or time out) is gone at once, as a goodbye would say.
+        Netplay::RelayLink::PeerEvent event;
+        while (s->relay && s->relay->TakePeerEvent(event)) {
+            if (event.joined) {
+                continue;
+            }
+            int slot = -1;
+            for (int i = 0; i < s->config.playerCount; ++i) {
+                if (i != s->config.localSlot && s->remotes[i].address == Netplay::RelaySlotAddress(event.slot)) {
+                    slot = i;
+                }
+            }
+            if (!s->IsHost() && event.slot == 0) {
+                slot = 0;
+            }
+            RT_LOGF(RT_TAG_RUNTIME, "netplay: the relay says player %u left\n", event.slot + 1);
+            if (slot >= 0 && s->leftSlot < 0) {
+                s->leftSlot = slot;
+                if (s->endedAt == Clock::time_point{}) {
+                    s->endedAt = Clock::now();
+                }
+                s->inputArrived.notify_all();
+            }
+        }
         const auto now = Clock::now();
+        // The app left the screen or came back: the others hear it at once, and again with every packet from here on
+        // (this thread goes on while the game's is stopped).
+        if (const bool away = g_away.load(std::memory_order_relaxed); away != s->awaySent) {
+            s->awaySent = away;
+            RT_LOGF(RT_TAG_RUNTIME, "netplay: this app %s the screen (telling the other players)\n",
+                    away ? "left" : "is back on");
+            SendAllLocked(*s);
+        }
         if (!s->IsHost() && !s->remotes[0].heard && now - lastHello > std::chrono::milliseconds(100)) {
             Writer w;
             WriteHeader(w, *s, kHello);
@@ -492,7 +665,11 @@ void NetworkThread(Session* s) {
                         unacked = true;
                     }
                 }
-                if (unacked || now - remote.lastSent > std::chrono::milliseconds(250)) {
+                // Every frame's own packet carries all unacknowledged input, so a resend waits until the last
+                // packet is 30 ms old: it matters while the game waits for a player (no frames) or after a
+                // loss, and the link needs half the packets (the relay's traffic, phones' radios).
+                if ((unacked && now - remote.lastSent > std::chrono::milliseconds(30)) ||
+                    now - remote.lastSent > std::chrono::milliseconds(250)) {
                     SendInputLocked(*s, slot);
                 }
             }
@@ -519,6 +696,21 @@ uint64_t HashSlice(uint32_t frame) {
     add(0x90000000u, std::max(begin, kMem1) - kMem1, std::max(end, kMem1) - kMem1);
     const uint64_t hash = XXH3_64bits_digest(state);
     XXH3_freeState(state);
+    return hash;
+}
+
+// The whole of guest memory instead of a slice at a few early frames (1, 10 and 30 s after boot):
+// devices that started from a different game file, patch, mods or save differ from their first
+// loads on, and a full check names that within seconds, as a setup problem rather than a desync.
+bool FullCheckFrame(uint32_t frame) {
+    return frame == 60 || frame == 600 || frame == kLastFullCheckFrame;
+}
+
+uint64_t FullHash(uint32_t frame) {
+    const DetHash::Digest digest = DetHash::HashGuestMemory();
+    const uint64_t hash = digest.mem1 ^ (digest.mem2 * 0x9E3779B97F4A7C15ull);
+    RT_LOGF(RT_TAG_RUNTIME, "netplay: full memory check at frame %u: %016llx %016llx\n", frame,
+            static_cast<unsigned long long>(digest.mem1), static_cast<unsigned long long>(digest.mem2));
     return hash;
 }
 
@@ -587,6 +779,111 @@ bool AutopilotButtons(uint32_t frame, uint8_t players, uint32_t& buttons) {
     return true;
 }
 
+// BASARA_DESYNC_DUMP=1 (Android: debug.basara.desyncdump): after a DESYNC, MEM1 at two frames every device
+// derives from the desync's frame alone (the next multiple of 32 at least 33 frames on, and 240 frames
+// after that), as Logs/desync_<session>_<frame>_mem1.bin, so the devices' images can be diffed.
+void DesyncDumpLocked(const Session& s, uint32_t retrace) {
+    static const bool on = [] {
+        const char* value = std::getenv("BASARA_DESYNC_DUMP");
+#if defined(__ANDROID__)
+        char prop[PROP_VALUE_MAX] = {};
+        if (value == nullptr && __system_property_get("debug.basara.desyncdump", prop) > 0) {
+            return prop[0] == '1';
+        }
+#endif
+        return value != nullptr && value[0] == '1';
+    }();
+    if (!on || s.desyncFrame == 0) {
+        return;
+    }
+    const uint32_t first = ((s.desyncFrame + 32u) / 32u + 1u) * 32u;
+    if (retrace != first && retrace != first + 240u) {
+        return;
+    }
+    constexpr size_t kMem1Bytes = 24u << 20;
+    if (!Memory::Contains(0x80000000u, kMem1Bytes)) {
+        return;
+    }
+    std::error_code ec;
+    const std::filesystem::path dir = RuntimeConfigFile::ApplicationDataDirectory() / "Logs";
+    std::filesystem::create_directories(dir, ec);
+    const std::filesystem::path path =
+        dir / ("desync_" + std::to_string(s.config.sessionId) + "_" + std::to_string(retrace) + "_mem1.bin");
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(Memory::GetPointer(0x80000000u, kMem1Bytes)),
+              static_cast<std::streamsize>(kMem1Bytes));
+    RT_LOGF(RT_TAG_RUNTIME, "netplay: MEM1 image at frame %u (desync at %u): %s\n", retrace, s.desyncFrame,
+            RuntimeConfigFile::PathToUtf8(path).c_str());
+}
+
+// This device's input delay follows the ping. The lobby measures it once, with the phones idle; in play it is
+// longer and changes, and as soon as a round trip needs more than both players' delays the game slows down for
+// everyone (12 frames there and back: 200 ms). A device may change its own delay whenever it likes: the delay only
+// says for which frame it sends its input, and every device plays a frame with the input that was sent for it.
+void AdaptDelayLocked(Session& s) {
+    const auto now = Clock::now();
+    if (now - s.delayChecked < kPingWindow) {
+        return;
+    }
+    s.delayChecked = now;
+    uint32_t ping = 0;
+    for (const RemoteState& remote : s.remotes) {
+        ping = std::max(ping, remote.rttPeak);
+    }
+    if (ping == 0) {
+        return;
+    }
+    // A client's input reaches a third player through the host: two halves.
+    const uint32_t oneWay = !s.IsHost() && s.config.playerCount > 2 ? ping : ping / 2;
+    const uint32_t least = std::max(s.config.inputDelay, s.relay ? kLeastRelayDelay : 0u);
+    const uint32_t needed = std::clamp((oneWay + kDelayMarginMs + 16) / 17, least, std::max(kMaxInputDelay, least));
+    // Up only for a ping that lasts: a single bad second is over before a longer delay helps.
+    const uint32_t lasting = std::min(needed, s.delayNeeded);
+    s.delayNeeded = needed;
+    const uint32_t before = s.delay;
+    if (lasting > s.delay) {
+        s.delay = lasting;
+        s.calmWindows = 0;
+    } else if (needed >= s.delay) {
+        s.calmWindows = 0;
+    } else if (++s.calmWindows >= kCalmWindows) {
+        --s.delay;
+        s.calmWindows = 0;
+    }
+    if (s.delay != before) {
+        RT_LOGF(RT_TAG_RUNTIME, "netplay: input delay %u -> %u frames (ping %u ms)\n", before, s.delay, ping);
+    }
+}
+
+// Every ten seconds: the ping, the input delay and what waiting for the other players cost.
+void LogLinkLocked(Session& s) {
+    const auto now = Clock::now();
+    if (s.link.since == Clock::time_point{}) {
+        s.link.since = now;
+        return;
+    }
+    const double span = std::chrono::duration<double>(now - s.link.since).count();
+    if (span < 10.0) {
+        return;
+    }
+    for (int slot = 0; slot < s.config.playerCount; ++slot) {
+        RemoteState& remote = s.remotes[slot];
+        if (remote.rttCount == 0) {
+            continue;
+        }
+        RT_LOGF(RT_TAG_RUNTIME, "netplay: %.0f s, player %d: ping %u/%u/%u ms (least/average/most), input delay %u frames\n",
+                span, slot + 1, remote.rttMin, static_cast<uint32_t>(remote.rttSum / remote.rttCount), remote.rttMax, s.delay);
+        remote.rttMin = remote.rttMax = remote.rttCount = 0;
+        remote.rttSum = 0;
+    }
+    if (s.link.waits != 0) {
+        RT_LOGF(RT_TAG_RUNTIME, "netplay: %.0f s: waited for input %u times, %.0f ms in all, the longest %.0f ms\n", span,
+                s.link.waits, s.link.waitedMs, s.link.longestMs);
+    }
+    s.link = {};
+    s.link.since = now;
+}
+
 // The FrameInput source: sample this device's controller for frame retrace + delay, then wait for
 // every player's input for this frame.
 void FrameSource(uint32_t retrace, FrameInput::Frame& frame) {
@@ -594,28 +891,42 @@ void FrameSource(uint32_t retrace, FrameInput::Frame& frame) {
 
     // This frame's memory, as every device sees it at this same point.
     AxDspHle::JoinMixWorker();
-    const uint64_t hash = HashSlice(retrace);
+    // And what a pair (an extra character and the general he is built on) keeps outside it: all of it every frame, 0 without
+    // one, which leaves the number as it was.
+    const uint64_t ownRecords = UtageRosterOwnPrint();
+    const uint64_t hash = (FullCheckFrame(retrace) ? FullHash(retrace) : HashSlice(retrace)) ^ ownRecords * 0x9E3779B97F4A7C15ull;
 
     const FrameInput::Frame local = FrameInput::SampleLocal();
     InputRecord mine;
     mine.connected = local[0].connected;
     mine.kind = KindCode(local[0].kind);
     mine.sample = local[0].sample;
-    mine.sample.hold &= ~static_cast<uint32_t>(kWpadHome);  // the HOME Menu would pause one device only
+    // The HOME Menu would pause one device only: the remote's HOME and the Classic Controller's.
+    mine.sample.hold &= ~static_cast<uint32_t>(kWpadHome);
+    mine.sample.clHold &= ~static_cast<uint32_t>(kClHome);
     if (!mine.connected) {
         mine = Neutral();  // a player always has a remote in the session
     }
+    mine = Normalized(mine);
 
     std::unique_lock<std::mutex> lock(s.mutex);
+    DesyncDumpLocked(s, retrace);
     s.frame = retrace;
     s.hashes[retrace % kRing] = hash;
     s.hashFrames[retrace % kRing] = retrace;
+    s.ownRecords[retrace % kRing] = ownRecords;
     s.latestHashFrame = retrace;
     SlotState& own = s.slots[s.config.localSlot];
     if (own.contiguous == kNone) {
         own.contiguous = s.config.inputDelay - 1;  // frames below the delay are implicit
     }
-    own.Put(retrace + s.config.inputDelay, mine);
+    AdaptDelayLocked(s);
+    LogLinkLocked(s);
+    // After the delay went up this input holds for the frames in between as well; after it went down the frames
+    // up to here have theirs already.
+    for (uint32_t frame = own.contiguous + 1; frame <= retrace + s.delay; ++frame) {
+        own.Put(frame, mine);
+    }
     SendAllLocked(s);
 
     // Wait for every slot's input for this frame.
@@ -644,6 +955,9 @@ void FrameSource(uint32_t retrace, FrameInput::Frame& frame) {
         if (s.lostSlot < 0 && waitedFor > std::chrono::seconds(12) &&
             Clock::now() - s.remotes[path].lastHeard > std::chrono::seconds(12)) {
             s.lostSlot = missing;
+            if (s.endedAt == Clock::time_point{}) {
+                s.endedAt = Clock::now();
+            }
             RT_LOGF(RT_TAG_RUNTIME, "netplay: lost player %d\n", missing + 1);
         }
         if (waitedFor > std::chrono::milliseconds(1000) && g_stallHandler != nullptr) {
@@ -654,11 +968,18 @@ void FrameSource(uint32_t retrace, FrameInput::Frame& frame) {
         static Clock::time_point lastReport{};
         if (waitedFor > std::chrono::seconds(2) && Clock::now() - lastReport > std::chrono::seconds(2)) {
             lastReport = Clock::now();
-            RT_LOGF(RT_TAG_RUNTIME, "netplay: frame %u waiting for player %d (%lld ms)\n", retrace, missing + 1,
-                    static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(waitedFor).count()));
+            RT_LOGF(RT_TAG_RUNTIME, "netplay: frame %u waiting for player %d (%lld ms)%s\n", retrace, missing + 1,
+                    static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(waitedFor).count()),
+                    (s.awaySlots >> missing & 1u) != 0 ? ", who left the app" : "");
         }
     }
     s.waitingFor = -1;
+    if (waited) {
+        const double ms = std::chrono::duration<double, std::milli>(Clock::now() - s.waitStart).count();
+        ++s.link.waits;
+        s.link.waitedMs += ms;
+        s.link.longestMs = std::max(s.link.longestMs, ms);
+    }
 
     for (uint32_t chan = 0; chan < frame.size(); ++chan) {
         FrameInput::Remote& remote = frame[chan];
@@ -674,6 +995,7 @@ void FrameSource(uint32_t retrace, FrameInput::Frame& frame) {
         remote.sample.hasNunchuk = record.connected && record.kind == 1;
         remote.sample.hasClassic = record.connected && record.kind == 2;
     }
+    NetplayReplay::RecordFrame(retrace, frame, s.config.playerCount);  // BASARA_NETPLAY_RECORD
     uint32_t autopilot = 0;
     if (AutopilotButtons(retrace, s.config.playerCount, autopilot)) {
         for (uint32_t chan = 0; chan < s.config.playerCount && chan < frame.size(); ++chan) {
@@ -710,6 +1032,10 @@ std::string Field(const std::string& text, const char* key) {
 } // namespace
 
 bool LoadConfigFromEnvironment(Config& out) {
+    // BASARA_REPLAY: a recorded session played again (netplay_replay.h), before any network session.
+    if (NetplayReplay::Prepare(out)) {
+        return true;
+    }
     std::string text;
     if (const char* env = std::getenv("BASARA_NETPLAY"); env != nullptr) {
         text = env;
@@ -738,9 +1064,19 @@ bool LoadConfigFromEnvironment(Config& out) {
     config.host = Field(text, "host");
     config.autopilot = Field(text, "autopilot") == "1";
     config.saveFile = static_cast<int>(std::strtol(Field(text, "file").c_str(), nullptr, 10));
+    config.frameskip = static_cast<int>(std::strtol(Field(text, "fs").c_str(), nullptr, 10));
+    config.cutscene60 = Field(text, "c60") != "0";
+    config.cameraPercent = static_cast<uint8_t>(
+        std::clamp(static_cast<int>(std::strtol(Field(text, "cam").c_str(), nullptr, 10)), 100, kMaxCameraPercent));
+    config.hideTalk = Field(text, "talk") == "1";
+    config.ownOugi = Field(text, "own") == "1";
+    config.relay = Field(text, "relay");
+    config.relayToken = std::strtoull(Field(text, "token").c_str(), nullptr, 10);
+    config.relaySlot = static_cast<uint8_t>(std::strtoul(Field(text, "rslot").c_str(), nullptr, 10));
     if (config.sessionId == 0 || config.playerCount < 2 || config.playerCount > kMaxSlots ||
         config.localSlot >= config.playerCount || config.inputDelay < 1 || config.inputDelay > 30 ||
-        (config.localSlot != 0 && config.host.empty())) {
+        (config.localSlot != 0 && config.host.empty() && config.relay.empty()) ||
+        (!config.relay.empty() && config.relayToken == 0)) {
         RT_LOGF(RT_TAG_RUNTIME, "netplay: ignoring malformed session settings '%s'\n", text.c_str());
         return false;
     }
@@ -754,19 +1090,52 @@ bool Start(const Config& config) {
     }
     auto* s = new Session();
     s->config = config;
-    if (!s->IsHost() && !Netplay::ResolveAddress(config.host, Netplay::kDefaultPort, s->hostAddress)) {
+    s->delay = config.inputDelay;
+    if (!config.replay.empty()) {
+        // A replay: deterministic mode and the session's rules for every device, the input from the file.
+        g_session = s;
+        g_autopilot.active = false;
+        DetClock::Enable();
+        FrameInput::SetSource(&NetplayReplay::FrameSource);
+        g_active.store(true, std::memory_order_release);
+        RT_LOGF(RT_TAG_RUNTIME, "netplay: replaying %s (%u players, frameskip mode %d, cutscene 60 %s)\n",
+                config.replay.c_str(), config.playerCount, config.frameskip, config.cutscene60 ? "on" : "off");
+        return true;
+    }
+    NetplayReplay::BeginRecording(config);  // BASARA_NETPLAY_RECORD
+    if (!config.relay.empty()) {
+        // Relay mode: the room member the lobby was, through the relay; the host is slot 0's address there.
+        Netplay::Address server;
+        if (!Netplay::ResolveAddress(config.relay, Netplay::kRelayPort, server)) {
+            RT_LOGF(RT_TAG_RUNTIME, "netplay: cannot resolve the relay '%s'\n", config.relay.c_str());
+            delete s;
+            return false;
+        }
+        Netplay::SetPreferredNetwork(0);  // the phone's default network (Wi-Fi or mobile data, as it changes)
+        if (!s->socket.Open(0)) {
+            RT_LOGF(RT_TAG_RUNTIME, "netplay: cannot open a UDP socket\n");
+            delete s;
+            return false;
+        }
+        s->relay = std::make_shared<Netplay::RelayLink>(server);
+        s->relay->SetMember(config.relayToken, config.relaySlot);
+        s->relay->SetListed(false);  // the game is on: no longer in the relay's list of public rooms
+        s->socket.SetTransport(s->relay);
+        g_packetLimit = Netplay::kRelayMaxPayload;
+        s->hostAddress = Netplay::RelaySlotAddress(0);
+    } else if (!s->IsHost() && !Netplay::ResolveAddress(config.host, Netplay::kDefaultPort, s->hostAddress)) {
         RT_LOGF(RT_TAG_RUNTIME, "netplay: cannot resolve the host '%s'\n", config.host.c_str());
         delete s;
         return false;
     }
     const uint16_t port = config.port != 0 ? config.port : s->IsHost() ? Netplay::kDefaultPort : 0;
     // Right after a restart the old process may still hold the port for a moment.
-    bool opened = s->socket.Open(port);
+    bool opened = s->relay != nullptr || s->socket.Open(port);
     for (int attempt = 0; !opened && port != 0 && attempt < 30; ++attempt) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         opened = s->socket.Open(port);
     }
-    if (!opened && !(port != 0 && !s->IsHost() && s->socket.Open(0))) {
+    if (!opened && !(port != 0 && !s->IsHost() && s->socket.Open(0))) {  // (relay mode opened its own above)
         RT_LOGF(RT_TAG_RUNTIME, "netplay: cannot open UDP port %u\n", port);
         delete s;
         return false;
@@ -776,22 +1145,54 @@ bool Start(const Config& config) {
         s->slots[slot].contiguous = config.inputDelay - 1;
     }
     g_session = s;
-    g_autopilot.active = config.autopilot;
+    // Utage: no autopilot. It reads NSMBW's menus (game_menus.cpp is stubbed for Utage), so it never
+    // finished and held every player's remote at rest. The players go through the title themselves;
+    // their input is the same on every device, so that stays in step.
+    g_autopilot.active = false;
     g_autopilot.saveFile = config.saveFile;
     DetClock::Enable();
     FrameInput::SetSource(&FrameSource);
     s->thread = std::thread(NetworkThread, s);
     g_active.store(true, std::memory_order_release);
     RT_LOGF(RT_TAG_RUNTIME,
-            "netplay: session %llu, player %u of %u, input delay %u frames, UDP port %u%s%s\n",
+            "netplay: session %llu, player %u of %u, input delay %u frames, UDP port %u%s%s%s%s\n",
             static_cast<unsigned long long>(config.sessionId), config.localSlot + 1, config.playerCount,
             config.inputDelay, s->socket.LocalPort(), s->IsHost() ? "" : ", host ",
-            s->IsHost() ? "" : Netplay::ToString(s->hostAddress).c_str());
+            s->IsHost() ? "" : Netplay::ToString(s->hostAddress).c_str(), s->relay ? ", through the relay " : "",
+            s->relay ? config.relay.c_str() : "");
+    RT_LOGF(RT_TAG_RUNTIME,
+            "netplay: the host's settings for every device: frameskip mode %d, cutscene 60 %s, camera distance %d%%, talk box %s, own generals' skills %s\n",
+            config.frameskip, config.cutscene60 ? "on" : "off", config.cameraPercent, config.hideTalk ? "hidden" : "shown",
+            config.ownOugi ? "switched" : "as chosen");
     return true;
 }
 
 bool Active() {
     return g_active.load(std::memory_order_acquire);
+}
+
+int SessionFrameskip() {
+    return Active() ? g_session->config.frameskip : 0;
+}
+
+bool SessionCutscene60() {
+    return Active() ? g_session->config.cutscene60 : true;
+}
+
+bool SessionHideTalk() {
+    return Active() && g_session->config.hideTalk;
+}
+
+bool SessionOwnOugi() {
+    return Active() && g_session->config.ownOugi;
+}
+
+float SessionCameraDistance() {
+    return Active() ? static_cast<float>(g_session->config.cameraPercent) / 100.0f : 1.0f;
+}
+
+int LocalSlot() {
+    return Active() ? static_cast<int>(g_session->config.localSlot) : -1;
 }
 
 void SetStallHandler(StallHandler handler) {
@@ -816,10 +1217,54 @@ Status GetStatus() {
     }
     status.desyncFrame = s.desyncFrame;
     status.lostSlot = s.lostSlot;
+    status.leftSlot = s.leftSlot;
+    // The one the game waits for, when that one is away.
+    for (int slot = 0; slot < s.config.playerCount; ++slot) {
+        if ((s.awaySlots >> slot & 1u) != 0 && (status.awaySlot < 0 || slot == s.waitingFor)) {
+            status.awaySlot = slot;
+        }
+    }
     for (int slot = 0; slot < kMaxSlots; ++slot) {
         status.pingMs[slot] = s.remotes[slot].rttMs;
     }
+    status.inputDelay = s.delay;
+    status.relay = s.relay != nullptr;
+    status.relayRttMs = s.relay ? s.relay->RttMs() : 0;
+    if (s.endedAt != Clock::time_point{}) {
+        status.endedMs = static_cast<uint32_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - s.endedAt).count());
+        status.endedMs = std::max<uint32_t>(status.endedMs, 1);
+    }
     return status;
+}
+
+void SetAway(bool away) {
+    g_away.store(away, std::memory_order_relaxed);  // the network thread sees it within 2 ms and tells the others
+}
+
+void SendBye() {
+    if (!Active()) {
+        return;
+    }
+    Session& s = *g_session;
+    std::lock_guard<std::mutex> lock(s.mutex);
+    Writer w;
+    WriteHeader(w, s, kBye);
+    for (int round = 0; round < 3; ++round) {
+        if (s.IsHost()) {
+            for (int slot = 1; slot < s.config.playerCount; ++slot) {
+                if (s.remotes[slot].address.Valid()) {
+                    s.socket.SendTo(s.remotes[slot].address, w.data, w.size);
+                }
+            }
+        } else if (s.hostAddress.Valid()) {
+            s.socket.SendTo(s.hostAddress, w.data, w.size);
+        }
+    }
+    if (s.relay) {
+        s.relay->SendLeave(s.socket);  // and the relay's room (the host leaving ends it)
+    }
+    RT_LOGF(RT_TAG_RUNTIME, "netplay: leaving the session (told the other players)\n");
 }
 
 } // namespace NetplaySession

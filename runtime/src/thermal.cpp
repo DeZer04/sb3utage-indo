@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <thread>
 #endif
 
@@ -63,6 +64,7 @@ void Poll(void* manager, HeadroomFn headroom, StatusFn status) {
     const auto start = Clock::now();
     Clock::time_point lastAsk{};
     Clock::time_point lastValid = start;
+    Clock::time_point lastReport = start;
     bool haveValid = false;
     bool usingBattery = false;
     for (;;) {
@@ -112,6 +114,19 @@ void Poll(void* manager, HeadroomFn headroom, StatusFn status) {
                           Level(g_hot.load(std::memory_order_relaxed), c, kHotBatteryC, kCoolBatteryC),
                           "battery C", c);
             }
+        }
+        // Once a minute, so that a log shows whether the phone got warm and which clocks it still gave.
+        if (now - lastReport >= std::chrono::seconds(60)) {
+            lastReport = now;
+            const SystemStats sys = SampleSystemStats();
+            std::string clusters;
+            for (const int mhz : sys.clusterMHz) {
+                clusters += (clusters.empty() ? "" : "/") + std::to_string(mhz);
+            }
+            RT_LOGF(RT_TAG_RUNTIME, "thermal: %d s: headroom %.2f, status %d, battery %.1f C, clusters %s MHz\n",
+                    static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(now - start).count()),
+                    g_headroom.load(std::memory_order_relaxed), g_status.load(std::memory_order_relaxed), sys.batteryTempC,
+                    clusters.c_str());
         }
         std::this_thread::sleep_for(std::chrono::seconds(2));
     }

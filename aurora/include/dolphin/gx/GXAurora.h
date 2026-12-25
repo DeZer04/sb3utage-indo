@@ -129,6 +129,8 @@ void AuroraSetViewportPolicy(AuroraViewportPolicy policy);
 void AuroraSetWidePerspectiveAspect(float aspect);
 /** Basara Fill: screen-sized orthographic (2D) views squeezed back to 16:9 instead of stretched. */
 void AuroraSetFill2D(bool on);
+/** Basara co-op: of a split screen's two halves draw only this one, over the whole screen (0 upper, 1 lower, -1 off). */
+void AuroraSetOwnView(int half);
 // NSMBW: copies that patch part of a texture (animated tiles: spinning coins...) on or off.
 void AuroraSetTexturePatches(bool enabled);
 // NSMBW: GX decoding time, renderer-lock wait and draw count since the last call (profiling).

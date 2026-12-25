@@ -134,9 +134,10 @@ final class SettingsMenu {
     /**
      * Quick (1.0.8): what players change most, each built by the same method as in its own tab, so both stay
      * the same: the preset, the 3D resolution, the FPS Limit, Reduce Effects, the camera, the touch layout and
-     * the FPS display.
+     * the FPS display. 1.0.9: Recommended for This Phone first.
      */
     private void showQuick() {
+        Recommended.row(activity, this, settings);
         presetRow();
         resolutionRow();
         fpsLimitRow();
@@ -162,7 +163,8 @@ final class SettingsMenu {
                         ? Tr.t("Fill Screen shows more of the battlefield at the sides instead of stretching the 3D picture, "
                                 + "as Dolphin's widescreen does. From the next start of the game.")
                         : Tr.t("Choose Fill Screen to use it."),
-                settings.realWidescreen(), fill, on -> settings.setRealWidescreen(on));
+                settings.realWidescreen(), fill,
+                on -> raise(Recommended.KEY_WIDER, () -> settings.setRealWidescreen(on)));
         restart(null);
         toggleRow(Tr.t("Unstretched HUD (Experimental)"), fill
                         ? Tr.t("Fill Screen keeps the HUD, text, menus and movies in their own shape instead of stretching "
@@ -170,6 +172,11 @@ final class SettingsMenu {
                                 + "to the screen, as in Dolphin. From the next start of the game.")
                         : Tr.t("Choose Fill Screen to use it."),
                 settings.proportionalHud(), fill, on -> settings.setProportionalHud(on));
+        choiceRow(Tr.t("Talk Box with 2 Players"), Tr.t("Hides the talk box (face, name and text) in battles with 2 "
+                        + "players; the voices still play. Mission announcements stay. In co-op the host's choice counts "
+                        + "on both phones, from the start of the session."),
+                new String[] {Tr.t("Show"), Tr.t("Hide")}, settings.hideTalk2p() ? 1 : 0, true,
+                which -> settings.setHideTalk2p(which == 1));
         group(Tr.t("Screen Colours"));
         screenColourRows();
     }
@@ -216,8 +223,20 @@ final class SettingsMenu {
         final String[] cameraOptions = new String[AppSettings.CAMERA_DISTANCES.length];
         for (int i = 0; i < cameraOptions.length; ++i) cameraOptions[i] = AppSettings.cameraDistanceLabel(i);
         choiceRow(Tr.t("Camera Distance"), Tr.t("Zooms the battle camera out so more of the field is on screen. "
-                        + "Cutscenes keep their framing. The zoom button right of + and L3 on a gamepad step through these too."),
-                cameraOptions, settings.cameraDistance(), true, which -> settings.setCameraDistance(which));
+                        + "Cutscenes keep their framing. The zoom button right of + and L3 on a gamepad step through these too.")
+                        + " " + Tr.t("In co-op the host's choice counts on both phones, 1.5x at most, from the start of the session."),
+                cameraOptions, settings.cameraDistance(), true,
+                which -> raise(Recommended.KEY_CAMERA, () -> settings.setCameraDistance(which)));
+    }
+
+    /**
+     * Sets one of the settings Recommended for This Phone covers, then (on an entry-level or low-end phone) its short
+     * warning when the change just took it above the recommendation (Recommended.warnRaised).
+     */
+    private void raise(String key, Runnable set) {
+        final boolean was = Recommended.aboveNow(activity, settings, key);
+        set.run();
+        Recommended.warnRaised(activity, settings, key, was, this::changed);
     }
 
     private void overlayToggleRow() {
@@ -334,7 +353,7 @@ final class SettingsMenu {
         final int selected = resolutionIndex(settings);
         for (int i = 0; i < scales.length; ++i) labels[i] = AppSettings.resolutionLabel(scales[i]);
         sliderRow(Tr.t("3D Resolution"), labels, selected, true,
-                which -> settings.setResolutionScale(scales[which]));
+                which -> raise(Recommended.KEY_RESOLUTION, () -> settings.setResolutionScale(scales[which])));
     }
 
     // Presets no longer hold their settings (1.0.8): every row can be changed, and the preset then shows Custom
@@ -487,6 +506,12 @@ final class SettingsMenu {
         actionRow(Tr.t("Send Log to Telegram"), Tr.t("The newest game run, the app's error log and this phone's "
                         + "details: the chat with deoexp opens with the details, then the log file follows."), Tr.t("Send"),
                 () -> LogShare.sendToTelegram(activity, null));
+        if (PgoRecorder.enabled()) {
+            actionRow(Tr.t("Send PGO Profile"), PgoRecorder.summary(activity) + ". " + Tr.t("What this recorder build "
+                            + "noted while you played, for making the next version faster on phones like yours: to "
+                            + "the chat with deoexp in Telegram."), Tr.t("Send"),
+                    () -> PgoRecorder.send(activity));
+        }
         actionRow(Tr.t("Support on Telegram"), Tr.t("Questions, bugs and help: t.me/deoexp"), Tr.t("Open"),
                 () -> LogShare.openTelegram(activity));
         actionRow(Tr.t("Device Info"), LogShare.deviceInfo(activity).trim(), Tr.t("Copy"),
@@ -649,6 +674,8 @@ final class SettingsMenu {
                 Tr.t("Import"), () -> TextureImport.start(activity, this::changed));
     }
 
+    private boolean readingMods;
+
     /**
      * File mods (.sb3umod, Mods): ticked and ordered here like the texture mods, merged when the game starts again
      * (ModsPage.prepare); installed and removed on the app's first page.
@@ -659,11 +686,28 @@ final class SettingsMenu {
             note(Tr.t("Needs \"All files access\" for this app, to read ") + folderName("Mods") + ".", Ui.WARNING);
             return;
         }
+        if (!Mods.ready()) {  // the game's process: their lists are read when this page first asks, not while it waits
+            note(Tr.t("Reading your mods…"), Ui.SECONDARY);
+            if (!readingMods) {
+                readingMods = true;
+                final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+                new Thread(() -> {
+                    Mods.warm();
+                    main.post(() -> {
+                        readingMods = false;
+                        if (section == TEXTURES && !activity.isFinishing()) show(section);
+                    });
+                }, "mods-list").start();
+            }
+            return;
+        }
         final Mods.Plan plan = Mods.plan(settings);
         final java.util.List<String> onNames = new java.util.ArrayList<>();
         for (Mods.Entry e : plan.entries) if (e.on) onNames.add(e.mod.name());
         if (inGame) trackRestart(Tr.t("File Mods"), onNames.isEmpty() ? Tr.t("None") : String.join(", ", onNames));
-        final java.util.Map<String, java.util.List<String>> warnings = Mods.warnings(activity, plan);
+        final java.util.Map<String, java.util.List<String>> warnings = Mods.warnings(activity, plan, () -> {
+            if (section == TEXTURES && !activity.isFinishing()) show(section);
+        });
         if (plan.entries.isEmpty()) {
             note(Tr.t("No mods installed yet: install them on the app's first page, Mods tab."), Ui.SECONDARY);
         } else {
@@ -1137,6 +1181,7 @@ final class SettingsMenu {
     }
 
     private void showPerformance() {
+        Recommended.row(activity, this, settings);
         group(Tr.t("FPS & Speed"));
         fpsLimitRow();
         toggleRow(Tr.t("Cutscene 60 FPS"), Tr.t("The game itself draws its 3D cutscenes at 30 FPS: on the Wii those "
@@ -1157,7 +1202,8 @@ final class SettingsMenu {
         toggleRow(Tr.t("Dynamic Resolution"), Tr.t("Lowers the 3D resolution while the GPU holds the game back "
                         + "(never below 240 lines) and raises it again when there is room. 3D Resolution stays the "
                         + "highest it goes."),
-                settings.dynamicResolution(), on -> settings.setDynamicResolution(on));
+                settings.dynamicResolution(),
+                on -> raise(Recommended.KEY_DYNAMIC, () -> settings.setDynamicResolution(on)));
         toggleRow(Tr.t("V-Sync"), Tr.t("Frames go out in step with the display: smoother motion."), settings.vsync(),
                 on -> settings.setVSync(on));
         final boolean thermal = AppSettings.thermalSupported(activity);
@@ -1206,7 +1252,8 @@ final class SettingsMenu {
                         + "the game and sound keep full speed: fewer frames, less work and heat. 50, 45 and 40 are "
                         + "smoother than 30, but a 60 Hz screen cannot show them perfectly even (40 is even on a 90 or "
                         + "120 Hz screen). 20 and 15 are for the weakest phones. Off: up to 60."),
-                limits, limitIndex, true, which -> settings.setFpsLimit(AppSettings.FPS_LIMITS[which]));
+                limits, limitIndex, true,
+                which -> raise(Recommended.KEY_FPS_LIMIT, () -> settings.setFpsLimit(AppSettings.FPS_LIMITS[which])));
     }
 
     private void reduceEffectsRow() {
@@ -1698,6 +1745,17 @@ final class SettingsMenu {
                         + "player 2, for the game's two-player mode. Its split screen is heavier: an FPS Limit of 30 "
                         + "helps. Off: a gamepad plays player 1 with the touch controls."),
                 settings.touchPlusPad(), on -> settings.setTouchPlusPad(on));
+        restart(null);
+        toggleRow(Tr.t("All 固有奥義 in Battle (Experimental)"), Tr.t("The game's own characters carry every 固有奥義 "
+                        + "they have learned into battle, as the extra characters do. Press L1+R2 to pick the "
+                        + "next one; the touch button and the D-pad option work too. Characters with only one "
+                        + "固有奥義 don't change, and Tadakatsu still switches in his own way. In co-op, player 1's "
+                        + "choice counts on both phones. Takes effect the next time the game starts."),
+                settings.ownOugi(), on -> settings.setOwnOugi(on));
+        toggleRow(Tr.t("Switch 固有奥義 with the D-Pad"), Tr.t("For the new characters, in battle: right or up on the "
+                        + "gamepad's D-pad picks the next 固有奥義, left or down the one before. The D-pad does not walk "
+                        + "then, so move with the stick. Menus keep the D-pad. L1+R2 works either way."),
+                settings.dpadSwitch(), on -> settings.setDpadSwitch(on));
         group(Tr.t("Vibration"));
         toggleRow(Tr.t("Buzz on Touch"), Tr.t("A short buzz when a touch button is pressed."), settings.haptics(),
                 on -> settings.setHaptics(on));
@@ -2058,6 +2116,11 @@ final class SettingsMenu {
     /** A button filling the control's place (dimmed when `label` is null: nothing to do now). */
     void actionRow(String title, String about, String label, Runnable action) {
         valueRow(title, about, null, label, label != null, action);
+    }
+
+    /** As explainedActionRow, the button dimmed when `enabled` is false (Recommended for This Phone's ✓). */
+    void aboutActionRow(String title, String about, String label, boolean enabled, Runnable action) {
+        valueRow(title, about, null, label, enabled, action);
     }
 
     /** As actionRow, with `about` under the title: what a step needs (the GPU driver's .zip). */

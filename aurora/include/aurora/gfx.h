@@ -49,6 +49,32 @@ typedef struct {
 } AuroraPresentTiming;
 
 const AuroraStats* aurora_get_stats();
+
+// Pictures drawn into the game's frame at this point of its GX stream (between its own draws, so under whatever it draws
+// next), for the runtime's extra screen art. Triangles; x / y -1..1 over the whole game picture (y up), untouched by the
+// widescreen rules; colours and texels premultiplied. The game's GX state is as before afterwards. `texture` must keep
+// its address and pixels from aurora_gx_picture_texture until the process ends.
+typedef struct AuroraPictureVertex {
+  float x, y, u, v;
+  uint8_t rgba[4];
+} AuroraPictureVertex;
+typedef struct AuroraPictureBatch {
+  const void* texture;  // from aurora_gx_picture_texture
+  uint32_t first, count;
+  uint32_t darken;      // 0: over the picture (alpha 0 = added); 1: the picture times (1 - colour)
+} AuroraPictureBatch;
+// Pixels RGBA8, `mips` levels one after the other (1 = none).
+void* aurora_gx_picture_texture(const void* pixels, uint16_t width, uint16_t height, uint32_t mips);
+bool aurora_gx_draw_pictures(const AuroraPictureVertex* vertices, const AuroraPictureBatch* batches, uint32_t batchCount);
+
+// Watch a texture's 2D draws, one for each of two players (hostData = an aurora texture object's data, physAddr = a raw
+// GX image address; null / 0 = off): aurora_hud_watch_get gives where the latest orthographic draw sampling it landed on
+// the game's frame buffer (x0, y0, x1, y1 as fractions, top-left origin, after Fill 2D), the gfx frame it was drawn in,
+// and a serial that counts such draws (0 = none yet). half: 0 = only draws at the top of the picture (player 1's gauge
+// of a split screen), 1 = the others (player 2's, and the only player's), -1 = the latest of both. Two players with the
+// same character sample one texture at both places.
+void aurora_hud_watch_texture(uint32_t player, const void* hostData, uint32_t physAddr);
+uint64_t aurora_hud_watch_get(uint32_t player, int half, float rect[4], uint32_t* frame);
 void aurora_get_present_timing(AuroraPresentTiming* timing);
 
 // Frame worker totals since start: its cycles, its own time (seal, encode, submit, prepare), of which

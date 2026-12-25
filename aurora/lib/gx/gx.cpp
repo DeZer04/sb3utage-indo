@@ -8,6 +8,8 @@
 #include "vertex_loader.hpp"
 #include "../dolphin/vi/vi_internal.hpp"
 #include "../webgpu/gpu.hpp"
+#include "dolphin/gx/GXAurora.h"
+#include "fifo.hpp"
 #include "../internal.hpp"
 #include "../gfx/common.hpp"
 #include "../gfx/memory_guard.hpp"
@@ -22,6 +24,7 @@
 #include <tracy/Tracy.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cfloat>
 #include <chrono>
 #include <cstdint>
@@ -66,6 +69,9 @@ static absl::flat_hash_map<u32, std::pair<wgpu::BindGroupLayout, wgpu::BindGroup
 static wgpu::BindGroupLayout sTextureBindGroupLayout;
 static wgpu::BindGroupLayout sSamplerBindGroupLayout;
 static wgpu::PipelineLayout sPipelineLayout;
+// Soft edges that read the pass's depth: the same layout and a fourth group with it ([1]: multisampled).
+static std::array<wgpu::BindGroupLayout, 2> sSoftDepthBindGroupLayout;
+static std::array<wgpu::PipelineLayout, 2> sSoftPipelineLayout;
 wgpu::BindGroup g_emptyTextureBindGroup;
 static u64 s_copyTextureStateRevision = 1;
 static u64 s_staticTextureCacheValidationRevision = 1;
@@ -1151,6 +1157,30 @@ gfx::ClipRect scale_logical_scissor_rect(const gfx::ClipRect& logicalScissor) no
 
 } // namespace
 
+int g_ownView = -1;
+
+bool own_view_latch(int wanted) noexcept {
+  const bool changed = wanted != g_ownView;
+  g_ownView = wanted;
+  return changed;
+}
+
+ViewHalf own_view_half(float left, float top, float width, float height) noexcept {
+  if (g_ownView < 0 || gfx::is_offscreen()) {
+    return ViewHalf::None;
+  }
+  // The game's picture is what its display copy takes (640x448), not the whole EFB (480 lines).
+  const auto& picture = g_gxState.dispCopySrc;
+  const float fbWidth = static_cast<float>(picture.width);
+  const float half = static_cast<float>(picture.height) * 0.5f;
+  const auto near = [](float a, float b) { return std::fabs(a - b) < 2.0f; };
+  if (!near(left, 0.0f) || !near(width, fbWidth) || half < 100.0f || !near(height, half)) {
+    return ViewHalf::None;
+  }
+  const int which = near(top, 0.0f) ? 0 : near(top, half) ? 1 : -1;
+  return which < 0 ? ViewHalf::None : which == g_ownView ? ViewHalf::Mine : ViewHalf::Other;
+}
+
 MappedRenderState map_logical_render_state() noexcept {
   if (g_gxState.viewportPolicy == AURORA_VIEWPORT_NATIVE) {
     return {
@@ -1159,12 +1189,27 @@ MappedRenderState map_logical_render_state() noexcept {
     };
   }
 
-  const auto bestScissor = best_scissor_rect(g_gxState.logicalScissor, g_gxState.logicalViewport);
+  // Own view: this device's half of the split screen, its viewport and scissor stretched down (or up) over the whole
+  // screen. Its camera's horizontal scale is doubled for it (command_processor.cpp), so nothing is distorted.
+  gfx::Viewport logicalViewport = g_gxState.logicalViewport;
+  gfx::ClipRect logicalScissor = g_gxState.logicalScissor;
+  if (own_view_of_viewport() == ViewHalf::Mine) UNLIKELY {
+    const s32 top = static_cast<s32>(std::lround(logicalViewport.top));
+    logicalViewport.top = 0.0f;
+    logicalViewport.height *= 2.0f;
+    logicalScissor.y = (logicalScissor.y - top) * 2;
+    logicalScissor.height *= 2;
+    if (logicalScissor.y < 0) {
+      logicalScissor.height = std::max(logicalScissor.height + logicalScissor.y, 0);
+      logicalScissor.y = 0;
+    }
+  }
+  const auto bestScissor = best_scissor_rect(logicalScissor, logicalViewport);
   const gfx::Viewport shiftedViewport{
-      .left = g_gxState.logicalViewport.left - static_cast<float>(bestScissor.xOff),
-      .top = g_gxState.logicalViewport.top - static_cast<float>(bestScissor.yOff),
-      .width = g_gxState.logicalViewport.width,
-      .height = g_gxState.logicalViewport.height,
+      .left = logicalViewport.left - static_cast<float>(bestScissor.xOff),
+      .top = logicalViewport.top - static_cast<float>(bestScissor.yOff),
+      .width = logicalViewport.width,
+      .height = logicalViewport.height,
       .znear = g_gxState.logicalViewport.znear,
       .zfar = g_gxState.logicalViewport.zfar,
   };
@@ -1947,6 +1992,14 @@ static inline wgpu::CompareFunction to_compare_function(GXCompare func) {
   }
 }
 
+// SRCALPHA / INVSRCCLR: a pair the game never sets (its 22 blend states, runtime/src/hle/utage_roster.cpp ScreenBlend). The roster
+// characters' lights use it for "screen", out = s + d * (1 - s) with s = colour x opacity: the nearest a blend unit comes to
+// Basara 4's light, which is added in linear light - no white blobs on a bright stage, no dark rim. GX itself would take
+// colour without opacity for the second factor, so the shader does the multiplication (ShaderConfig::screenAdd).
+static inline bool is_screen_add(GXBlendMode mode, GXBlendFactor srcFac, GXBlendFactor dstFac) noexcept {
+  return mode == GX_BM_BLEND && srcFac == GX_BL_SRCALPHA && dstFac == GX_BL_INVSRCCLR;
+}
+
 static inline wgpu::BlendState to_blend_state(GXBlendMode mode, GXBlendFactor srcFac, GXBlendFactor dstFac,
                                               GXLogicOp op, GXPixelFmt pixelFmt, u32 dstAlpha) {
   wgpu::BlendComponent colorBlendComponent;
@@ -2053,6 +2106,12 @@ static inline wgpu::BlendState to_blend_state(GXBlendMode mode, GXBlendFactor sr
   } else {
     alphaBlendComponent = colorBlendComponent;
   }
+  if (is_screen_add(mode, srcFac, dstFac)) {
+    colorBlendComponent.srcFactor = wgpu::BlendFactor::One;
+    if (dstAlpha == UINT32_MAX) {
+      alphaBlendComponent.dstFactor = wgpu::BlendFactor::One;  // as the game's own adding blend (SRCALPHA / ONE)
+    }
+  }
   return {
       .color = colorBlendComponent,
       .alpha = alphaBlendComponent,
@@ -2106,6 +2165,9 @@ static inline wgpu::PrimitiveState to_primitive_state(GXCullMode gx_cullMode) {
 wgpu::RenderPipeline build_pipeline(const PipelineConfig& config, ArrayRef<wgpu::VertexBufferLayout> vtxBuffers,
                                     wgpu::ShaderModule shader, const char* label) noexcept {
   ZoneScoped;
+  if (config.shaderConfig.softKind != 0) {
+    gfx::count_soft_edge(gfx::SoftCount::Pipeline);
+  }
   // PowerVR Rogue (webgpu::g_pvrEqualBlendFix): a blended draw's EQUAL depth test as LEQUAL.
   const GXCompare depthFunc = webgpu::g_pvrEqualBlendFix && config.depthFunc == GX_EQUAL &&
                                       config.blendMode != GX_BM_NONE
@@ -2138,7 +2200,9 @@ wgpu::RenderPipeline build_pipeline(const PipelineConfig& config, ArrayRef<wgpu:
   }
   const wgpu::RenderPipelineDescriptor descriptor{
       .label = label,
-      .layout = sPipelineLayout,
+      .layout = config.shaderConfig.softKind != 0 && !config.shaderConfig.softPlane
+                    ? sSoftPipelineLayout[config.shaderConfig.softMsaa]
+                    : sPipelineLayout,
       .vertex =
           {
               .module = shader,
@@ -2275,6 +2339,106 @@ static u8 index_attr_size(GXAttr attr, GXCompCnt cnt, GXAttrType type) noexcept 
 
 // Settings > Performance > Disable Fog: shaders skip GX fog, as Dolphin's Disable Fog does.
 static std::atomic<bool> g_disableFog{false};
+DrawTint g_drawTint;
+
+SoftEdge g_softEdge;
+static std::atomic<int> g_softEdgeWanted{-1};  // -1: by GPU, else SoftEdgeMode
+static std::atomic<float> g_softEdgeUnit{10.f};  // world units (cm) of fade per softness step
+static std::atomic<bool> g_softEdgeSmooth{false};
+
+SoftEdgeMode soft_edge_mode() noexcept {
+  const int wanted = g_softEdgeWanted.load(std::memory_order_relaxed);
+  if (wanted == static_cast<int>(SoftEdgeMode::Off) || wanted == static_cast<int>(SoftEdgeMode::Plane)) {
+    return static_cast<SoftEdgeMode>(wanted);
+  }
+  static const bool canRead = webgpu::attached_depth_readable();
+  static const bool slowSplit = webgpu::g_powervrVulkan || webgpu::vulkan_tier0();
+  return canRead && (wanted == static_cast<int>(SoftEdgeMode::Depth) || !slowSplit) ? SoftEdgeMode::Depth
+                                                                                    : SoftEdgeMode::Plane;
+}
+
+u8 soft_edge_kind() noexcept {
+  // A draw that writes depth cannot be in a pass that reads it, and the 2D layer has no scene behind it.
+  if (g_softEdge.softness == 0 || g_gxState.depthUpdate || g_gxState.projType == GX_ORTHOGRAPHIC) {
+    return 0;
+  }
+  if (g_gxState.blendMode == GX_BM_SUBTRACT) {
+    return 2;  // target - colour, the opacity is not used
+  }
+  if (g_gxState.blendMode != GX_BM_BLEND) {
+    return 0;
+  }
+  const auto dst = g_gxState.blendFacDst;
+  switch (g_gxState.blendFacSrc) {
+  case GX_BL_SRCALPHA:
+    return 1;  // covering, adding and screen (is_screen_add multiplies the opacity in after the fade)
+  case GX_BL_ONE:
+  case GX_BL_INVDSTCLR:
+    return 2;
+  case GX_BL_DSTCLR:  // target * colour: white changes nothing; target * (1 + colour): black
+    return dst == GX_BL_ZERO ? 3 : dst == GX_BL_ONE ? 2 : 0;
+  case GX_BL_ZERO:
+    return dst == GX_BL_SRCCLR || dst == GX_BL_SRCALPHA         ? 3
+           : dst == GX_BL_INVSRCCLR || dst == GX_BL_INVSRCALPHA ? 2
+                                                                : 0;
+  default:
+    return 0;
+  }
+}
+
+SoftUniform soft_edge_uniform(const Mat4x4<float>& proj) noexcept {
+  SoftUniform out{};
+  const float length = static_cast<float>(g_softEdge.softness) * g_softEdgeUnit.load(std::memory_order_relaxed);
+  // The layers' corners are in the world, so the position matrix is the camera: p = R^T * (v - t), and the height over the
+  // floor is p.y - floor.
+  const auto& m = g_gxState.pnMtx[g_gxState.currentPnMtx].pos;
+  const float upLength = m.m0.y() * m.m0.y() + m.m1.y() * m.m1.y() + m.m2.y() * m.m2.y();
+  if (upLength > 1e-12f) {
+    const float x = m.m0.y() / upLength, y = m.m1.y() / upLength, z = m.m2.y() / upLength;
+    out.plane = {x, y, z, -(x * m.m0.w() + y * m.m1.w() + z * m.m2.w()) - g_softEdge.floor};
+  }
+  out.curve = {g_softEdgeSmooth.load(std::memory_order_relaxed) ? 1.f : 0.f, 0.f, 0.f, 0.f};
+  // clip z = a * z + b and w = -z, so the stored depth is nearDepth + (b / w - a) * range (render_pass_impl's viewport).
+  const float a = proj.m2.m[2];
+  const float b = proj.m2.m[3];
+  const auto& vp = g_gxState.renderViewport;
+  const float zMin = std::min(vp.znear, vp.zfar);
+  const float zMax = std::max(vp.znear, vp.zfar);
+  const float range = zMax - zMin;
+  const float nearDepth = UseReversedZ ? 1.f - zMax : zMin;
+  const bool plane = soft_edge_mode() == SoftEdgeMode::Plane;
+  if (!(length > 0.f) || (plane ? !(upLength > 1e-12f) : !(range > 1e-6f) || std::abs(b) < 1e-12f)) {
+    out.depth = {0.f, 1.f, 0.f, 1.f};  // nothing to measure against: the layer stays hard
+    return out;
+  }
+  out.depth = {plane ? 0.f : 1.f / (range * b), plane ? 1.f : (a - nearDepth / range) / b, 1.f / length, 0.f};
+  return out;
+}
+
+wgpu::BindGroup soft_depth_bind_group(const wgpu::TextureView& depthView, u32 msaaSamples) noexcept {
+  // One is enough: every soft pass of a frame reads the EFB's depth.
+  static std::mutex mutex;
+  static wgpu::TextureView view;
+  static wgpu::BindGroup group;
+  std::lock_guard lock{mutex};
+  if (!depthView) {  // shutdown()
+    view = {};
+    group = {};
+    return {};
+  }
+  if (!group || view.Get() != depthView.Get()) {
+    const std::array entries{wgpu::BindGroupEntry{.binding = 0, .textureView = depthView}};
+    const wgpu::BindGroupDescriptor desc{
+        .label = "Soft edge depth bind group",
+        .layout = sSoftDepthBindGroupLayout[msaaSamples > 1 ? 1 : 0],
+        .entryCount = entries.size(),
+        .entries = entries.data(),
+    };
+    group = g_device.CreateBindGroup(&desc);
+    view = depthView;
+  }
+  return group;
+}
 
 // Shared with the pipeline cache loader (gfx/pipeline_cache.cpp), so the rows of the bundled shader
 // list, recorded on one phone with fog and vertex pulling, or a player's own rows from a start under
@@ -2301,8 +2465,20 @@ bool uses_attr_frac(const ShaderConfig& config) noexcept {
   return false;
 }
 
+// The first tests of apply_setting_keys, and whether the fog stays. A function of its own (never inlined, no exceptions)
+// because of the profile of 18 December: clang uses a function's recorded counts only while its branches are the recorded ones.
+// Don't fold it back before there is a new recording (release109/tools/pgo_match.sh).
+[[gnu::noinline]] static bool setting_keys_begin(PipelineConfig& config) noexcept {
+  // A stored pipeline from a run that could read the attached depth: without that it cannot be built.
+  if (config.shaderConfig.softKind != 0 && !config.shaderConfig.softPlane && !webgpu::attached_depth_readable()) {
+    config.shaderConfig.softKind = 0;
+    config.shaderConfig.softMsaa = 0;
+  }
+  return !g_disableFog.load(std::memory_order_relaxed) || (g_drawTint.on && !g_drawTint.rim);  // a fog tint needs fog
+}
+
 void apply_setting_keys(PipelineConfig& config) noexcept {
-  if (g_disableFog.load(std::memory_order_relaxed)) {
+  if (!setting_keys_begin(config)) {
     config.shaderConfig.fogType = GX_FOG_NONE;
     config.shaderConfig.fogRangeAdjust = 0;
   }
@@ -2338,6 +2514,28 @@ bool pipeline_unsupported(const PipelineConfig& config) noexcept {
   return webgpu::g_noVertexStorage && !config.shaderConfig.vtxInput;
 }
 
+// The roster characters' part of a draw's key. Apart: profile of 18 December (setting_keys_begin).
+[[gnu::noinline]] static void roster_pipeline_config(PipelineConfig& config, GXPrimitive primitive) noexcept {
+  config.shaderConfig.rim = 0;
+  if (g_drawTint.on && g_drawTint.rim) {  // the rim light (shader.cpp): triangles only
+    config.shaderConfig.rim = primitive != GX_LINES && primitive != GX_LINESTRIP && primitive != GX_POINTS ? 1 : 0;
+  } else if (g_drawTint.on) {  // the draw tint: linear fog with a constant factor (fog_uniform), no range adjust
+    config.shaderConfig.fogType = GX_FOG_PERSP_LIN;
+    config.shaderConfig.fogRangeAdjust = 0;
+  }
+  config.shaderConfig.screenAdd = is_screen_add(g_gxState.blendMode, g_gxState.blendFacSrc, g_gxState.blendFacDst);
+  if (g_softEdge.softness != 0 && primitive != GX_LINES && primitive != GX_LINESTRIP && primitive != GX_POINTS) {
+    const SoftEdgeMode mode = soft_edge_mode();
+    if (mode == SoftEdgeMode::Plane || (mode == SoftEdgeMode::Depth && gfx::in_soft_depth_pass())) {
+      config.shaderConfig.softKind = soft_edge_kind();
+      if (config.shaderConfig.softKind != 0) {
+        config.shaderConfig.softPlane = mode == SoftEdgeMode::Plane;
+        config.shaderConfig.softMsaa = mode == SoftEdgeMode::Depth && gfx::get_sample_count() > 1;
+      }
+    }
+  }
+}
+
 void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXVtxFmt fmt) noexcept {
   ZoneScoped;
 
@@ -2349,6 +2547,7 @@ void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXV
                                                             g_gxState.blendOp);
   config.shaderConfig.fogRangeAdjust =
       config.shaderConfig.fogType != GX_FOG_NONE && (g_gxState.fogRange[0] & (1u << 10)) != 0;
+  roster_pipeline_config(config, primitive);
   config.shaderConfig.logicInvert = g_gxState.blendMode == GX_BM_LOGIC &&
                                     (g_gxState.blendOp == GX_LO_INVCOPY || g_gxState.blendOp == GX_LO_INVOR);
   u8 vtxOffset = 0;
@@ -2408,7 +2607,7 @@ void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXV
     config.shaderConfig.tevStages[i] = g_gxState.tevStages[i];
   }
   config.shaderConfig.tevStageCount = g_gxState.numTevStages;
-  config.shaderConfig.numTexGens = g_gxState.numTexGens;
+  config.shaderConfig.numTexGens = g_gxState.numTexGens & 0xFu;
   if (g_gxState.zTextureOp != GX_ZT_DISABLE && !g_gxState.zCompLocBeforeTex) {
     config.shaderConfig.zTexture = (g_gxState.zTextureBias & 0x00FFFFFFu) |
                                     ((static_cast<u32>(g_gxState.zTextureFmt) & 0x3u) << 24) |
@@ -2627,12 +2826,45 @@ void initialize() noexcept {
     };
     sPipelineLayout = g_device.CreatePipelineLayout(&desc);
   }
+  for (u32 msaa = 0; msaa < 2 && webgpu::attached_depth_readable(); ++msaa) {
+    const std::array entries{wgpu::BindGroupLayoutEntry{
+        .binding = 0,
+        .visibility = wgpu::ShaderStage::Fragment,
+        .texture =
+            {
+                .sampleType = wgpu::TextureSampleType::Depth,
+                .viewDimension = wgpu::TextureViewDimension::e2D,
+                .multisampled = msaa == 1,
+            },
+    }};
+    const wgpu::BindGroupLayoutDescriptor groupDesc{
+        .label = "Soft edge depth bind group layout",
+        .entryCount = entries.size(),
+        .entries = entries.data(),
+    };
+    sSoftDepthBindGroupLayout[msaa] = g_device.CreateBindGroupLayout(&groupDesc);
+    const std::array layouts{
+        gfx::g_staticBindGroupLayout,
+        gfx::g_uniformBindGroupLayout,
+        sTextureBindGroupLayout,
+        sSoftDepthBindGroupLayout[msaa],
+    };
+    const wgpu::PipelineLayoutDescriptor desc{
+        .label = "GX Pipeline Layout with the pass's depth",
+        .bindGroupLayoutCount = layouts.size(),
+        .bindGroupLayouts = layouts.data(),
+    };
+    sSoftPipelineLayout[msaa] = g_device.CreatePipelineLayout(&desc);
+  }
 }
 
 void shutdown() noexcept {
   // TODO we should probably store this all in g_state.gx instead
   sSamplerBindGroupLayout = {};
   sTextureBindGroupLayout = {};
+  soft_depth_bind_group({}, 1);
+  sSoftPipelineLayout = {};
+  sSoftDepthBindGroupLayout = {};
   {
     std::lock_guard lock{sBindGroupLayoutMutex};
     sUniformBindGroupLayouts.clear();
@@ -2786,6 +3018,50 @@ wgpu::SamplerDescriptor aurora::gfx::TextureBind::get_descriptor() const noexcep
       .maxAnisotropy = maxAnisotropy,
   };
 } // namespace aurora::gx
+
+extern "C" void aurora_gx_set_draw_tint(bool on, float r, float g, float b, float f) {
+  AURORA_GX_FORWARD(aurora_gx_set_draw_tint(on, r, g, b, f));
+  aurora::gx::g_drawTint.on = on;
+  aurora::gx::g_drawTint.color = {r, g, b, 1.f};
+  aurora::gx::g_drawTint.f = f;
+  aurora::gx::g_gxState.stateDirty = true;
+}
+
+extern "C" void aurora_gx_set_draw_rim(bool on, float or_, float og, float ob, float oa, float ir, float ig, float ib,
+                                       float exponent, float add, float mulMix, float b4s) {
+  AURORA_GX_FORWARD(aurora_gx_set_draw_rim(on, or_, og, ob, oa, ir, ig, ib, exponent, add, mulMix, b4s));
+  aurora::gx::g_drawTint.on = on;
+  aurora::gx::g_drawTint.rim = on;
+  aurora::gx::g_drawTint.outer = {or_, og, ob, oa};
+  aurora::gx::g_drawTint.inner = {ir, ig, ib, 1.f};
+  aurora::gx::g_drawTint.params = {exponent, add, mulMix, b4s};  // b4s > 0: B4S's own formula times it (shader.cpp)
+  aurora::gx::g_gxState.stateDirty = true;
+}
+
+// Soft edges (gx.hpp SoftEdge). `mark` belongs to the layer drawn next: its softness (1..63) + 64 * the number (1..3) of the
+// floor under its owner, 0 = hard. It goes through the FIFO, so it is in order with the draws with and without the GX thread.
+static std::array<std::atomic<float>, 4> s_softEdgeFloors{};
+extern "C" void aurora_gx_soft_edge_floor(uint32_t number, float height) {
+  s_softEdgeFloors[number & 3u].store(height, std::memory_order_relaxed);
+}
+extern "C" void aurora_gx_set_soft_edge(uint32_t mark) {
+  using namespace aurora::gx;
+  const auto call = [](uint8_t number, uint32_t arg) {
+    fifo::write_u8(GX_LOAD_AURORA);
+    fifo::write_u16(GX_LOAD_AURORA_CALL);
+    fifo::write_u8(number);
+    fifo::write_u32(arg);
+  };
+  call(fifo::kSoftEdgeFloorCall, std::bit_cast<uint32_t>(s_softEdgeFloors[mark >> 6 & 3u].load(std::memory_order_relaxed)));
+  call(fifo::kSoftEdgeCall, mark & 63u);
+}
+// mode: -1 by GPU, 0 off, 1 floor plane, 2 scene depth. unit: world units of fade per softness step.
+extern "C" void aurora_gx_soft_edge_config(int mode, float unit, bool smooth) {
+  aurora::gx::g_softEdgeWanted.store(mode, std::memory_order_relaxed);
+  aurora::gx::g_softEdgeUnit.store(unit, std::memory_order_relaxed);
+  aurora::gx::g_softEdgeSmooth.store(smooth, std::memory_order_relaxed);
+}
+extern "C" int aurora_gx_soft_edge_mode() { return static_cast<int>(aurora::gx::soft_edge_mode()); }
 
 extern "C" void aurora_set_disable_fog(bool disabled) {
   aurora::gx::g_disableFog.store(disabled, std::memory_order_relaxed);

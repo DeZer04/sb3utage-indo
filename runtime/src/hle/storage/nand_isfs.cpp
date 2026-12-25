@@ -7,6 +7,9 @@
 #include "discord_presence.h"
 #include "runtime_log.h"
 
+bool UtageRosterSaveFileReady(const std::filesystem::path& written, const std::filesystem::path& place);  // utage_roster.cpp
+void UtageRosterSaveFileDone(const std::filesystem::path& place, bool renamed);
+
 extern "C" void OSSleepThread_HLE_801aa9b8(CpuContext* ctx);
 
 // ============================================================================
@@ -665,10 +668,10 @@ extern "C" int32_t NAND_IOS_Ioctl_HLE(
                 const std::filesystem::path srcHost = TranslateNandPath(srcPath);
                 const std::filesystem::path dstHost = TranslateNandPath(dstPath);
                 
-                if (NandRename(srcHost, dstHost)) {
-                    return ISFS_OK;
-                }
-                return ISFS_EIO;
+                // the extra characters' side file goes with the game's save: both or neither (utage_roster.cpp)
+                const bool renamed = UtageRosterSaveFileReady(srcHost, dstHost) && NandRename(srcHost, dstHost);
+                UtageRosterSaveFileDone(dstHost, renamed);
+                return renamed ? ISFS_OK : ISFS_EIO;
             }
             
             case ISFS_IOCTL_GETSTATS: {

@@ -450,6 +450,7 @@ More than %d files in the .zip.	Lebih dari %d file di dalam .zip.
 The .zip has a file that would land outside its folder: 	Ada file di .zip yang akan keluar dari foldernya: 
 The .zip unpacks to more than a texture mod can be.	Isi .zip terlalu besar untuk sebuah mod tekstur.
 The phone's storage is almost full.	Penyimpanan HP hampir penuh.
+Free up some storage, then try again.	Kosongkan sedikit ruang penyimpanan, lalu coba lagi.
 The file is empty or not a .zip.	File kosong atau bukan .zip.
 Credits	Kredit
 Touch control icons from game-icons.net by Lorc, Delapouite and contributors (CC BY 3.0).	Ikon kontrol sentuh dari game-icons.net oleh Lorc, Delapouite dan kontributor (CC BY 3.0).
@@ -550,6 +551,8 @@ Preparing shaders ran at every start. It now runs only on the first start after 
 The first start after a new install stays longer on Preparing shaders (3 to 4 minutes on a mid-range phone). It happens once.	Pembukaan pertama setelah instal baru lebih lama di Preparing shaders (3 sampai 4 menit di HP kelas menengah). Hanya sekali.
 Camera zoom: Settings > Display > Camera Distance (Default, 1.25x, 1.5x, 2x) or the new zoom button right of + (L3 on a gamepad) shows more of the battlefield. Cutscenes keep their framing. Things at the edges of a wide view can appear a moment late.	Zoom kamera: Settings > Display > Camera Distance (Bawaan, 1.25x, 1.5x, 2x) atau tombol zoom baru di kanan + (L3 di gamepad) menampilkan medan battle lebih luas. Cutscene tetap seperti aslinya. Objek di pinggir pandangan lebar bisa muncul sedikit terlambat.
 Zooms the battle camera out so more of the field is on screen. Cutscenes keep their framing. The zoom button right of + and L3 on a gamepad step through these too.	Menjauhkan kamera battle supaya medan yang terlihat lebih luas. Cutscene tetap seperti aslinya. Tombol zoom di kanan + dan L3 di gamepad juga mengganti pilihan ini.
+In co-op the host's choice counts on both phones, 1.5x at most, from the start of the session.	Saat mabar, pilihan host berlaku di kedua HP, paling jauh 1,5x, sejak sesi dimulai.
+Co-op: the camera distance is the host's, set before the session starts.	Mabar: jarak kamera mengikuti host, diatur sebelum sesi dimulai.
 Camera zoom	Zoom kamera
 Faster battles: the game no longer naps 1 ms at a time while the GPU draws (about 6 ms of every battle frame on a Poco X6), and the graphics bookkeeping for each draw is lighter.	Battle lebih cepat: game tidak lagi tidur 1 ms berulang kali saat GPU menggambar (sekitar 6 ms di setiap frame battle di Poco X6), dan pembukuan grafis untuk setiap gambar lebih ringan.
 The built-in shader list grows from 1212 to 7218 shaders, recorded while playing Free Battle and story stages: far fewer shaders build in the middle of a battle.	Daftar shader bawaan bertambah dari 1212 menjadi 7218 shader, direkam saat memainkan Free Battle dan stage cerita: jauh lebih sedikit shader yang dibuat di tengah battle.
@@ -980,6 +983,14 @@ State loaded from slot	State dimuat dari slot
 Can't save right now (loading, a movie or the game is saving). Try again in a moment.	Belum bisa menyimpan sekarang (loading, video, atau game sedang menyimpan). Coba lagi sebentar lagi.
 Can't load here right now. Try again in a battle, a menu or the title screen.	Belum bisa memuat di sini sekarang. Coba lagi saat pertempuran, di menu, atau di layar judul.
 Save state failed:	Save state gagal:
+# A refused load (StateMessage.java)
+This state was made with another app version while %s was fighting, so it can't be loaded.	State ini dibuat dengan versi aplikasi lain saat bertarung dengan %s, jadi tidak bisa dimuat.
+This state was made with a newer app version. Update the app first.	State ini dibuat dengan versi aplikasi yang lebih baru. Perbarui aplikasinya dulu.
+This state needs %s. Install the character and turn it on in the Mods tab, then try again.	State ini memerlukan %s. Pasang dan nyalakan karakternya di tab Mod, lalu coba lagi.
+This state was made with another version of %s, so it can't be loaded.	State ini dibuat dengan versi %s yang lain, jadi tidak bisa dimuat.
+This state was made with another patch or other mods, so it can't be loaded.	State ini dibuat dengan patch atau mod lain, jadi tidak bisa dimuat.
+The state can't be loaded.	State tidak bisa dimuat.
+an extra character	karakter tambahan
 Gecko Codes (Experimental)	Kode Gecko (Eksperimental)
 Gecko Codes	Kode Gecko
 Wii cheat codes for S3HJ08, as Dolphin runs them. Only codes that change the game's data work: codes that change the game's code (04 lines into it, C2 ASM) can't run in this port.	Kode cheat Wii untuk S3HJ08, seperti yang dijalankan Dolphin. Hanya kode yang mengubah data game yang jalan: kode yang mengubah kode game (baris 04 ke kodenya, ASM C2) tidak bisa jalan di port ini.
@@ -1190,7 +1201,7 @@ Mods need "All files access" for this app: they are kept in SB3Utage/Mods.	Mod p
 Characters, weapons and textures made by players. Tick the ones to play and put them in order: the higher one wins when two change the same part. They are laid over your game and the patch in use when the game starts; your game file isn't changed.	Karakter, senjata, dan tekstur buatan pemain. Centang yang mau dipakai lalu urutkan: yang lebih atas menang bila dua mod mengubah bagian yang sama. Mod dipasang di atas game dan patch yang dipakai saat game dimulai; file game-mu tidak diubah.
 No mods installed yet.	Belum ada mod terpasang.
 Choose a .sb3umod File	Pilih File .sb3umod
-Kept in SB3Utage/Mods. A change applies the next time the game starts.	Disimpan di SB3Utage/Mods. Perubahan berlaku saat game dimulai lagi.
+Mods are kept in SB3Utage/Mods, extra characters inside the app. A change applies the next time the game starts.	Mod disimpan di SB3Utage/Mods, karakter tambahan di dalam aplikasi. Perubahan berlaku saat game dimulai lagi.
 by 	oleh 
 Changes no game file (textures only).	Tidak mengubah file game (hanya tekstur).
 Changes:	Yang diubah:
@@ -1200,6 +1211,7 @@ Not together with: 	Tidak bisa bersama:
 For SB3Utage %s and newer.	Untuk SB3Utage %s ke atas.
 License: 	Lisensi: 
 Its files are deleted from SB3Utage/Mods. You can install it again later.	File-nya dihapus dari SB3Utage/Mods. Kamu bisa memasangnya lagi nanti.
+Its files are deleted from this phone. You can download it again from the Mod Library.	File-nya dihapus dari HP ini. Kamu bisa mengunduhnya lagi dari Library Mod.
 Update · 	Update · 
 Available	Tersedia
 The online list can't be reached: only the mods on this phone show.	Daftar online tidak bisa dihubungi: hanya mod yang ada di HP yang tampil.
@@ -1219,6 +1231,10 @@ Mods are off for this start	Mod dimatikan untuk kali ini
 %d mods are off: see why in the Mods tab.	%d mod mati: lihat sebabnya di tab Mod.
 Not a mod package (.sb3umod), or it is damaged.	Bukan paket mod (.sb3umod), atau file-nya rusak.
 The mod package is damaged: a file is missing in it.	Paket mod rusak: ada file yang hilang di dalamnya.
+%s only comes from the Mod Library. Install it there.	%s hanya tersedia di Mod Library. Pasang dari sana.
+%s has no signature. Install it from the Mod Library.	%s tidak punya tanda tangan. Pasang dari Mod Library.
+%s was changed or damaged after it was signed. Install it again from the Mod Library.	%s berubah atau rusak setelah ditandatangani. Pasang lagi dari Mod Library.
+%s is signed with a key this SB3Utage doesn't know. Update SB3Utage.	%s ditandatangani dengan kunci yang tidak dikenal SB3Utage ini. Perbarui SB3Utage.
 This mod needs a newer SB3Utage.	Mod ini butuh SB3Utage versi yang lebih baru.
 This mod is for another game, not Sengoku Basara 3 Utage (S3HJ08).	Mod ini untuk game lain, bukan Sengoku Basara 3 Utage (S3HJ08).
 Made only for: %s.	Hanya dibuat untuk: %s.
@@ -1226,8 +1242,14 @@ Can't be on together with %s.	Tidak bisa nyala bersama %s.
 Needs the mod %s, turned on.	Butuh mod %s dalam keadaan nyala.
 Needs %s below it in the list.	Butuh %s di bawahnya dalam daftar.
 The patch's %s is damaged. Install the patch again.	File %s dari patch rusak. Pasang lagi patch-nya.
+The mod %s has no %s: this mod is for another version of it.	Mod %s tidak punya %s: mod ini untuk versi lainnya.
+This mod is for another version of %1$s: %2$s is different in it.	Mod ini untuk versi lain dari %1$s: %2$s di situ berbeda.
+Made for %1$s %2$s. You have %3$s, and what this mod changes is different in it.	Dibuat untuk %1$s %2$s. Yang terpasang %3$s, dan bagian yang diubah mod ini berbeda di situ.
+Update %s first.	Perbarui %s dulu.
+The mod needs an update from its maker.	Mod ini perlu diperbarui oleh pembuatnya.
 Your game's %s has no %s: the mod is for another version of the game.	File %s di game-mu tidak punya %s: mod ini untuk versi game lain.
 Your game's %s isn't the original disc's, so the mod can't be put on it.	File %s di game-mu bukan dari disc asli, jadi mod tidak bisa dipasang.
+This mod needs the original Japanese game file, and yours has a patch in it already. Choose the original game file, then turn on the language patch in the app.	Mod ini butuh file game Jepang yang asli, sedangkan file game kamu sudah dipatch. Pilih file game aslinya, lalu nyalakan patch bahasa di aplikasi.
 Texture Mod Folders	Folder Mod Tekstur
 File Mods	Mod File
 None	Tidak ada
@@ -1265,3 +1287,422 @@ Opened from RecompLauncher, the app doesn't look for updates itself (at start or
 On phones with little memory (such as a vivo with a PowerVR GPU and 4 GB of RAM) the game could close in a battle when the GPU ran out of memory, as it could since 1.0.6: it now lets go of what it can build again and goes on, keeps fewer shaders and smaller caches there, and frees memory when Android asks. If it still runs out, the next start lowers Render Resolution a step, then turns HD Textures off.	Di HP dengan memori kecil (misalnya vivo dengan GPU PowerVR dan RAM 4 GB) game bisa tertutup di battle saat memori GPU habis, seperti sejak 1.0.6: sekarang game melepas apa yang bisa dibuat ulang lalu lanjut, menyimpan lebih sedikit shader dan cache yang lebih kecil di sana, dan membebaskan memori saat Android memintanya. Kalau masih habis juga, start berikutnya menurunkan Resolusi Render satu tingkat, lalu mematikan Tekstur HD.
 HD texture packs keep at most a quarter of the phone's memory (256 MB on phones with 4.5 GB or less) instead of up to 4 GB, so big packs leave room for the game.	Paket tekstur HD memakai paling banyak seperempat memori HP (256 MB di HP dengan RAM 4,5 GB atau kurang), bukan sampai 4 GB, jadi paket besar tetap menyisakan ruang untuk game.
 More Cheats: Max All Levels and Max All Weapons work again. Press Apply in the game's menu (Settings > Cheats) while playing, then let the game save; on the first page Apply now says so instead of doing nothing.	Cheat Tambahan: Semua Level MAX dan Semua Senjata MAX berfungsi lagi. Tekan Terapkan di menu game (Pengaturan > Cheat) saat bermain, lalu biarkan game menyimpan; di halaman awal, Terapkan kini memberi tahu caranya, tidak lagi diam saja.
+# 1.0.9 Recommended for This Phone
+Recommended for This Phone	Rekomendasi untuk HP ini
+Use Recommended	Pakai rekomendasi
+Entry-level phone	HP kelas bawah
+Low-end phone	HP kelas menengah-bawah
+Mid-range phone	HP kelas menengah
+High-end phone	HP kelas atas
+Above it now:	Saat ini di atas rekomendasi:
+Your settings are at or below it.	Pengaturanmu sudah sesuai rekomendasi atau lebih ringan.
+This phone:	HP ini:
+Recommended:	Rekomendasi:
+Crowded battles on this kind of phone are held back by its CPU and GPU: settings above these cost frames there and warm the phone up.	Di HP sekelas ini, battle yang ramai tertahan oleh CPU dan GPU-nya: pengaturan di atas rekomendasi menurunkan FPS di sana dan membuat HP lebih panas.
+Settings above these cost frames in the most crowded battles.	Pengaturan di atas rekomendasi menurunkan FPS di battle yang paling ramai.
+Use Recommended changes only the settings above it; Undo puts back what you had.	Pakai rekomendasi hanya mengubah pengaturan yang di atas rekomendasi; Batalkan mengembalikan pengaturanmu sebelumnya.
+Recommended settings in use. Undo puts back what you had.	Pengaturan rekomendasi sudah dipakai. Batalkan mengembalikan pengaturanmu sebelumnya.
+Wider View changes from the next start of the game.	Pandangan Lebar berubah mulai game dibuka lagi.
+Your earlier settings are back.	Pengaturanmu sebelumnya sudah kembali.
+Heavy for This Phone	Berat untuk HP ini
+Recommended here:	Rekomendasi di sini:
+Back to Recommended	Kembali ke rekomendasi
+Keep It	Tetap pakai
+A higher 3D Resolution makes the GPU draw more pixels every frame (twice the resolution is four times the pixels): fewer frames in busy battles and a warmer phone.	Resolusi 3D yang lebih tinggi membuat GPU menggambar lebih banyak piksel setiap frame (resolusi dua kali lipat berarti piksel empat kali lipat): FPS turun di battle yang ramai dan HP lebih panas.
+Without the limit the game tries to draw up to 60 frames a second. In crowded battles this phone falls well short of that, so the frame rate jumps up and down, which feels rougher than a steady 30, and the extra work heats the phone.	Tanpa batas, game mencoba menggambar sampai 60 frame per detik. Di battle yang ramai HP ini jauh di bawah itu, jadi FPS naik-turun, terasa lebih kasar daripada 30 yang stabil, dan kerja tambahannya membuat HP panas.
+Without Dynamic Resolution the 3D resolution stays the same in the heaviest moments (special attacks, crowds), so the frame rate drops there instead.	Tanpa Resolusi Dinamis, resolusi 3D tetap sama di saat paling berat (serangan spesial, kerumunan), jadi FPS yang turun di sana.
+A farther camera shows more of the field, so the game draws more soldiers and scenery at once: more work for the CPU and GPU in every crowded battle.	Kamera yang lebih jauh menampilkan medan lebih luas, jadi game menggambar lebih banyak prajurit dan pemandangan sekaligus: kerja CPU dan GPU bertambah di setiap battle yang ramai.
+Wider View shows more of the battlefield at the sides, and the game then also wakes and moves the soldiers there: more work for the CPU in every battle.	Pandangan Lebar menampilkan medan perang lebih luas ke samping, dan game lalu ikut menghidupkan dan menggerakkan prajurit di sana: kerja CPU bertambah di setiap battle.
+# 1.0.9 PGO recorder APK
+Send PGO Profile	Kirim Profil PGO
+What this recorder build noted while you played, for making the next version faster on phones like yours: to the chat with deoexp in Telegram.	Catatan build perekam ini selama kamu main, untuk membuat versi berikutnya lebih cepat di HP seperti punyamu: dikirim ke chat deoexp di Telegram.
+%d recorded runs, %d MB	%d sesi terekam, %d MB
+Preparing the PGO profile...	Menyiapkan profil PGO...
+No PGO profile yet: play first, at least a few minutes.	Belum ada profil PGO: main dulu, minimal beberapa menit.
+Search mods, characters, authors	Cari mod, karakter, pembuat
+Reading the mod library…	Membaca Library Mod…
+The mod library isn't read yet.	Library Mod belum dibaca.
+The mod library can't be reached. Check the internet connection.	Library Mod tidak bisa dihubungi. Periksa koneksi internet.
+No mod library is set yet: these are the online list's mods.	Library Mod belum diatur: ini mod dari daftar online.
+The mod library (%s) can't be reached: the list from %s shows.	Library Mod (%s) tidak bisa dihubungi: yang tampil daftar dari %s.
+The mod library (%s) can't be read: %s	Library Mod (%s) tidak bisa dibaca: %s
+%d mods from %s · %s	%d mod dari %s · %s
+Refreshing…	Memuat ulang…
+Your game: %s. "Fits my game" shows the mods made for it.	Game-mu: %s. "Cocok untuk game-ku" menampilkan mod yang dibuat untuknya.
+Fits my game	Cocok untuk game-ku
+Updates (%d)	Update (%d)
+The library has no mods yet.	Library Mod belum punya mod.
+No mod matches.	Tidak ada mod yang cocok.
+%d of %d shown: search to find the others.	%d dari %d ditampilkan: cari untuk menemukan yang lain.
+Update available: v%s → v%s	Ada update: v%s → v%s
+Update SB3Utage to install it.	Update SB3Utage untuk memasangnya.
+It installs, but may not play with the patch in use.	Tetap bisa dipasang, tapi mungkin tidak jalan dengan patch yang dipakai.
+Characters: 	Karakter: 
+Kind: 	Jenis: 
+Versions:	Versi:
+The mod library answered 	Library Mod menjawab 
+Not a mod library.	Bukan Library Mod.
+The mod library needs a newer SB3Utage.	Library Mod butuh SB3Utage versi yang lebih baru.
+The mod library sent too much.	Library Mod mengirim data terlalu besar.
+1 mod has an update in the Library. Open it ›	1 mod punya update di Library Mod. Buka ›
+%d mods have an update in the Library. Open it ›	%d mod punya update di Library Mod. Buka ›
+Library	Library Mod
+The download is %s v%s, not the %s v%s the list names.	Unduhan ini %s v%s, bukan %s v%s seperti di daftar.
+Both phones list the same mods ({ours}), but a mod's file differs. Install it again from the same place on both.	Daftar mod di kedua HP sama ({ours}), tapi ada file mod yang berbeda. Pasang lagi dari sumber yang sama di keduanya.
+All	Semua
+Official	Resmi
+OFFICIAL	RESMI
+Community	Komunitas
+Paid: needs a purchase code	Berbayar: perlu kode pembelian
+This mod needs a purchase code.	Mod ini perlu kode pembelian.
+Purchase code	Kode pembelian
+Enter the code	Masukkan kode
+Buy	Beli
+Paid mod: the seller gives you a code, and later versions come with the same code. In co-op both phones need the mod.	Mod berbayar: penjual memberimu kode, dan versi berikutnya memakai kode yang sama. Saat mabar, kedua HP perlu mod ini.
+The mod library has another version now. Refresh the list and try again.	Library Mod sekarang punya versi lain. Muat ulang daftarnya, lalu coba lagi.
+This code isn't valid for this mod. Check it and enter it again.	Kode ini tidak berlaku untuk mod ini. Periksa, lalu masukkan lagi.
+This code is already used on as many phones as it allows. Ask the seller to free it.	Kode ini sudah dipakai di jumlah HP maksimalnya. Minta penjual membebaskannya.
+Too many wrong codes. Try again in 10 minutes.	Terlalu banyak kode salah. Coba lagi 10 menit lagi.
+This mod isn't sold any more. Refresh the list.	Mod ini sudah tidak dijual. Muat ulang daftarnya.
+Donate to the creator	Donasi ke kreator
+That mod isn't in the Library, or it was withdrawn.	Mod itu tidak ada di Library, atau sudah ditarik.
+Most popular	Terpopuler
+POPULAR	POPULER
+1 like	1 suka
+%d likes	%d suka
+1 download	1 unduhan
+%d downloads	%d unduhan
+Like it on the website	Beri suka di website
+The game is running. Leave the game first, then open the link again.	Game sedang berjalan. Keluar dari game dulu, lalu buka link-nya lagi.
+More	Lainnya
+Ready	Siap
+Needs a look	Perlu dicek
+Update available	Ada pembaruan
+Co-op (Beta)	Mabar (Beta)
+Play in Japanese	Main dalam Bahasa Jepang
+Choose a Patch	Pilih Patch
+Set up the game	Siapkan game
+Only once. After this, just tap Play.	Cukup sekali. Setelah itu tinggal tekan Main.
+Your own ISO, RVZ or WBFS of the Japanese game (S3HJ08).	ISO, RVZ, atau WBFS versi Jepang (S3HJ08) milikmu.
+Install a translation patch	Pasang patch terjemahan
+Skip it to play in Japanese.	Boleh dilewati kalau mau bahasa Jepang.
+Early access	Early access
+Open to everybody from %s	Terbuka untuk semua mulai %s
+Open to everybody now. Refresh the list.	Sudah terbuka untuk semua. Muat ulang daftarnya.
+Opens to everybody in %1$d days (%2$s)	Terbuka untuk semua dalam %1$d hari (%2$s)
+Opens to everybody in %1$d hours (%2$s)	Terbuka untuk semua dalam %1$d jam (%2$s)
+Opens to everybody in less than 2 hours (%s)	Terbuka untuk semua kurang dari 2 jam lagi (%s)
+Members can install it earlier. From that day on it is free for everybody.	Member bisa memasangnya lebih awal. Mulai hari itu gratis untuk semua orang.
+Coming soon	Segera hadir
+The file is still locked	File masih dikunci
+No early access mods right now.	Belum ada mod early access saat ini.
+Early access mods are for members. Enter your code to see them.	Mod early access hanya untuk member. Masukkan kodemu untuk melihatnya.
+Change the code	Ganti kode
+HEAVY MODEL	MODEL BERAT
+Heavy model	Model berat
+Its 3D model is %s times as big as the original one. On phones with little memory the game may slow down or close.	Model 3D-nya %s kali lebih besar dari aslinya. Di HP dengan RAM kecil, game bisa lambat atau tertutup sendiri.
+Members install mods before they open to everybody. Your code is on the Membership page of the website.	Member bisa memasang mod sebelum dibuka untuk umum. Kodemu ada di halaman Membership di website.
+Use this code	Pakai kode ini
+That isn't an early access code.	Itu bukan kode early access.
+This is a membership code. Enter it on the Membership page of the website, then make an app code (it starts with SB3-) there.	Ini kode membership. Masukkan di halaman Membership di web, lalu buat kode aplikasi (diawali SB3-) di sana.
+Open the Membership page	Buka halaman Membership
+Remove the code	Hapus kode
+The early access code is wrong, or the membership has ended.	Kode early access salah, atau membership-nya sudah berakhir.
+Reading your mods…	Membaca mod-mu…
+Not used here: %s	Tidak bisa dipakai di sini: %s
+Switch 固有奥義	Ganti 固有奥義
+All 固有奥義 in Battle (Experimental)	Semua 固有奥義 saat battle (Eksperimental)
+The game's own characters carry every 固有奥義 they have learned into battle, as the extra characters do. Press L1+R2 to pick the next one; the touch button and the D-pad option work too. Characters with only one 固有奥義 don't change, and Tadakatsu still switches in his own way. In co-op, player 1's choice counts on both phones. Takes effect the next time the game starts.	Karakter bawaan game membawa semua 固有奥義 yang sudah dipelajari ke battle, seperti karakter tambahan. Tekan L1+R2 untuk memilih yang berikutnya; tombol sentuh dan opsi D-pad juga bisa dipakai. Karakter yang hanya punya satu 固有奥義 tidak berubah, dan Tadakatsu tetap berganti dengan caranya sendiri. Saat Mabar, pilihan pemain 1 berlaku di kedua HP. Berlaku saat game dijalankan berikutnya.
+Switch 固有奥義 with the D-Pad	Ganti 固有奥義 dengan D-pad
+For the new characters, in battle: right or up on the gamepad's D-pad picks the next 固有奥義, left or down the one before. The D-pad does not walk then, so move with the stick. Menus keep the D-pad. L1+R2 works either way.	Untuk karakter baru, saat bertarung: kanan atau atas di D-pad gamepad memilih 固有奥義 berikutnya, kiri atau bawah memilih yang sebelumnya. D-pad tidak dipakai untuk berjalan selama itu, jadi bergeraklah dengan stik. Di menu, D-pad tetap seperti biasa. L1+R2 tetap bisa dipakai.
+Page	Halaman
+Previous page	Halaman sebelumnya
+Next page	Halaman berikutnya
+This early access code is used on another phone. Make a new one on the Membership page.	Kode early access ini sudah dipakai di HP lain. Buat kode baru di halaman Membership.
+NEW CHARACTER	KARAKTER BARU
+New playable characters: %s. Turn the select screen's page with R1 / L1 to find them.	Karakter baru yang bisa dimainkan: %s. Ganti halaman layar pilih karakter dengan R1 / L1 untuk menemukannya.
+Talk Box with 2 Players	Kotak dialog saat 2 pemain
+Show	Tampil
+Hide	Sembunyikan
+Hides the talk box (face, name and text) in battles with 2 players; the voices still play. Mission announcements stay. In co-op the host's choice counts on both phones, from the start of the session.	Menyembunyikan kotak dialog (wajah, nama, dan teks) di battle 2 pemain; suaranya tetap terdengar. Pengumuman misi tetap muncul. Saat mabar, pilihan host berlaku di kedua HP, sejak sesi dimulai.
+# Co-op
+Connected	Terhubung
+Same Wi-Fi	Wi-Fi yang sama
+Internet	Internet
+Play from anywhere: with a friend by room code, or with anyone in a public room. Mobile data works too.	Main dari mana saja: dengan teman lewat kode room, atau dengan siapa saja di room publik. Data seluler juga bisa.
+Both phones on the same Wi-Fi, or on one phone's hotspot. No code needed.	Kedua HP di Wi-Fi yang sama, atau di hotspot salah satu HP. Tanpa kode.
+Co-op over the internet needs a newer app version.	Mabar lewat internet butuh versi aplikasi yang lebih baru.
+Co-op over the internet isn't available right now. Playing on the same Wi-Fi still works.	Mabar lewat internet sedang tidak tersedia. Lewat Wi-Fi yang sama tetap bisa.
+The co-op server doesn't answer. Check this phone's internet connection.	Server mabar tidak menjawab. Cek koneksi internet HP ini.
+Host a Room	Buat Room
+Player 1	Pemain 1
+Your save is played, and the progress is kept in it.	Yang dimainkan save-mu, dan progresnya tersimpan di sana.
+Join a Room	Gabung Room
+Your name in the room: {name}	Namamu di room: {name}
+Your name in the room	Namamu di room
+The other player sees it, and in a public room everyone who looks at the list. Don't use your real name.	Pemain lain melihat nama ini. Di room publik, semua yang membuka daftar juga melihatnya. Jangan pakai nama asli.
+Who may join?	Siapa yang boleh masuk?
+Private Room	Room Privat
+With the code	Pakai kode
+Only players you send the room code to.	Hanya pemain yang kamu kirimi kode room.
+Public Room	Room Publik
+In the list	Masuk daftar
+Shown in the room list, for anyone who looks for a friend to play with. You can remove a player.	Tampil di daftar room, untuk siapa saja yang mencari teman main. Kamu bisa mengeluarkan pemain.
+In the list others see your name, your patch and your mods, nothing else.	Di daftar, orang lain hanya melihat nama, patch, dan mod-mu.
+Or join a public room	Atau masuk room publik
+The co-op server has no room list yet. Rooms with a code work.	Server mabar belum punya daftar room. Room dengan kode tetap bisa.
+Nobody has a public room open right now. Open one yourself: Host a Room > Public Room.	Belum ada room publik yang terbuka. Buat sendiri: Buat Room > Room Publik.
+{n} more rooms	{n} room lagi
+{n} rooms run another app version.	{n} room memakai versi aplikasi lain.
+Patch {patch}: this phone can change to it	Patch {patch}: HP ini bisa menyesuaikan
+Patch {patch}	Patch {patch}
+Mods: {mods}	Mod: {mods}
+Other game files	File game berbeda
+just opened	baru dibuka
+open for {n} min	dibuka {n} menit lalu
+Player 2	Pemain 2
+You play on the host's save. Your own save is not changed.	Kamu main di save milik temanmu. Save-mu sendiri tidak berubah.
+How to Play	Cara Main
+Type the room code	Ketik kode room
+Player 1 sees it on their screen after tapping Host a Room.	Kodenya muncul di layar pemain 1 setelah mengetuk Buat Room.
+Join	Gabung
+Back	Kembali
+A code never has 0, O, 1, I or L. Check it again.	Kode tidak pernah memakai 0, O, 1, I, atau L. Cek lagi.
+There is no room code in the clipboard.	Tidak ada kode room di papan klip.
+Making a room…	Membuat room…
+The co-op server is preparing your code.	Server mabar sedang menyiapkan kodemu.
+Room code	Kode room
+On the other phone	Di HP temanmu
+Co-op > Same Wi-Fi > Join a Room	Mabar > Wi-Fi yang sama > Gabung Room
+If the room doesn't show up there, join by address: 	Kalau room-nya tidak muncul, gabung lewat alamat: 
+{name} can't join: {reason}	{name} belum bisa gabung: {reason}
+Send the code to your friend. Keep this window open.	Kirim kodenya ke temanmu. Biarkan jendela ini terbuka.
+Keep this window open until your friend is in.	Biarkan jendela ini terbuka sampai temanmu masuk.
+Player 2 is in. Tap Start: both phones restart into co-op with your save.	Pemain 2 sudah masuk. Ketuk Mulai: kedua HP memulai ulang game dengan save-mu.
+Waiting for player 2…	Menunggu pemain 2…
+Start	Mulai
+Close Room	Tutup Room
+Shown in the room list	Tampil di daftar room
+Only with the code	Hanya dengan kode
+Players who look for a room see yours. You can send the code too. Keep this window open.	Pemain yang mencari room bisa melihat room-mu. Kodenya juga bisa dikirim. Biarkan jendela ini terbuka.
+Their phone can change to your patch and mods if it has them: wait a moment.	HP-nya bisa memakai patch dan mod-mu kalau sudah terpasang: tunggu sebentar.
+Remove Player	Keluarkan
+Remove {name}?	Keluarkan {name}?
+They leave the room and can't come back to it.	Pemain ini keluar dari room dan tidak bisa masuk lagi.
+Looking for rooms…	Mencari room…
+Asking {address}…	Menghubungi {address}…
+Player 1 taps Host a Room; the room then shows up here.	Pemain 1 mengetuk Buat Room, lalu room-nya muncul di sini.
+Rooms on this Wi-Fi	Room di Wi-Fi ini
+No room yet?	Belum ada room?
+Both phones must be on the same Wi-Fi, or one on the other's hotspot.	Kedua HP harus di Wi-Fi yang sama, atau yang satu memakai hotspot yang lain.
+Public Wi-Fi often keeps phones apart: use one phone's hotspot.	Wi-Fi umum sering memisahkan HP. Pakai hotspot salah satu HP saja.
+Or join by address, below.	Atau gabung lewat alamat, di bawah.
+Join by address	Gabung lewat alamat
+Type the address that player 1's screen shows.	Ketik alamat yang tampil di layar pemain 1.
+{name}'s room	Room {name}
+Already has two players	Sudah berisi dua pemain
+Joining the room…	Masuk ke room…
+Joining room {code}…	Masuk ke room {code}…
+Comparing both phones and measuring the connection.	Mencocokkan kedua HP dan mengukur koneksi.
+You're in. Waiting for player 1 to tap Start…	Kamu sudah masuk. Menunggu pemain 1 mengetuk Mulai…
+Leave	Keluar
+Sending your save to player 2…	Mengirim save-mu ke pemain 2…
+Getting the host's save…	Mengambil save pemain 1…
+This takes a few seconds. Don't close the app.	Butuh beberapa detik. Jangan tutup aplikasinya.
+Starting co-op…	Memulai mabar…
+The game starts again with the host's save.	Game dimulai ulang dengan save pemain 1.
+Try again. If it keeps happening, both players go back to the first page and start over.	Coba lagi. Kalau terus terjadi, kedua pemain kembali ke halaman pertama dan mulai dari awal.
+This phone	HP ini
+The other phone	HP temanmu
+Change the Code	Ubah Kode
+Must be the same on both phones	Harus sama di kedua HP
+no mods	tanpa mod
+1 mod	1 mod
+{n} mods	{n} mod
+Close details	Tutup rincian
+Details	Rincian
+App	Aplikasi
+Game files	File game
+not loaded yet	belum dimuat
+Connection	Koneksi
+none	tidak ada
+Co-op server	Server mabar
+checking…	memeriksa…
+no answer	tidak menjawab
+Button delay when you host	Jeda tombol saat kamu membuat room
+Auto fits it to the connection. More hides stutter, but the buttons react later. Over the internet it is 6 at least.	Otomatis mengikuti koneksi. Angka lebih besar menutupi patah-patah, tapi tombol bereaksi lebih lambat. Lewat internet paling kecil 6.
+Play with a PC (experimental)	Main dengan PC (uji coba)
+Turn it on on both devices.	Nyalakan di kedua perangkat.
+Good	Bagus
+Fair	Cukup
+Slow	Lambat
+app version {theirs}, this phone has {ours}.	versi aplikasinya {theirs}, HP ini {ours}.
+another game file.	file game-nya berbeda.
+patch {theirs}, this phone has {ours}.	patch-nya {theirs}, HP ini {ours}.
+the same mods, but a mod's file differs.	mod-nya sama, tapi isi salah satu file mod berbeda.
+mods {theirs}, this phone has {ours}.	mod-nya {theirs}, HP ini {ours}.
+other game files.	isi file game-nya berbeda.
+another co-op version ({theirs}, this phone has {ours}).	versi mabarnya berbeda ({theirs}, HP ini {ours}).
+the phones are set up differently.	pengaturan kedua HP berbeda.
+The app versions differ	Versi aplikasi berbeda
+The game files differ	File game berbeda
+The patches differ	Patch berbeda
+The mods differ	Mod berbeda
+The phones are set up differently	Pengaturan kedua HP berbeda
+Install the same app version on both phones, then try again.	Pasang versi aplikasi yang sama di kedua HP, lalu coba lagi.
+Both phones need the same Japanese game file (S3HJ08).	Kedua HP butuh file game versi Jepang yang sama (S3HJ08).
+One phone has another or a changed copy of the game. Use the same game file and patch on both.	Salah satu HP memakai salinan game yang lain atau yang sudah diubah. Pakai file game dan patch yang sama di kedua HP.
+Choose the same translation patch on both phones, then try again.	Pilih patch terjemahan yang sama di kedua HP, lalu coba lagi.
+The names are the same, but a mod's file differs. Remove that mod and install it again from the same place on both phones.	Namanya sama, tapi isi salah satu file mod berbeda. Hapus mod itu, lalu pasang lagi dari sumber yang sama di kedua HP.
+Turn on the mods player 1 has on, in the same order, then join again.	Nyalakan mod yang dipakai pemain 1, urutannya juga sama, lalu gabung lagi.
+Compare the app, the patch and the mods on both phones.	Bandingkan aplikasi, patch, dan mod di kedua HP.
+There is no room with that code	Tidak ada room dengan kode itu
+Other Rooms	Room Lain
+Player 1 removed you from the room	Kamu dikeluarkan dari room
+Player 1 removed you from the room.	Kamu dikeluarkan dari room oleh pemain 1.
+You can't go back to this room. Choose another one, or open your own.	Room ini tidak bisa kamu masuki lagi. Pilih room lain, atau buat sendiri.
+Use Player 1's Patch	Pakai Patch Pemain 1
+Install the Patch	Pasang Patch-nya
+This phone can change to player 1's patch for this session. The game starts again and goes back to the room by itself; afterwards your own patch is back.	HP ini bisa memakai patch pemain 1 selama sesi ini. Game dimulai ulang lalu kembali ke room dengan sendirinya. Setelah selesai, patch-mu sendiri dipakai lagi.
+Player 1's patch isn't on this phone yet. Install it from the Patch page: the app then goes back to the room by itself, and after the session your own patch is back.	Patch pemain 1 belum ada di HP ini. Pasang lewat halaman Patch: aplikasi lalu kembali ke room dengan sendirinya, dan setelah sesi patch-mu sendiri dipakai lagi.
+The mods differ too. Player 1 has: {theirs}. This phone has: {ours}.	Mod-nya juga beda. Pemain 1: {theirs}. HP ini: {ours}.
+Use Player 1's Mods	Pakai Mod Pemain 1
+Use Player 1's Patch and Mods	Pakai Patch dan Mod Pemain 1
+This phone can play player 1's mods, in their order, for this session: {mods}. The game starts again and goes back to the room by itself; afterwards your own mods are back.	HP ini bisa memakai mod pemain 1 dengan urutannya selama sesi ini: {mods}. Game dimulai ulang lalu kembali ke room dengan sendirinya. Setelah selesai, mod-mu sendiri dipakai lagi.
+This phone can change to player 1's patch and mods for this session (mods: {mods}). The game starts again once and goes back to the room by itself; afterwards your own patch and mods are back.	HP ini bisa memakai patch dan mod pemain 1 selama sesi ini (mod: {mods}). Game dimulai ulang sekali lalu kembali ke room dengan sendirinya. Setelah selesai, patch dan mod-mu sendiri dipakai lagi.
+Player 1 plays without mods. This phone can do so too for this session: the game starts again and goes back to the room by itself; afterwards your own mods are back.	Pemain 1 main tanpa mod. HP ini juga bisa selama sesi ini: game dimulai ulang lalu kembali ke room dengan sendirinya. Setelah selesai, mod-mu sendiri dipakai lagi.
+Player 1's mods aren't all on this phone	Mod pemain 1 belum lengkap di HP ini
+Do this first, then join the room again:	Lakukan ini dulu, lalu gabung ke room lagi:
+Install {mod} {theirs} from the Library.	Pasang {mod} {theirs} dari Library.
+Update {mod} to {theirs}: this phone has {ours}.	Perbarui {mod} ke {theirs}: di HP ini masih {ours}.
+{mod}: player 1 has {theirs}, this phone {ours}. Player 1 updates it.	{mod}: pemain 1 punya {theirs}, HP ini {ours}. Pemain 1 yang perlu memperbarui.
+{mod} {theirs} is another file here. Both install it again from the Library.	{mod} {theirs} di HP ini file-nya berbeda. Pasang ulang dari Library di kedua HP.
+... and {n} more.	... dan {n} lagi.
+Open the Library	Buka Library
+Player 1's patch is on for this session; your own is back afterwards.	Patch pemain 1 dipakai selama sesi ini; setelah itu patch-mu sendiri dipakai lagi.
+Player 1's mods are on for this session; your own are back afterwards.	Mod pemain 1 dipakai selama sesi ini; setelah itu mod-mu sendiri dipakai lagi.
+Back to your own mods?	Kembali ke mod-mu?
+The game runs with player 1's mods now. Your own patch and mods are back when the game starts again.	Game sekarang memakai mod pemain 1. Patch dan mod-mu sendiri dipakai lagi saat game dimulai ulang.
+Preparing player 1's mods	Menyiapkan mod pemain 1
+For this co-op session only. Your own list doesn't change.	Hanya untuk sesi mabar ini. Daftar mod-mu tidak berubah.
+Player 1's mods couldn't be prepared	Mod pemain 1 tidak bisa disiapkan
+The game starts with your own mods.	Game dimulai dengan mod-mu sendiri.
+Back to your own patch?	Kembali ke patch-mu?
+The game runs with player 1's patch now. Your own ({patch}) is back when the game starts again.	Game sekarang memakai patch pemain 1. Patch-mu sendiri ({patch}) dipakai lagi saat game dimulai ulang.
+Restart Now	Mulai Ulang Sekarang
+Later	Nanti
+Player 1's patch	Patch pemain 1
+Player 1 plays with {patch} version {version}. Install it below: the app then starts the game and goes back to the room by itself. Player 1 keeps the room open meanwhile.	Pemain 1 memakai {patch} versi {version}. Pasang di bawah ini: aplikasi lalu membuka game dan kembali ke room dengan sendirinya. Minta pemain 1 membiarkan room-nya terbuka.
+Player 1's patch isn't in the list	Patch pemain 1 tidak ada di daftar
+Player 1 plays with "{patch}" version {version}. It can't be installed from here: ask player 1 for their .patch file, or choose the same patch on both phones.	Pemain 1 memakai "{patch}" versi {version}. Patch ini tidak bisa dipasang dari sini: minta file .patch-nya ke pemain 1, atau pilih patch yang sama di kedua HP.
+The versions still differ	Versinya masih beda
+Player 1 has version {theirs}, this phone now has {ours}. Both players need the same one: ask player 1 to update the patch too.	Pemain 1 memakai versi {theirs}, HP ini sekarang {ours}. Keduanya harus sama: minta pemain 1 memperbarui patch-nya juga.
+Going back to the room…	Kembali ke room…
+That room already has two players	Room itu sudah berisi dua pemain
+Too many tries	Terlalu banyak percobaan
+The app needs an update	Aplikasinya perlu diperbarui
+The co-op server is full	Server mabar sedang penuh
+The co-op server can't be reached	Server mabar tidak bisa dihubungi
+The room didn't answer	Room tidak menjawab
+The co-op server refused the request	Server mabar menolak permintaan
+Check the code with player 1. A code stops working when their room is closed.	Cek lagi kodenya ke pemain 1. Kode tidak berlaku lagi kalau room-nya sudah ditutup.
+Someone else was faster. Choose another room, or ask player 1 to open a new one.	Sudah keduluan orang lain. Pilih room lain, atau minta pemain 1 membuat room baru.
+The app version is the same, but the patch, the mods or the game file differ. Compare these lines with player 1's screen (Details):	Versi aplikasinya sama, tapi patch, mod, atau file game-nya berbeda. Bandingkan baris di bawah dengan layar pemain 1 (Rincian):
+Player 1 has app version {theirs}, this phone {ours}. Install the same version on both.	Versi aplikasi pemain 1 {theirs}, HP ini {ours}. Pasang versi yang sama di kedua HP.
+Wait a minute, then try again.	Tunggu satu menit, lalu coba lagi.
+Update the app on both phones, then try again.	Perbarui aplikasi di kedua HP, lalu coba lagi.
+Try again later, or play on the same Wi-Fi.	Coba lagi nanti, atau main lewat Wi-Fi yang sama.
+Check this phone's internet connection, or play on the same Wi-Fi.	Cek koneksi internet HP ini, atau main lewat Wi-Fi yang sama.
+Ask player 1 whether their room is still open, then try again.	Tanyakan ke pemain 1 apakah room-nya masih terbuka, lalu coba lagi.
+Try again. If it keeps happening, update the app on both phones.	Coba lagi. Kalau terus terjadi, perbarui aplikasi di kedua HP.
+no patch (Japanese)	tanpa patch (Jepang)
+That room already has two players.	Room itu sudah berisi dua pemain.
+That room has already started.	Room itu sudah mulai main.
+The room didn't answer.	Room tidak menjawab.
+Lost the connection to the room.	Koneksi ke room terputus.
+Player 1 closed the room.	Pemain 1 menutup room.
+Player 2 didn't answer. Tap Start again.	Pemain 2 tidak menjawab. Ketuk Mulai lagi.
+The save is too big to send.	Save terlalu besar untuk dikirim.
+Another app is using the co-op port (UDP 52130).	Aplikasi lain sedang memakai port mabar (UDP 52130).
+Couldn't open a network connection.	Tidak bisa membuka koneksi jaringan.
+Co-op stopped	Mabar berhenti
+Room	Room
+Friend in	Teman masuk
+Waiting…	Menunggu…
+You	Kamu
+Not here yet	Belum masuk
+Co-op	Mabar
+Code copied	Kode disalin
+Let's play SB3Utage co-op! Open Co-op > Internet > Join a Room and type this code: {code}	Ayo mabar SB3Utage! Buka Mabar > Internet > Gabung Room, lalu ketik kode ini: {code}
+How to Play Co-op	Cara Main Mabar
+Make both phones the same	Samakan kedua HP
+The same app version and game file. Player 2's phone can change to player 1's patch and mods for the session, when it has them installed; its own are back afterwards.	Versi aplikasi dan file game yang sama. HP pemain 2 bisa memakai patch dan mod pemain 1 selama sesi, asal sudah terpasang; setelah itu punyanya sendiri dipakai lagi.
+Choose how you connect	Pilih cara tersambung
+In one place: the same Wi-Fi, or one phone's hotspot. Apart: Internet, with a room code or in a public room; mobile data works too.	Di satu tempat: Wi-Fi yang sama, atau hotspot salah satu HP. Berjauhan: Internet, dengan kode room atau di room publik; data seluler juga bisa.
+Player 1 hosts, player 2 joins	Pemain 1 membuat room, pemain 2 gabung
+Player 1 taps Host a Room. Player 2 taps Join a Room, then picks the room or types the code.	Pemain 1 mengetuk Buat Room. Pemain 2 mengetuk Gabung Room, lalu memilih room-nya atau mengetik kodenya.
+Player 1 taps Start	Pemain 1 mengetuk Mulai
+Both phones restart into co-op with player 1's save. Player 2's own save is not changed.	Kedua HP memulai ulang game dengan save pemain 1. Save pemain 2 sendiri tidak berubah.
+Player 2 enters the battle	Pemain 2 ikut bertarung
+In Conquest (天下統一), at the officer select, player 2 presses + (Plus/Start). Then both pick an officer.	Di Penyatuan Negeri (天下統一), di layar pilih jenderal, pemain 2 menekan + (Plus/Start). Lalu keduanya memilih jenderal.
+To stop, open the menu and tap Leave Co-op. The progress is kept in player 1's save.	Untuk berhenti, buka menu lalu ketuk Keluar Mabar. Progres tersimpan di save pemain 1.
+Co-op: the other player left.	Mabar: temanmu keluar.
+Co-op: the connection was lost.	Mabar: koneksi terputus.
+Co-op: out of sync. Leave co-op and send the logs from both phones (menu > Saves & System > Share Log).	Mabar: game di kedua HP tidak lagi sama. Keluar dari mabar, lalu kirim log kedua HP (menu > Save & Sistem > Bagikan Log).
+Waiting for the other player…	Menunggu temanmu…
+Player %d has left the app for a moment	Pemain %d sedang keluar dari aplikasi
+No connection	Tidak ada koneksi
+server 	server 
+delay 	jeda 
+Co-op ended	Mabar selesai
+The other player left.	Temanmu keluar.
+The connection to the other player was lost.	Koneksi ke temanmu terputus.
+The game goes back to your own in a few seconds.	Beberapa detik lagi game kembali ke save-mu sendiri.
+Back to My Game	Kembali ke Game-ku
+mobile data	data seluler
+other	lainnya
+no internet	tanpa internet
+Leave Co-op	Keluar Mabar
+Leave co-op?	Keluar dari mabar?
+The other player's session ends too. The progress is kept in player 1's save.	Sesi temanmu juga ikut selesai. Progres tersimpan di save pemain 1.
+Co-op opens once the game has loaded…	Mabar terbuka setelah game selesai dimuat…
+# Co-op
+{n} of 6 characters	{n} dari 6 karakter
+Ask player 1 to host a new room, then join again.	Minta pemain 1 membuat room baru, lalu gabung lagi.
+# What's New 1.0.9
+Two-player co-op, Mod Library, new first page	Mabar 2 pemain, Library Mod, halaman awal baru
+Co-op (Beta): two players, each on their own phone, on the same Wi-Fi or over the internet with a room code. Player 1 taps Host a Room and their save is played; player 2's save is not changed. Each phone shows its own character on the whole screen instead of a split screen.	Mabar (Beta): main berdua, masing-masing di HP sendiri. Bisa lewat Wi-Fi yang sama, atau lewat internet dengan kode room. Pemain 1 mengetuk Buat Room dan yang dimainkan adalah save-nya; save pemain 2 tidak berubah. Setiap HP menampilkan karakternya sendiri satu layar penuh, bukan layar terbagi dua.
+Co-op: when player 2 has another patch or other mods on, their phone can play player 1's for the session, as long as they are installed. The order of the mods no longer has to match, and player 2's own choice is back afterwards.	Mabar: kalau patch atau mod pemain 2 berbeda, HP-nya bisa memakai patch dan mod pemain 1 selama sesi, asal sudah terpasang. Urutan mod tidak perlu disamakan lagi, dan setelah selesai pilihan pemain 2 kembali seperti semula.
+Rooms can be public (shown in a list) or private with a code, and player 1 can remove a player.	Room bisa publik (muncul di daftar) atau privat dengan kode, dan pemain 1 bisa mengeluarkan pemain.
+Mod Library: find, install and update mods inside the app. Every mod has a page of its own with pictures, likes and downloads, a Share button and its creator's donation link. A mod link from a friend opens right in the app.	Library Mod: cari, pasang, dan update mod langsung dari aplikasi. Setiap mod punya halaman sendiri dengan gambar, jumlah suka dan unduhan, tombol Bagikan, dan link donasi kreatornya. Link mod yang dibagikan teman bisa langsung dibuka di aplikasi.
+Extra character mods: a new character has a place of its own on the character select screen and replaces nobody. Their progress is included when you back up your save.	Mod karakter tambahan: karakter baru punya tempat sendiri di layar pilih karakter dan tidak menggantikan siapa pun. Progresnya ikut saat save dicadangkan.
+A new first page with four places: Play, Patch, Mods and More. It works with a gamepad.	Halaman awal baru dengan empat bagian: Main, Patch, Mod, dan Lainnya. Bisa dipakai dengan gamepad.
+Recommended for This Phone: battle settings that suit your phone's class, with one tap, and an Undo.	Rekomendasi untuk HP ini: pengaturan battle yang cocok untuk kelas HP-mu, sekali ketuk, dan bisa dibatalkan.
+The talk box is hidden in 2-player battles for a clearer view. Voices and mission announcements stay. To show it again: Settings > Display > Talk Box with 2 Players.	Kotak dialog disembunyikan di battle 2 pemain supaya layar lebih lega. Suara dan pengumuman misi tetap ada. Mau menampilkannya lagi: Pengaturan > Tampilan > Kotak dialog saat 2 pemain.
+2-player battles on one phone (touch + gamepad) no longer run at half speed with Cutscene 60 FPS on.	Battle 2 pemain di satu HP (layar sentuh + gamepad) tidak lagi berjalan setengah kecepatan saat Cutscene 60 FPS menyala.
+Co-op: each player's R2 skill display now sits still beside their own health gauge.	Mabar: tampilan jurus R2 tiap pemain kini diam di samping bar nyawanya sendiri.
+When a hot phone closes its fastest CPU cores, the game moves to the middle ones: far smoother than a minute at 15 fps.	Saat HP panas dan menutup inti CPU tercepatnya, game pindah ke inti menengah: jauh lebih lancar daripada 15 fps selama satu menit.
+Lock-on works in 2-player battles.	Kunci target berfungsi di battle 2 pemain.
+In 2-player battles the app no longer asks the processor for more speed than it needs.	Di battle 2 pemain, aplikasi tidak lagi meminta prosesor bekerja lebih kencang dari yang diperlukan.
+Unlock All opens Tag Mode too.	Buka Semua kini juga membuka Tag Mode.
+More Cheats: what Max All Levels, Max All Weapons and the 999 BASARA lottery draws change is now really kept in the save.	Cheat Tambahan: hasil Semua Level MAX, Semua Senjata MAX, dan undian BASARA 999 kali kini benar-benar tersimpan ke save.
+Max All Levels and Max All Weapons now count for extra characters too.	Semua Level MAX dan Semua Senjata MAX kini juga berlaku untuk karakter tambahan.
+A mod download that had finished before the app was closed can now be installed.	Unduhan mod yang sudah selesai sebelum aplikasi ditutup kini bisa dipasang.
+On some phones with a PowerVR GPU (such as the TECNO BG7) the game could close right after opening.	Di sebagian HP dengan GPU PowerVR (misalnya TECNO BG7), game bisa tertutup saat baru dibuka.
+Co-op is still Beta. Both phones need the same version of the app and the same game file. Player 1's patch and mods must be installed on player 2's phone too, in the same versions.	Mabar masih Beta. Kedua HP perlu versi aplikasi dan file game yang sama. Patch dan mod pemain 1 harus sudah terpasang juga di HP pemain 2, dengan versi yang sama.
+Over the internet, buttons answer a little later than when you play alone; how much depends on both players' connection.	Mabar lewat internet terasa sedikit lebih lambat merespons tombol daripada main sendiri; besarnya mengikuti koneksi kedua pemain.
+A save state from an earlier version may not load. Normal saves are not affected.	Save state dari versi sebelumnya mungkin tidak bisa dimuat. Save biasa tidak terpengaruh.
+A save state made inside a battle with an extra character can't be loaded any more after that character is updated. Normal saves are not affected.	Save state yang dibuat di dalam battle dengan karakter tambahan tidak bisa dimuat lagi setelah karakter itu diperbarui. Save biasa tidak terpengaruh.
+# What's New 1.0.9
+Azai Nagamasa, the first extra character: free for everybody in the Mod Library.	Azai Nagamasa, karakter tambahan pertama: gratis untuk semua orang di Library Mod.
+Extra characters can be used in Tag Mode, and they also run on an ISO patched with one of our patches (Indonesian 1.3.2 and 1.4.1, Deskripsi 1.0, English 1.0 and 1.0.1).	Karakter tambahan bisa dipakai di Tag Mode, dan juga jalan di ISO yang sudah dipatch dengan patch kami (Indonesia 1.3.2 dan 1.4.1, Deskripsi 1.0, Inggris 1.0 dan 1.0.1).
+All 固有奥義 in Battle (Experimental, off at first): the game's own characters carry every 固有奥義 they have learned. Press L1+R2 to pick the next one. It is in Settings > Controls.	Semua 固有奥義 saat battle (Eksperimental, mati dari awal): karakter bawaan game membawa semua 固有奥義 yang sudah dipelajari. Tekan L1+R2 untuk memilih yang berikutnya. Ada di Pengaturan > Kontrol.
+Characters that are coming show in the Mod Library with the days left until they open to everybody. Members can install them earlier.	Karakter yang akan datang tampil di Library Mod dengan hitung mundur sampai terbuka untuk semua orang. Member bisa memasangnya lebih awal.
+Moving mods that have nothing to do with each other no longer prepares the mods' files again.	Menggeser urutan mod yang tidak saling memengaruhi tidak lagi membuat file mod disiapkan ulang.
+Gamepad: holding L2 or R2 about half-way is no longer read as pressing it again and again.	Gamepad: L2 atau R2 yang ditahan setengah jalan tidak lagi terbaca ditekan berulang kali.
+Importing a save twice in a row now keeps both backups.	Mengimpor save dua kali berturut-turut kini menyimpan kedua cadangannya.
+The Big Character and High Jump cheats: when switched off, the character is as before again.	Cheat Karakter Besar dan Lompat Tinggi: saat dimatikan, karakter kembali seperti semula.
+The 99 Hatena Boxes cheat stays at 99 when you find another box.	Cheat 99 Kotak Hatena tetap 99 setelah menemukan kotak lagi.
+The extra characters' data was damaged. A copy was kept, and the last good data is used.	Data karakter tambahan rusak. Salinannya disimpan, dan data terakhir yang masih baik dipakai.
+The extra characters' data can't be read, so the game can't be saved yet. Close the app and open it again.	Data karakter tambahan tidak bisa dibaca, jadi permainan belum bisa disimpan. Tutup aplikasi lalu buka lagi.
+Extra characters are kept inside the app. Removing the app removes them too; you can download them again from the Mod Library. Back up your save first.	Karakter tambahan disimpan di dalam aplikasi. Kalau aplikasinya dihapus, karakternya ikut terhapus dan bisa diunduh lagi dari Library Mod; cadangkan save-mu dulu.

@@ -36,6 +36,8 @@ struct PgoDumper {
             for (int i = 0; i < 60 && !(dir = DumpDirectory()); ++i) {
                 std::this_thread::sleep_for(std::chrono::seconds(1));
             }
+            // The testers' recorder APK (BASARA_PGO_DIR) writes one file a run from pgo_recorder_android.cpp.
+            if (std::getenv("BASARA_PGO_DIR") != nullptr) return;
             static std::string path = std::string(dir ? dir : "/data/local/tmp") + "/libmain.profraw";
             static std::string temp = path + ".tmp";
             __llvm_profile_set_filename(temp.c_str());

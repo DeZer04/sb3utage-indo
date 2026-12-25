@@ -74,6 +74,9 @@ final class PatchCatalog {
      */
     static final class OnlineMod {
         String id, name, version, author = "", description = "", url, sha256, appMin = "", preview;
+        String claimUrl;  // a paid mod of the mod library: where its purchase code gets the download (ModLibrary.claim)
+        String appOnlyIndex;  // a mod only the app may fetch: the list that gives its link (ModLibrary.appLink)
+        final Map<String, String> headers = new java.util.HashMap<>();  // sent with the download, to its own address only
         long size;
     }
 

@@ -75,6 +75,8 @@ struct RuntimeUserConfig {
     std::optional<bool> cheatInfiniteBoost;  // [cheats] infinite_boost: the Sengoku Boost gauge (cheats.cpp)
     std::optional<bool> cheatUnlockAll;
     std::optional<std::string> gamepadMap;  // [input] gamepad_map: VirtualRemote::SetGamepadMap
+    std::optional<bool> hideTalk2p;  // [video] hide_talk_2p: no talk box in 2-player battles (utage_talk_box.h)
+    std::optional<bool> ownOugi;     // [video] own_ougi: the game's own generals switch their 固有奥義 in battle (utage_own_ougi.inc)
     std::optional<float> cheatCameraDistance;  // [cheats] camera_distance: 1 = the game's camera, up to 2 farther
     std::optional<bool> showFps;
     std::optional<bool> spinningCoins;  // NSMBW: [video] spinning_coins, animated tiles
@@ -652,6 +654,8 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.realWidescreen = FindConfigValue<bool>(document, "video", "real_widescreen");
     config.fill2D = FindConfigValue<bool>(document, "video", "fill_2d");
     config.cutscene60 = FindConfigValue<bool>(document, "video", "cutscene_60");
+    config.ownOugi = FindConfigValue<bool>(document, "video", "own_ougi");
+    config.hideTalk2p = FindConfigValue<bool>(document, "video", "hide_talk_2p");
     config.dynamicResolution = FindConfigValue<bool>(document, "video", "dynamic_resolution");
     config.thermalControl = FindConfigValue<bool>(document, "video", "thermal_control");
     config.overlayItems = FindConfigUint(document, "video", "overlay_items");
@@ -1349,6 +1353,8 @@ inline bool CheatInfiniteBasara() { return Get().cheatInfiniteBasara.value_or(fa
 inline bool CheatInfiniteBoost() { return Get().cheatInfiniteBoost.value_or(false); }
 inline bool CheatUnlockAll() { return Get().cheatUnlockAll.value_or(false); }
 inline std::string GamepadMap() { return Get().gamepadMap.value_or(std::string()); }
+inline bool HideTalk2p() { return Get().hideTalk2p.value_or(true); }
+inline bool OwnOugi() { return Get().ownOugi.value_or(false); }
 inline float CheatCameraDistance() { return Get().cheatCameraDistance.value_or(1.0f); }
 
 inline int HdTextures() {

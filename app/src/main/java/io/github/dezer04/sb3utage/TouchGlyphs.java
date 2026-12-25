@@ -174,4 +174,14 @@ final class TouchGlyphs {
             + "2.7 256 L 486.4 249.6 Z M 96 48 L 96 155.3 L 160 91.3 L 160 48 Z M 256 68.7 L 64 260.7 L 64 486 L 12"
             + "8 486 L 128 320 L 224 320 L 224 486 L 448 486 L 448 260.7 Z M 288 320 L 384 320 L 384 400 L 288 400 "
             + "Z");
+
+    // Roster characters (mods), drawn for this app: page back / next (plain arrows), Ganti 固有奥義 (two arrows
+    // chasing each other round a circle: switch to the next one) and 固有技・改 (a star: the enhanced skill).
+    static final Path PAGE_BACK = TouchIcons.svg("M 440 200 H 244 V 96 L 64 256 L 244 416 V 312 H 440 Z");
+    static final Path PAGE_NEXT = TouchIcons.svg("M 72 200 H 268 V 96 L 448 256 L 268 416 V 312 H 72 Z");
+    static final Path CYCLE = TouchIcons.svg("M 47.2 292.8 A 212 212 0 0 1 362.0 72.4 L 385.0 32.6 L 425.8 213.7 L 302.0 176.3"
+            + " L 325.0 136.5 A 138 138 0 0 0 120.1 280.0 Z M 464.8 219.2 A 212 212 0 0 1 150.0 439.6 L 127.0 479.4 L 86.2"
+            + " 298.3 L 210.0 335.7 L 187.0 375.5 A 138 138 0 0 0 391.9 232.0 Z");
+    static final Path STAR = TouchIcons.svg("M 256.0 64.0 L 307.7 204.8 L 457.6 210.5 L 339.7 303.2 L 380.6 447.5 L 256.0 364.0"
+            + " L 131.4 447.5 L 172.3 303.2 L 54.4 210.5 L 204.3 204.8 Z");
 }

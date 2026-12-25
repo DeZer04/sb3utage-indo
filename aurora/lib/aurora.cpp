@@ -72,6 +72,7 @@ std::atomic<AuroraFrameWorkerWaitCallback> g_frameWorkerWaitCallback{nullptr};
 // deadlines derived from it, so the presenter cannot drift. Zero means present when ready.
 std::atomic<uint64_t> g_presentScheduleBaseNanos{0};
 std::atomic<uint64_t> g_presentScheduleIntervalNanos{0};
+std::atomic<uint64_t> g_presentNotBeforeNanos{0};
 std::atomic<bool> g_metalfxRequested{false};
 std::atomic<bool> g_metalfxSupported{false};
 std::atomic<AuroraMetalFXStatus> g_metalfxStatus{AURORA_METALFX_DISABLED};
@@ -945,6 +946,8 @@ struct PresentationJob {
   // Absolute deadline on PresentClock stamped by the producer's schedule.
   // Default (epoch) means "present as soon as ready" (no software pacing).
   PresentClock::time_point presentAt{};
+  // Not shown before this; unlike a missed presentAt, being later than it never drops the frame.
+  PresentClock::time_point notBefore{};
   bool interpolated = false;
   // Slot carries a copy of the native image rather than a replayed interpolation. It counts as a
   // present but not toward effectiveFramesPerSecond.
@@ -1099,9 +1102,9 @@ bool present_presentation_job(const PresentationJob& job) {
             PresentClock::now() - submitStarted);
         // Pace the Present() call itself, not the whole unit, so acquire/encode/submit variance stays out
         // of the cadence. Holding the image across the wait is safe while the surface lock is held.
-        if (job.presentAt != PresentClock::time_point{}) {
+        if (const auto presentAt = (std::max)(job.presentAt, job.notBefore); presentAt != PresentClock::time_point{}) {
           const auto scheduleWaitStarted = PresentClock::now();
-          wait_until_precise(job.presentAt);
+          wait_until_precise(presentAt);
           scheduleWaitDuration = std::chrono::duration_cast<std::chrono::nanoseconds>(
               PresentClock::now() - scheduleWaitStarted);
         }
@@ -1697,6 +1700,7 @@ struct SealedFrameContext {
   webgpu::PresentSource presentSource{};
   uint64_t scheduleBaseNanos = 0;
   uint64_t scheduleIntervalNanos = 0;
+  uint64_t notBeforeNanos = 0;
   uint32_t interpolatedFrameCount = 0;
   uint32_t snapshotWidth = 1;
   uint32_t snapshotHeight = 1;
@@ -1727,6 +1731,7 @@ void seal_frame_locked(gfx::SealedFrame& sealedFrame, SealedFrameContext& ctx) {
   ctx.replayInterpolatedFrames = ctx.interpolationActive && gx::frame_interpolation_replay_safe();
   ctx.scheduleBaseNanos = g_presentScheduleBaseNanos.load(std::memory_order_acquire);
   ctx.scheduleIntervalNanos = g_presentScheduleIntervalNanos.load(std::memory_order_acquire);
+  ctx.notBeforeNanos = ctx.interpolationActive ? 0 : g_presentNotBeforeNanos.load(std::memory_order_acquire);
   const auto windowSize = window::get_window_size();
   ctx.snapshotWidth = (std::max)(windowSize.native_fb_width, 1u);
   ctx.snapshotHeight = (std::max)(windowSize.native_fb_height, 1u);
@@ -1840,12 +1845,33 @@ std::vector<PresentationJob> encode_sealed_frame(gfx::SealedFrame& sealedFrame, 
       acquire_presentation_image(ctx.interpolatedFrameCount, ctx.snapshotWidth, ctx.snapshotHeight);
   encode_presentation_snapshot(encoder, ctx.presentSource, *finalImage, true, ctx.metalfxEnabled,
                                duplicatedMetalFXOutput ? &duplicatedMetalFXOutput : nullptr);
-  auto pendingFrameCapture = encode_frame_capture(encoder, ctx.presentSource);
+  // AURORA_CAPTURE_OVERLAY=<prefix> (PC tests): a frame capture whose file name starts with <prefix> takes the
+  // presented image with the ImGui overlays (the roster 固有奥義 HUD) instead of the game picture alone; others (the
+  // test drivers' menu checks) stay the game picture.
+  static const std::string s_overlayPrefix = [] {
+    const char* v = std::getenv("AURORA_CAPTURE_OVERLAY");
+    return std::string(v != nullptr ? v : "");
+  }();
+  bool overlayCapture = false;
+  if (!s_overlayPrefix.empty() && g_captureFrame.load(std::memory_order_acquire) != UINT32_MAX) {
+    const size_t slash = g_captureOutputPath.find_last_of("/\\");
+    const std::string name = slash == std::string::npos ? g_captureOutputPath : g_captureOutputPath.substr(slash + 1);
+    overlayCapture = name.rfind(s_overlayPrefix, 0) == 0;
+  }
+  std::optional<PendingFrameCapture> pendingFrameCapture;
+  if (overlayCapture) {
+    const webgpu::PresentSource overlaySource{finalImage->bindGroup, finalImage->texture.texture,
+                                              finalImage->texture.size, finalImage->texture.format};
+    pendingFrameCapture = encode_frame_capture(encoder, overlaySource);
+  } else {
+    pendingFrameCapture = encode_frame_capture(encoder, ctx.presentSource);
+  }
   recorder::encode(encoder, ctx.presentSource);
   presentationJobs.push_back({
       .image = std::move(finalImage),
       .logicalFrame = ctx.logicalFrame,
       .presentAt = slotPresentDeadline(ctx.interpolatedFrameCount),
+      .notBefore = PresentClock::time_point{std::chrono::nanoseconds{ctx.notBeforeNanos}},
       .interpolated = false,
   });
   submitEncodedSlot(encoder);
@@ -2318,6 +2344,9 @@ void aurora_set_present_schedule(uint64_t baseNanos, uint64_t intervalNanos) {
   aurora::g_presentScheduleBaseNanos.store(baseNanos, std::memory_order_release);
   aurora::g_presentScheduleIntervalNanos.store(intervalNanos, std::memory_order_release);
 }
+void aurora_set_present_not_before(uint64_t atNanos) {
+  aurora::g_presentNotBeforeNanos.store(atNanos, std::memory_order_release);
+}
 void aurora_report_producer_paced(bool paced) {
 #ifdef AURORA_ENABLE_GX
   aurora::gx::report_producer_paced(paced);
@@ -2391,6 +2420,13 @@ bool aurora_flush_efb_copies_to_ram() {
   return copied && resumed;
 #else
   return true;
+#endif
+}
+void aurora_set_efb_readback_deterministic(bool on) {
+#ifdef AURORA_ENABLE_GX
+  aurora::gfx::efb_ram::set_deterministic(on);
+#else
+  (void)on;
 #endif
 }
 bool aurora_flush_efb_copy_to_ram(void* dest) {

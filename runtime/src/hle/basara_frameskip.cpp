@@ -11,6 +11,11 @@
 #include "cheats.h"
 #include "gecko.h"
 #include "host_suspend.h"
+#include "det_clock.h"
+#include "netplay_session.h"
+#include "utage_talk_box.h"
+
+extern "C" void AuroraSetOwnView(int half);  // aurora GXAurora.h
 
 #include <algorithm>
 #include <atomic>
@@ -61,6 +66,16 @@ std::atomic<bool> g_modeFromEnv{false};
 std::atomic<int> g_requested{-1};
 
 int Mode() {
+    // Deterministic mode (network play): every device runs the host's mode from boot, and nothing the
+    // app or the config says changes it (it decides how far the game steps each frame).
+    if (DetClock::Enabled()) {
+        static const int s_session = [] {
+            const int mode = ValidMode(NetplaySession::SessionFrameskip());
+            RT_LOGF(RT_TAG_VI, "frameskip: %s (deterministic mode: the session's)\n", ModeName(mode));
+            return mode;
+        }();
+        return s_session;
+    }
     int value = g_mode.load(std::memory_order_relaxed);
     if (value >= 0) return value;
     const int requested = g_requested.load(std::memory_order_relaxed);
@@ -80,6 +95,7 @@ int Mode() {
 } // namespace
 
 void BasaraFrameskip_SetMode(int mode) {
+    if (DetClock::Enabled()) return;  // the session's mode stays (Mode)
     mode = ValidMode(mode);
     if (g_mode.load(std::memory_order_relaxed) < 0) {
         g_requested.store(mode, std::memory_order_relaxed);  // decided at the game's first read
@@ -89,6 +105,11 @@ void BasaraFrameskip_SetMode(int mode) {
     if (g_mode.exchange(mode, std::memory_order_relaxed) != mode) {
         RT_LOGF(RT_TAG_VI, "frameskip: %s (changed in game)\n", ModeName(mode));
     }
+}
+
+// The player's own mode (the lobby hands the host's to every device: netplay_lobby.cpp).
+int BasaraFrameskip_PlayerMode() {
+    return Mode();
 }
 
 // Utage (MT Framework): sMain (pointer at 0x808F3FD8) times each frame itself (0x80716A60). With
@@ -115,9 +136,13 @@ uint32_t g_utageThermalFrames = 0;
 bool g_utageFpsSeen = false;
 float g_utageFps = 60.0f;  // the game's last fps request
 bool g_utageWaitSeen = false;
+bool g_utageBootOver = false;  // the wait went from 1 to 0 once
 uint8_t g_utageWait = 0;   // and frame wait request
 // The movie player set the frame wait itself since the last fps request: a movie, which Cutscene 60 leaves at 30.
 bool g_utageMovieWait = false;
+// Two player cameras (UtageLockOnUpdate, every frame, from guest memory: the same on every device): a 2-player
+// battle, whose split screen the game itself runs at 30 fps.
+bool g_utageTwoPlayers = false;
 // Render frameskip (below): pictures shown and frames left undrawn since the last speed summary, a new scene
 // seen by the fps apply (the skip starts over), and the skip in force.
 uint32_t g_renderShown = 0;
@@ -148,14 +173,16 @@ void WriteF32(uint32_t addr, float value) {
 // more lights and characters) could not hold 60, so animation, camera cuts and voices are timed in whole 1/30 s
 // steps. At a 60 fps target (frameskip off or auto) the wait is dropped and the cutscene draws up to 59.94 frames
 // a second in half steps, sMain's own variable time step that battles use: the same speed, twice the pictures.
-// A movie keeps its 30 (g_utageMovieWait).
+// A movie keeps its 30 (g_utageMovieWait), and so does a 2-player battle (g_utageTwoPlayers): its 30 is the game's
+// own for two views a frame, and at 60 a phone drew both views twice as often as the game asks, at half speed.
 // A movie is open in the game's movie system (0x808F34A8; the render frameskip's check, below): the frame wait
 // the movie player sets itself (g_utageMovieWait) may never be seen for a real .mo movie, so both count.
 bool MovieOpen();
 
 bool CutsceneSmooth(int mode) {
-    static const bool s_on = RuntimeConfigFile::Cutscene60();
-    return s_on && g_utageFps == 30.0f && mode <= 1 && !g_utageMovieWait && !MovieOpen();
+    // In deterministic mode the session's (the host's) choice, the same on every device.
+    static const bool s_on = DetClock::Enabled() ? NetplaySession::SessionCutscene60() : RuntimeConfigFile::Cutscene60();
+    return s_on && g_utageFps == 30.0f && mode <= 1 && !g_utageTwoPlayers && !g_utageMovieWait && !MovieOpen();
 }
 
 // sMain's deferred requests, as its own setters write them (frame wait 0x807168F0, fps 0x8071691C,
@@ -235,6 +262,7 @@ void UtageRenderSkipFrame(int mode);  // render frameskip, below
 
 // GameActivity.nativeSetGameSpeed: Settings > Performance > Game Speed, in percent (100-200).
 extern "C" void UtageSetGameSpeed(int percent) {
+    if (DetClock::Enabled()) return;  // network play: every device at 100%
     if (!g_utageSpeedFromEnv) g_utageSpeedPercent.store(std::clamp(percent, 100, 200), std::memory_order_relaxed);
 }
 
@@ -248,6 +276,9 @@ int ThermalMode(int mode) {
 }
 
 int UtageThermalMode(int mode) {
+    // Deterministic mode: one warm phone switching its mode would step the game differently from the
+    // other devices. The session's mode stays.
+    if (DetClock::Enabled()) return mode;
     if (++g_utageThermalFrames % kThermalCheckFrames == 0) {
         const Clock::time_point now = Clock::now();
         const bool warm = Thermal::Warm();
@@ -274,8 +305,10 @@ int BasaraFrameskip_Mode() {
 }
 
 void SaveState_FrameHead(CpuContext* ctx);  // savestate.cpp: a queued save or load, else nothing
+namespace UtageRoster { void FrameHead(CpuContext* ctx); }  // utage_roster.cpp: extra characters
 extern "C" void UtageFpsApply_HLE(CpuContext* ctx) {
     if (ctx->lr == 0x800CC6D4u) SaveState_FrameHead(ctx);
+    if (ctx->lr == 0x800CC6D4u) UtageRoster::FrameHead(ctx);
     UtageRefreshViews();
     UtageLockOnUpdate();
     Cheats::Apply();  // Settings > Cheats
@@ -301,7 +334,7 @@ extern "C" void UtageFpsApply_HLE(CpuContext* ctx) {
     }
     static const bool s_speedEnv = [] {
         const char* env = std::getenv("UTAGE_GAME_SPEED");
-        if (env == nullptr) return false;
+        if (env == nullptr || DetClock::Enabled()) return false;
         g_utageSpeedPercent.store(std::clamp(std::atoi(env), 100, 200), std::memory_order_relaxed);
         g_utageSpeedFromEnv = true;
         return true;
@@ -317,6 +350,13 @@ extern "C" void UtageFpsApply_HLE(CpuContext* ctx) {
     static bool s_movieOpen = false;
     if (const bool movie = MovieOpen(); movie != s_movieOpen) {
         s_movieOpen = movie;
+        apply = apply || g_utageFpsSeen;
+    }
+    // And a 2-player battle beginning or ending: its cameras can come after the scene's fps request.
+    static bool s_twoPlayers = false;
+    if (g_utageTwoPlayers != s_twoPlayers) {
+        s_twoPlayers = g_utageTwoPlayers;
+        RT_LOGF(RT_TAG_VI, "utage speed: 2-player battle %s (scene %.0f fps)\n", s_twoPlayers ? "on" : "off", g_utageFps);
         apply = apply || g_utageFpsSeen;
     }
     if (apply) {
@@ -356,10 +396,17 @@ extern "C" void UtageMainRequestFrameWait_HLE(CpuContext* ctx) {
     if (static_cast<uint8_t>(ctx->gpr[4]) != g_utageWait || !g_utageWaitSeen) {
         RT_LOGF(RT_TAG_VI, "utage speed: the game asks for frame wait %u\n", static_cast<uint32_t>(ctx->gpr[4] & 0xFF));
     }
+    if (g_utageWait == 1 && (ctx->gpr[4] & 0xFFu) == 0 && !g_utageBootOver) {
+        g_utageBootOver = true;
+        // The logos ran ahead of real time (vi.cpp: they aren't paced); without this the first wait after them would sit
+        // out what they had gained, 25 s on a fast device, and the other device of a session waits as long.
+        if (DetClock::Enabled()) DetClock::ResetPacing();
+    }
     g_utageWait = static_cast<uint8_t>(ctx->gpr[4]);
     g_utageWaitSeen = true;
     UtageRequestWait(static_cast<uint32_t>(ctx->gpr[3]));
 }
+bool UtageBootOver() { return g_utageBootOver; }
 PPC_NATIVE_OVERRIDE_VOID(800EA558, UtageFpsApply_HLE, (CpuContext* ctx), (ctx));
 PPC_NATIVE_OVERRIDE_VOID(807168F0, UtageMainRequestFrameWait_HLE, (CpuContext* ctx), (ctx));
 
@@ -419,6 +466,9 @@ bool g_renderLeaveOut = false;  // this frame's end leaves out the copy
 bool g_renderDrawCut = false;   // the draw phase is out of sRender's vtable
 
 int RenderSkipSetting() {
+    // Deterministic mode: the render frameskip changes the game's own draw phase (sRender's vtable and
+    // list count), so no device skips any.
+    if (DetClock::Enabled()) return 0;
     static const int s_start = [] {
         const char* env = std::getenv("BASARA_RENDER_SKIP");
         g_renderSkipFixed.store(env != nullptr && *env >= '0' && *env <= '4', std::memory_order_relaxed);
@@ -462,6 +512,11 @@ void BasaraRenderSkip_Set(int skip) {
 // The skip in force: a picture every 1 + this frames (dynamic resolution's budget).
 int BasaraRenderSkip_Effective() {
     return g_renderSkipNow.load(std::memory_order_relaxed);
+}
+
+// The scene draws 30 pictures a second and is meant to: not a cutscene that Cutscene 60 draws at 60.
+bool BasaraFrameskip_ThirtyFpsScene() {
+    return g_utageFps == 30.0f && !CutsceneSmooth(BasaraFrameskip_Mode());
 }
 
 // Game frames since boot, drawn or not: the overlay shows them as FPS while a render frameskip draws fewer.
@@ -669,6 +724,65 @@ void UtageRefreshViews() {
     RT_LOGF(RT_TAG_VI, "camera: distance %.2f, %d of %d views rebuild\n", k, cleared, g_utageViewCount);
 }
 
+// tan(x) from + - * / alone, so every device computes the same bits whatever its libm (bionic changes
+// between Android versions, and a PC's is another one). This file is built without fast math and
+// without contraction (MKW_PPC_SEMANTIC_RUNTIME_SOURCES), so the operations run exactly as written.
+// x is brought into [-pi/4, pi/4] by a multiple k of pi/2 (pi/2 in three parts, fdlibm's), then sin
+// and cos of the remainder r by their Taylor series to r^19 and r^18 (the next terms are below 1e-19
+// there, under double precision); tan is sin/cos, or -cos/sin for an odd k. The perspective's
+// arguments are 0..pi/2.
+static double PortableTan(double x) {
+    if (!(x == x) || x > 1.0e9 || x < -1.0e9) return std::tan(x);  // NaN or absurd: never a camera angle
+    constexpr double kTwoOverPi = 6.36619772367581382433e-01;
+    constexpr double kPio2_1 = 1.57079632673412561417e+00;
+    constexpr double kPio2_2 = 6.07710050630396597660e-11;
+    constexpr double kPio2_3 = 2.02226624871116645580e-21;
+    const double k = std::floor(x * kTwoOverPi + 0.5);
+    double r = x - k * kPio2_1;
+    r = r - k * kPio2_2;
+    r = r - k * kPio2_3;
+    const double r2 = r * r;
+    // (-1)^n / (2n+1)! and (-1)^n / (2n)!, n = 0..9.
+    static constexpr double kSin[] = {1.0, -1.0 / 6.0, 1.0 / 120.0, -1.0 / 5040.0, 1.0 / 362880.0,
+                                      -1.0 / 39916800.0, 1.0 / 6227020800.0, -1.0 / 1307674368000.0,
+                                      1.0 / 355687428096000.0, -1.0 / 121645100408832000.0};
+    static constexpr double kCos[] = {1.0, -1.0 / 2.0, 1.0 / 24.0, -1.0 / 720.0, 1.0 / 40320.0,
+                                      -1.0 / 3628800.0, 1.0 / 479001600.0, -1.0 / 87178291200.0,
+                                      1.0 / 20922789888000.0, -1.0 / 6402373705728000.0};
+    double s = kSin[9];
+    double c = kCos[9];
+    for (int n = 8; n >= 0; --n) {
+        s = s * r2 + kSin[n];
+        c = c * r2 + kCos[n];
+    }
+    s = s * r;
+    const bool odd = (static_cast<int64_t>(k) & 1) != 0;
+    return odd ? -c / s : s / c;
+}
+
+// atan(x) for x >= 0, portable in the same way (sqrt is exact everywhere): 1/x above 1, two half-angle steps
+// (atan x = 2 atan(x / (1 + sqrt(1 + x^2)))) bring it below 0.2, then the series to r^25.
+static double PortableAtan(double x) {
+    if (!(x > 0.0)) return 0.0;
+    const bool over = x > 1.0;
+    double r = over ? 1.0 / x : x;
+    r = r / (1.0 + std::sqrt(1.0 + r * r));
+    r = r / (1.0 + std::sqrt(1.0 + r * r));
+    const double r2 = r * r;
+    double s = 1.0 / 25.0;
+    for (int n = 23; n >= 1; n -= 2) s = 1.0 / n - s * r2;
+    const double a = 4.0 * (s * r);
+    return over ? 1.57079632679489661923 - a : a;
+}
+
+// A field of view (degrees) as if the eye stood k times farther back, 120 at most. The value goes into guest
+// memory, which co-op compares between phones.
+static float WiderFieldOfView(float fov, float k) {
+    constexpr double kDeg = 0.01745329251994329577;
+    const double wide = 2.0 * PortableAtan(PortableTan(fov * 0.5 * kDeg) * std::min(k, 2.0f)) / kDeg;
+    return std::min(120.0f, static_cast<float>(wide));
+}
+
 // C_MTXFrustum(m, t, b, l, r, n, f) as the SDK computes it; a wider battle view scales t, b, l and r.
 extern "C" void UtageMTXFrustum_HLE(CpuContext* ctx) {
     const uint32_t m = static_cast<uint32_t>(ctx->gpr[3]);
@@ -712,8 +826,9 @@ extern "C" void UtageMTXPerspective_HLE(CpuContext* ctx) {
         const float wide = 2.0f * std::atan(std::tan(fov * 0.5f * kDegToRad) * k) / kDegToRad;
         fovY = std::min(wide, 120.0f);
     }
-    // C_MTXPerspective as the SDK computes it (Mtx44, row-major).
-    const float cot = 1.0f / static_cast<float>(std::tan(static_cast<double>(kDegToRad * (0.5f * fovY))));
+    // C_MTXPerspective as the SDK computes it (Mtx44, row-major). The tangent is PortableTan, not the
+    // host's libm: the matrix lands in guest memory, which network play compares between phones.
+    const float cot = 1.0f / static_cast<float>(PortableTan(static_cast<double>(kDegToRad * (0.5f * fovY))));
     const float depth = 1.0f / (f - n);
     const float out[16] = {cot / aspect, 0.0f, 0.0f, 0.0f, 0.0f, cot, 0.0f, 0.0f,
                            0.0f, 0.0f, -n * depth, depth * -(f * n), 0.0f, 0.0f, -1.0f, 0.0f};
@@ -754,9 +869,13 @@ bool g_lockFresh = true;                  // no target yet since the lock went o
 bool g_lockTurning = false;               // turning toward the target (it left the comfortable middle)
 float g_lockStickSmooth = 0.0f;
 bool g_utageInBattle = false;  // the player camera exists (camera zoom applies only then)
-uint32_t g_fovCamera = 0;      // the camera whose field of view the distance widened
-float g_fovBase = 0.0f;        // its field of view as the game set it
-float g_fovWritten = 0.0f;     // and as written here
+// The player cameras whose field of view the distance widened: one, or both of a co-op battle in the game's order.
+struct WidenedCamera {
+    uint32_t camera = 0;
+    float base = 0.0f;     // its field of view as the game set it
+    float written = 0.0f;  // and as written here
+};
+WidenedCamera g_fovCameras[2];
 uint32_t g_lockTarget = 0;
 float g_lockSign = -1.0f;  // with the game's default camera (both PC tests); learned below all the same
 int g_lockProbe = 0;
@@ -891,6 +1010,9 @@ extern "C" bool UtageLockOnToggle() {
 float UtageLockOnStickX() { return g_lockStickX.load(std::memory_order_relaxed); }
 void UtageLockOnPlayerStick(float x) { g_playerStickX.store(x, std::memory_order_relaxed); }
 
+// Two players share the picture, player 1 above (each device may show its own half only): the roster's HUD (game thread).
+bool UtageSplitScreen() { return g_utageTwoPlayers; }
+
 // Once a frame (UtageFpsApply_HLE, game thread).
 void UtageLockOnUpdate() {
     static const bool s_forced = std::getenv("BASARA_LOCKON") != nullptr;
@@ -899,48 +1021,106 @@ void UtageLockOnUpdate() {
         uint32_t sys = 0;
         const uint32_t camera = Memory::TryRead32(kUtageUnitPtr, sys) && sys != 0 ? LineHead(sys, kLineCamera) : 0u;
         g_utageInBattle = camera != 0 && UnitClass(camera) == "uPlCamera";
+        int views = 0;
+        if (camera != 0) ForEachUnit(sys, kLineCamera, [&](uint32_t u) { views += UnitClass(u) == "uPlCamera" ? 1 : 0; });
+        g_utageTwoPlayers = views >= 2;
+        UtageTalkBox::Update(g_utageTwoPlayers);
+        // Co-op: each device draws its own player's half of the split screen over the whole screen (player 1's is the
+        // upper one), about half the drawing. Host only: the game still draws both halves the same on every device.
+        // BASARA_OWN_VIEW=0/1 picks the half without a session (a replay), off keeps the split screen.
+        static const int s_forced = [] {
+            const char* env = std::getenv("BASARA_OWN_VIEW");
+            return env == nullptr ? -2 : *env == '0' ? 0 : *env == '1' ? 1 : -1;
+        }();
+        const int half = s_forced != -2 ? s_forced : NetplaySession::LocalSlot();
+        static int s_half = -1;
+        if (const int want = g_utageTwoPlayers && half <= 1 ? half : -1; want != s_half) {
+            s_half = want;
+            AuroraSetOwnView(want);
+        }
         // Camera distance: the player camera's own field of view (uCamera mFov, +0x2C, degrees; 40
         // in battle), widened as if the eye stood k times farther back. Its projection (+0x100), the
         // culling and every screen position the game derives from it (enemy names, markers) follow,
         // where widening only the GX projection left the names behind. A value that differs from
         // the one written here is the game's own new one.
-        if (g_utageInBattle) {
-            const float current = ReadF32(camera + 0x2Cu);
-            if (camera != g_fovCamera) {
-                g_fovCamera = camera;
-                g_fovBase = current;
-            } else if (current != g_fovWritten) {
-                g_fovBase = current;
+        // In a co-op battle both players' cameras, on every device alike: its 30 fps are the game's own there. A
+        // cutscene also asks for the frame wait, which the battle doesn't.
+        const bool coopBattle = g_utageTwoPlayers && NetplaySession::Active();
+        const float k = Cheats::CameraDistance();
+        const auto widen = [&](uint32_t unit, WidenedCamera& c) {
+            const float current = ReadF32(unit + 0x2Cu);
+            if (unit != c.camera) {
+                c.camera = unit;
+                c.base = current;
+            } else if (current != c.written) {
+                c.base = current;
             }
-            const float k = Cheats::CameraDistance();
-            float want = g_fovBase;
-            if (k > 1.0f && g_utageFps != 30.0f && g_fovBase > 1.0f && g_fovBase < 150.0f) {
-                constexpr float kDeg = 0.01745329252f;
-                want = std::min(120.0f, 2.0f * std::atan(std::tan(g_fovBase * 0.5f * kDeg) * std::min(k, 2.0f)) / kDeg);
-            }
+            const bool wide = k > 1.0f && (g_utageFps != 30.0f || (coopBattle && g_utageWait == 0)) && c.base > 1.0f && c.base < 150.0f;
+            const float want = wide ? WiderFieldOfView(c.base, k) : c.base;
             if (want != current) {
                 uint32_t bits;
                 std::memcpy(&bits, &want, sizeof(bits));
-                Memory::TryWrite32(camera + 0x2Cu, bits);
+                Memory::TryWrite32(unit + 0x2Cu, bits);
                 static float s_logged = 0.0f;
                 if (s_logged != want) {
                     s_logged = want;
-                    RT_LOGF(RT_TAG_VI, "camera: battle field of view %.1f -> %.1f (distance %.2f)\n", g_fovBase, want, k);
+                    RT_LOGF(RT_TAG_VI, "camera: battle field of view %.1f -> %.1f (distance %.2f%s)\n", c.base, want, k,
+                            coopBattle ? ", both players" : "");
                 }
             }
-            g_fovWritten = want;
-        } else {
-            g_fovCamera = 0;
+            c.written = want;
+        };
+        uint32_t cameras[2] = {g_utageInBattle ? camera : 0u, 0u};
+        if (coopBattle) {
+            int n = 0;
+            ForEachUnit(sys, kLineCamera, [&](uint32_t u) {
+                if (n < 2 && UnitClass(u) == "uPlCamera") cameras[n++] = u;
+            });
+        }
+        for (int i = 0; i < 2; ++i) {
+            if (cameras[i] != 0) widen(cameras[i], g_fovCameras[i]);
+            else g_fovCameras[i] = {};
         }
     }
-    if (!g_lockRequested.load(std::memory_order_relaxed) || g_utageFps == 30.0f) {  // cutscenes: hands off
+    // BASARA_LOCK_DUMP=1: the player cameras on line 38 and their players' positions every 2 s (which camera
+    // is whose in a 2-player battle).
+    static const bool s_lockDump = std::getenv("BASARA_LOCK_DUMP") != nullptr;
+    if (s_lockDump) {
+        static int s_dumpFrames = 0;
+        uint32_t dumpSys = 0;
+        if (++s_dumpFrames >= 120 && Memory::TryRead32(kUtageUnitPtr, dumpSys) && dumpSys != 0) {
+            s_dumpFrames = 0;
+            int n = 0;
+            ForEachUnit(dumpSys, kLineCamera, [&](uint32_t u) {
+                if (UnitClass(u) != "uPlCamera") return;
+                uint32_t pl = 0;
+                Memory::TryRead32(u + 0x2E8u, pl);
+                const LockVec p = pl != 0 ? UnitPos(pl) : LockVec{0, 0, 0};
+                RT_LOGF(RT_TAG_VI, "lock dump: camera %d %08X player %08X %s at %.0f %.0f %.0f\n", n++, u, pl,
+                        pl != 0 ? UnitClass(pl).c_str() : "-", p.x, p.y, p.z);
+            });
+        }
+    }
+    // In a 2-player battle line 38 holds one player camera each, player 1's first. Network play: each
+    // device locks with its own player's camera (its slot's); the stick the lock moves is sent as that
+    // device's input, so the lock stays in step on every device.
+    const int slot = std::max(NetplaySession::LocalSlot(), 0);
+    if (!g_lockRequested.load(std::memory_order_relaxed)) {
         LockOff();
         return;
     }
     uint32_t sys = 0;
     if (!Memory::TryRead32(kUtageUnitPtr, sys) || sys == 0) return LockOff();
-    const uint32_t cam = LineHead(sys, kLineCamera);
-    if (cam == 0 || UnitClass(cam) != "uPlCamera") return LockOff();  // not in a battle
+    uint32_t cam = 0;
+    int playerCameras = 0;
+    ForEachUnit(sys, kLineCamera, [&](uint32_t u) {
+        if (UnitClass(u) != "uPlCamera") return;
+        if (playerCameras++ == slot) cam = u;
+    });
+    // Cutscenes run their scene at 30 fps: hands off. A 2-player battle (split screen, co-op) runs at 30 fps too,
+    // so with two player cameras 30 fps is still the battle (PC co-op test, 2026-12-19: no lock for either player).
+    if (g_utageFps == 30.0f && playerCameras < 2) return LockOff();
+    if (cam == 0 || UnitClass(cam) != "uPlCamera") return LockOff();  // not in a battle (or no camera of this player's)
     uint32_t player = 0;
     Memory::TryRead32(cam + 0x2E8u, player);
     const LockVec eye = UnitPos(cam, 0x30u), look = UnitPos(cam, 0x50u);
@@ -1138,13 +1318,15 @@ void UtageSaveStateMirrors(bool restore, float* fps, uint8_t* flags) {
         flags[2] = g_utageWaitSeen ? 1 : 0;
         flags[3] = g_utageMovieWait ? 1 : 0;
         // The state keeps the battle camera's own field of view, not the one the camera distance widened: a
-        // load starts the widening over from what it finds (g_fovCamera 0), and widened it a second time
+        // load starts the widening over from what it finds (g_fovCameras empty), and widened it a second time
         // (an OPPO A54 at distance 1.50 came back farther than 2x until the ultimate's camera reset it). The
         // RAM is captured after this; UtageLockOnUpdate, later in this frame head, widens it again.
-        if (g_fovCamera != 0 && g_fovWritten != g_fovBase && ReadF32(g_fovCamera + 0x2Cu) == g_fovWritten) {
-            uint32_t bits;
-            std::memcpy(&bits, &g_fovBase, sizeof(bits));
-            if (Memory::TryWrite32(g_fovCamera + 0x2Cu, bits)) g_fovWritten = g_fovBase;
+        for (WidenedCamera& c : g_fovCameras) {
+            if (c.camera != 0 && c.written != c.base && ReadF32(c.camera + 0x2Cu) == c.written) {
+                uint32_t bits;
+                std::memcpy(&bits, &c.base, sizeof(bits));
+                if (Memory::TryWrite32(c.camera + 0x2Cu, bits)) c.written = c.base;
+            }
         }
         return;
     }
@@ -1156,8 +1338,7 @@ void UtageSaveStateMirrors(bool restore, float* fps, uint8_t* flags) {
     g_utageMode = -1;  // the next frame head applies the fps and the wait to sMain again
     g_renderSceneChange = true;
     g_renderLeaveOut = false;
-    g_fovCamera = 0;
-    g_fovWritten = 0.0f;
+    for (WidenedCamera& c : g_fovCameras) c = {};
     LockOff();
     g_utageViewCount = 0;
 }

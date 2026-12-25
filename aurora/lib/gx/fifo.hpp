@@ -4,6 +4,10 @@
 
 #include <cstring>
 
+namespace aurora::gfx {
+struct ClipRect;
+}
+
 namespace aurora::gx::fifo {
 
 namespace detail {
@@ -83,6 +87,14 @@ uint32_t end_display_list();
 inline bool in_display_list() { return detail::sInDisplayList; }
 
 // Drain the internal FIFO buffer through the command processor
+// Own view (gx.hpp): takes up a changed setting, at the display copy.
+void own_view_frame() noexcept;
+// The soft edges in the stream: GX_LOAD_AURORA_CALL with these numbers (behind gx_thread.cpp's table of functions). A
+// command of their own would be one more branch in process(), and the profile of 18 December would no longer fit it.
+constexpr uint8_t kSoftEdgeFloorCall = 0x80, kSoftEdgeCall = 0x81;
+void soft_edge_call(uint8_t call, uint32_t arg) noexcept;
+// BASARA_LOG_VIEWS: an EFB copy, in the order of the draws (command_processor.cpp).
+void log_view_copy(bool display, const gfx::ClipRect& src, uint32_t width, uint32_t height, uint32_t format, bool clear) noexcept;
 void drain();
 
 // Internal buffer inspection

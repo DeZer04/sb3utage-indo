@@ -5,6 +5,34 @@ plugins {
 // -PbasaraPgo: the instrumented build that collects a PGO profile (tools/b-pgo.ps1 gen): its own package
 // (io.github.dezer04.sb3utage.pgo, "SB3Utage PGO"), so it installs next to the release.
 def pgo = project.hasProperty('basaraPgo')
+// -PbasaraModLibrary=<url>: the mod library of a test build (ModLibrary; otherwise patches.json's "mods_library").
+// Only for an http:// URL, the build also gets a network security config that allows plain HTTP to that one host
+// (a library on the LAN); without the property nothing changes and the app stays HTTPS-only.
+def modLibrary = (project.findProperty('basaraModLibrary') ?: '').toString().trim()
+def modLibraryCleartextRes = null
+if (modLibrary && !(modLibrary ==~ /https?:\/\/\S+/)) throw new GradleException("basaraModLibrary: not a URL: ${modLibrary}")
+if (modLibrary.startsWith('http://')) {
+    // A release ("1.0.9", no "-net7" or the like after it) never goes out with a plain HTTP library.
+    def versionName = (project.findProperty('basaraVersionName') ?: '').toString()
+    if (versionName ==~ /[0-9.]+/) {
+        throw new GradleException("basaraModLibrary: ${modLibrary} is for test builds; version ${versionName} needs https://")
+    }
+    def host = new URI(modLibrary).host
+    if (host == null || !(host ==~ /[A-Za-z0-9.-]+/)) throw new GradleException("basaraModLibrary: no host in ${modLibrary}")
+    modLibraryCleartextRes = new File(layout.buildDirectory.get().asFile, 'generated/modlib-cleartext/res')
+    def xml = new File(modLibraryCleartextRes, 'xml/network_security_config.xml')
+    xml.parentFile.mkdirs()
+    xml.text = '''<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated for -PbasaraModLibrary (a test build): plain HTTP to this device itself and the LAN mod library only. -->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">''' + host + '''</domain>
+    </domain-config>
+</network-security-config>
+'''
+}
 // SB3Utage (SB3 UTAGE:INDO up to 1.0.6): Sengoku Basara 3 Utage (S3HJ08) on this runtime, its own app (io.github.dezer04.sb3utage,
 // next to the patcher io.github.dezer04.sbh2). The Java package is the same since 0.6.0, and so are
 // the native JNI names (Java_io_github_dezer04_sb3utage_*).
@@ -32,6 +60,11 @@ android {
         // -PbasaraCheats=false hides Settings > Cheats (Utage's since 1.0.0: runtime cheats.cpp Apply).
         def cheats = project.findProperty('basaraCheats')
         buildConfigField 'boolean', 'CHEATS', (cheats != null ? (cheats.toString() == 'true') : true).toString()
+        // -PbasaraNetplayRelay=host:port: the room-code relay for co-op over the internet in a test build, ahead of
+        // the catalog's "netplay" entry (CoopRelay). Without it (releases): "" and the catalog decides.
+        def relay = (project.findProperty('basaraNetplayRelay') ?: '').toString().replaceAll('[^A-Za-z0-9.:\\-]', '')
+        buildConfigField 'String', 'NETPLAY_RELAY', '"' + relay + '"'
+        buildConfigField 'String', 'MOD_LIBRARY', '"' + modLibrary.replace('\\', '\\\\').replace('"', '\\"') + '"'
         if (pgo) {
             applicationIdSuffix '.pgo'
         }
@@ -81,6 +114,11 @@ android {
             // the native build (generated/android-build); they are not checked in.
             jniLibs.srcDirs = ['../generated/android-native/jniLibs']
             assets.srcDirs = ['../generated/android-native/assets', 'src/main/assets']
+        }
+        if (modLibraryCleartextRes != null) {
+            // A build type's resources win over main's: this network_security_config replaces the HTTPS-only one.
+            release { res.srcDirs += modLibraryCleartextRes }
+            debug { res.srcDirs += modLibraryCleartextRes }
         }
     }
 

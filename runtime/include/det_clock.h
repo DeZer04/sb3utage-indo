@@ -36,7 +36,8 @@ void AdvanceTo(uint64_t ticks) noexcept;
 // Sleeps until real time reaches the virtual instant `ticks`. A device that falls more than a few
 // frames behind (a slow scene, a debugger) re-anchors instead of fast-forwarding to catch up.
 void PaceTo(uint64_t ticks);
-// Forgets the real-time anchor, so the next PaceTo starts a fresh one (after a long host wait).
+// Starts the pacing over from this moment: the virtual instant Now() is now (after a host wait, such as for
+// another player's input). Guest thread only.
 void ResetPacing() noexcept;
 
 // Now() as a steady_clock time point on the virtual timeline, for code that keeps its deadlines as

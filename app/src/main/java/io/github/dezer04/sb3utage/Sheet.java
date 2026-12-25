@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
@@ -52,7 +54,7 @@ final class Sheet {
         window.addView(Ui.titleBar(activity, title, null), matchWidth(0));
         window.addView(scroll, matchWidth(0));
 
-        dialog = new Dialog(activity);
+        dialog = new Box(activity);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dialog.setContentView(window);
         final Window w = dialog.getWindow();
@@ -132,6 +134,13 @@ final class Sheet {
         return this;
     }
 
+    /** The caller's own row of buttons under the content, kept in view while the content scrolls. */
+    Sheet footer(View view) {
+        actions.addView(Ui.line(activity));
+        actions.addView(view, matchWidth(0));
+        return pinActions();
+    }
+
     /** Any view in the body (a progress bar, a list). */
     Sheet view(View view) {
         body.addView(view, matchWidth(dp(6)));
@@ -166,6 +175,16 @@ final class Sheet {
         button.setOnClickListener(v -> run.accept(button));
         addToBar(button);
         return button;
+    }
+
+    /** A button that closes the sheet once `run` says so: false keeps it open, to correct what was typed. */
+    Sheet actionIf(String label, boolean primary, java.util.function.BooleanSupplier run) {
+        final TextView button = button(label, primary, false);
+        button.setOnClickListener(v -> {
+            if (run.getAsBoolean()) dialog.dismiss();
+        });
+        addToBar(button);
+        return this;
     }
 
     /** Plain dim text, such as the version. */
@@ -247,8 +266,34 @@ final class Sheet {
         return this;
     }
 
+    /** On an activity that is gone or on its way out it does nothing: the system would refuse the window. */
     void show() {
+        if (activity.isFinishing() || activity.isDestroyed()) return;
         dialog.show();
+    }
+
+    /**
+     * A dialog that may outlive its activity: work that ends after the screen was left still closes its sheet (an install
+     * in the Mods page). The system has taken the window down with the activity by then, and Dialog.dismiss throws over
+     * the missing window, after it has done all of its own; the listener for the end still runs.
+     */
+    private static final class Box extends Dialog {
+        Box(Activity activity) {
+            super(activity);
+        }
+
+        @Override
+        public void dismiss() {
+            if (Looper.myLooper() != Looper.getMainLooper()) {
+                new Handler(Looper.getMainLooper()).post(this::dismiss);
+                return;
+            }
+            try {
+                super.dismiss();
+            } catch (IllegalArgumentException e) {  // "not attached to window manager"
+                android.util.Log.w("Basara", "a sheet closed after its screen", e);
+            }
+        }
     }
 
     // --- pieces --------------------------------------------------------------------------------

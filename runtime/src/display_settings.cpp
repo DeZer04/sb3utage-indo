@@ -439,10 +439,10 @@ float LinesForScale(float renderScale) {
     return renderScale > 0.0f ? kLinesPerScale * renderScale : 0.0f;
 }
 
-// Deterministic mode (network play) keeps every device on the same 16:9 canvas: how wide the game
-// draws decides which enemies it wakes, so Fill's screen-dependent width would desync the session.
+// Deterministic mode (network play): the game reads 4:3 or widescreen (SCGetAspectRatio), so 4:3 plays as
+// 16:9 there. Fill stays: its wider view is aurora's projection alone and never reaches the game's memory.
 Settings Lockstep(Settings settings) {
-    if (DetClock::Enabled()) {
+    if (DetClock::Enabled() && settings.aspect == kAspect4x3) {
         settings.aspect = kAspect16x9;
     }
     return settings;
@@ -452,6 +452,9 @@ void Initialize(const Settings& requested) {
     const Settings settings = Lockstep(requested);
     std::lock_guard<std::mutex> lock(g_mutex);
     g_current = settings;
+    if (g_hasPending) {
+        g_pending = Lockstep(g_pending);  // the Android app asked for its settings before the session was read
+    }
     g_rendererDirty = true;
 }
 

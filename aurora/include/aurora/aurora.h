@@ -186,6 +186,9 @@ bool aurora_wait_for_frame_worker_for(uint32_t timeoutMicros);
 // Absolute schedule for the next sealed frame, on steady_clock: baseNanos anchors the group and
 // intervalNanos is the period, so slot k of N+1 fires at base + k*interval/(N+1). Zeros clear it.
 void aurora_set_present_schedule(uint64_t baseNanos, uint64_t intervalNanos);
+// The next sealed frame's picture is not shown before `atNanos` (steady_clock), without the schedule's other rules
+// (nothing is dropped for being late). 0 = as soon as it is ready. Not used with frame interpolation.
+void aurora_set_present_not_before(uint64_t atNanos);
 // Reports whether the frame about to be sealed met its display boundary. Interpolation sizes its
 // slot group from this, backing off after misses. Only paced presents may report.
 void aurora_report_producer_paced(bool paced);
@@ -201,6 +204,9 @@ bool aurora_savestate_gx_capture(void* out, size_t size);
 bool aurora_savestate_gx_restore(const void* data, size_t size);
 bool aurora_flush_efb_copies_to_ram();
 bool aurora_flush_efb_copy_to_ram(void* dest);
+// Network play (the runtime's deterministic mode): no EFB copy lands in guest RAM by itself, since
+// when and with what pixels differs between devices; the flushes above still read them back.
+void aurora_set_efb_readback_deterministic(bool on);
 
 void aurora_set_log_level(AuroraLogLevel level);
 void aurora_set_pause_on_focus_lost(bool value);

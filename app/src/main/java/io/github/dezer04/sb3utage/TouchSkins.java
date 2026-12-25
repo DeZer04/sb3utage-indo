@@ -45,7 +45,8 @@ final class TouchSkins {
     /** Every picture a skin can hold, as TouchControlsView draws them (AppFiles' TouchSkins/README.txt lists them). */
     static final String[] IDS = {"a", "b", "x", "y", "lx", "lb", "l", "zl", "r", "zr", "minus", "plus", "menu", "zoom",
         "lock", "dpad", "dpad_up", "dpad_down", "dpad_left", "dpad_right", "stick_base", "stick_knob",
-        "lstick_base", "lstick_knob", "rstick_base", "rstick_knob", "record"};
+        "lstick_base", "lstick_knob", "rstick_base", "rstick_knob", "record",
+        "ougi_switch", "kai", "page_back", "page_next"};
     static final String PRESSED = "_pressed";
     /** The skin the layout editor's Change image writes. */
     static final String CUSTOM = "Custom";

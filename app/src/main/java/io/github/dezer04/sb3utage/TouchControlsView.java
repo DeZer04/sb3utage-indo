@@ -64,6 +64,14 @@ final class TouchControlsView extends View {
     // Switch character: L1 then x (Classic L + B). Its own bit, sent as L + B by outBits, so swapping circle and
     // cross for the touch controls leaves the game's own cross on it.
     static final int SWITCH_CHAR = 0x80000;
+    // Roster characters (mods): their own bits, sent by outBits, shown only while the game says they apply
+    // (setRosterFlags, GameActivity.nativeRosterTouch). Ganti 固有奥義: guard (L) held, then 固有奥義 (ZR), the
+    // switch to the next learned 固有奥義 without firing it. 固有技・改: guard (L) held, then 通常技 (Y). Page back /
+    // next on the character select: ZL / ZR, the select's page keys.
+    static final int OUGI_SWITCH = RosterButtons.OUGI_SWITCH, KAI = RosterButtons.KAI, PAGE_BACK = RosterButtons.PAGE_BACK,
+            PAGE_NEXT = RosterButtons.PAGE_NEXT;
+    /** nativeRosterTouch's bits: the select's extra pages, the 固有奥義 switch, 固有技・改. */
+    static final int ROSTER_SHOW_PAGES = 1, ROSTER_SHOW_OUGI_SWITCH = 2, ROSTER_SHOW_KAI = 4;
 
     private static final int MODE_BUTTONS = 1;  // the finger presses whatever button it is over
     private static final int MODE_PAD = 2;      // the finger steers the D-pad until lifted
@@ -175,7 +183,8 @@ final class TouchControlsView extends View {
     // The player's layout: element key -> {centre x / width, centre y / height, size multiplier}.
     // "face" (all four face buttons together) is only read from older layouts.
     static final String[] ELEMENTS = {"lstick", "rstick", "pad", "A", "B", "X", "Y", "L", "ZL", "R", "ZR",
-        "LX", "LB", "minus", "menu", "plus", "zoom", "lock", "rec"};  // no "home": see onDraw
+        "LX", "LB", "minus", "menu", "plus", "zoom", "lock", "rec",
+        "ougi_switch", "kai", "page_back", "page_next"};  // no "home": see onDraw
     private final java.util.HashMap<String, float[]> custom = new java.util.HashMap<>();
     /**
      * Portrait (Screen Orientation): the controls are laid out below the picture, and arranged in the editor on
@@ -276,7 +285,68 @@ final class TouchControlsView extends View {
             new Button(ZOOM, "zoom", TouchGlyphs.ZOOM, null, null, false, true, 1.3f),
             new Button(LOCK, "lock", TouchGlyphs.LOCK, null, null, false, true, 1.3f),
             new Button(REC, "rec", null, null, null, false, true, 1.5f),  // drawn by drawRec
+            // Roster characters (icons; shown by rosterShown).
+            new Button(OUGI_SWITCH, "ougi_switch", TouchGlyphs.CYCLE, null, null, false, false, 1.15f),
+            new Button(KAI, "kai", TouchGlyphs.STAR, null, null, false, false, 1.15f),
+            new Button(PAGE_BACK, "page_back", TouchGlyphs.PAGE_BACK, null, null, false, false, 1.2f),
+            new Button(PAGE_NEXT, "page_next", TouchGlyphs.PAGE_NEXT, null, null, false, false, 1.2f),
         };
+    }
+
+    // --- roster characters (mods) ------------------------------------------------------------------
+
+    private int rosterFlags;  // nativeRosterTouch's ROSTER_SHOW_* bits now
+
+    /**
+     * Which roster buttons the game wants now (GameActivity polls it every 100 ms): the page buttons on a character
+     * select with extra pages, the combos while player 1 plays a roster character that has them. A finger on one
+     * that goes away lets go of it.
+     */
+    void setRosterFlags(int flags) {
+        if (flags == rosterFlags) return;
+        rosterFlags = flags;
+        boolean dropped = false;
+        for (int i = 0; i < pointerBits.size(); ++i) {
+            final int bits = pointerBits.valueAt(i);
+            int kept = bits;
+            for (Button b : buttons) {
+                if ((kept & b.bit) != 0 && isRoster(b.bit) && !rosterShown(b.bit)) kept &= ~b.bit;
+            }
+            if (kept != bits) {
+                pointerBits.setValueAt(i, kept);
+                dropped = true;
+            }
+        }
+        if (dropped) {
+            int combined = 0;
+            for (int i = 0; i < pointerBits.size(); ++i) combined |= pointerBits.valueAt(i);
+            update(combined);
+        }
+        invalidate();
+    }
+
+    private static boolean isRoster(int bit) { return (bit & RosterButtons.ALL) != 0; }
+
+    /** A roster button shows (and answers) now: always in the layout editor, else as the game says. */
+    private boolean rosterShown(int bit) {
+        if (editing) return true;
+        switch (bit) {
+            case OUGI_SWITCH: return (rosterFlags & ROSTER_SHOW_OUGI_SWITCH) != 0;
+            case KAI: return (rosterFlags & ROSTER_SHOW_KAI) != 0;
+            case PAGE_BACK:
+            case PAGE_NEXT: return (rosterFlags & ROSTER_SHOW_PAGES) != 0;
+            default: return true;
+        }
+    }
+
+    private final RosterButtons roster = new RosterButtons();  // their timing (taps play out in full)
+    private final Runnable rosterTick = () -> {
+        if (listener != null) listener.onTouchInput(outBits(held));
+    };
+
+    /** The roster buttons pressed now: each starts its sequence, and the game hears each step of it. */
+    private void pressRoster(int pressed) {
+        for (long delay : roster.press(pressed, android.os.SystemClock.uptimeMillis())) postDelayed(rosterTick, delay);
     }
 
     void setListener(Listener listener) { this.listener = listener; }
@@ -585,7 +655,11 @@ final class TouchControlsView extends View {
         releaseStick(leftStick);
         releaseStick(rightStick);
         sendSticks();
+        final boolean rosterPlaying = roster.stop(android.os.SystemClock.uptimeMillis());
+        removeCallbacks(rosterTick);
         update(0);
+        // A roster tap was still playing out with no finger down: update(0) changed nothing, so the game is told.
+        if (rosterPlaying && listener != null) listener.onTouchInput(outBits(held));
     }
 
     private void releaseStick(Stick stick) {
@@ -660,6 +734,13 @@ final class TouchControlsView extends View {
         rightStick.y = lowY;
         // Lock target, up and left of the right stick (R3 on a gamepad).
         place(LOCK, rightStick.x - 0.16f * u, rightStick.y - 0.15f * u, 0.042f * u);
+        // Roster characters: 固有技・改 and Ganti 固有奥義 left of the diamond, beyond □ (above and below its middle);
+        // the select's page back / next at the top centre, between the shoulders.
+        place(KAI, fx - 2.3f * face, fy - 0.6f * face, 0.052f * u);
+        place(OUGI_SWITCH, fx - 2.3f * face, fy + 0.6f * face, 0.052f * u);
+        final float pageGap = (tall ? 0.085f : 0.11f) * u;
+        place(PAGE_BACK, w / 2f - pageGap, areaTop + 0.13f * u, 0.055f * u);
+        place(PAGE_NEXT, w / 2f + pageGap, areaTop + 0.13f * u, 0.055f * u);
 
         if (style == STYLE_CLASSIC) {
             // Pills along the top corners.
@@ -766,6 +847,10 @@ final class TouchControlsView extends View {
             case "zoom": return ZOOM;
             case "lock": return LOCK;
             case "rec": return REC;
+            case "ougi_switch": return OUGI_SWITCH;
+            case "kai": return KAI;
+            case "page_back": return PAGE_BACK;
+            case "page_next": return PAGE_NEXT;
             default: return 0;
         }
     }
@@ -805,6 +890,10 @@ final class TouchControlsView extends View {
             case "zoom": return Tr.t("Camera zoom");
             case "lock": return Tr.t("Lock target");
             case "rec": return Tr.t("Recording badge");
+            case "ougi_switch": return "L1+R2 · " + Tr.t("Switch 固有奥義");
+            case "kai": return "L1+□ · 固有技・改";
+            case "page_back": return "L2 · " + Tr.t("Previous page");
+            case "page_next": return "R2 · " + Tr.t("Next page");
             default: return Tr.t("Menu");
         }
     }
@@ -1322,7 +1411,8 @@ final class TouchControlsView extends View {
         if (!showsControls()) return 0;
         int bits = 0;
         for (Button b : buttons) {
-            if (b.bit != MENU && b.bit != HOME && b.bit != ZOOM && b.bit != LOCK && b.bit != REC && b.hit(x, y)) {
+            if (b.bit != MENU && b.bit != HOME && b.bit != ZOOM && b.bit != LOCK && b.bit != REC && b.hit(x, y)
+                    && (!isRoster(b.bit) || rosterShown(b.bit))) {
                 bits |= b.bit;
             }
         }
@@ -1355,6 +1445,7 @@ final class TouchControlsView extends View {
         final long now = android.os.SystemClock.uptimeMillis();
         int out = gameBits(now < skill4XAt ? bits & ~X : bits);
         if ((bits & SWITCH_CHAR) != 0) out |= L | (now < switchBAt ? 0 : B);
+        out |= roster.out(bits, now);
         return out & NATIVE_MASK;
     }
 
@@ -1375,6 +1466,7 @@ final class TouchControlsView extends View {
             removeCallbacks(skill4X);
             postDelayed(skill4X, SKILL4_X_DELAY_MS);
         }
+        if ((pressed & RosterButtons.ALL) != 0) pressRoster(pressed & RosterButtons.ALL);
         if (listener != null) {
             listener.onTouchInput(outBits(bits));
         }
@@ -1401,6 +1493,7 @@ final class TouchControlsView extends View {
         // No HOME: Utage's Wii HOME Menu is a module this port cannot run (the runtime drops HOME too).
         for (Button b : buttons) {
             if (b.bit == HOME || b.bit == REC || (b.bit == LOCK && !lockShown)) continue;
+            if (isRoster(b.bit) && !rosterShown(b.bit)) continue;
             if (b.bit == MENU && drawOpacity < MENU_MIN_OPACITY) {
                 // Under 25% the gear stays at 25%: the way to the menu (the phone's Back works as well).
                 final float was = drawOpacity;
@@ -1546,8 +1639,9 @@ final class TouchControlsView extends View {
         } else if (b.halfWidth > b.r * 1.01f) {
             // PlayStation 3 and Xbox symbols: the symbol alone, no word under it.
             icons.classicPill(canvas, b.bit, letterOf(b), null, b.x, b.y, b.halfWidth, b.r, down, b.hot);
-        } else if (b.small || b.bit == GUARD_SKILL || b.bit == SWITCH_CHAR) {
-            // System and macro buttons show their icon (SELECT, START, Skill 4, Switch character), not a word.
+        } else if (b.small || b.bit == GUARD_SKILL || b.bit == SWITCH_CHAR || isRoster(b.bit)) {
+            // System and macro buttons show their icon (SELECT, START, Skill 4, Switch character, the roster's), not a
+            // word.
             icons.classicSystem(canvas, b.bit, letterOf(b), b.glyph, b.x, b.y, b.r, down);
         } else {
             final int seal = b.bit == A ? 1 : b.bit == B ? 2 : b.bit == X ? 3 : b.bit == Y ? 4 : 0;

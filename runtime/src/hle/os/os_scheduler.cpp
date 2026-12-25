@@ -752,7 +752,11 @@ std::atomic<int64_t> g_preemptLogDueNanos{0};
 // One look: true when a higher-priority thread ran before this one came back.
 bool PreemptNow(PreemptSite site, std::chrono::steady_clock::time_point now)
 {
-    if (g_inPreempt || DetClock::Enabled() || !Fiber::GuestFiberManager::IsInitialized() ||
+    // Deterministic mode keeps only the time-base site: PreemptAtTimeBase looks every so many ticks of
+    // the guest's own (virtual) time base, the same on every device, and the sleep timers it delivers
+    // are virtual too. The other sites look by the host clock. So sMain's spin on OSGetTime still lets
+    // sSound's StreamThread in on time (issue #5) in network play.
+    if (g_inPreempt || (DetClock::Enabled() && site != kPreemptGetTime) || !Fiber::GuestFiberManager::IsInitialized() ||
         !g_interrupts_enabled.load(std::memory_order_relaxed) || VI_HLE_IsAdvancingRetrace()) {
         return false;
     }

@@ -6,22 +6,19 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.zip.DataFormatException;
-import java.util.zip.Deflater;
 import java.util.zip.Inflater;
 
 /**
  * An MT Framework ARC, version 7 as the Wii game stores them (big-endian): "\0CRA", u16 version, u16 count, then
  * per member an 80-byte entry (name[64], u32 type hash, u32 stored size, u32 (size << 3 | flags), u32 offset) and
  * the members' zlib streams. Mods (ModLayer, docs/sb3umod-spec.md) change members: an untouched member keeps its
- * stream byte for byte, a changed one is deflated again. One file at a time, in memory (the largest is ~8 MB).
+ * stream byte for byte, a changed one is deflated again, to the same bytes on every device (ArcDeflate). One file at
+ * a time, in memory (the largest is ~8 MB).
  * Plain Java: the PC test harness runs it as it is.
  */
 final class ArcFile {
     static final int ENTRY_SIZE = 80, NAME_SIZE = 64;
-    /** Zlib level for the members a mod changed: any level reads the same in the game. */
-    static int deflateLevel = Deflater.DEFAULT_COMPRESSION;
 
     static final class Member {
         final String name;
@@ -39,6 +36,14 @@ final class ArcFile {
         }
 
         String key() { return ArcFile.key(name, type); }
+
+        /** Whether key() is `key`, without making it: a merge asks every member of an ARC for every one it changes. */
+        boolean is(String key) {
+            final int n = name.length();
+            if (key.length() != n + 9 || key.charAt(n) != ':' || !key.startsWith(name)) return false;
+            for (int i = 0; i < 8; ++i) if (key.charAt(n + 1 + i) != Character.forDigit((type >>> (28 - 4 * i)) & 15, 16)) return false;
+            return true;
+        }
 
         /** Changed: written deflated anew. */
         boolean changed() { return data != null; }
@@ -70,7 +75,10 @@ final class ArcFile {
 
     /** A member's identity in a mod: its name and type ("motion\\pl008\\pl008:76820d81"). */
     static String key(String name, int type) {
-        return name + ":" + String.format(Locale.ROOT, "%08x", type);
+        // By hand: String.format for every member of a big mod took a good part of its reading (and of every drawing).
+        final StringBuilder s = new StringBuilder(name.length() + 9).append(name).append(':');
+        for (int shift = 28; shift >= 0; shift -= 4) s.append(Character.forDigit((type >>> shift) & 15, 16));
+        return s.toString();
     }
 
     static boolean isArc(byte[] file) {
@@ -106,12 +114,12 @@ final class ArcFile {
 
     /** The member with this identity, or null. */
     Member find(String key) {
-        for (Member m : members) if (m.key().equals(key)) return m;
+        for (Member m : members) if (m.is(key)) return m;
         return null;
     }
 
     int indexOf(String key) {
-        for (int i = 0; i < members.size(); ++i) if (members.get(i).key().equals(key)) return i;
+        for (int i = 0; i < members.size(); ++i) if (members.get(i).is(key)) return i;
         return -1;
     }
 
@@ -133,11 +141,7 @@ final class ArcFile {
     void write(OutputStream out) throws IOException {
         final int count = members.size();
         if (count > 0xFFFF) throw new IOException("too many ARC members");
-        final byte[][] streams = new byte[count][];
-        for (int i = 0; i < count; ++i) {
-            final Member m = members.get(i);
-            if (m.data != null) streams[i] = deflate(m.data);
-        }
+        final byte[][] streams = pack();
         final byte[] table = new byte[8 + count * ENTRY_SIZE];
         table[1] = 'C';
         table[2] = 'R';
@@ -168,21 +172,62 @@ final class ArcFile {
         }
     }
 
-    static byte[] deflate(byte[] data) {
-        final Deflater deflater = new Deflater(deflateLevel);
-        try {
-            deflater.setInput(data);
-            deflater.finish();
-            final ByteArrayOutputStream out = new ByteArrayOutputStream(Math.max(64, data.length / 2));
-            final byte[] buffer = new byte[1 << 16];
-            while (!deflater.finished()) {
-                final int n = deflater.deflate(buffer);
-                out.write(buffer, 0, n);
-            }
-            return out.toByteArray();
-        } finally {
-            deflater.end();
+    /** Threads packing one ARC's members. What they write doesn't depend on how many there are. */
+    static int packers = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() / 2));
+    /** Their work arrays, for the next ARC (a layer has hundreds); dropped by donePacking. */
+    private static final java.util.concurrent.ConcurrentLinkedQueue<ArcDeflate> spare = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+    static void donePacking() { spare.clear(); }
+
+    /** The changed members' streams, by index (null: an untouched one). */
+    private byte[][] pack() {
+        final byte[][] streams = new byte[members.size()][];
+        long bytes = 0;
+        int changed = 0;
+        for (Member m : members) {
+            if (m.data == null) continue;
+            bytes += m.data.length;
+            ++changed;
         }
+        if (changed == 0) return streams;
+        final java.util.concurrent.atomic.AtomicInteger next = new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicReference<Throwable> failed = new java.util.concurrent.atomic.AtomicReference<>();
+        final Runnable work = () -> {
+            try {
+                ArcDeflate deflater = spare.poll();
+                if (deflater == null) deflater = new ArcDeflate();
+                for (int i; failed.get() == null && (i = next.getAndIncrement()) < streams.length; ) {
+                    final byte[] data = members.get(i).data;
+                    if (data != null) streams[i] = deflater.pack(data);
+                }
+                spare.add(deflater);
+            } catch (RuntimeException | Error e) {
+                failed.set(e);
+            }
+        };
+        // Small ones aren't worth a thread.
+        final Thread[] others = new Thread[bytes < 64 << 10 ? 0 : Math.min(packers, changed) - 1];
+        for (int i = 0; i < others.length; ++i) {
+            others[i] = new Thread(work, "arc-pack");
+            others[i].start();
+        }
+        work.run();
+        boolean interrupted = false;
+        for (Thread t : others) {
+            while (true) {
+                try {
+                    t.join();  // also after a failure: they read the members
+                    break;
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
+        final Throwable e = failed.get();
+        if (e instanceof Error) throw (Error) e;
+        if (e != null) throw (RuntimeException) e;
+        return streams;
     }
 
     /**
@@ -228,7 +273,7 @@ final class ArcFile {
         return ((b[p] & 0xFF) << 8) | (b[p + 1] & 0xFF);
     }
 
-    private static int s32(byte[] b, int p) {
+    static int s32(byte[] b, int p) {
         return ((b[p] & 0xFF) << 24) | ((b[p + 1] & 0xFF) << 16) | ((b[p + 2] & 0xFF) << 8) | (b[p + 3] & 0xFF);
     }
 

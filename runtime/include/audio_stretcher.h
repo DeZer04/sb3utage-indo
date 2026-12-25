@@ -12,6 +12,9 @@
 class AudioStretcher {
 public:
     void Reset(uint32_t sampleRate);
+    // Co-op: the game's sound comes at the session's speed (the slower phone's), a few percent under real time for
+    // minutes, with waits for the other phone in between. A deeper cushion then, and the tempo follows small differences.
+    void SetLockstep(bool on) { m_lockstep = on; }
     void Push(const int16_t* frames, size_t frameCount);
     // Writes exactly frameCount stereo frames (silence while there is too little input).
     void Pull(int16_t* out, size_t frameCount);
@@ -48,6 +51,7 @@ private:
     double m_nominal = 0.0;     // analysis position
     int64_t m_cont = 0;         // natural continuation of the last segment
     bool m_playing = false;
+    bool m_lockstep = false;
     float m_tempo = 1.0f;
     float m_inputRate = 1.0f;  // input frames per output frame, over the last two seconds
     std::vector<int64_t> m_rateHops;  // input frames of each of the last segments (two seconds' worth)

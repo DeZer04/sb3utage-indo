@@ -17,7 +17,7 @@ import java.util.Locale;
 
 /**
  * Logs/launcher.log: each error the app showed the player (a patch that didn't install, a game file it couldn't
- * load, an update that failed...), newest last, with the stack trace when there is one. Send Log to Telegram and
+ * load, an update that failed...) and each time the mods' files were made and why (Mods.build), newest last, with the stack trace when there is one. Send Log to Telegram and
  * Share Log put it in the zip, so a report no longer rests on a screenshot of the message (a damaged RVZ reached
  * us as a photo of the dialog, 2026-11-28). Past MAX the older half goes.
  */

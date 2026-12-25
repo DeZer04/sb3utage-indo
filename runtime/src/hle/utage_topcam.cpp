@@ -24,6 +24,7 @@
 #include "memory.h"
 #include "cheats.h"
 #include "runtime_log.h"
+#include "utage_roster_camera.h"
 
 #include <algorithm>
 #include <atomic>
@@ -243,6 +244,16 @@ extern "C" void UtageTopCamGetView_HLE(CpuContext* ctx) {
     } else if (camera == g_blendCamera) {
         g_blend = 0.0f;  // a cutscene's camera took the screen: back to the game's at once
         if (camera == g_cutCamera) g_cutNear = 0.0f;
+    }
+
+    // A roster character's skill camera (utage_roster.cpp): the view turned around the player, not under the top-down one.
+    if (Memory::Read32(camera) == kPlCameraVtable && !(camera == g_blendCamera && g_blend > 0.0f)) {
+        Vec eye = ReadVec(camera + 0x30u), target = ReadVec(camera + 0x50u);
+        if (UtageRosterCameraView(camera, Memory::Read32(main + 0x60u) == 0 && Memory::Read8(main + 0x64u) != 0, &eye.x, &target.x)) {
+            WriteVec(frame + 0x10u, eye, Memory::Read32(camera + 0x3Cu));
+            WriteVec(frame + 0x20u, target, Memory::Read32(camera + 0x5Cu));
+            lookAt(frame + 0x10u, frame + 0x20u, camera + 0x40u);
+        }
     }
 
     for (uint32_t i = 0; i < 64u; i += 4u) Memory::Write32(out + i, Memory::Read32(camera + 0xC0u + i));

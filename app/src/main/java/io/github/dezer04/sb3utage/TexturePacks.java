@@ -82,7 +82,7 @@ final class TexturePacks {
     static List<TextureNames.Layer> modFileLayers(android.content.Context context, AppSettings settings) {
         final List<TextureNames.Layer> out = new ArrayList<>();
         for (File pack : Mods.texturePacks(context, settings)) {
-            final Mods.Installed mod = Mods.installed(pack.getParentFile().getName());
+            final Mods.Installed mod = Mods.named(pack.getParentFile().getName());
             final String path = pack.getAbsolutePath();
             out.add(new TextureNames.Layer(path, path, TextureNames.MOD_FILE,
                     mod != null ? mod.name() : pack.getParentFile().getName()));

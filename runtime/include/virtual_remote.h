@@ -50,6 +50,8 @@ void SetGamepadMap(const char* map);
 // Two players on one phone (Settings > Controls > Two Players (Touch + Gamepad)): the touch controls
 // play player 1 alone and the first gamepad plays player 2. Off: a gamepad plays player 1 with them.
 void SetTouchPlusPad(bool on);
+// Switch 固有奥義 with the D-Pad: a gamepad's D-pad switches it in a roster character's battles and does not walk there.
+void SetDpadSwitch(bool on);
 // The PAD port whose gamepad plays `chan`, or -1 when only touch does.
 int PadPortFor(uint32_t chan);
 

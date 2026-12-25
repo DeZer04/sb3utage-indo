@@ -214,18 +214,36 @@ set(MKW_TRANSLATED_PPC_FP_OPTIONS -fno-fast-math -ffp-contract=off)
 # code is. axfx_reverb_native.cpp replaces the game's AXFX reverb with one float operation per
 # guest fmuls/fadds/fsubs, which matches the translated original bit for bit only without fast
 # math and contraction (the file refuses to build with -ffast-math).
+# basara_frameskip.cpp writes Utage's projection matrices (C_MTXFrustum / C_MTXPerspective natives)
+# into guest memory and ax_mix.cpp the mixed audio and the voices' volume ramps: network play compares
+# guest memory between devices, so both compute exactly as written too.
+# utage_roster.cpp writes the extra characters' positions, speeds, damage and camera into guest memory: likewise.
 set(MKW_PPC_SEMANTIC_RUNTIME_SOURCES
     "${CMAKE_CURRENT_LIST_DIR}/src/ppc_helpers.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/src/fpu_helpers.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/src/ppc_quantized.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/src/hle/input/kpad.cpp"
-    "${CMAKE_CURRENT_LIST_DIR}/src/hle/audio/axfx_reverb_native.cpp")
+    "${CMAKE_CURRENT_LIST_DIR}/src/hle/audio/axfx_reverb_native.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/hle/basara_frameskip.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/hle/utage_roster.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/hle/audio/ax_mix.cpp")
 set_source_files_properties(${MKW_PPC_SEMANTIC_RUNTIME_SOURCES} PROPERTIES
     SKIP_UNITY_BUILD_INCLUSION ON
     SKIP_PRECOMPILE_HEADERS ON
     COMPILE_OPTIONS "${MKW_TRANSLATED_PPC_FP_OPTIONS}")
 # The NSMBW sampling profiler includes <windows.h>; keep it out of the unity batches.
 set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/src/guest_profiler.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+# The Android PGO recorder (instrumented builds only) stays out of the unity batches too: a new file there shifts every
+# later batch's contents, and a file-local function's PGO name holds its unity file.
+set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/src/pgo_recorder_android.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+# (The extra characters' module, utage_roster.cpp, is out of them through the list above.)
+# Element 7 for the extra characters (utage_element7.cpp), for the same reason.
+set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/src/hle/utage_element7.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+# The roster characters' own native slot functions (src/hle/roster_natives_<char>.cpp, roster_natives.h), likewise.
+file(GLOB MKW_ROSTER_NATIVE_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/src/hle/roster_natives_*.cpp")
+if(MKW_ROSTER_NATIVE_SOURCES)
+    set_source_files_properties(${MKW_ROSTER_NATIVE_SOURCES} PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+endif()
 # Match the optimization policy of the translated callers as well as their FP policy.
 set_property(SOURCE "${CMAKE_CURRENT_LIST_DIR}/src/ppc_quantized.cpp" APPEND PROPERTY
     COMPILE_OPTIONS -O2 -fno-slp-vectorize)
@@ -427,6 +445,11 @@ add_executable(mkw_platform_paths_tests "${CMAKE_CURRENT_LIST_DIR}/tests/platfor
 target_link_libraries(mkw_platform_paths_tests PRIVATE mkw_platform)
 target_compile_features(mkw_platform_paths_tests PRIVATE cxx_std_17)
 add_test(NAME mkw_platform_paths_tests COMMAND mkw_platform_paths_tests)
+
+add_executable(mkw_trigger_pull_tests "${CMAKE_CURRENT_LIST_DIR}/tests/trigger_pull_tests.cpp")
+target_include_directories(mkw_trigger_pull_tests PRIVATE "${CMAKE_CURRENT_LIST_DIR}/include")
+target_compile_features(mkw_trigger_pull_tests PRIVATE cxx_std_17)
+add_test(NAME mkw_trigger_pull_tests COMMAND mkw_trigger_pull_tests)
 
 add_executable(mkw_runtime_config_tests "${CMAKE_CURRENT_LIST_DIR}/tests/runtime_config_tests.cpp")
 target_include_directories(mkw_runtime_config_tests PRIVATE

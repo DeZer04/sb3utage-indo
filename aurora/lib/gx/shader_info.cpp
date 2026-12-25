@@ -48,6 +48,31 @@ bool sampled_color_channel(GXChannelID id, size_t& out) {
   }
 }
 
+// The roster characters' parts of fog_uniform and build_uniform, in functions of their own (never inlined, no exceptions)
+// because of the profile of 18 December: clang uses a function's recorded counts only while its branches are the recorded ones.
+// Don't fold them back before there is a new recording (release109/tools/pgo_match.sh).
+[[gnu::noinline]] static void roster_fog(Fog& fog) noexcept {
+  if (g_drawTint.on && !g_drawTint.rim) {  // the fog draw tint (gx.hpp DrawTint): a = 0 -> ze = 0, c = -f -> fogZ = f
+    fog.color = g_drawTint.color;
+    fog.a = 0.f;
+    fog.b = 1e30f;
+    fog.c = -g_drawTint.f;
+    fog.pad = 0.f;
+    fog.rangeBase = {0.f, 1.f, static_cast<float>(GX_FOG_PERSP_LIN), 0.f};
+  }
+}
+// Apart: profile of 18 December (roster_fog).
+[[gnu::noinline]] static void roster_uniform(ByteBuffer& buf, const ShaderInfo& info,
+                                             const Mat4x4<float>& effectiveProj) noexcept {
+  if (info.usesRim) {
+    buf.append(RimUniform{g_drawTint.outer, g_drawTint.inner, g_drawTint.params});
+  }
+  if (info.usesSoft) {
+    buf.append(soft_edge_uniform(effectiveProj));
+    gfx::count_soft_edge(gfx::SoftCount::Draw);
+  }
+}
+
 Fog fog_uniform() {
   const auto& state = g_gxState.fog;
   Fog fog{
@@ -74,6 +99,7 @@ Fog fog_uniform() {
                                                      g_gxState.blendOp);
   fog.rangeBase = {screenSpaceCenter, rangeEnabled ? rangeWidth : 1.0f, static_cast<float>(type),
                    rangeEnabled ? 1.0f : 0.0f};
+  roster_fog(fog);
 
   std::array<float, 12> rangeK{};
   size_t kIndex = 0;
@@ -526,6 +552,14 @@ ShaderInfo build_shader_info(const ShaderConfig& config) noexcept {
     info.usesAttrFrac = true;
     info.uniformSize += 6 * sizeof(Vec4<u32>);  // attr_frac: array<vec4u, 6>, one u32 per GXAttr up to TEX7
   }
+  if (config.rim) {
+    info.usesRim = true;
+    info.uniformSize += sizeof(RimUniform);  // rim: Rim (shader.cpp)
+  }
+  if (config.softKind != 0) {
+    info.usesSoft = true;
+    info.uniformSize += sizeof(SoftUniform);  // soft: Soft (the last member, shader.cpp)
+  }
   info.uniformSize = gfx::align_uniform(info.uniformSize);
   if (info.uniformSize > MaxUniformSize) {
     Log.fatal("Uniform size exceeds maximum: {} > {}", info.uniformSize, MaxUniformSize);
@@ -787,6 +821,7 @@ UniformRanges build_uniform(const ShaderInfo& info, u32 vtxStart, const BindGrou
     }
     buf.append(fracs);
   }
+  roster_uniform(buf, info, effectiveProj);
 
   if (dedupe) {
     g_gxState.stateDirty = false;

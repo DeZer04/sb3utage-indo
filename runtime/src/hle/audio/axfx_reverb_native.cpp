@@ -34,6 +34,7 @@
 #include "axfx_reverb_native.h"
 
 #include "abi_bridge.h"
+#include "det_clock.h"
 #include "memory.h"
 #include "netplay_session.h"
 #include "ppc_runtime.h"
@@ -542,7 +543,7 @@ void Install() {
     // Network play compares slices of guest memory between the devices every frame. Until the
     // native reverb is shown bit-identical on the phones, a session keeps the translated one. The
     // compare mode keeps the translated result, so it may run.
-    if (!compare && NetplaySession::Active()) {
+    if (!compare && (NetplaySession::Active() || DetClock::Enabled())) {
         RT_LOGF(RT_TAG_AUDIO, "reverb: translated (network play keeps the game's own)\n");
         return;
     }

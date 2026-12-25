@@ -281,6 +281,10 @@ final class AppFiles {
             + "  rstick_base, rstick_knob   right stick only (used before stick_base / stick_knob)\n"
             + "  record       the REC badge while the built-in recorder runs: a wide strip, about 3.4 : 1;\n"
             + "               the time is written over its right part, so keep that part plain\n"
+            + "  kai, ougi_switch           roster characters from mods only: 固有技・改 and Ganti 固有奥義, left of\n"
+            + "                             the face buttons (shown while you play a character that has them)\n"
+            + "  page_back, page_next       the character select's page buttons, top centre (only on a select with\n"
+            + "                             mod characters' pages)\n"
             + "\n"
             + "Held look: <id>_pressed.png (for example a_pressed.png) shows while the control is held (a stick\n"
             + "while it is held, lock while the lock is on). Without one, the picture darkens and shrinks a little.\n"
@@ -322,6 +326,10 @@ final class AppFiles {
             + "  rstick_base, rstick_knob   hanya stik kanan (didahulukan dari stick_base / stick_knob)\n"
             + "  record       lencana REC saat perekam bawaan berjalan: strip lebar, sekitar 3,4 : 1;\n"
             + "               durasinya ditulis di bagian kanannya, jadi biarkan bagian itu polos\n"
+            + "  kai, ougi_switch           hanya untuk karakter roster dari mod: 固有技・改 dan Ganti 固有奥義, di kiri\n"
+            + "                             tombol wajah (tampil saat memainkan karakter yang punya gerakan itu)\n"
+            + "  page_back, page_next       tombol halaman di layar pilih karakter, tengah atas (hanya bila ada\n"
+            + "                             halaman karakter mod)\n"
             + "\n"
             + "Tampilan ditekan: <id>_pressed.png (misalnya a_pressed.png) tampil selama kontrol ditekan (stik\n"
             + "selama dipegang, lock selama kunci aktif). Tanpa itu, gambar sedikit digelapkan dan dikecilkan.\n"
@@ -573,10 +581,46 @@ final class AppFiles {
         return uri != null ? Uri.parse(uri) : null;
     }
 
+    /** The game file gameStamp looked at last, and its stamp. */
+    private static String stampedSource, stamp;
+
+    /**
+     * The game file's size and date (of the unpacked game: its file table's), or "" when they can't be told. It tells another
+     * file under the same name from the one before. Looked up once while the app runs: the pages ask at every drawing.
+     */
+    static synchronized String gameStamp(Context context) {
+        final Uri source = gameSource(context);
+        final File table = new File(gameDir(context), "sys/fst.bin");
+        final String of = source != null ? source.toString() : table.getPath();
+        if (of.equals(stampedSource)) return stamp;
+        String found = "";
+        if (source == null) {
+            if (table.isFile()) found = table.length() + " " + table.lastModified() / 1000;
+        } else {
+            try (ParcelFileDescriptor file = context.getContentResolver().openFileDescriptor(source, "r")) {
+                final android.system.StructStat stat = file == null ? null : android.system.Os.fstat(file.getFileDescriptor());
+                if (stat != null && android.system.OsConstants.S_ISREG(stat.st_mode)) {
+                    // Dated this very moment: just copied, or an app that gives the file without a date of its own. Asked again then.
+                    if (Math.abs(System.currentTimeMillis() / 1000 - stat.st_mtime) < 10) return "";
+                    found = stat.st_size + " " + stat.st_mtime;
+                }
+            } catch (Exception ignored) {
+                return "";  // asked again the next time: the start of the game says why it can't be opened
+            }
+        }
+        stampedSource = of;
+        stamp = found;
+        return found;
+    }
+
+    /** Another game file, or the same one unpacked anew. */
+    private static synchronized void forgetGameStamp() { stampedSource = null; }
+
     /** Read mode from now on. */
     static void setGameSource(Context context, Uri uri) {
         sourcePrefs(context).edit().putString("uri", uri.toString()).commit();
         checkedSource = null;
+        forgetGameStamp();
     }
 
     /** Back to the unpacked game: the old file's grant is given back. */
@@ -584,6 +628,7 @@ final class AppFiles {
         final Uri old = gameSource(context);
         sourcePrefs(context).edit().clear().commit();
         checkedSource = null;
+        forgetGameStamp();
         if (old != null && "content".equals(old.getScheme())) {
             try {
                 context.getContentResolver().releasePersistableUriPermission(old,
@@ -740,6 +785,8 @@ final class AppFiles {
                 + "frameskip = " + settings.frameskipCode() + "\n"
                 + "render_frameskip = " + settings.renderFrameskip() + "\n"
                 + "cutscene_60 = " + settings.cutscene60() + "\n"
+                + "hide_talk_2p = " + settings.hideTalk2p() + "\n"
+                + "own_ougi = " + settings.ownOugi() + "\n"
                 + "fsr = " + settings.fsr() + "\n"
                 + "texture_filter = " + settings.textureFilter() + "\n"
                 + "resolution_multiplier = " + String.format(Locale.ROOT, "%.2f", settings.resolutionScale()) + "\n"

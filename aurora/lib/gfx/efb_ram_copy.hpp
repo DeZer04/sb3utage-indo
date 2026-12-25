@@ -9,6 +9,10 @@ namespace aurora::gfx::efb_ram {
 
 inline constexpr size_t MaxAsyncReadbackSlots = 32;
 
+// Deterministic mode (the runtime's network play): no copy is read back into guest RAM by itself, as
+// when it lands and what pixels it holds differ between devices. Explicit flushes still work.
+void set_deterministic(bool on) noexcept;
+
 // strideWidth: a copy into part of a wider texture (the destination width set larger than what is
 // copied, e.g. NSMBW's animated tiles patching the 1024x1024 tile atlas): its block rows land that
 // texture's row pitch apart. These are read back every frame so the texture sees them.

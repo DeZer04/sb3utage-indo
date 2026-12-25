@@ -119,7 +119,12 @@ void PaceTo(uint64_t ticks) {
 }
 
 void ResetPacing() noexcept {
-    g_anchored = false;
+    // Anchored here and not at the next PaceTo: that one only comes when the game has finished its frame, so
+    // every wait, however short, also cost the frame's whole work (net12 on two phones: 25-29 ms each time,
+    // 30 fps scenes at 20-24 fps while the ping was high).
+    g_anchored = true;
+    g_anchorReal = Clock::now();
+    g_anchorTicks = Now();
 }
 
 Clock::time_point NowTimePoint() noexcept {

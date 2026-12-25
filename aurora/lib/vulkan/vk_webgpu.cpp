@@ -420,6 +420,7 @@ void LoadDeviceFunctions(VkDevice device, bool api13, bool hasSync2) {
 #include <string_view>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 // Set by wgpuSurfaceConfigure, read by aurora_vk_surface_rotation.
@@ -1017,6 +1018,16 @@ struct WGPUDeviceImpl : Object {
   // building (1.0.7.1), so Vulkan 1.3 drivers build one at a time too.
   bool serialPipelineBuilds = false;
   std::mutex pipelineBuildMutex;
+  // PowerVR (serialPipelineBuilds) also compiles a render pass's own programs (its tile loads, clears and stores)
+  // in the compiler a pipeline build uses (libusc.so), inside vkCmdBeginRenderPass/vkCmdEndRenderPass the first
+  // time it meets that kind of pass. A TECNO BG7 (GE8320, Vulkan 1.1.170) crashed there at nearly every start of
+  // 1.0.8 and 1.0.8.1: the frame worker, in vkCmdEndRenderPass, had PVRUniFlexCompileToHw call a null pointer
+  // while a background worker was inside the same function building the boot prewarm. A pass of a kind not
+  // finished before now begins and ends under pipelineBuildMutex (PassKindLock); the kinds done are kept here.
+  // AURORA_VK_PASS_LOCK=all takes the lock at every pass, 0 never.
+  int passLock = 1;  // 0 never, 1 a new kind of pass, 2 every pass
+  std::mutex passKindsMutex;
+  std::unordered_set<uint64_t> passKindsSeen;
   // Every driver: builds into pipelineCache share this, a save of the cache (vkGetPipelineCacheData) takes it
   // alone. Vulkan allows both at once, but a phone's driver that writes a damaged cache then crashes every
   // later start reading it (a Mali-G52 in libGLES_mali.so, 1.0.7.2); PowerVR had its builds serialised already.
@@ -2649,6 +2660,8 @@ struct WGPURenderPassEncoderImpl : Object {
   BindState binds;
   SlotTiming::Pass timed{UINT32_MAX, 0, 0, 0};
   uint32_t lastStamp = UINT32_MAX;
+  uint64_t kind = 0;        // its attachments, formats and ops (PassKindLock)
+  uint32_t clearKinds = 0;  // its vkCmdClearAttachments: 1 colour, 2 depth/stencil, 4 not the whole target
   ~WGPURenderPassEncoderImpl() override { encoder->Release(); }
 };
 
@@ -2667,6 +2680,38 @@ void TimeDraw(WGPURenderPassEncoderImpl* pass, uint32_t elements, uint32_t insta
       {before, after, elements, instances, pass->pipeline->id, pass->pipeline->blend});
   pass->lastStamp = after;
 }
+
+namespace {
+
+uint64_t MixPassKind(uint64_t h, uint64_t v) {
+  return h ^ (v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2));
+}
+
+// pipelineBuildMutex, held for a pass of a kind this device has not finished before (WGPUDeviceImpl::passKindsSeen),
+// or not held. PassKindDone records the kind once its call is made.
+std::unique_lock<std::mutex> PassKindLock(WGPUDeviceImpl* dev, uint64_t kind) {
+  std::unique_lock<std::mutex> lock(dev->pipelineBuildMutex, std::defer_lock);
+  if (!dev->serialPipelineBuilds || dev->passLock == 0) {
+    return lock;
+  }
+  if (dev->passLock == 1) {
+    std::lock_guard seen(dev->passKindsMutex);
+    if (dev->passKindsSeen.contains(kind)) {
+      return lock;
+    }
+  }
+  lock.lock();
+  return lock;
+}
+
+void PassKindDone(WGPUDeviceImpl* dev, uint64_t kind, const std::unique_lock<std::mutex>& lock) {
+  if (lock.owns_lock() && dev->passLock == 1) {
+    std::lock_guard seen(dev->passKindsMutex);
+    dev->passKindsSeen.insert(kind);
+  }
+}
+
+} // namespace
 
 struct WGPUComputePassEncoderImpl : Object {
   WGPUCommandEncoderImpl* encoder = nullptr;
@@ -3911,9 +3956,15 @@ WGPUDeviceImpl* CreateDevice() {
       serial = *v == '1';
     }
     dev->serialPipelineBuilds = serial;
+    if (const char* v = std::getenv("AURORA_VK_PASS_LOCK"); v != nullptr && *v != 0) {
+      dev->passLock = std::strcmp(v, "all") == 0 ? 2 : *v == '0' ? 0 : 1;
+    }
     if (serial) {
-      Log("pipelines: one build in the driver at a time (PowerVR, Vulkan %u.%u)",
-          VK_API_VERSION_MAJOR(dev->props.apiVersion), VK_API_VERSION_MINOR(dev->props.apiVersion));
+      Log("pipelines: one build in the driver at a time (PowerVR, Vulkan %u.%u); render passes %s",
+          VK_API_VERSION_MAJOR(dev->props.apiVersion), VK_API_VERSION_MINOR(dev->props.apiVersion),
+          dev->passLock == 2   ? "all under the build lock (AURORA_VK_PASS_LOCK=all)"
+          : dev->passLock == 1 ? "of a new kind under the build lock"
+                               : "never under the build lock (AURORA_VK_PASS_LOCK=0)");
     }
     bool noBackground = serial && oldPowerVR && name.find("Rogue") == std::string::npos;
     if (const char* v = std::getenv("AURORA_VK_NO_BACKGROUND_BUILDS"); v != nullptr && *v != 0) {
@@ -3990,6 +4041,7 @@ extern "C" {
 // driver) instead of failing at image creation.
 bool aurora_vk_has_bc() { return g_device != nullptr && g_device->hasBC; }
 bool aurora_vk_tier0() { return g_device != nullptr && g_device->legacy; }
+bool aurora_vk_has_store_op_none() { return g_device != nullptr && g_device->hasStoreOpNone; }
 
 void aurora_vk_save_pipeline_cache() {
   if (g_device != nullptr) {
@@ -5530,6 +5582,24 @@ WGPURenderPassEncoder wgpuCommandEncoderBeginRenderPass(WGPUCommandEncoder encod
       .pStencilAttachment = hasStencil ? &stencil : nullptr,
   };
   const uint32_t startQuery = WriteTimestamp(encoder->slot, false, 2);
+  // What kind of pass this is (PassKindLock): its render pass and framebuffer at tier 0, else its attachments'
+  // formats, samples and ops.
+  uint64_t kind = 2;
+  uint32_t lateClearKinds = 0;
+  if (!encoder->dev->legacy) {
+    for (size_t i = 0; i < descriptor->colorAttachmentCount; ++i) {
+      if (const auto* view = descriptor->colorAttachments[i].view) {
+        kind = MixPassKind(kind, static_cast<uint64_t>(view->format) << 8 | view->texture->samples);
+        kind = MixPassKind(kind, static_cast<uint64_t>(colors[i].loadOp) | static_cast<uint64_t>(colors[i].storeOp) << 32);
+        kind = MixPassKind(kind, descriptor->colorAttachments[i].resolveTarget != nullptr ? 1u : 0u);
+      }
+    }
+    if (const auto* d = descriptor->depthStencilAttachment) {
+      kind = MixPassKind(kind, static_cast<uint64_t>(d->view->format) << 8 | d->view->texture->samples);
+      kind = MixPassKind(kind, static_cast<uint64_t>(depth.loadOp) | static_cast<uint64_t>(depth.storeOp) << 32);
+      kind = MixPassKind(kind, static_cast<uint64_t>(stencil.loadOp) | static_cast<uint64_t>(stencil.storeOp) << 32);
+    }
+  }
   if (encoder->dev->legacy) {
     // Tier 0: the same pass as a VkRenderPass, with a cached framebuffer. Attachments are listed
     // the way LegacyRenderPass numbers them: colours, then resolve targets, then depth/stencil.
@@ -5665,13 +5735,24 @@ WGPURenderPassEncoder wgpuCommandEncoderBeginRenderPass(WGPUCommandEncoder encod
         .clearValueCount = static_cast<uint32_t>(clears.size()),
         .pClearValues = clears.empty() ? nullptr : clears.data(),
     };
+    kind = MixPassKind(MixPassKind(1, reinterpret_cast<uint64_t>(renderPass)), reinterpret_cast<uint64_t>(fb));
+    for (const auto& c : lateClears) {
+      lateClearKinds |= (c.aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) != 0 ? 1u : 2u;
+    }
+    // A new kind of pass on PowerVR begins under the build lock (WGPUDeviceImpl::passKindsSeen).
+    const uint64_t beginKind = MixPassKind(kind, 0x200u);
+    const auto passLock = PassKindLock(encoder->dev, beginKind);
     vkCmdBeginRenderPass(cb, &begin, VK_SUBPASS_CONTENTS_INLINE);
     if (!lateClears.empty()) {
       const VkClearRect rect{.rect = {{0, 0}, {fbWidth, fbHeight}}, .baseArrayLayer = 0, .layerCount = 1};
       vkCmdClearAttachments(cb, static_cast<uint32_t>(lateClears.size()), lateClears.data(), 1, &rect);
     }
+    PassKindDone(encoder->dev, beginKind, passLock);
   } else {
+    const uint64_t beginKind = MixPassKind(kind, 0x200u);
+    const auto passLock = PassKindLock(encoder->dev, beginKind);
     vkCmdBeginRendering(cb, &info);
+    PassKindDone(encoder->dev, beginKind, passLock);
   }
   // WebGPU's defaults: the whole target, y up.
   const VkViewport viewport{0.0f, static_cast<float>(height), static_cast<float>(width), -static_cast<float>(height),
@@ -5688,16 +5769,26 @@ WGPURenderPassEncoder wgpuCommandEncoderBeginRenderPass(WGPUCommandEncoder encod
   encoder->AddRef();
   pass->cb = cb;
   pass->timed = {startQuery, 0, width, height};
+  pass->kind = kind;
+  pass->clearKinds = lateClearKinds;
   return pass;
 }
 
 void wgpuRenderPassEncoderRelease(WGPURenderPassEncoder pass) { pass->Release(); }
 
 void wgpuRenderPassEncoderEnd(WGPURenderPassEncoder pass) {
-  if (pass->encoder->dev->legacy) {
-    vkCmdEndRenderPass(pass->cb);
-  } else {
-    vkCmdEndRendering(pass->cb);
+  {
+    // A new kind of pass on PowerVR ends under the build lock: the driver compiles the pass's programs here
+    // (WGPUDeviceImpl::passKindsSeen). Its clears are part of the kind.
+    WGPUDeviceImpl* dev = pass->encoder->dev;
+    const uint64_t endKind = MixPassKind(pass->kind, 0x100u | pass->clearKinds);
+    const auto passLock = PassKindLock(dev, endKind);
+    if (dev->legacy) {
+      vkCmdEndRenderPass(pass->cb);
+    } else {
+      vkCmdEndRendering(pass->cb);
+    }
+    PassKindDone(dev, endKind, passLock);
   }
   if (pass->timed.query != UINT32_MAX) {
     WriteTimestamp(pass->encoder->slot, true);
@@ -6564,6 +6655,8 @@ void aurora_vk_clear_attachments(WGPURenderPassEncoder pass, bool clearColor, WG
   if (attachmentCount == 0) {
     return;
   }
+  pass->clearKinds |= (clearColor ? 1u : 0u) | (clearDepth ? 2u : 0u) |
+                      (x != 0 || y != 0 || width != pass->timed.width || height != pass->timed.height ? 4u : 0u);
   const VkClearRect rect{
       .rect = {{static_cast<int32_t>(x), static_cast<int32_t>(y)}, {width, height}},
       .baseArrayLayer = 0,

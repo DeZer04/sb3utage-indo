@@ -6,8 +6,10 @@
 #include <dolphin/gx/GXAurora.h>
 #include <aurora/aurora.h>
 #include <aurora/gfx.h>
+#include "det_clock.h"
 #include "runtime_config.h"
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <thread>
@@ -333,7 +335,26 @@ extern "C" void GX__CopyTex_8016fd74(uint32_t da, uint32_t c) {
                          rawSrcTop, rawSrcWidth, rawSrcHeight, da, lr, ra[0], ra[1], ra[2], ra[3]);
         }
     }
+    // Deterministic mode (network play): aurora reads no copy back by itself (when it lands and which
+    // pixels it holds differ between devices). A probe-sized one (the lens-flare occlusion probe, which
+    // aurora would read back) is answered here instead, at once and the same everywhere: all far Z
+    // (0xFF), which the probe reads as unobstructed, as on its first frame. A flare then always shows.
+    if (DetClock::Enabled()) {
+        static const bool s_set = [] {
+            aurora_set_efb_readback_deterministic(true);
+            return true;
+        }();
+        (void)s_set;
+    }
     GXCopyTex(GuestToHostPtr(da), (GXBool)c);
+    if (DetClock::Enabled()) {
+        const uint32_t bytes = GXGetTexBufferSize(g_texCopyState.dstWidth, g_texCopyState.dstHeight,
+                                                  g_texCopyState.dstFormat, GX_FALSE, 0);
+        if (bytes != 0 && bytes <= 256 && Memory::Contains(da, bytes)) {
+            std::memset(Memory::GetPointer(da, bytes), 0xFF, bytes);
+            GxNotifyGuestRamDmaWrite(da, bytes);
+        }
+    }
     // The extent the copy writes: a destination bigger than the source is a patch into a larger
     // texture (aurora sizes its copy the same way), not a claim on that whole texture's memory.
     const uint32_t copiedWidth = std::max<uint32_t>(rawSrcWidth >> (g_texCopyState.dstMipmap ? 1 : 0), 1);

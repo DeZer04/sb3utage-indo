@@ -2,12 +2,15 @@
 
 float UtageLockOnStickX();  // lock target (hle/basara_frameskip.cpp)
 void UtageLockOnPlayerStick(float x);
+bool UtageRosterDpadSwitch(uint32_t player);  // hle/utage_roster.cpp
 
 #include "input_bindings.h"
 #include "keybinds.h"
 #include "memory.h"
+#include "netplay_session.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
+#include "trigger_pull.h"
 
 #include <dolphin/pad.h>
 #include <SDL3/SDL_gamepad.h>
@@ -33,9 +36,25 @@ std::atomic<bool> g_touchPlusPad{[] {
     return env != nullptr && env[0] == '1';
 }()};
 
-// The PAD port whose gamepad plays `chan`, or -1 for touch only.
+// Settings > Controls > Gamepad > Switch 固有奥義 with the D-Pad. While this device's player has a roster character in a
+// battle, a gamepad's D-pad does not walk: its arrows go out with kClRosterSwitch, a bit no Classic Controller has.
+// KPADRead (hle/input/kpad.cpp) takes both off before the game sees them and hands the arrows to the roster code. The
+// mark is part of the sample, so in a network session both devices see the same presses and need no common setting.
+std::atomic<bool> g_dpadSwitch{[] {
+    const char* env = std::getenv("BASARA_DPAD_SWITCH");
+    return env != nullptr && env[0] == '1';
+}()};
+
+bool DpadSwitches(uint32_t chan) {
+    return g_dpadSwitch.load(std::memory_order_relaxed) &&
+           UtageRosterDpadSwitch(NetplaySession::Active() ? static_cast<uint32_t>(NetplaySession::LocalSlot()) : chan);
+}
+
+// The PAD port whose gamepad plays `chan`, or -1 for touch only. In a network session each device
+// sends its channel 0 alone (netplay_session.cpp), so the two players' split stays off there: touch
+// and the first gamepad both play this device's player.
 int PadPortForChannel(uint32_t chan) {
-    if (!g_touchPlusPad.load(std::memory_order_relaxed)) return static_cast<int>(chan);
+    if (!g_touchPlusPad.load(std::memory_order_relaxed) || NetplaySession::Active()) return static_cast<int>(chan);
     if (chan == 0) return -1;
     return chan == 1 ? 0 : static_cast<int>(chan);
 }
@@ -65,7 +84,6 @@ constexpr float kShakeSwingG = 1.2f;
 constexpr int kShakeFrames = 10;
 constexpr float kMaxTiltRadians = 0.7853982f;  // 45 degrees
 constexpr float kTiltFollow = 0.3f;            // share of the way to the requested tilt per frame
-constexpr int kTriggerThreshold = 128;         // of 255
 // aurora's PADRead polls SDL; the game probes and reads all four channels each frame.
 constexpr uint64_t kPadRefreshNs = 4'000'000;
 
@@ -280,15 +298,25 @@ Intent TouchIntent() {
 }
 
 // File-based virtual pad automation (works without window focus). A line of words, or
-// "CL=hex [LS=x,y]" for raw Classic bits and a left stick.
-Intent AutomationIntent() {
-    static uint64_t lastCheck = 0;
-    static Intent file;
+// "CL=hex [LS=x,y]" for raw Classic bits and a left stick. Player 2 (PC tests, BASARA_VPAD2=1): generated/b/vpad2.txt
+// on channel 1, which is then present without a gamepad.
+bool Vpad2On() {
+    static const bool on = [] {
+        const char* env = std::getenv("BASARA_VPAD2");
+        return env != nullptr && env[0] == '1';
+    }();
+    return on;
+}
+
+Intent AutomationIntent(int which = 0) {
+    static uint64_t lastCheck[2] = {};
+    static Intent fileIntent[2];
+    Intent& file = fileIntent[which & 1];
     const uint64_t now = SDL_GetTicksNS();
-    if (now - lastCheck > 15000000) {
-        lastCheck = now;
+    if (now - lastCheck[which & 1] > 15000000) {
+        lastCheck[which & 1] = now;
         file = {};
-        FILE* fp = fopen("generated/b/vpad.txt", "r");
+        FILE* fp = fopen(which == 1 ? "generated/b/vpad2.txt" : "generated/b/vpad.txt", "r");
         if (fp != nullptr) {
             char buf[64]{};
             if (fgets(buf, sizeof(buf), fp) != nullptr) {
@@ -317,9 +345,73 @@ Intent AutomationIntent() {
     return file;
 }
 
+// An analog trigger as a button. g_pulled: per channel, L and R of the layout, then one for each button of the map.
+struct Pulled {
+    TriggerPull pull;
+    uint64_t letGoNs = 0;
+    int lowest = 0;  // since then
+};
+Pulled g_pulled[PAD_MAX_CONTROLLERS][2 + kMapCount] = {};
+bool TriggerDown(uint32_t chan, size_t slot, int level, bool analog = true) {
+    Pulled& p = g_pulled[chan % PAD_MAX_CONTROLLERS][slot];
+    const bool before = p.pull.down;
+    const bool down = p.pull.Update(level);
+    if (!analog) return down;
+    // For a player's "it keeps starting over while I hold it": presses in quick succession, and how far up it came.
+    if (before && !down) {
+        p.letGoNs = SDL_GetTicksNS();
+        p.lowest = level;
+    } else if (!down) {
+        p.lowest = std::min(p.lowest, level);
+    } else if (!before && p.letGoNs != 0) {
+        const uint64_t ms = (SDL_GetTicksNS() - p.letGoNs) / 1000000;
+        static uint32_t s_quick = 0;
+        if (ms < 300 && (++s_quick <= 8 || s_quick % 64 == 0)) {
+            RT_LOGF(RT_TAG_RUNTIME, "gamepad %u: trigger %s pressed again %u ms after it was let go (it came up to %d of 255; %u so far)\n",
+                    chan + 1, slot < 2 ? (slot == 0 ? "l" : "r") : kMapButtons[slot - 2].name,
+                    static_cast<unsigned>(ms), p.lowest, s_quick);
+        }
+    }
+    return down;
+}
+
+// How far a trigger is pulled, 0..255. `level` is what SDL or the PAD said; it stays unless the trigger is an axis and
+// has a key too (TriggerKey).
+uint8_t TriggerLevel(uint32_t chan, SDL_Gamepad* gamepad, SDL_GamepadAxis trigger, uint8_t level) {
+    if (level == 0 || gamepad == nullptr) return level;
+    SDL_Joystick* joystick = SDL_GetGamepadJoystick(gamepad);
+    int count = 0;
+    SDL_GamepadBinding** bindings = SDL_GetGamepadBindings(gamepad, &count);
+    if (joystick == nullptr || bindings == nullptr) return level;
+    int axis = -1;
+    bool hasKey = false, key = false;
+    for (int i = 0; i < count; ++i) {
+        const SDL_GamepadBinding& b = *bindings[i];
+        if (b.output_type != SDL_GAMEPAD_BINDTYPE_AXIS || b.output.axis.axis != trigger) continue;
+        if (b.input_type == SDL_GAMEPAD_BINDTYPE_BUTTON) {
+            hasKey = true;
+            key = key || SDL_GetJoystickButton(joystick, b.input.button);
+        } else if (b.input_type == SDL_GAMEPAD_BINDTYPE_AXIS && b.input.axis.axis_max != b.input.axis.axis_min) {
+            const float at = static_cast<float>(SDL_GetJoystickAxis(joystick, b.input.axis.axis) - b.input.axis.axis_min) /
+                             static_cast<float>(b.input.axis.axis_max - b.input.axis.axis_min);
+            axis = std::max(axis, static_cast<int>(std::clamp(at, 0.0f, 1.0f) * 255.0f));
+        }
+    }
+    SDL_free(bindings);
+    if (!hasKey || axis < 0) return level;
+    static SDL_JoystickID s_pad[PAD_MAX_CONTROLLERS] = {};
+    static TriggerKey s_key[PAD_MAX_CONTROLLERS][2] = {};
+    chan %= PAD_MAX_CONTROLLERS;
+    if (const SDL_JoystickID id = SDL_GetJoystickID(joystick); id != s_pad[chan]) {
+        s_pad[chan] = id;
+        s_key[chan][0] = s_key[chan][1] = {};
+    }
+    return static_cast<uint8_t>(s_key[chan][trigger == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER].Level(axis, key));
+}
+
 // The player's own gamepad buttons (SetGamepadMap) in place of the layout below; the sticks stay.
 // L and R carry how far their source is pulled, as the Classic triggers do.
-void ApplyGamepadMap(SDL_Gamepad* gamepad, Intent& intent) {
+void ApplyGamepadMap(uint32_t chan, SDL_Gamepad* gamepad, Intent& intent) {
     intent.cl = 0;
     intent.triggerL = 0;
     intent.triggerR = 0;
@@ -335,8 +427,9 @@ void ApplyGamepadMap(SDL_Gamepad* gamepad, Intent& intent) {
                 level = 255;
             }
         } else if (source >= kAxisSource) {
-            const int value = SDL_GetGamepadAxis(gamepad, static_cast<SDL_GamepadAxis>(source - kAxisSource));
-            level = static_cast<uint8_t>(std::clamp(value * 255 / 32767, 0, 255));
+            const auto trigger = static_cast<SDL_GamepadAxis>(source - kAxisSource);
+            const int value = SDL_GetGamepadAxis(gamepad, trigger);
+            level = TriggerLevel(chan, gamepad, trigger, static_cast<uint8_t>(std::clamp(value * 255 / 32767, 0, 255)));
         } else if (SDL_GetGamepadButton(gamepad, static_cast<SDL_GamepadButton>(source))) {
             level = 255;
         }
@@ -345,12 +438,9 @@ void ApplyGamepadMap(SDL_Gamepad* gamepad, Intent& intent) {
             intent.triggerL = std::max(intent.triggerL, level);
         } else if (cl == kClR) {
             intent.triggerR = std::max(intent.triggerR, level);
-        } else if (level >= kTriggerThreshold) {
-            intent.cl |= cl;
         }
+        if (TriggerDown(chan, 2 + i, level, source >= kAxisSource && source < kJoySource)) intent.cl |= cl;
     }
-    if (intent.triggerL >= kTriggerThreshold) intent.cl |= kClL;
-    if (intent.triggerR >= kTriggerThreshold) intent.cl |= kClR;
 }
 
 // A gamepad (after the user's remapping) as the Classic Controller, by position as in Dolphin's
@@ -374,21 +464,24 @@ Intent PadIntent(uint32_t chan, const PADStatus& pad) {
     bit(PAD_TRIGGER_Z, kClZR);
     if (pad.extButton & PAD_BUTTON_BACK) intent.cl |= kClMinus;
     const s32 index = PADGetIndexForPort(chan);
-    if (SDL_Gamepad* gamepad = index >= 0 ? PADGetSDLGamepadForIndex(static_cast<u32>(index)) : nullptr) {
+    SDL_Gamepad* gamepad = index >= 0 ? PADGetSDLGamepadForIndex(static_cast<u32>(index)) : nullptr;
+    if (gamepad != nullptr) {
         if (SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)) intent.cl |= kClZL;
         if (SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_GUIDE)) intent.cl |= kClHome;
     }
-    intent.triggerL = (b & PAD_TRIGGER_L) != 0 ? 255 : pad.triggerLeft;
-    intent.triggerR = (b & PAD_TRIGGER_R) != 0 ? 255 : pad.triggerRight;
-    if (intent.triggerL >= kTriggerThreshold) intent.cl |= kClL;
-    if (intent.triggerR >= kTriggerThreshold) intent.cl |= kClR;
+    intent.triggerL = (b & PAD_TRIGGER_L) != 0
+                          ? 255 : TriggerLevel(chan, gamepad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, pad.triggerLeft);
+    intent.triggerR = (b & PAD_TRIGGER_R) != 0
+                          ? 255 : TriggerLevel(chan, gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, pad.triggerRight);
+    if (TriggerDown(chan, 0, intent.triggerL)) intent.cl |= kClL;
+    if (TriggerDown(chan, 1, intent.triggerR)) intent.cl |= kClR;
     intent.lStick[0] = std::clamp(pad.stickX / 127.0f, -1.0f, 1.0f);
     intent.lStick[1] = std::clamp(pad.stickY / 127.0f, -1.0f, 1.0f);
     intent.rStick[0] = std::clamp(pad.substickX / 127.0f, -1.0f, 1.0f);
     intent.rStick[1] = std::clamp(pad.substickY / 127.0f, -1.0f, 1.0f);
     if (g_mapOn.load(std::memory_order_relaxed)) {
-        if (SDL_Gamepad* gamepad = index >= 0 ? PADGetSDLGamepadForIndex(static_cast<u32>(index)) : nullptr) {
-            ApplyGamepadMap(gamepad, intent);
+        if (gamepad != nullptr) {
+            ApplyGamepadMap(chan, gamepad, intent);
         }
     }
     return intent;
@@ -431,6 +524,8 @@ void AnnounceLocked(uint32_t chan, bool pad, uint32_t port) {
 }
 
 } // namespace
+
+void SetDpadSwitch(bool on) { g_dpadSwitch.store(on, std::memory_order_relaxed); }
 
 void SetTouchState(uint32_t touchButtons, bool shake, float tilt) {
     g_touchButtons.store(touchButtons, std::memory_order_relaxed);
@@ -517,7 +612,7 @@ bool Present(uint32_t chan) {
     std::lock_guard<std::mutex> lock(g_mutex);
     RefreshPadsLocked();
     const int port = PadPortForChannel(chan);
-    return chan == 0 || (port >= 0 && g_pads[port].err == PAD_ERR_NONE);
+    return chan == 0 || (port >= 0 && g_pads[port].err == PAD_ERR_NONE) || (chan == 1 && Vpad2On());
 }
 
 bool Sample(uint32_t chan, WiiRemoteInput::KpadSample& sample) {
@@ -528,7 +623,7 @@ bool Sample(uint32_t chan, WiiRemoteInput::KpadSample& sample) {
     RefreshPadsLocked();
     const int port = PadPortForChannel(chan);
     const bool pad = port >= 0 && g_pads[port].err == PAD_ERR_NONE;
-    if (chan != 0 && !pad) {
+    if (chan != 0 && !pad && !(chan == 1 && Vpad2On())) {
         return false;
     }
     AnnounceLocked(chan, pad, static_cast<uint32_t>(std::max(port, 0)));
@@ -541,6 +636,11 @@ bool Sample(uint32_t chan, WiiRemoteInput::KpadSample& sample) {
     if (pad) {
         intent = PadIntent(static_cast<uint32_t>(port), g_pads[port]);
     }
+    constexpr uint32_t kClArrows = kClUp | kClDown | kClLeft | kClRight;
+    const bool dpadSwitches = DpadSwitches(chan);
+    uint32_t padArrows = 0;  // a gamepad's
+    const auto takeArrows = [&](Intent& from) { padArrows |= from.cl & kClArrows, from.cl &= ~kClArrows; };
+    takeArrows(intent);
     const auto merge = [&intent](const Intent& other) {
         intent.cl |= other.cl;
         intent.shake = intent.shake || other.shake;
@@ -559,13 +659,27 @@ bool Sample(uint32_t chan, WiiRemoteInput::KpadSample& sample) {
     }
     if (chan == 0) {
         merge(TouchIntent());
-        merge(AutomationIntent());
+        Intent automation = AutomationIntent();  // the test driver stands in for a gamepad
+        takeArrows(automation);
+        merge(automation);
         // Lock target: turns the camera toward the locked enemy while the player's right stick rests.
         UtageLockOnPlayerStick(intent.rStick[0]);  // a flick switches the locked enemy
         if (intent.rStick[0] == 0.0f) intent.rStick[0] = UtageLockOnStickX();
     }
+    if (chan == 1 && Vpad2On()) {
+        merge(AutomationIntent(1));
+    }
+    // A press belongs to the one that got it first, the game or the 固有奥義 switch, until it is let go: an arrow held
+    // while the pause menu opens or closes does nothing on the other side.
+    static uint32_t s_gameArrows[PAD_MAX_CONTROLLERS] = {}, s_rosterArrows[PAD_MAX_CONTROLLERS] = {};
+    s_gameArrows[chan] &= padArrows;
+    s_rosterArrows[chan] &= padArrows;
+    (dpadSwitches ? s_rosterArrows : s_gameArrows)[chan] |= padArrows & ~(s_gameArrows[chan] | s_rosterArrows[chan]);
+    intent.cl |= s_gameArrows[chan];
+    uint32_t switchArrows = dpadSwitches ? s_rosterArrows[chan] : 0u;  // these switch the 固有奥義 instead of walking
     if (InputBindings::InputBlocked()) {
         intent = {};  // the settings overlay owns input; the remote stays connected at rest
+        switchArrows = 0;
     }
     sample = {};
     ApplyMotion(g_motion[chan], intent, sample);
@@ -574,7 +688,8 @@ bool Sample(uint32_t chan, WiiRemoteInput::KpadSample& sample) {
     // follow it, for the code that still reads those.
     sample.hasClassic = true;
     intent.cl &= ~kClHome;  // Utage: the HOME Menu is an untranslated module (hbm.rso)
-    sample.clHold = intent.cl;
+    if (switchArrows != 0) intent.cl &= ~kClArrows;
+    sample.clHold = intent.cl | (switchArrows != 0 ? switchArrows | WiiRemoteInput::kClRosterSwitch : 0u);
     const auto wpad = [&](uint32_t cl, uint32_t button) {
         if (intent.cl & cl) sample.hold |= button;
     };

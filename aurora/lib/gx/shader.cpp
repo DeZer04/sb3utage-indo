@@ -1992,9 +1992,65 @@ wgpu::ShaderModule build_shader(const ShaderConfig& config) noexcept {
       fragmentFn += fmt::format("\n    if ({}) {{ discard; }}", discard.expr);
     }
   }
+  if (config.rim) {
+    // SB3Utage roster rim light (gx.hpp DrawTint rim mode, B4S rEfcRimLight): the view-space normal / position from
+    // the vertex stage; strongest at the silhouette, the inner multiplier on the faces. params.w > 0 = B4S's own shader
+    // function FColorRimAdd: NE = max(1 - N.E, 1e-4), colour += pow(NE, power) * mix(inner, outer * outer.a, NE) * w -
+    // nothing is multiplied, so the surface keeps its own picture (inner comes with its alpha multiplied in).
+    fragmentFn +=
+        "\n    // Rim light"
+        "\n    let rimN = select(vec3f(0.0, 0.0, 1.0), normalize(in.rim_nrm), dot(in.rim_nrm, in.rim_nrm) > 1e-10);"
+        "\n    let rimV = select(vec3f(0.0, 0.0, 1.0), normalize(-in.rim_pos), dot(in.rim_pos, in.rim_pos) > 1e-10);"
+        "\n    let rimE = clamp(1.0 - abs(dot(rimN, rimV)), 0.0001, 1.0);"
+        "\n    let rimF = pow(rimE, max(ubuf.rim.params.x, 0.05)) * ubuf.rim.outer.a;"
+        "\n    let rimMul = mix(ubuf.rim.inner.rgb, ubuf.rim.outer.rgb, rimF * ubuf.rim.params.z);"
+        "\n    let rimOld = prev.rgb * rimMul + ubuf.rim.outer.rgb * (rimF * ubuf.rim.params.y);"
+        "\n    let rimB4s = prev.rgb + pow(rimE, max(ubuf.rim.params.x, 0.0)) * ubuf.rim.params.w *"
+        "\n        mix(ubuf.rim.inner.rgb, ubuf.rim.outer.rgb * ubuf.rim.outer.a, rimE);"
+        "\n    prev = vec4f(clamp(select(rimOld, rimB4s, ubuf.rim.params.w > 0.0), vec3f(0.0), vec3f(1.0)), prev.a);";
+  }
+  if (config.softKind != 0) {
+    // SB3Utage roster soft edge (gx.hpp SoftEdge). After the alpha test, so it never discards more than the game does, and
+    // before screenAdd, which multiplies the faded opacity in.
+    if (config.softPlane) {
+      // The way along the view between the pixel and the floor's height, as the depth fade measures it (plane.w = height of
+      // the eye). Under that height (behind a ledge, down a slope) the layer comes back instead of staying away.
+      fragmentFn += "\n    // Soft edge: distance to the floor along the view"
+                    "\n    let softUp = dot(ubuf.soft.plane.xyz, in.soft_pos) + ubuf.soft.plane.w;"
+                    "\n    let softH = select(1e9, abs(softUp * in.soft_pos.z) / (ubuf.soft.plane.w - softUp),"
+                    "\n        softUp < ubuf.soft.plane.w);";
+    } else {
+      texBindings += config.softMsaa ? "\n@group(3) @binding(0)\nvar soft_depth: texture_depth_multisampled_2d;"
+                                     : "\n@group(3) @binding(0)\nvar soft_depth: texture_depth_2d;";
+      // Both distances from the same formula: a pixel that lies on the scene gets exactly 0.
+      fragmentFn += "\n    // Soft edge: distance to the scene behind"
+                    "\n    let softD = textureLoad(soft_depth, vec2i(in.pos.xy), 0);"
+                    "\n    let softH = 1.0 / max(softD * ubuf.soft.depth.x + ubuf.soft.depth.y, 1e-7) -"
+                    "\n        1.0 / max(in.pos.z * ubuf.soft.depth.x + ubuf.soft.depth.y, 1e-7);";
+    }
+    fragmentFn += "\n    let softL = clamp(softH * ubuf.soft.depth.z + ubuf.soft.depth.w, 0.0, 1.0);"
+                  "\n    let softF = mix(softL, softL * softL * (3.0 - 2.0 * softL), ubuf.soft.curve.x);";
+    switch (config.softKind) {
+    case 1:
+      fragmentFn += "\n    prev = vec4f(prev.rgb, prev.a * softF);";
+      break;
+    case 2:
+      fragmentFn += "\n    prev = prev * softF;";
+      break;
+    default:
+      fragmentFn += "\n    prev = mix(vec4f(1.0), prev, softF);";
+      break;
+    }
+  }
   if (config.logicInvert) {
     // The PE applies logic ops after the alpha test; see ShaderConfig::logicInvert.
     fragmentFn += "\n    prev = vec4f(1.0) - clamp(prev, vec4f(0.0), vec4f(1.0));";
+  }
+
+  if (config.screenAdd) {
+    // See ShaderConfig::screenAdd. x 2: colour and opacity are at most 1 each, a light of Basara 4 with a high
+    // intensity has a wide white core (tools: the light law's "screen" fit counts with the same 2).
+    fragmentFn += "\n    prev = vec4f(clamp(prev.rgb * (prev.a * 2.0), vec3f(0.0), vec3f(1.0)), prev.a);";
   }
 
   std::string fragmentReturnType = "@location(0) vec4f";
@@ -2024,6 +2080,31 @@ wgpu::ShaderModule build_shader(const ShaderConfig& config) noexcept {
 
   if (uses_attr_frac(config)) {
     uniBufAttrs += "\n    attr_frac: array<vec4u, 6>,";  // build_shader_info: usesAttrFrac (after alpha_ref)
+  }
+  if (config.rim) {
+    uniformPre += "\n"
+                  "struct Rim {\n"
+                  "    outer: vec4f,\n"
+                  "    inner: vec4f,\n"
+                  "    params: vec4f,\n"
+                  "}";
+    uniBufAttrs += "\n    rim: Rim,";  // build_uniform: after everything the game's own draws use
+    vtxOutAttrs += fmt::format("\n    @location({}) rim_pos: vec3f,", vtxOutIdx++);
+    vtxOutAttrs += fmt::format("\n    @location({}) rim_nrm: vec3f,", vtxOutIdx++);
+    vtxXfrAttrs += "\n    out.rim_pos = mv_pos;\n    out.rim_nrm = mv_nrm;";
+  }
+  if (config.softKind != 0) {
+    uniformPre += "\n"
+                  "struct Soft {\n"
+                  "    depth: vec4f,\n"
+                  "    plane: vec4f,\n"
+                  "    curve: vec4f,\n"
+                  "}";
+    uniBufAttrs += "\n    soft: Soft,";  // build_uniform: the last member
+    if (config.softPlane) {
+      vtxOutAttrs += fmt::format("\n    @location({}) soft_pos: vec3f,", vtxOutIdx++);
+      vtxXfrAttrs += "\n    out.soft_pos = mv_pos;";
+    }
   }
   auto shaderSource = fmt::format(R"""(
 fn bswap32(v: u32, le: bool) -> u32 {{

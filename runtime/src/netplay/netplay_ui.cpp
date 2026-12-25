@@ -1,5 +1,6 @@
 #include "netplay_ui.h"
 
+#include "coop_lan.h"
 #include "netplay/game_layout.h"
 #include "netplay/game_menus.h"
 #include "netplay/world_map_nav.h"
@@ -26,6 +27,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -1599,48 +1603,75 @@ std::string SlotName(int slot) {
 
 // What the session shows: who the game is waiting for, a desync warning, and the way out when a
 // player is gone (the game can't go on without them).
+// The session's end, seen from the stalled game: a player who left (SendBye) or a device that stopped
+// answering ends it here after a moment to read why, so a session never waits forever. The Android
+// app shows that itself and restarts the game sooner; this is the fallback there.
+void EndSessionWhenOver(const NetplaySession::Status& status) {
+#if defined(__ANDROID__)
+    constexpr uint32_t kEndAfterMs = 45000;
+#else
+    constexpr uint32_t kEndAfterMs = 6000;
+#endif
+    if ((status.lostSlot >= 0 || status.leftSlot >= 0) && status.endedMs > kEndAfterMs) {
+        RT_LOGF(RT_TAG_RUNTIME, "netplay: the session is over (%s player %d); back to this device's own game\n",
+                status.leftSlot >= 0 ? "left:" : "lost:", (status.leftSlot >= 0 ? status.leftSlot : status.lostSlot) + 1);
+        NetplayStart::EndSession();
+    }
+    // BASARA_SESSION_LEAVE_AT=<frame>: leave the session there, as a player would (PC tests).
+    static const uint32_t s_leaveAt = [] {
+        const char* value = std::getenv("BASARA_SESSION_LEAVE_AT");
+        return value != nullptr ? static_cast<uint32_t>(std::strtoul(value, nullptr, 10)) : 0u;
+    }();
+    if (s_leaveAt != 0 && status.frame >= s_leaveAt) {
+        RT_LOGF(RT_TAG_RUNTIME, "netplay: leaving at frame %u (BASARA_SESSION_LEAVE_AT)\n", status.frame);
+        NetplayStart::EndSession();
+    }
+}
+
 void DrawSession(ImDrawList* list) {
     const NetplaySession::Status status = NetplaySession::GetStatus();
     if (!status.active) {
         return;
     }
-    const GameLayout::View view = GameLayout::GameView();
-    Canvas c{list, view, 1.0f};
-    if (status.lostSlot >= 0) {
-        // The game is frozen: read the remote directly.
-        static uint32_t prevHold = ~0u;
-        WiiRemoteInput::KpadSample sample;
-        uint32_t hold = 0;
-        if (WiiRemoteInput::ReadKpadSample(0, sample)) {
-            hold = sample.hold;
-        }
-        const bool confirm = prevHold != ~0u && (hold & ~prevHold & (kTwo | kA)) != 0;
-        prevHold = hold;
-        ++g_ui.frame;
-        Veil(c);
-        Window(c, 300);
-        Text(c, "Lost the connection to", 0, 50);
-        Text(c, SlotName(status.lostSlot) + ".", 0, 15);
-        Button(c, "OK", 0, -150 + 43.0f, 232, true, true, g_ui.frame);
-        if (confirm) {
-            NetplayStart::EndSession();
-        }
-        return;
-    }
-    std::string line;
-    if (status.waitingForSlot >= 0 && status.waitedMs > 700) {
-        line = "Waiting for " + SlotName(status.waitingForSlot) + "...";
+    EndSessionWhenOver(status);
+#if !defined(__ANDROID__)
+    // One readable line at the top (the Android app draws its own): who this is, the link, and what is
+    // wrong when something is. Drawn with ImGui's font: the NSMBW menu graphics are not on Utage's disc.
+    const int other = status.localSlot == 0 ? 1 : 0;
+    const uint32_t ping = status.pingMs[status.localSlot == 0 ? 1 : 0];
+    char line[160];
+    ImU32 color = IM_COL32(20, 24, 32, 200);
+    if (status.leftSlot >= 0) {
+        std::snprintf(line, sizeof(line), "Co-op: player %d left. Back to your own game in a moment.", status.leftSlot + 1);
+        color = IM_COL32(120, 30, 30, 220);
+    } else if (status.lostSlot >= 0) {
+        std::snprintf(line, sizeof(line), "Co-op: lost the connection to player %d. Back to your own game in a moment.",
+                      status.lostSlot + 1);
+        color = IM_COL32(120, 30, 30, 220);
     } else if (status.desyncFrame != 0) {
-        line = "The game got out of sync between devices.";
+        std::snprintf(line, sizeof(line), "Co-op: out of sync (frame %u). Leave, and send the logs of both devices.",
+                      status.desyncFrame);
+        color = IM_COL32(120, 80, 20, 220);
+    } else if (status.waitingForSlot >= 0 && status.awaySlot == status.waitingForSlot) {
+        std::snprintf(line, sizeof(line), "P%d  ·  player %d has left the app for a moment", status.localSlot + 1,
+                      status.awaySlot + 1);
+        color = IM_COL32(40, 60, 110, 220);
+    } else if (status.waitingForSlot >= 0 && status.waitedMs > 700) {
+        std::snprintf(line, sizeof(line), "P%d  ·  waiting for player %d...", status.localSlot + 1, other + 1);
+        color = IM_COL32(40, 60, 110, 220);
+    } else {
+        std::snprintf(line, sizeof(line), "P%d  ·  %u ms", status.localSlot + 1, ping);
     }
-    if (line.empty()) {
-        return;
-    }
-    const float y = 190.0f;
-    list->AddRectFilled(ImVec2(view.centerX - 290 * view.scale, view.centerY - (y + 20) * view.scale),
-                        ImVec2(view.centerX + 290 * view.scale, view.centerY - (y - 20) * view.scale),
-                        IM_COL32(20, 40, 90, 180), 10 * view.scale);
-    Text(c, line, 0, y, 26);
+    ImFont* font = ImGui::GetFont();
+    const float size = ImGui::GetFontSize();
+    const ImVec2 text = font->CalcTextSizeA(size, 10000.0f, 0.0f, line);
+    const ImVec2 screen = ImGui::GetMainViewport()->Size;
+    const ImVec2 at(std::floor((screen.x - text.x) * 0.5f), 6.0f);
+    ImDrawList* top = ImGui::GetForegroundDrawList();
+    top->AddRectFilled(ImVec2(at.x - 10, at.y - 3), ImVec2(at.x + text.x + 10, at.y + text.y + 3), color, 8.0f);
+    top->AddText(font, size, at, IM_COL32(240, 242, 245, 255), line);
+#endif
+    (void)list;
 }
 
 // ---------------------------------------------------------------- logic
@@ -1942,24 +1973,157 @@ void OnSessionStall() {
     }
 }
 
+// The developer's test, set from the app while the game runs (SetLanTest); read by LobbyTest.
+static std::mutex g_lanTestMutex;
+static std::string g_lanTestMode, g_lanTestPeer;
+static bool g_lanTestChanged = false;
+
+// "coophost" / "coopjoin": the same through the co-op window's calls (CoopLan), so a PC run takes the
+// Android app's steps: it hosts (or looks for rooms, or asks BASARA_LOBBY_PEER by address), joins the
+// first room, starts once player 2 is in, and restarts once TakeRestart wrote the session. Each new
+// window status is logged ("co-op test status: {json}"), as the app would show it.
+// "relayhost" / "relayjoin": the same through the room-code relay at BASARA_LOBBY_RELAY. The host writes the
+// room's code to BASARA_LOBBY_CODE_FILE once the relay made it; the joiner takes the code from BASARA_LOBBY_CODE,
+// else waits for that file.
+static std::string RelayTestCode() {
+    if (const char* code = std::getenv("BASARA_LOBBY_CODE"); code != nullptr && code[0] != '\0') {
+        return code;
+    }
+    const char* file = std::getenv("BASARA_LOBBY_CODE_FILE");
+    if (file == nullptr) {
+        return {};
+    }
+    std::ifstream in(std::filesystem::u8path(file));
+    std::string code;
+    in >> code;
+    return code.size() == 6 ? code : std::string();
+}
+
+static bool CoopLanTest(const std::string& mode, const std::string& peer, bool& begun) {
+    const bool relay = mode == "relayhost" || mode == "relayjoin";
+    const char* relayEnv = std::getenv("BASARA_LOBBY_RELAY");
+    const std::string relayServer = relayEnv != nullptr ? relayEnv : "127.0.0.1:52131";
+    if (!begun && mode == "relayjoin") {
+        static auto lastLook = std::chrono::steady_clock::time_point{};
+        if (std::chrono::steady_clock::now() - lastLook < std::chrono::milliseconds(500)) {
+            return true;
+        }
+        lastLook = std::chrono::steady_clock::now();
+        const std::string code = RelayTestCode();
+        if (code.empty()) {
+            return true;  // the host has no room yet
+        }
+        begun = true;
+        RT_LOGF(RT_TAG_RUNTIME, "co-op test: relayjoin %s at %s\n", code.c_str(), relayServer.c_str());
+        CoopLan::JoinRelay(relayServer, code);
+        return true;
+    }
+    if (!begun) {
+        begun = true;
+        RT_LOGF(RT_TAG_RUNTIME, "co-op test: %s%s%s\n", mode.c_str(), peer.empty() ? "" : ", by address ", peer.c_str());
+        if (mode == "relayhost") {
+            const char* delay = std::getenv("BASARA_LOBBY_DELAY");
+            CoopLan::HostRelay(relayServer, delay != nullptr ? std::atoi(delay) : 0);
+        } else if (mode == "coophost") {
+            const char* delay = std::getenv("BASARA_LOBBY_DELAY");
+            CoopLan::Host(delay != nullptr ? std::atoi(delay) : 0);
+        } else if (!peer.empty()) {
+            CoopLan::JoinAddress(peer);
+        } else {
+            CoopLan::Browse();
+        }
+        return true;
+    }
+    static std::string lastStatus;
+    static int statusLines = 0;
+    static auto lastLogged = std::chrono::steady_clock::time_point{};
+    const std::string status = CoopLan::StatusJson();
+    const auto now = std::chrono::steady_clock::now();
+    if (status != lastStatus && statusLines < 400 && now - lastLogged >= std::chrono::seconds(2)) {
+        lastStatus = status;
+        lastLogged = now;
+        ++statusLines;
+        RT_LOGF(RT_TAG_RUNTIME, "co-op test status: %s\n", status.c_str());
+    }
+    const NetplayLobby::Snapshot lobby = NetplayLobby::Get();
+    if ((mode == "coophost" || mode == "relayhost") && lobby.phase == Phase::Hosting && lobby.members.size() >= 2) {
+        CoopLan::Start();
+    }
+    static bool s_codeWritten = false;
+    if (mode == "relayhost" && !lobby.code.empty() && !s_codeWritten) {
+        s_codeWritten = true;
+        if (const char* file = std::getenv("BASARA_LOBBY_CODE_FILE")) {
+            std::ofstream(std::filesystem::u8path(file), std::ios::trunc) << lobby.code << "\n";
+        }
+        RT_LOGF(RT_TAG_RUNTIME, "co-op test: room code %s\n", lobby.code.c_str());
+    }
+    (void)relay;
+    if (mode == "coopjoin" && peer.empty() && lobby.phase == Phase::Browsing && !lobby.rooms.empty()) {
+        RT_LOGF(RT_TAG_RUNTIME, "co-op test: joining '%s' at %s\n", lobby.rooms.front().name.c_str(),
+                lobby.rooms.front().address.c_str());
+        CoopLan::Join(lobby.rooms.front().id);
+    }
+    static std::string lastMessage;
+    if (lobby.phase == Phase::Failed && lobby.message != lastMessage) {
+        lastMessage = lobby.message;
+        RT_LOGF(RT_TAG_RUNTIME, "co-op test: failed: %s (window: %s)\n", lobby.message.c_str(), status.c_str());
+    }
+    if (!g_ui.restarting && CoopLan::TakeRestart()) {
+        g_ui.restarting = true;
+        RT_LOGF(RT_TAG_RUNTIME, "co-op test: restarting as the app would\n");
+        NetplayStart::RestartIntoWrittenSession();
+    }
+    return true;
+}
+
 // BASARA_LOBBY_TEST (Android: debug.basara.lobbytest) drives the lobby without the menus, to test
 // rooms between devices: "host" opens a room for 2 and starts it once someone joins, "join" joins
-// the first room it finds. The session then starts as it does from the menus.
+// the first room it finds. The session then starts as it does from the menus. SetLanTest does the
+// same from the app (Utage has no lobby menus of its own yet).
 bool LobbyTest() {
-    static const std::string mode = [] {
+    static std::string mode = [] {
         const char* value = std::getenv("BASARA_LOBBY_TEST");
         return value != nullptr ? std::string(value) : std::string();
     }();
+    static std::string peer = [] {
+        const char* value = std::getenv("BASARA_LOBBY_PEER");
+        return value != nullptr ? std::string(value) : std::string();
+    }();
+    static const bool s_delay = [] {  // BASARA_LOBBY_DELAY: the session's input delay (else from the round trip)
+        if (const char* value = std::getenv("BASARA_LOBBY_DELAY")) {
+            NetplayLobby::SetInputDelay(static_cast<uint32_t>(std::strtoul(value, nullptr, 10)));
+        }
+        return true;
+    }();
+    (void)s_delay;
+    static bool begun = false;
+    {
+        std::lock_guard<std::mutex> lock(g_lanTestMutex);
+        if (g_lanTestChanged) {
+            g_lanTestChanged = false;
+            if (begun) {
+                NetplayLobby::Stop();
+            }
+            mode = g_lanTestMode;
+            peer = g_lanTestPeer;
+            begun = false;
+        }
+    }
+    if (mode == "coophost" || mode == "coopjoin" || mode == "relayhost" || mode == "relayjoin") {
+        return CoopLanTest(mode, peer, begun);
+    }
     if (mode != "host" && mode != "join") {
         return false;
     }
-    static bool begun = false;
     if (!begun) {
         begun = true;
-        RT_LOGF(RT_TAG_RUNTIME, "netplay test: %s\n", mode.c_str());
+        RT_LOGF(RT_TAG_RUNTIME, "netplay test: %s%s%s\n", mode.c_str(), peer.empty() ? "" : ", asking ", peer.c_str());
         if (mode == "host") {
             NetplayLobby::Host(2, 0);
         } else {
+            if (!peer.empty()) {
+                NetplayLobby::AddKnownDevice(peer);  // asked directly, for a network that drops broadcasts
+            }
             NetplayLobby::Browse();
         }
         return true;
@@ -1987,6 +2151,20 @@ bool LobbyTest() {
         }
     }
     return true;
+}
+
+static const char* LanPhaseName(Phase phase) {
+    switch (phase) {
+    case Phase::Off: return "off";
+    case Phase::Hosting: return "room open, waiting for player 2";
+    case Phase::Browsing: return "looking for a room";
+    case Phase::Joining: return "joining";
+    case Phase::InRoom: return "in the room, waiting for the host";
+    case Phase::Starting: return "sending the host's save";
+    case Phase::Restarting: return "restarting into the session";
+    case Phase::Failed: return "failed";
+    }
+    return "?";
 }
 
 // BASARA_DUMP_PROFILES=1: log the object profiles whenever the set changes (finding screens).
@@ -2454,6 +2632,44 @@ void FilterGameInput(uint32_t chan, WiiRemoteInput::KpadSample& sample) {
         sample.stick[0] = sample.stick[1] = 0.0f;
         sample.clHold = 0;
     }
+}
+
+void SetLanTest(const std::string& mode, const std::string& peer, int delay) {
+    NetplayLobby::SetInputDelay(delay > 0 ? static_cast<uint32_t>(delay) : 0u);
+    std::lock_guard<std::mutex> lock(g_lanTestMutex);
+    g_lanTestMode = mode;
+    g_lanTestPeer = peer;
+    g_lanTestChanged = true;
+    RT_LOGF(RT_TAG_RUNTIME, "netplay test: set to '%s' (peer '%s', input delay %d)\n", mode.c_str(), peer.c_str(),
+            delay);
+}
+
+std::string LanTestStatus() {
+    if (NetplaySession::Active()) {
+        const NetplaySession::Status status = NetplaySession::GetStatus();
+        std::string line = "In a session as player " + std::to_string(status.localSlot + 1) + " of " +
+                           std::to_string(status.playerCount) + ", frame " + std::to_string(status.frame);
+        if (status.desyncFrame != 0) line += ", DESYNC at frame " + std::to_string(status.desyncFrame);
+        if (status.lostSlot >= 0) line += ", lost player " + std::to_string(status.lostSlot + 1);
+        return line;
+    }
+    const NetplayLobby::Snapshot lobby = NetplayLobby::Get();
+    std::string line = LanPhaseName(lobby.phase);
+    if (!lobby.message.empty()) line += ": " + lobby.message;
+    if (!lobby.members.empty()) {
+        line += " (";
+        for (size_t i = 0; i < lobby.members.size(); ++i) {
+            line += (i ? ", " : "") + lobby.members[i].name;
+        }
+        line += ")";
+    }
+    if (lobby.phase == Phase::Browsing) line += ", " + std::to_string(lobby.rooms.size()) + " room(s) found";
+    const std::vector<std::string> own = NetplayLobby::OwnAddresses();
+    if (!own.empty()) {
+        line += ". This device: ";
+        for (size_t i = 0; i < own.size() && i < 3; ++i) line += (i ? ", " : "") + own[i];
+    }
+    return line;
 }
 
 } // namespace NetplayUi

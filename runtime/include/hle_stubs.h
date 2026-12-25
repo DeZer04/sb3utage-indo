@@ -53,6 +53,11 @@ void Audio_HLE_PollDeferred();
 void BasaraFrameskip_SetMode(int mode);
 // The mode in use (0 off, 1 auto, 2 30 FPS lock).
 int BasaraFrameskip_Mode();
+// Whether the scene draws 30 pictures a second by the game's own choice (a 2-player battle, a cutscene without
+// Cutscene 60, a movie). On the game thread.
+bool BasaraFrameskip_ThirtyFpsScene();
+// The boot's logos (sMain's first spell of frame wait 1) are over: the title came.
+bool UtageBootOver();
 // Render frameskip (basara_frameskip.cpp): the in-game menu's choice, 0 off .. 4, from the next frame (ignored
 // when BASARA_RENDER_SKIP is set).
 void BasaraRenderSkip_Set(int skip);

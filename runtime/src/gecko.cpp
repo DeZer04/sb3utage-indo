@@ -6,7 +6,7 @@
 #include "memory.h"
 #include "runtime_log.h"
 #else
-#include "gecko_host_test.h"  // a fake guest memory for the host test (D:\basara_scratch\gecko)
+#include "gecko_host_test.h"  // a fake guest memory for the host test
 #endif
 
 #include <atomic>

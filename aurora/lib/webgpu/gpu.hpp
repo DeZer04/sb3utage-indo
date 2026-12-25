@@ -102,6 +102,10 @@ extern bool g_powervrVulkan13;
 extern bool g_powervrVulkan;
 // Tier 0 Vulkan (VkRenderPass + fences: Adreno 5xx, PowerVR Rogue on Vulkan 1.1), false elsewhere.
 bool vulkan_tier0() noexcept;
+// A pass may read the depth texture attached to it (read-only): core WebGPU on Dawn, and our Vulkan layer when the driver has
+// "store op none". Without that the layer ends such a pass with DONT_CARE and the depth is undefined afterwards. Not on
+// OpenGL ES, where reading an attached texture is a feedback loop.
+bool attached_depth_readable() noexcept;
 // The adapter's device name, for AuroraInfo.gpuName.
 const char* adapter_name() noexcept;
 
