@@ -49,12 +49,18 @@ class FxLmtDocTest {
     }
 
     /** a changed list of effects with new effect files: they go into every copy of the list, at the right place */
-    @Test fun effectsInCopies() = Golden.check("fxcopy") { _ ->
+    @Test fun effectsInCopies() = Golden.check("fxcopy") { id ->
         val p = "nativeWii/rom/player/pl000/pl000_def.arc"; val arc = Arc.parse(Golden.read(p))
-        val eco = Fx.ecoOf(arc, "pl000")!!; val efl = arc.members.first { it.type == ArcTypes.EFL }; val i = arc.members.indexOf(efl)
-        val list = eco.data.copyOf(); list[list.size - 1] = (list[list.size - 1].toInt() xor 1).toByte(); eco.setData(list)
-        arc.members.add(i, Member("effect\\img\\zz_uji_BM", ArcTypes.TEX, efl.flags, data = ByteArray(200) { 7 }))
-        arc.members.add(arc.members.indexOf(eco), Member("effect\\efl\\zz_uji", ArcTypes.EFL, efl.flags, data = efl.data.copyOf()))
+        if (id == "swap") {
+            // another character's effect with models of its own in place of one that the character as an opponent has too
+            val src = Arc.parse(Golden.read("nativeWii/rom/player/pl015/pl015_def.arc")); val x = src.get("effect\\efl\\pl\\pl015\\pl015_300", ArcTypes.EFL)!!
+            FxEdit.insert(arc, FxEdit.assetsFor(x.data, src)); arc.get("effect\\efl\\pl\\pl000\\pl000_000", ArcTypes.EFL)!!.setData(x.data.copyOf())
+        } else {
+            val eco = Fx.ecoOf(arc, "pl000")!!; val efl = arc.members.first { it.type == ArcTypes.EFL }; val i = arc.members.indexOf(efl)
+            val list = eco.data.copyOf(); list[list.size - 1] = (list[list.size - 1].toInt() xor 1).toByte(); eco.setData(list)
+            arc.members.add(i, Member("effect\\img\\zz_uji_BM", ArcTypes.TEX, efl.flags, data = ByteArray(200) { 7 }))
+            arc.members.add(arc.members.indexOf(eco), Member("effect\\efl\\zz_uji", ArcTypes.EFL, efl.flags, data = efl.data.copyOf()))
+        }
         @Suppress("UNCHECKED_CAST") val cand = (Json.parse(Golden.cases("fxcopy").first().json) as Map<String, Any?>)["candidates"] as List<String>
         val game = FolderGame(Golden.root!!, true); val heads = LinkedHashMap<String, List<HeadRow>>(); for (q in cand) heads[q] = Arc.headRows(game.read(q)!!)
         val meta = jo("id" to "efek-uji", "name" to "Efek uji", "version" to "1.0", "author" to "uji", "description" to "", "bases" to jo("any" to true, "tested" to listOf("jp")))

@@ -2,8 +2,8 @@
 // the 3D views) -> 2 Perubahan (what the mod holds, revert per change, how textures travel) -> 3 Periksa (the package
 // is built and applied again to the player's game, like the app does) -> 4 Ekspor (.sb3umod, Riivolution zip for
 // Dolphin, Dolphin HD texture pack). Also opens an existing .sb3umod into the studio.
-import { Arc, TYPES } from './arc.js';
-import { buildPackage, readPackage, applyPackages, riivolutionZip, ID_RE } from './sb3umod.js';
+import { Arc, Member, TYPES } from './arc.js';
+import { buildPackage, readPackage, applyPackages, riivolutionZip, skinBase, repaint, longNames, IDS_LETTERS, ID_RE, ROSTER_DIR } from './sb3umod.js';
 import { readTranslationPatch } from './basepatch.js';
 import { rgbaToPngBlob } from './paint.js';
 import { dolphinName, mipSampling, mipChain } from './dolphin.js';
@@ -18,6 +18,9 @@ import { answerOf, heavyModels } from './verify.js';
 import { isSoundPath } from './soundlist.js';
 import { dspwInfo } from './dspw.js';
 import { soundBytes } from './sounds.js';
+import { packageParts, checkCharacterArt, splitCharacters, isWorkPath, workDir, BASES } from './roster.js';
+import { characterDir } from './sb3umod.js';
+import { oldCopies, matchCopies } from './skillmodels.js';
 
 const $ = id => document.getElementById(id);
 const STEPS = ['info', 'changes', 'check', 'export'];
@@ -33,8 +36,8 @@ export function initModWizard(ctx) {
   // ---------------------------------------------------------------------------------------------- steps
   function show(step) {
     W.step = step;
-    document.querySelectorAll('.wstep').forEach(s => { s.hidden = s.dataset.step !== step; });
-    document.querySelectorAll('.step').forEach(b => {
+    document.querySelectorAll('#modView .wstep').forEach(s => { s.hidden = s.dataset.step !== step; });
+    document.querySelectorAll('#modView .step').forEach(b => {
       if (b.dataset.step === step) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
       b.classList.toggle('done', STEPS.indexOf(b.dataset.step) < STEPS.indexOf(step));
     });
@@ -44,7 +47,7 @@ export function initModWizard(ctx) {
     if (step === 'info' && !W.preview && !W.autoTried) { W.autoTried = true; autoPreview(); }
     summaries();
   }
-  document.querySelectorAll('.step').forEach(b => { b.onclick = () => show(b.dataset.step); });
+  document.querySelectorAll('#modView .step').forEach(b => { b.onclick = () => show(b.dataset.step); });
   $('wizBack').onclick = () => show(STEPS[Math.max(0, STEPS.indexOf(W.step) - 1)]);
   $('wizNext').onclick = () => {
     if (W.step === 'info') { try { readMeta(); } catch (e) { toast(e.message, { kind: 'err' }); return; } }
@@ -54,8 +57,9 @@ export function initModWizard(ctx) {
   function summaries() {
     const m = Object.fromEntries(new FormData(form));
     $('stepInfoSum').textContent = m.name ? `${m.name} ${m.version || ''}` : 'nama, versi, gambar';
-    const files = changeRows(S);
-    $('stepChangesSum').textContent = files.length ? `${files.length} file, ${files.reduce((n, f) => n + Math.max(1, f.rows.length), 0)} perubahan` : 'belum ada';
+    const files = changeRows(S), nChars = S.roster ? S.roster.chars.length : 0;
+    $('stepChangesSum').textContent = (files.length ? `${files.length} file, ${files.reduce((n, f) => n + Math.max(1, f.rows.length), 0)} perubahan` : nChars ? '' : 'belum ada') +
+      (nChars ? `${files.length ? ', ' : ''}${nChars} karakter baru` : '');
     $('stepCheckSum').textContent = W.checked && W.checked.stamp === stamp() ? (W.checked.verify ? answerOf(W.checked.verify).title.toLowerCase() : 'lolos') : 'belum';
   }
 
@@ -136,7 +140,7 @@ export function initModWizard(ctx) {
   };
 
   // ---------------------------------------------------------------------------------------------- package
-  const stamp = () => JSON.stringify([ctx.histVersion(), $('texMode').value, $('hdBase').value, $('hdMips').checked, Object.fromEntries(new FormData(form)), store.get('tested'), $('basesOnly').checked, W.preview && W.preview.length, S.basePatch && S.basePatch.name]);
+  const stamp = () => JSON.stringify([ctx.histVersion(), S.rosterView ? S.rosterView.version() : 0, $('texMode').value, $('hdBase').value, $('hdMips').checked, Object.fromEntries(new FormData(form)), store.get('tested'), $('basesOnly').checked, W.preview && W.preview.length, S.basePatch && S.basePatch.name]);
 
   /**
    * The HD texture pack of every edited texture, named the way Dolphin names the texture of the base it is played on.
@@ -147,7 +151,8 @@ export function initModWizard(ctx) {
    */
   async function hdTextures({ both = $('hdBase').value === 'both', mips = $('hdMips').checked } = {}) {
     const files = {}, byPath = new Map(), report = { tags: [], differ: [], shared: [], conflicts: [], ui: 0, mipFiles: 0 };
-    for (const h of S.hd.values()) byPath.set(h.path, [...(byPath.get(h.path) || []), h]);
+    // an extra character's textures stay in its files: a Dolphin name would be its base's texture too
+    for (const h of S.hd.values()) if (!isWorkPath(h.path)) byPath.set(h.path, [...(byPath.get(h.path) || []), h]);
     let base = new Map();
     const baseTag = S.baseHeader ? `${S.baseHeader.id}@${S.baseHeader.version}` : null;
     if (S.basePatch) {
@@ -218,17 +223,29 @@ export function initModWizard(ctx) {
   async function makePackage() {
     const st = stamp();
     if (W.checked && W.checked.stamp === st) return W.checked;
-    const mode = $('texMode').value;
-    if (!S.edits.size && !S.sounds.size && !(mode === 'b' && S.hd.size)) throw new Error('Belum ada perubahan untuk diekspor.');
+    const mode = $('texMode').value, chars = S.roster ? S.roster.chars : [];
+    if (!S.edits.size && !S.sounds.size && !(mode === 'b' && S.hd.size) && !chars.length) throw new Error('Belum ada perubahan untuk diekspor.');
+    const blocking = chars.length ? S.rosterView.blocking() : [];
+    if (blocking.length) throw new Error('Karakter baru belum lengkap: ' + blocking.join(' '));
     if (S.game.original === false) throw new Error(`Game yang dibuka "${S.game.known || 'bukan dump asli'}". Paket .sb3umod berisi selisih dari disc ASLI: buka dump asli Jepang (RVZ/ISO yang belum dipatch).`);
     const meta = readMeta();
     $('modLog').textContent = '';
     let edits = S.edits;
     const extra = {}, notes = [];
+    // files of another mod's character (its skin kit is open): the mod needs that one
+    const skins = [...new Set([...edits.keys()].filter(p => p.startsWith(ROSTER_DIR) && !isWorkPath(p)).map(p => p.split('/')[2]))];
+    if (skins.length) {
+      if (skins.includes(meta.id)) throw new Error(`ID mod harus beda dari karakternya (${meta.id}), misal "${meta.id}-merah".`);
+      Object.assign(meta, { requires: skins, app_min: '1.0.9' });
+      const made = Object.entries(W.madeFor || {}).filter(([id]) => skins.includes(id));     // the version of the character it is made with
+      if (made.length) meta.made_for = Object.fromEntries(made);
+      notes.push(`Skin untuk ${skins.join(', ')}: pemain harus punya dan menyalakan mod karakternya. Hanya SB3Utage (Android/PC).`);
+    }
     if (mode === 'b') {
       // texture edits travel as the Dolphin pack: their members go back to the original in the ARC ops
       edits = new Map();
       for (const [p, arc] of S.edits) {
+        if (p.startsWith(ROSTER_DIR)) { edits.set(p, arc); continue; }          // an extra character's files keep their textures
         const copy = new Arc(arc.version, arc.members.map(m => m));
         const orig = Arc.parse(await S.game.read(p));
         copy.members = copy.members.map(m => (S.hd.has(p + '|' + m.name) && m.type === TYPES.TEX ? orig.get(m.name, m.type) || m : m));
@@ -249,11 +266,30 @@ export function initModWizard(ctx) {
       if (hdOnly) notes.push(`${hdOnly} tekstur ukuran HD tidak ikut (pilih "Paket tekstur HD" di langkah Perubahan).`);
     }
     if (W.preview) extra['preview.jpg'] = W.preview;
-    const pkg = await buildPackage({ meta, edits, whole: new Map([...S.sounds].map(([p, s]) => [p, s.data])), game: S.game, log: t => busyText(t), heads: () => copyHeads(edits), extra });
+    // extra characters: their working copies go below nativeWii/roster/<mod id>/<char id>/ with `from`, plus ui.arc
+    // and portrait.arc (spec draft 3)
+    let parts = null;
+    if (chars.length) {
+      // the characters of an opened package that had another id before keep their names
+      if (W.former && W.former.id === meta.id) meta.former_ids = W.former.ids;
+      parts = await packageParts({ modId: meta.id, former: meta.former_ids, characters: chars, edits, game: S.game });
+      edits = parts.edits;
+      if (longNames({ id: meta.id, characters: parts.characters }, [...edits.keys(), ...parts.newFiles.keys()]).length) throw new Error(`Kode terlalu panjang, jadi game bisa macet di loading. ID mod dan ID karakter bersama-sama paling banyak ${IDS_LETTERS} huruf. Pendekkan salah satunya. Kalau mod ini sudah dipakai orang, level karakternya mulai dari awal.`);
+      for (const c of chars) notes.push(`Karakter baru ${S.rosterView.label(c)}: dasar ${BASES[c.base].name}, kostum ${c.costume ? 2 : 1}. Hanya SB3Utage (Android/PC); Wii dan Dolphin tidak menampilkannya.`);
+    }
+    const pkg = await buildPackage({ meta, edits, whole: new Map([...S.sounds].map(([p, s]) => [p, s.data])), game: S.game, log: t => busyText(t), heads: () => copyHeads(edits), extra,
+      sources: parts && parts.sources, newFiles: parts && parts.newFiles, characters: parts && parts.characters });
+    if (pkg.carries.some(c => c.op === 'patch')) {
+      const sum = k => pkg.carries.reduce((n, c) => n + c[k], 0), kb = n => `${Math.max(1, Math.round(n / 1024))} KB`;
+      notes.push(`Skin ini hanya membawa selisihnya: ${kb(sum('own'))} dari ${kb(sum('size'))}. Sisanya diambil dari karakter yang terpasang.`);
+    }
     if (S.sounds.size) notes.push(`Suara: ${S.sounds.size} file, ${mb(soundBytes(S))}.`);
     if (pkg.bytes.length > LIBRARY_MAX) notes.push(`Mod ini ${mb(pkg.bytes.length)}. Mod Library menerima paling besar ${LIBRARY_MAX >> 20} MB: kurangi atau perpendek lagunya kalau mau dikirim ke sana.`);
     busyText('Memeriksa paket (diterapkan ulang ke game)…');
-    const check = await applyPackages(S.game, [await readPackage(pkg.bytes)]);
+    const read = await readPackage(pkg.bytes);
+    const artErr = parts ? await checkCharacterArt(read.manifest, read.files) : [];
+    if (artErr.length) throw new Error('Paket gagal diperiksa: ' + artErr.join('; '));
+    const check = await applyPackages(S.game, [...await skinBase(S.game, read.manifest), read]);
     if (check.refused.length) throw new Error('Paket gagal diperiksa: ' + check.refused[0][1]);
     // the same data check a moderator runs (verify.html): what would crash the game is told before the mod is saved
     let verify = null;
@@ -276,22 +312,39 @@ export function initModWizard(ctx) {
       + `<details><summary class="muted">Cara lain, di Blender</summary><div class="report">${list.slice(0, 6).map(m => `<div><b class="mono">${esc(m.model)}</b>: tambahkan modifier Decimate dengan Ratio sekitar ${n(m.ratio)}, lalu impor lagi.</div>`).join('')}`
       + '<div>Kurangi dulu bagian yang jarang terlihat: sisi dalam baju, bagian bawah kaki, dan lekuk kecil yang sudah ada di tekstur.</div></div></details>';
   }
+  /** the opponent (or a cutscene) wears another version of a model than the player: said, with a button that makes them the same ('' = none) */
+  function copiesHtml(r) {
+    const list = oldCopies(r.pkg.manifest), files = c => c.to.map(p => p.replace('nativeWii/rom/', '')).join(', ');
+    if (!list.length) return '';
+    return `<div class="w">${icon('triangle-alert')} <b>Model lawan berbeda.</b> Saat menjadi lawan atau di cutscene, karaktermu memakai model lain daripada yang dimainkan. Kalau tidak disengaja, samakan di sini.</div>`
+      + `<div class="report">${list.map((c, i) => `<div class="row"><span class="grow"><b class="mono">${esc(c.member.split('\\').pop())}</b> di ${esc(files(c))}</span><button class="btn quiet sm" type="button" data-samakan="${i}">Samakan</button></div>`).join('')}</div>`;
+  }
   /** the file of the mod to open a heavy model from: the character's own before a stage's copy */
   const openable = m => m.paths.filter(p => S.edits.has(p)).sort((a, b) => (/\/player\//.test(b) - /\/player\//.test(a)) || (/_model\.arc$/.test(b) - /_model\.arc$/.test(a)))[0];
   for (const id of ['exportNote', 'checkReport']) $(id).addEventListener('click', e => {
     const b = e.target.closest('[data-lighten]');
     if (b) ctx.lighten(b.dataset.lighten, b.dataset.model).catch(err => toastErr(err));
+    const s = e.target.closest('[data-samakan]');
+    if (s && W.checked) samakan(W.checked.pkg.manifest, +s.dataset.samakan).catch(err => toastErr(err));
   });
+  async function samakan(m, i) {
+    const c = oldCopies(m)[i];
+    if (!c) return;
+    await record(`${c.member.split('\\').pop()}: lawan disamakan`, async () => { matchCopies(S, c, m); });
+    await refreshAfterPackage();
+    $('checkBtn').click();
+  }
   /** the data check in one sentence; everything else stays folded */
   function reportHtml(r) {
     const m = r.pkg.manifest, a = r.verify && answerOf(r.verify), cls = a ? { crash: 'e', risk: 'w', ok: 'k' }[a.level] : 'k';
-    return [`<div class="${cls}">${icon(cls === 'k' ? 'circle-check' : 'triangle-alert')} ${a ? `<b>${esc(a.title)}.</b> ${esc(a.text)}` : 'Paket bisa dipasang.'}</div>`, heavyHtml(r),
+    return [`<div class="${cls}">${icon(cls === 'k' ? 'circle-check' : 'triangle-alert')} ${a ? `<b>${esc(a.title)}.</b> ${esc(a.text)}` : 'Paket bisa dipasang.'}</div>`, heavyHtml(r), copiesHtml(r),
       '<details><summary class="muted">Rincian</summary><div class="report">',
       ...(a ? a.list.map(q => `<div><b>${esc(q.what)}</b> ${esc(q.todo)}</div>`) : []),
       ...r.notes.map(n => `<div class="w">${esc(n)}</div>`),
       `<div><b>${esc(m.name)}</b> ${esc(m.version)} · <span class="mono">${esc(m.id)}</span> · ${m.files.length} file · ${(r.pkg.bytes.length / 1024).toFixed(0)} KB${W.preview ? ' · preview.jpg' : ''}</div>`,
       `<div class="muted">Base: ${m.bases.any ? 'semua' : 'hanya ' + esc(m.bases.tested.join(', '))} · diuji: ${esc(m.bases.tested.join(', ') || '-')}</div>`,
-      ...m.files.map(f => `<div class="mono xs">${esc(f.path.replace('nativeWii/rom/', ''))} · ${f.kind === 'arc' ? (f.members || []).length + ' member' : f.op}</div>`),
+      ...(m.characters || []).map(c => `<div>${icon('user-plus')} Karakter baru <b>${esc(c.names.en)}</b> <span class="mono xs">${esc(m.id + '/' + c.id)}</span> · dasar ${esc(BASES[c.base].name)} · kostum ${c.costume ? 2 : 1} · <b>hanya SB3Utage (Android/PC)</b></div>`),
+      ...m.files.map(f => `<div class="mono xs">${esc(f.path.replace('nativeWii/rom/', '').replace('nativeWii/', ''))} · ${f.kind === 'arc' ? (f.members || []).length + ' member' : f.op}${f.from ? ' · salinan ' + esc(f.from.split('/').pop()) : ''}</div>`),
       ...r.pkg.copies.map(c => `<div class="xs muted">+ salinan: ${esc(c)}</div>`),
       ...(r.verify ? r.verify.findings.map(f => `<div class="mono xs">${esc(f.where ? f.where + ': ' : '')}${esc(f.text)}</div>`) : []), '</div></details>'].join('');
   }
@@ -314,7 +367,7 @@ export function initModWizard(ctx) {
       for (const c of r.pkg.copies) log('  + salinan: ' + c);
       log('Diperiksa: paket diterapkan ulang ke game-mu tanpa masalah.');
       if (r.verify) { const a = answerOf(r.verify); log(`${a.title}: ${a.text}`); }
-      $('exportNote').innerHTML = heavyHtml(r);
+      $('exportNote').innerHTML = heavyHtml(r) + copiesHtml(r);
       if (!crashSeen(r)) { log('Tidak disimpan.'); return; }
       download(r.pkg.bytes, `${r.pkg.manifest.id}-${r.pkg.manifest.version}.sb3umod`);
       toast(`${r.pkg.manifest.id}-${r.pkg.manifest.version}.sb3umod diunduh.`);
@@ -370,7 +423,7 @@ export function initModWizard(ctx) {
       const { pkg } = await makePackage();
       let base = async () => null;
       if (S.basePatch) {
-        const needed = pkg.manifest.files.map(f => f.path);
+        const needed = [...new Set(pkg.manifest.files.flatMap(f => (f.from ? [f.path, f.from] : [f.path])))];
         busyText('Membaca patch terjemahan…');
         const files = await readTranslationPatch(S.basePatch, needed, S.game, (i, n) => busyText(`Membaca patch terjemahan… ${i}/${n}`));
         log(`Patch terjemahan: ${files.size} dari ${needed.length} file ikut dari patch.`);
@@ -379,7 +432,8 @@ export function initModWizard(ctx) {
       busyText('Menggabungkan…');
       const res = await applyPackages(S.game, [await readPackage(pkg.bytes)], base);
       if (res.refused.length) throw new Error(res.refused[0][1]);
-      download(riivolutionZip(res.files, res.create), `sb3umods-${pkg.manifest.id}-riivolution.zip`, 'application/zip');
+      download(riivolutionZip(res.files, res.createDisc), `sb3umods-${pkg.manifest.id}-riivolution.zip`, 'application/zip');
+      if ((pkg.manifest.characters || []).length) log(`Karakter baru (${pkg.manifest.characters.length}) tidak ikut di zip Riivolution: hanya SB3Utage (Android/PC) yang bisa menampilkannya.`);
       log(`Zip Riivolution: ${res.files.size} file. Ekstrak ke folder Load/Riivolution Dolphin (gabung dengan yang sudah ada), ` +
         'lalu klik kanan game → Start with Riivolution Patches → aktifkan "Mods". Mulai game dari awal (jangan load state).');
       toast('Zip Riivolution diunduh.');
@@ -400,6 +454,22 @@ export function initModWizard(ctx) {
     } catch (e) { toastErr(e); } finally { done(); }
   };
 
+  // the kit of an extra character (tools/sb3umod/skinkit.py): its own textures become "originals" beside the disc's
+  async function openKit(p) {
+    let n = 0, owner = '';
+    for (const f of p.manifest.files) {
+      owner = f.path.split('/')[2];
+      S.game.add(f.path, new Arc(7, f.members.map(m => new Member(m.member, parseInt(m.type, 16), m.flags, { data: p.files[m.payload] }))).build());
+      S.heads.delete(f.path);
+      n += f.members.length;
+    }
+    W.madeFor = { ...W.madeFor, [p.manifest.requires[0]]: p.manifest.version };
+    for (const old of p.manifest.skin_kit_former || []) W.renamed = { ...W.renamed, [old]: p.manifest.requires[0] };
+    await S.allTex.kitOpened(p.manifest.files[0].path);
+    log(`Skin kit ${p.manifest.name} ${p.manifest.version} dibuka: ${n} tekstur di ${p.manifest.files.length} file.`);
+    toast(`${p.manifest.name} dibuka: ${n} tekstur. Ubah gambarnya, lalu ekspor sebagai mod baru.`);
+  }
+
   $('openPkg').onchange = async e => {
     const f = e.target.files[0];
     e.target.value = '';
@@ -407,13 +477,28 @@ export function initModWizard(ctx) {
     const done = busy('Membuka paket…');
     try {
       const p = await readPackage(new Uint8Array(await f.arrayBuffer()));
-      const res = await applyPackages(S.game, [p]);
-      if (res.refused.length) throw new Error(res.refused[0][1]);
+      if (p.manifest.skin_kit) { await openKit(p); return; }
+      if ((p.manifest.characters || []).some(c => c.own_names) || p.manifest.files.some(x => x.path.endsWith('/moveset.toml')))
+        throw new Error('Karakter di paket ini punya jurus dan nama file sendiri; Karakter Baru belum bisa membukanya. Untuk mengubah tampilannya, buka skin kit karakternya.'
+          + (longNames(p.manifest).length ? ' Kode karakternya juga terlalu panjang, jadi game bisa macet di loading. Kalau dibuat di Buat Karakter, buka di sana, tekan Pendekkan kode, lalu simpan lagi.' : ''));
+      p.manifest = repaint(p.manifest, W.renamed || {});          // a skin from before the character had this id
+      const lower = await skinBase(S.game, p.manifest), res = await applyPackages(S.game, [...lower, p]);
+      if (res.refused.length) throw new Error(lower.length ? `Skin ini untuk karakter "${lower[0].manifest.id}". Buka dulu skin kit karakternya, lalu skin ini.` : res.refused[0][1]);
+      // extra characters back into Karakter Baru, their copies at working paths
+      let files = res.files;
+      const pkgPath = new Map();
+      if ((p.manifest.characters || []).length) {
+        const split = await splitCharacters(p.manifest, res.files, () => S.rosterView.nextKey());
+        S.rosterView.adopt(split.characters);
+        W.former = p.manifest.former_ids ? { id: p.manifest.id, ids: p.manifest.former_ids } : null;
+        for (const ch of split.characters) for (const w of split.work.keys()) if (w.startsWith(workDir(ch.key))) pkgPath.set(w, characterDir(p.manifest.id, ch.id) + '/' + w.slice(workDir(ch.key).length));
+        files = new Map([...split.rest, ...split.work]);
+      }
       // motions written by Mod Studio up to 1.0.3-beta (key codes the game reads differently: joints spin) are
       // re-quantised to the game's codes here, so the package exported again is fixed
       const fixedMotions = [];
       await record(`Buka paket ${p.manifest.id} ${p.manifest.version}`, async () => {
-        for (const [path, bytes] of res.files) {
+        for (const [path, bytes] of files) {
           if (isSoundPath(path)) {
             const info = dspwInfo(bytes);
             if (!info) throw new Error(path.split('/').pop() + ' di paket ini bukan file suara game.');
@@ -425,7 +510,7 @@ export function initModWizard(ctx) {
           const arc = Arc.parse(bytes), fixed = repairArcMotions(arc, TYPES.LMT);
           S.edits.set(path, arc);
           const n = new Map();
-          const fe = p.manifest.files.find(x => x.path === path);
+          const fe = p.manifest.files.find(x => x.path === (pkgPath.get(path) || path));
           for (const m of (fe && fe.members) || []) n.set(m.member + ':' + parseInt(m.type, 16), `dari paket ${p.manifest.id} ${p.manifest.version}`);
           for (const f of fixed) {
             const k = f.member.name + ':' + f.member.type;
@@ -443,8 +528,9 @@ export function initModWizard(ctx) {
       store.set('meta', Object.fromEntries(new FormData(form)));
       if (p.manifest.bases && p.manifest.bases.tested) { store.set('tested', p.manifest.bases.tested); store.set('testedExtra', p.manifest.bases.tested.filter(t => t !== 'jp')); store.set('basesOnly', p.manifest.bases.any === false); renderBases(); }
       if (p.files && p.files['preview.jpg']) await setPreview(new Blob([p.files['preview.jpg']], { type: 'image/jpeg' }), 'dari paket');
-      log(`Paket ${p.manifest.name} ${p.manifest.version} dibuka: ${res.files.size} file.`);
-      toast(`Paket ${p.manifest.name} ${p.manifest.version} dibuka: ${res.files.size} file.` + (fixedMotions.length ? ` Gerakan dari Mod Studio lama diperbaiki (${fixedMotions.length} file); ekspor lagi.` : ''));
+      const nc = (p.manifest.characters || []).length, cs = nc ? `, ${nc} karakter baru` : '';
+      log(`Paket ${p.manifest.name} ${p.manifest.version} dibuka: ${files.size} file${cs}.`);
+      toast(`Paket ${p.manifest.name} ${p.manifest.version} dibuka: ${files.size} file${cs}.` + (fixedMotions.length ? ` Gerakan dari Mod Studio lama diperbaiki (${fixedMotions.length} file); ekspor lagi.` : ''));
       await refreshAfterPackage();
     } catch (err) { toastErr(err, 'Paket tidak bisa dibuka'); } finally { done(); summaries(); }
   };

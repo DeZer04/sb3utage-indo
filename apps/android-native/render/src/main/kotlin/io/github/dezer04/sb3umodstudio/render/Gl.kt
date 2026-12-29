@@ -52,8 +52,9 @@ object Gl {
     }
 
     /** an RGBA8 texture, mipmapped when both sides are powers of two (as three.js's makeTexture) */
-    fun texture(rgba: ByteArray, w: Int, h: Int): Int {
-        val t = IntArray(1); GLES30.glGenTextures(1, t, 0)
+    /** into: a texture that gets this picture instead of the one it has (0: a new one) */
+    fun texture(rgba: ByteArray, w: Int, h: Int, into: Int = 0): Int {
+        val t = intArrayOf(into); if (into == 0) GLES30.glGenTextures(1, t, 0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, t[0])
         GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
         GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, w, h, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, ByteBuffer.wrap(rgba))

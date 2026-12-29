@@ -11,6 +11,7 @@ import { parseRmd, parseWrapper } from '../../docs/modstudio/js/rmd.js';
 import { splitIslands } from '../../docs/modstudio/js/mdl0edit.js';
 import { uvIslands } from '../../docs/modstudio/js/paint.js';
 import { be16, be32, s32, cstr, latin1 } from '../../docs/modstudio/js/bin.js';
+import { checkMember } from '../../docs/modstudio/js/verify.js';
 
 const [root] = process.argv.slice(2);
 let fails = 0;
@@ -69,7 +70,10 @@ for (const [pl, f, objPick] of cases) {
   ok(d2.length === 1 && d2[0].mat === r.materialIndex && d2[0].xlu === draw.xlu, tag + ': the new object draws with the clone');
   const nm = m2.materials.find(m => m.index === r.materialIndex);
   ok(nm && nm.layers.some(l => l.tex === newTex), tag + ': the clone samples the new texture');
+  const found = []; checkMember(TYPES.RMD, r.data, rm.data, (level, code) => { if (level !== 'info') found.push(code); });
+  ok(!found.length, tag + `: the studio's check finds ${found}`);
   const bad = dictsOk(r.data, []);
+  ok(be32(r.data, 8) === m2.materials.length && [[0x28, false], [0x2C, true]].every(([at, xlu]) => be32(r.data, at) === m2.draws.filter(d => !!d.xlu === xlu).length), tag + ': the header counts its materials and draws');
   ok(!bad, tag + ': dictionaries ' + (bad || 'ok'));
   ok(parseWrapper(r.data).texPaths.includes(dir + newTex), tag + ': texture path added');
   console.log('checked', tag, `→ ${r.object} (material ${r.material}), ${rm.data.length} → ${r.data.length} bytes`);

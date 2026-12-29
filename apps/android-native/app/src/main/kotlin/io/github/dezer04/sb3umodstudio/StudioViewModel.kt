@@ -42,6 +42,7 @@ import io.github.dezer04.sb3umodstudio.core.studio.ModelEntry
 import io.github.dezer04.sb3umodstudio.core.studio.MotionSet
 import io.github.dezer04.sb3umodstudio.core.studio.OpenedModel
 import io.github.dezer04.sb3umodstudio.core.studio.Recolour
+import io.github.dezer04.sb3umodstudio.core.studio.SkillModels
 import io.github.dezer04.sb3umodstudio.core.studio.Region
 import io.github.dezer04.sb3umodstudio.core.studio.Studio
 import io.github.dezer04.sb3umodstudio.core.studio.TexDetail
@@ -50,6 +51,7 @@ import io.github.dezer04.sb3umodstudio.core.studio.TexSel
 import io.github.dezer04.sb3umodstudio.disc.DiscGame
 import io.github.dezer04.sb3umodstudio.render.Images
 import io.github.dezer04.sb3umodstudio.render.ModelView
+import io.github.dezer04.sb3umodstudio.fx.Efek
 import io.github.dezer04.sb3umodstudio.sound.Suara
 import io.github.dezer04.sb3umodstudio.sound.soundTrouble
 import io.github.dezer04.sb3umodstudio.ui.AllTexDetailUi
@@ -60,6 +62,13 @@ import io.github.dezer04.sb3umodstudio.ui.ImportUi
 import io.github.dezer04.sb3umodstudio.ui.LightUi
 import io.github.dezer04.sb3umodstudio.ui.MotionGroupUi
 import io.github.dezer04.sb3umodstudio.ui.ReportLine
+import io.github.dezer04.sb3umodstudio.ui.FxActions
+import io.github.dezer04.sb3umodstudio.ui.MakerActions
+import io.github.dezer04.sb3umodstudio.maker.Pembuat
+import io.github.dezer04.sb3umodstudio.core.CharModel
+import io.github.dezer04.sb3umodstudio.core.DraftStore
+import io.github.dezer04.sb3umodstudio.core.Motion
+import io.github.dezer04.sb3umodstudio.core.RmdModel
 import io.github.dezer04.sb3umodstudio.ui.Section
 import io.github.dezer04.sb3umodstudio.ui.SoundActions
 import io.github.dezer04.sb3umodstudio.ui.StudioActions
@@ -133,11 +142,16 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
         ui.smallScreenRam = maxView == 512
         // the base .patch chosen earlier (its Uri permission persisted)
         prefs.patchUri?.let { u -> viewModelScope.launch(worker) { try { setPatch(Uri.parse(u), prefs.patchName, quiet = true) } catch (e: Exception) { Log.w(TAG, "patch", e) } } }
+        ui.maker.shown = prefs.maker
         renderBaseTags()
     }
 
     // ---------------------------------------------------------------------------------------------- the Suara tab
     private var sheetBefore: String? = null
+    private fun roomy(on: Boolean) {
+        if (on) { if (sheetBefore == null) sheetBefore = ui.sheet; ui.sheet = "full" }
+        else sheetBefore?.let { if (ui.sheet == "full") ui.sheet = it; sheetBefore = null }
+    }
     private val suara: Suara = Suara(app, ui.snd, viewModelScope, object : Suara.Link {
         override val host get() = this@StudioViewModel.host
         override val studio get() = this@StudioViewModel.studio
@@ -148,14 +162,84 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
         override fun change(errPrefix: String, block: suspend () -> Unit) = op(onError = { toastErr(soundTrouble(it), errPrefix) }, block = block)
         override fun edited(what: String) { afterEditToast(what) }
         // sounds have nothing to do with the 3D view: the panel gets its height, and gives it back
-        override fun roomy(on: Boolean) {
-            if (on) { if (sheetBefore == null) sheetBefore = ui.sheet; ui.sheet = "full" }
-            else sheetBefore?.let { if (ui.sheet == "full") ui.sheet = it; sheetBefore = null }
-        }
+        override fun roomy(on: Boolean) = this@StudioViewModel.roomy(on)
     })
     override val sound: SoundActions get() = suara
+
+    // ---------------------------------------------------------------------------------------------- the Efek tab
+    private val efek: Efek = Efek(ui.fx, viewModelScope, object : Efek.Link {
+        override val studio get() = this@StudioViewModel.studio
+        override val char get() = this@StudioViewModel.char
+        override val worker get() = this@StudioViewModel.worker
+        override fun toast(text: String, err: Boolean) { this@StudioViewModel.toast(text, err) }
+        override fun op(busy: String, errPrefix: String, block: suspend () -> Unit) = this@StudioViewModel.op(busy, errPrefix, block = block)
+        override fun edited(what: String) { afterEditToast(what) }
+        override fun texture(name: String, arc: String) = openInAllTex(name, arc)
+        override fun roomy(on: Boolean) = this@StudioViewModel.roomy(on)
+    })
+    override val effects: FxActions get() = efek
+
+    // ---------------------------------------------------------------------------------------------- Buat Karakter
+    private val pembuat: Pembuat = Pembuat(ui.maker, viewModelScope, DraftStore(File(app.filesDir, "karakter")), object : Pembuat.Link {
+        override val game get() = this@StudioViewModel.studio?.game
+        override val worker get() = this@StudioViewModel.worker
+        override val stage get() = this@StudioViewModel.stage
+        override val maxView get() = this@StudioViewModel.maxView
+        override val author get() = ui.form.author
+        override fun toast(text: String, err: Boolean) { this@StudioViewModel.toast(text, err) }
+        override fun op(busy: String, errPrefix: String, block: suspend () -> Unit) = this@StudioViewModel.op(busy, errPrefix, block = block)
+        override fun progress(text: String) { this@StudioViewModel.progress(text) }
+        override fun ask(title: String, text: String, ok: String, onOk: () -> Unit) { ui.confirm = Confirm(title, text, ok, "Batal", onOk = onOk) }
+        override fun pick(mimes: Array<String>, busy: String, errPrefix: String, got: suspend (String, ByteArray) -> Unit) {
+            host?.openDocument(mimes) { u -> if (u != null) this@StudioViewModel.op(busy, errPrefix) {
+                val name = displayName(u); val bytes = (ctx.contentResolver.openInputStream(u) ?: throw java.io.IOException("file tidak bisa dibuka")).use { upTo(it, CharModel.FILE + 1) }
+                got(name, bytes)
+            } }
+        }
+        override fun save(name: String, mime: String, bytes: ByteArray, done: () -> Unit) { this@StudioViewModel.save(name, mime, bytes, after = done) }
+        override fun switched(on: Boolean) { prefs.maker = on; if (!on && ui.section == Section.MAKER) go(if (studio != null) Section.CHARS else Section.START) }
+    })
+    override val maker: MakerActions get() = pembuat
+    /** no more than n bytes of a file: one that is far too large is not read into the memory just to say so */
+    private fun upTo(s: java.io.InputStream, n: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream(); val b = ByteArray(1 shl 16)
+        while (out.size() < n) { val k = s.read(b, 0, minOf(b.size, n - out.size())); if (k < 0) break; out.write(b, 0, k) }
+        return out.toByteArray()
+    }
+    /** the 3D view while Buat Karakter has it; the Karakter tab gets it back with its model (giveBack) */
+    private var stageTaken = false
+    private val stage = object : Pembuat.Stage {
+        override fun show(m: RmdModel, tex: Map<String, Rgba>, idle: Motion?, fit: Boolean) {
+            stageTaken = true; renderer.debugMode = 0; renderer.showBones = false; renderer.playing = false
+            renderer.setModel(m, tex, fit = false); renderer.setMotion(idle)
+            if (fit) { renderer.fit(); renderer.back(1.12) }
+        }
+        override fun paint(name: String, t: Rgba) { if (stageTaken) renderer.updateTexture(name, t) }
+        override fun hold(list: List<Pair<RmdModel, Int>>, tex: Map<String, Rgba>) {
+            if (!stageTaken) return
+            renderer.removeAttachments()
+            for ((n, t) in tex) renderer.updateTexture(n, t)            // a picture it knows by name stays as it is otherwise: this one may have another colour now
+            for ((m, at) in list) renderer.addAttachment(m, tex, at)
+        }
+        override fun putDown() { if (stageTaken) renderer.removeAttachments() }
+        override fun move(m: Motion?, play: Boolean) { if (stageTaken) { renderer.setMotion(m); renderer.playing = play; view?.requestRender() } }
+        override fun back(f: Double) { if (stageTaken) renderer.back(f) }
+        override suspend fun photo(): Rgba? { val d = CompletableDeferred<Rgba?>(); renderer.photo(1100) { d.complete(it) }; return withTimeoutOrNull(4000) { d.await() } }
+    }
+    private fun giveBack() {
+        if (!stageTaken) return
+        stageTaken = false; renderer.playing = false; renderer.debugMode = ui.debugMode; renderer.showBones = ui.bones
+        val m = ui.model
+        if (opened == null || m == null) { renderer.clearModel(); return }
+        op("Membuka ${m.label}…", onError = { e -> main.post { ui.viewMsg = "Gagal membuka model: ${e.message}" } }) {
+            val om = opened ?: return@op; val name = sel?.ref?.name; val look = ui.recolour.takeIf { ui.region == Region.ALL }
+            loadModel(ModelEntry(om.path, om.rmd), keepTab = true); renderer.fit()
+            if (name != null) opened?.refs?.firstOrNull { it.name == name && it.path != null }?.let { selectTexNow(it.name); if (look != null) onMain { setRecolour(look) } }
+            if (importFile != null) importNow(rebuild = true)
+        }
+    }
     /** the app goes to the background */
-    fun away() = suara.leave()
+    fun away() { suara.leave(); if (ui.section == Section.MAKER) pembuat.leave() }
 
     // ---------------------------------------------------------------------------------------------- the 3D view
     private var view: ModelView? = null
@@ -163,7 +247,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
     fun viewer(): ModelView = view ?: ModelView(ctx) { x, y -> onTap(x, y) }.also { v ->
         view = v
         var queued = false
-        v.renderer.onFrame = { f -> if (!queued) { queued = true; main.post { queued = false; ui.frame = f.toFloat() } } }
+        v.renderer.onFrame = { f -> if (!queued) { queued = true; main.post { queued = false; if (!stageTaken) ui.frame = f.toFloat() } } }
         v.renderer.onError = { m -> toast("Galat tampilan 3D: $m", err = true) }
     }
     private val renderer get() = viewer().renderer
@@ -173,6 +257,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
     private var busyN = 0
     private fun busyStart(t: String): () -> Unit {
         busyN++; setBusy(t)
+        if (ui.statusErr) { ui.status = ""; ui.statusErr = false }       // the last try's error is not about this one
         return { if (--busyN <= 0) { busyN = 0; ui.busy = null; ui.startProgress = null } }
     }
     private fun setBusy(t: String) { if (ui.section == Section.START) ui.startProgress = t; ui.busy = t }
@@ -237,12 +322,16 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
         if (s != Section.START && studio == null) { toast("Buka file game dulu."); ui.section = Section.START; return }
         val from = ui.section
         viewModelScope.launch {
-            if (from == Section.CHARS && s != Section.CHARS) suara.leave()
-            if (from == Section.CHARS && s != Section.CHARS && opened != null) shootChar()
+            if (from == Section.CHARS && s != Section.CHARS) { suara.leave(); efek.leave() }
+            if (from == Section.CHARS && s != Section.CHARS && opened != null && !stageTaken) shootChar()
+            if (from == Section.MAKER && s != Section.MAKER) pembuat.leave()
+            if (s == Section.MAKER && from != s) { if (light != null) closeLight(); setDrag(false) }
             ui.section = s
             when (s) {
                 Section.ALLTEX -> enterAllTex()
                 Section.MOD -> enterMod()
+                Section.CHARS -> { giveBack(); if (ui.panelTab == "efek") efek.enter() }
+                Section.MAKER -> if (from != s) pembuat.enter()
                 else -> {}
             }
         }
@@ -270,17 +359,18 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
         }
     }
     override fun gotoHistory(n: Int) { val s = studio ?: return; op("Memperbarui tampilan…") { afterRestore(s.history.goto(n)) } }
-    override fun revert(path: String, row: ChangeRow?) { val s = studio ?: return; op { val t = s.revertChange(path, row); afterRestore(setOf(path)); toast(t) } }
+    override fun revert(path: String, row: ChangeRow?) { val s = studio ?: return; op { val t = s.revertChange(path, row); afterRestore(s.history.undo.lastOrNull()?.paths.orEmpty() + path); toast(t) } }
 
     /** the views after the edits changed under them (undo, redo, revert, an opened package) */
     private suspend fun afterRestore(paths: Set<String>) {
         checked = null
         val m = opened
-        if (m != null && (m.path in paths || m.refs.any { it.path in paths })) {
+        if (m != null && !stageTaken && (m.path in paths || m.refs.any { it.path in paths })) {
             val selName = sel?.ref?.name
             loadModel(ModelEntry(m.path, m.rmd), keepTab = true)
             if (selName != null) opened?.refs?.firstOrNull { it.name == selName && it.path != null }?.let { selectTexNow(it.name) }
         }
+        onMain { efek.refresh(paths) }
         allTex?.forget(paths)
         detail?.let { d -> if (d.arc in paths) atSelectNow(d.i) }
         onMain { for (i in ui.atThumbs.keys.toList()) { val a = allTex ?: break; if (a.arcOf(i) in paths) ui.atThumbs.remove(i) } }
@@ -312,7 +402,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
             try {
                 val g: Game = if (kind == "folder") SafFolderGame(ctx, u, label) else DiscGame.open(ctx, u, label)
                 try { g.validate() } catch (e: Exception) { g.close(); throw e }
-                onMain { suara.hidden(); suara.reset() }            // it reads the old game on threads of its own
+                onMain { suara.hidden(); suara.reset(); efek.hidden() }            // it reads the old game on threads of its own
                 studio?.game?.close()
                 val s = Studio(g); s.sound.keep = suara::keep; s.base = if (ui.baseUsePatch) basePatch else null
                 studio = s; allTex = AllTex(s)
@@ -329,8 +419,9 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
                     ui.check = null; ui.checkError = ""; ui.exportNote = null; ui.sent = null
                     ui.wepSlots = emptyList(); ui.wepReport = emptyList(); ui.atRows = IntArray(0); ui.atShown = 0; ui.atThumbs.clear(); ui.atDetail = null; ui.atCount = ""
                     ui.reopenName = label; ui.panelTab = "chars"; ui.sheet = "half"
+                    pembuat.reset(); stageTaken = false; renderer.debugMode = ui.debugMode; renderer.showBones = ui.bones
                     ui.section = Section.CHARS; ui.startProgress = null; ui.busy = null
-                    ui.snd.mods = emptyMap(); suara.hidden(); suara.reset()
+                    ui.snd.mods = emptyMap(); suara.hidden(); suara.reset(); efek.hidden(); efek.reset()
                 }
                 status("Game dibuka: ${g.displayName}.")
                 g.originalWarning?.let { toast(it, err = true) }
@@ -397,7 +488,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
         val s = studio ?: return
         val same = keepTab && opened?.path == m.path && opened?.rmd == m.rmd
         val wasMotion = ui.motionKey; val wasFrame = ui.frame.toDouble(); val wasPlaying = ui.playing; val wasWeapons = ui.weaponSel
-        Regex("/player/(pl\\d{3})/").find(m.path)?.let { val pl = it.groupValues[1]; if (char != pl) { char = pl; onMain { suara.charChanged() } } }
+        Chars.charOf(m.path)?.let { pl -> if (char != pl) { char = pl; onMain { suara.charChanged() }; if (ui.panelTab == "wep") refreshWeaponTab() } }
         val om = Chars.open(s, m.path, m.rmd, char, maxView)
         opened = om; sel = null
         renderer.setModel(om.model, om.texMap, fit = !same)
@@ -413,13 +504,13 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
             ui.weaponChoices = choices.map { it.value to it.label }; ui.weaponSel = weapons; ui.wepInfo = ""
             ui.motionGroups = groups; ui.motionKey = ""; ui.motionLabel = "Pose diam"; ui.playing = false; ui.frame = 0f; ui.frames = 1f
             if (!same) { ui.m3dResult = ""; ui.m3dPicked = "" }
-            if (!keepTab) { if (ui.panelTab == "suara") suara.hidden(); ui.panelTab = "tex"; ui.sheet = "half" }
+            if (!keepTab) { if (ui.panelTab == "suara") suara.hidden(); if (ui.panelTab == "efek") efek.hidden(); ui.panelTab = "tex"; ui.sheet = "half" }
         }
         renderer.setMotion(null); renderer.playing = false
         showWeaponsNow(weapons)
         val keys = groups.flatMap { it.items }.map { it.first }
         if (same) { if (wasMotion in keys) selectMotionNow(wasMotion, wasFrame, wasPlaying) }
-        else keys.firstOrNull()?.let { selectMotionNow(it) }
+        else if (m.path !in SkillModels.paths(Chars.charOf(m.path) ?: "")) keys.firstOrNull()?.let { selectMotionNow(it) }       // a skill's model stands still first, as on the web
         modelPanel()
     }
     private fun refsUi(s: Studio, om: OpenedModel) = om.refs.map { r ->
@@ -458,8 +549,10 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
     override fun showTab(tab: String) {
         if (tab != "m3d") { if (light != null) closeLight(); setImportMode(ui.impMode, false) }
         val was = ui.panelTab
+        // the tab one leaves gives the height back before the next one takes it
+        if (was != tab) { if (was == "suara") suara.hidden(); if (was == "efek") efek.hidden() }
         ui.panelTab = tab; if (ui.sheet == "peek") ui.sheet = "half"; if (tab == "wep") op { refreshWeaponTab() }
-        if (tab == "suara" && was != tab) suara.enter() else if (tab != "suara" && was == "suara") suara.hidden()
+        if (was != tab) { if (tab == "suara") suara.enter(); if (tab == "efek") efek.enter() }
     }
     override fun cycleSheet() { ui.sheet = when (ui.sheet) { "peek" -> "half"; "half" -> "full"; else -> "peek" } }
 
@@ -599,7 +692,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
 
     /** a tap on the model: its texture is selected; in a region mode the part / island / colour is picked */
     private fun onTap(x: Float, y: Float) {
-        if (opened == null) return
+        if (opened == null || stageTaken) return
         renderer.pick(x, y) { hit -> if (hit != null) main.post { op { onPick(hit) } } }
     }
     private suspend fun onPick(hit: Hit) {
@@ -670,7 +763,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
             // the pictures stay small enough for the phone: 1024 is the largest texture the import makes
             val imp = Model3d.readImport(name, bytes) { b -> shrink(Images.decode(b), 1024) }
             importFile = imp; importPng = null
-            val f = Model3d.startForm(om.model, imp, replace ?: ui.impForm.target.takeIf { ui.impForm.replace })
+            val f = Model3d.startForm(om.model, imp, replace ?: ui.impForm.target.takeIf { ui.impForm.replace && it != "*" && !Model3d.wholeBody(om.model, imp) })
             onMain { ui.impForm = f; ui.impPng = null; ui.impMode = "move"; ui.m3dResult = ""; if (ui.sheet == "peek") ui.sheet = "half" }
             setDrag(false)
             importNow(rebuild = true)
@@ -694,7 +787,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
             onMain {
                 ui.imp = ImportUi(chk.info, chk.warnings, chk.ok, imp.skinned, m.bones.mapIndexed { i, b -> i to b.name }, Model3d.materials(m), parts); ui.m3dBudget = budget
             }
-            renderer.setPreview(Model3d.preview(m, imp, f), Model3d.transform(imp, f))
+            renderer.setPreview(Model3d.preview(m, imp, f), Model3d.transform(imp, f), if (f.replace) f.target else null)
         } else renderer.movePreview(Model3d.transform(imp, f))
         renderer.previewLook(f.alphaTest, f.doubleSided)
     }
@@ -950,7 +1043,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
     }
     private suspend fun afterAtCommit(d: TexDetail, label: String) {
         checked = null
-        onMain { ui.atThumbs.remove(d.i) }
+        forgetThumbs(d)
         atSelectNow(d.i)
         afterEditToast(label)
     }
@@ -978,7 +1071,12 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
     }
     override fun atRevert() {
         val a = allTex ?: return; val d = detail ?: return
-        op { a.revert(d); checked = null; onMain { ui.atThumbs.remove(d.i) }; atSelectNow(d.i) }
+        op { a.revert(d); checked = null; forgetThumbs(d); atSelectNow(d.i) }
+    }
+    /** the small pictures of a changed texture and of its copies in the mod's other files, which followed it */
+    private suspend fun forgetThumbs(d: TexDetail) = onMain {
+        ui.atThumbs.remove(d.i)
+        for (i in ui.atThumbs.keys.toList()) { val a = allTex ?: break; if (a.nameOf(i) == d.name) ui.atThumbs.remove(i) }
     }
     override fun atCheckCopies() {
         val a = allTex ?: return; val d = detail ?: return
@@ -988,7 +1086,10 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
     /** X14: the selected character texture in Semua Tekstur, with "← Karakter" */
     override fun texInAllTex() {
         val T = sel ?: return
-        val name = T.ref.name; val arc = T.ref.path
+        openInAllTex(T.ref.name, T.ref.path)
+    }
+    /** a texture of an ARC in Tekstur, with the way back */
+    private fun openInAllTex(name: String, arc: String?) {
         ui.atBack = true
         go(Section.ALLTEX)
         op("Mengindeks semua tekstur di disc…") {
@@ -1149,13 +1250,13 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
 
     // ---------------------------------------------------------------------------------------------- files out
     /** a file the user saves (CreateDocument); the toast names it */
-    private fun save(name: String, mime: String, bytes: ByteArray, done: String = "$name disimpan.") = main.post {
+    private fun save(name: String, mime: String, bytes: ByteArray, done: String = "$name disimpan.", after: () -> Unit = {}) = main.post {
         val h = host ?: return@post
         h.createDocument(name, mime) { u ->
             if (u == null) return@createDocument
             op {
                 ctx.contentResolver.openOutputStream(u, "wt")!!.use { it.write(bytes) }
-                toast(done)
+                toast(done); onMain(after)
             }
         }
     }
@@ -1168,7 +1269,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app), StudioActions {
     }
 
     override fun onCleared() {
-        suara.finish()
+        suara.finish(); pembuat.finish()
         studio?.game?.close()
         worker.close()
     }

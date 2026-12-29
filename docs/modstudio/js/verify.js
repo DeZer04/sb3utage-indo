@@ -22,7 +22,7 @@ import { sha1Hex, sha256Hex, equalBytes, hex8 } from './bin.js';
 import { isDspw, dspwInfo, checkDspw, decodeDspw, readStrq, strqValues, streamName, streamPath, STRQ_TYPE } from './dspw.js';
 import { MUSIC_TABLES } from './soundlist.js';
 import { loudness16 } from './pcm.js';
-import { checkManifest, applyPackages } from './sb3umod.js';
+import { checkManifest, applyPackages, skinBase, discPiece, longNames, NAME_LETTERS, NAME_BREAKS, IDS_LETTERS, FORMAT_VERSION, ROSTER_DIR } from './sb3umod.js';
 import { vcdiffDecode } from './vcdiff.js';
 import { readLmt, decodeTrack } from './lmtdoc.js';
 import { parseTex, parsePlt, levelSize, FMT_NAME } from './tex.js';
@@ -32,6 +32,7 @@ import { parseLsp, LSP_TYPE } from './lsp.js';
 import { parseMcl, MCL_TYPE } from './mcl.js';
 import { parseMsg, parseFnt, MSG_T, FNT_T } from './captions.js';
 import { readEfl, readEco, readMef, readEan, ecoOf, mefOf, checkFx } from './fx.js';
+import { parseMoveset } from './moves.js';
 
 export const NAMES = { ...TYPE_NAMES, [LSP_TYPE]: 'LSP', [MCL_TYPE]: 'MCL', [MSG_T]: 'MSG', [FNT_T]: 'FNT' };
 /** the resource types of the original disc (the first 8 digits of a member's identity); another one has no loader */
@@ -631,6 +632,16 @@ function rulesOf(type, d) {
   return null;
 }
 const quiet = () => {};
+/** the names of the pictures in the model file that belongs to a scene file (plNNN_ev_face / _ev_hand) of the same character */
+function modelPictures(files, path) {
+  const m = /^(.*\/pl\d{3})_ev_(?:face|hand)(_2p)?\.arc$/.exec(path), d = m && files.get(`${m[1]}_model${m[2] || ''}.arc`);
+  try { return new Set(d ? Arc.parse(d).members.filter(x => x.type === TYPES.TEX).map(x => x.name) : []); } catch { return new Set(); }
+}
+/** the general the character is made from whose folder holds `path` */
+const baseOf = (man, path) => { const c = (man.characters || []).find(x => path.startsWith(`${ROSTER_DIR}${man.id}/${x.id}/`)); return c ? c.base : -1; };
+const textOf = d => Array.from(d, c => String.fromCharCode(c)).join('');
+/** a moveset file that only names the partner who comes along: default_ally = 0..108 (the game's list of partners) */
+const onlyPartner = d => { const l = textOf(d).split(/\r?\n/).filter(x => x.trim() && !/^\s*#/.test(x)); const m = l.length === 1 && /^\s*default_ally\s*=\s*(\d{1,3})\s*$/.exec(l[0]); return !!m && +m[1] < 109; };
 const magicOf = d => Array.from(d.subarray(0, 4), c => (c > 32 && c < 127 ? String.fromCharCode(c) : c ? '?' : '')).join('') || '-';
 
 /**
@@ -663,8 +674,11 @@ const label = m => `${m.name} (${typeName(m.type)})`;
  * The merged ARC against the original one. info: Map(key -> checkMember's info) of the changed members.
  * folder: the unpacked size of the largest original ARC in the same folder (0 = unknown).
  * shared: names of battle.arc, where effects find what their own ARC lacks (null = unknown, effects not checked).
+ * own: a file of an extra character, as the set of the pictures in his model file: his scene hands and head take them from there, as
+ * the game's own hands take the general's. Its battle files don't share the game's heap: together they may take 11,500 KB, a general of
+ * the disc takes 3,939 to 4,366 KB (heap_size.py of the project), so one file may well be a few hundred KB bigger.
  */
-export function checkArc(arc, orig, info, folder, add, shared = null) {
+export function checkArc(arc, orig, info, folder, add, shared = null, own = null) {
   const seen = new Set();
   let total = 0;
   for (const m of arc.members) {
@@ -680,9 +694,9 @@ export function checkArc(arc, orig, info, folder, add, shared = null) {
   for (const m of orig ? orig.members : []) if (!seen.has(m.key)) add('risk', 'DIHAPUS', 'Member asli dihapus. Game crash bila masih memintanya.', label(m));
   const first = orig ? orig.members.reduce((s, m) => s + m.size, 0) : 0;
   if (orig && total > first) {
-    const most = Math.max(first, folder || 0);
-    if (total > 1.1 * most) add('risk', 'BESAR', `Setelah dibuka ${mb(total)}, aslinya ${mb(first)}, yang terbesar di folder ini ${mb(most)}. Memori game bisa habis.`);
-    else if (total > 1.25 * first) add('info', 'BESAR', `Setelah dibuka ${mb(total)}, aslinya ${mb(first)} (yang terbesar di folder ini ${mb(most)}).`);
+    const most = own ? first + (2 << 20) : Math.max(first, folder || 0);
+    if (own ? total > most : total > 1.1 * most) add('risk', 'BESAR', `Setelah dibuka ${mb(total)}, aslinya ${mb(first)}, ${own ? 'paling banyak' : 'yang terbesar di folder ini'} ${mb(most)}. Memori game bisa habis.`);
+    else if (total > 1.25 * first) add('info', 'BESAR', `Setelah dibuka ${mb(total)}, aslinya ${mb(first)} (${own ? 'paling banyak' : 'yang terbesar di folder ini'} ${mb(most)}).`);
   }
   // a character's effects: every one in the list there, every call and motion naming one that exists, pictures along
   const lists = shared ? arc.members.filter(m => m.type === TYPES.ECO && /^effect\\xls\\efl_pl\d{3}$/i.test(m.name)) : [];
@@ -703,7 +717,7 @@ export function checkArc(arc, orig, info, folder, add, shared = null) {
       const om = orig && orig.get(m.name, m.type);
       const old = new Set(om ? checkRmd(om.data, quiet).texPaths : []);
       for (const p of c.info.texPaths) {
-        if (has(p, TYPES.TEX)) continue;
+        if (has(p, TYPES.TEX) || (own && own.has(p))) continue;
         if (old.has(p) && !(orig.get(p, TYPES.TEX))) continue;            // the original model also takes it from another ARC
         add('risk', 'TEKSTUR_HILANG', `Tekstur ${p} dipakai model ini, tapi tidak ada di file yang sama.`, label(m));
       }
@@ -786,12 +800,15 @@ export function checkPicture(name, d, add) {
 
 // ------------------------------------------------------------------------------------------------ the package
 /** the package itself is broken: the app refuses it, so nothing reaches the game */
-const PACKAGE = /^(PAKET|PAKET_JALUR|MANIFEST|PATCH_RUSAK|HASIL_BEDA|DITOLAK|BEDA_ASLI|TIDAK_ADA)$/;
+const PACKAGE = /^(PAKET|PAKET_JALUR|FORMAT_BARU|MANIFEST|PATCH_RUSAK|HASIL_BEDA|SALINAN_BEDA|DITOLAK|BEDA_ASLI|TIDAK_ADA)$/;
 /** what a finding means and what to do about it, without technical words: [codes, what, todo] */
 const PLAIN = [
   [/^BEDA_ASLI$/, 'Mod dibuat dari game yang sudah dipatch.', 'Buat ulang dari game asli Jepang.', 'crash'],
   [/^BEDA_ASLI$/, 'File game yang kamu buka bukan yang asli.', 'Pilih RVZ/ISO asli Jepang, lalu periksa lagi.', 'risk'],
   [/^BUTUH_GAME$/, 'Isi mod belum dibandingkan dengan game.', 'Pilih file game untuk cek lengkap.'],
+  [/^FORMAT_BARU$/, 'File mod ini memakai format yang lebih baru dari pemeriksa ini.', 'Perbarui Mod Studio, lalu periksa lagi. Filenya sendiri belum tentu salah.'],
+  [/^JALUR_PANJANG$/, 'Kode mod dan karakternya terlalu panjang. Game bisa macet di loading.', 'Pendekkan ID mod dan ID karakternya (berdua paling banyak 21 huruf), lalu ekspor lagi. Levelnya di game mulai dari awal.', 'crash'],
+  [/^JALUR_PANJANG$/, 'Kode mod dan karakternya terlalu panjang, jadi sebagian filenya tidak pernah dilepas dari memori.', 'Kalau mod ini belum dibagikan, pendekkan ID mod dan ID karakternya.'],
   [PACKAGE, 'File mod rusak atau tidak lengkap.', 'Ekspor ulang dari Mod Studio, lalu kirim lagi.'],
   [/^RMD_JUMLAH_GAMBAR$/, 'Model punya bagian tambahan yang tidak muat di memori game.', 'Mod ini dibuat dengan Mod Studio lama. Buat ulang aksesorinya di Mod Studio terbaru, lalu ekspor lagi.', 'crash'],
   [/^RMD_(TULANG|BAGIAN)_HILANG$/, 'Ada tulang atau bagian model asli yang hilang.', 'Coba serangan, ganti senjata, dan cutscene karakter ini.'],
@@ -843,7 +860,7 @@ export function answerOf(res) {
   const real = hard.filter(f => !PACKAGE.test(f.code)), codes = new Set(heavy.map(f => f.code));
   const level = real.length ? 'crash' : heavy.length ? 'risk' : 'ok';
   const text = real.length ? 'Ada data rusak yang bisa menghentikan game.'
-    : hard.length ? 'File mod ini tidak bisa dipasang.'
+    : hard.length ? (codes.has('FORMAT_BARU') ? 'File mod ini belum bisa diperiksa di sini.' : 'File mod ini tidak bisa dipasang.')
       : codes.size === 1 && codes.has('BUTUH_GAME') ? 'Filenya utuh, tapi isinya baru bisa dicek penuh dengan file game.'
         : codes.has('BEDA_ASLI') ? 'File game yang dipakai bukan yang asli, jadi belum semua bisa dicek.'
           : heavy.length ? 'Tidak ada yang pasti membuat crash, tapi coba dulu di game.' : 'Tidak ditemukan penyebab crash yang dikenal.';
@@ -902,10 +919,19 @@ export async function verifyPackage(bytes, game, { onProgress = quiet, onFinding
   for (const k of ['id', 'name', 'version', 'author']) res[k] = String(man[k] === undefined ? '' : man[k]).slice(0, 200);
   onStart(res);
   let errs;
+  // a format this studio doesn't know: said as it is, and nothing else is judged by rules that may be old
+  if (Number.isInteger(man.format_version) && man.format_version > FORMAT_VERSION) {
+    put('crash', 'FORMAT_BARU', `Paket ini memakai format ${man.format_version}. Pemeriksa ini mengenal format 1 sampai ${FORMAT_VERSION}.`);
+    return finish();
+  }
   try { errs = checkManifest(man, new Set(Object.keys(zf))); } catch (e) { errs = [why(e)]; }
+  errs = errs.filter(e => !/: (member .* tercantum dua kali|nama member kosong atau terlalu panjang)$/.test(e));      // said below, member by member
   const blank = errs.filter(e => /^(name|version|author) kosong$/.test(e));           // the data can still be checked
   for (const e of errs.slice(0, 20)) put(blank.includes(e) ? 'risk' : 'crash', 'MANIFEST', `mod.json: ${e}.`);
   if (errs.length > blank.length) return finish();
+  // the game's own room for a file's name; 64 letters end on a byte that is 0 anyway
+  const long = longNames(man).filter(n => n.letters > NAME_LETTERS + 1), most = long[0];
+  if (most) put(most.letters >= NAME_BREAKS ? 'crash' : 'risk', 'JALUR_PANJANG', `Nama ${long.length} file terlalu panjang untuk game: sampai ${most.letters} huruf, paling banyak ${NAME_LETTERS}. ID mod dan ID karakter bersama-sama paling banyak ${IDS_LETTERS} huruf.`, short(most.path));
   if ((man.requires || []).length) put('info', 'BUTUH_MOD', `Butuh mod lain (${man.requires.join(', ')}). Yang diperiksa hanya mod ini sendiri.`);
 
   // ---- every op against the original disc (without a game: what the package itself shows)
@@ -917,6 +943,7 @@ export async function verifyPackage(bytes, game, { onProgress = quiet, onFinding
   const cache = new Map();                         // content -> [findings, info]: copies of a member are checked once
   const arcs = new Map(), changed = new Map(), soundsIn = new Map();
   let failed = false;
+  const pieces = new Map();                        // the disc files that `copy` names
   const op = async (o, src, where) => {
     if (!(Number.isInteger(o.dst_size) && o.dst_size >= 0) && o.op !== 'remove') { put('crash', 'MANIFEST', 'Ukuran hasil di mod.json salah.', where); return null; }
     if (!game && o.op !== 'add') {
@@ -931,6 +958,14 @@ export async function verifyPackage(bytes, game, { onProgress = quiet, onFinding
       }
     }
     if (o.op === 'remove') return { data: null };
+    if (o.copy) {                                  // a piece of the player's disc under another name
+      if (!game) { res.needGame = true; return { data: null }; }
+      const c = o.copy, d = await discPiece(game, c, pieces);
+      if (d && d.length === o.dst_size && await sha1Hex(d) === o.dst_sha1) return { data: d, disc: true };
+      if (game.original) put('crash', 'SALINAN_BEDA', `Mod ini memakai bagian game ${short(c.path)} › ${c.member}, tapi di disc asli tidak ada atau berbeda; aplikasi akan menolaknya.`, where);
+      else put('risk', 'BEDA_ASLI', 'File di game yang kamu buka berbeda dari yang dipakai pembuat mod. Buka disc asli (RVZ/ISO) untuk memastikan; bagian ini belum diperiksa.', where);
+      return null;
+    }
     if (o.dst_size > LIMITS.member) { put('crash', 'UKURAN', `Hasilnya ${mb(o.dst_size)}, terlalu besar untuk memori Wii.`, where); return null; }
     if (!game && o.op === 'patch') { const e = form(o); if (e) put('crash', 'PATCH_RUSAK', `Data selisihnya rusak: ${e}`, where); return e ? null : { data: null }; }
     let data;
@@ -953,7 +988,8 @@ export async function verifyPackage(bytes, game, { onProgress = quiet, onFinding
     return c.info;
   };
   for (const f of man.files) {
-    const where = short(f.path), od = game ? await game.read(f.path) : null;
+    // an extra character's copy of its general's file (`from`): measured against the file it is made from
+    const where = short(f.path), od = game ? await game.read(f.from || f.path) : null;
     checked.files++;
     onProgress(where);
     if (game && Number.isInteger(f.orig_size) && f.orig_size >= 0 && (!od || od.length !== f.orig_size)) {
@@ -981,7 +1017,8 @@ export async function verifyPackage(bytes, game, { onProgress = quiet, onFinding
         if (!r) { failed = true; continue; }
         if (!r.data) continue;
         if (!GAME_TYPES.has(type) && !om) put('risk', 'JENIS_ASING', 'Jenis ini tidak dipakai di game mana pun di disc asli; game mungkin tidak bisa memuatnya.', w);
-        info.set(k, await look(type, o.member, r.data, om && om.data, w));
+        // a piece of the disc is the game's own work: measured against itself
+        info.set(k, await look(type, o.member, r.data, r.disc ? r.data : om && om.data, w));
       }
     } else {
       const r = await op(f, f.op === 'add' ? null : od, where);
@@ -1009,6 +1046,8 @@ export async function verifyPackage(bytes, game, { onProgress = quiet, onFinding
           checked.members++; checked.byType.suara = (checked.byType.suara || 0) + 1;
           continue;
         }
+        // a character's file with its partner and its mixed skills, every line as the character creator writes it; any other moveset has no reader here
+        if (/\/moveset\.toml$/.test(f.path) && f.path.startsWith(ROSTER_DIR) && (onlyPartner(r.data) || parseMoveset(textOf(r.data), baseOf(man, f.path)))) { checked.members++; checked.byType.toml = (checked.byType.toml || 0) + 1; continue; }
         if (ext === 'tex') await look(TYPES.TEX, where, r.data, od, where);
         else await look(0, where, r.data, od, where);
         unknown.delete('00000000');
@@ -1064,7 +1103,8 @@ export async function verifyPackage(bytes, game, { onProgress = quiet, onFinding
     onProgress('Menggabungkan dengan file asli');
     let out = null;
     try {
-      out = await applyPackages(game, [{ manifest: { ...man, requires: [], conflicts: [], bases: {} }, files: zf }]);
+      const lower = await skinBase(game, man);          // a skin goes onto the character it changes
+      out = await applyPackages(game, [...lower, { manifest: { ...man, requires: lower.map(p => p.manifest.id), conflicts: [], bases: {} }, files: zf }]);
       if (out.refused.length) { put('crash', 'DITOLAK', `Mod ditolak saat dipasang: ${out.refused[0][1]}.`); out = null; }
     } catch (e) { put('crash', 'DITOLAK', `Mod tidak bisa dipasang: ${why(e)}.`); }
     if (out) await checkSoundLists(out.files);
@@ -1085,7 +1125,7 @@ export async function verifyPackage(bytes, game, { onProgress = quiet, onFinding
       }
       if (!shared && arc.members.some(m => m.type === TYPES.ECO)) { const p = 'nativeWii/rom/battle.arc', h = await game.heads([p]); if (h[p]) shared = new Set(h[p].map(r => r[0])); }
       await checkTables(arc, oa, path, where);
-      checkArc(arc, oa, changed.get(path), largest.get(dir) || 0, (l, c, t, m) => put(l, c, t, m ? `${where} › ${m}` : where, m || where), shared);
+      checkArc(arc, oa, changed.get(path), largest.get(dir) || 0, (l, c, t, m) => put(l, c, t, m ? `${where} › ${m}` : where, m || where), shared, path.startsWith(ROSTER_DIR) ? modelPictures(out.files, path) : null);
     }
   }
 

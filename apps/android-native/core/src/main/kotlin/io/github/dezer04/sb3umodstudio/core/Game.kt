@@ -29,9 +29,18 @@ abstract class Game {
     private var cacheBytes = 0L
     var cacheLimit = 48L shl 20
 
-    fun has(path: String) = sizes.containsKey(path)
+    private val aliases = java.util.concurrent.ConcurrentHashMap<String, String>()
+    /** `path` reads as the disc file `from` (a made character's working copy of its general's file, nativeWii/roster/...); onDisc and sizes don't know it */
+    fun alias(path: String, from: String) { aliases[path] = from }
+    fun dropAliases(prefix: String) { aliases.keys.removeAll { it.startsWith(prefix) } }
+    fun source(path: String): String = aliases[path] ?: path
+    /** a file the disc itself has (not a character's working copy) */
+    fun onDisc(path: String) = sizes.containsKey(path) || (!aliases.containsKey(path) && read(path) != null)
 
-    @Synchronized fun read(path: String): ByteArray? {
+    fun has(path: String) = sizes.containsKey(path) || aliases.containsKey(path)
+
+    @Synchronized fun read(path0: String): ByteArray? {
+        val path = source(path0)
         cache[path]?.let { return it }
         val v = readRaw(path) ?: return null
         if (path.startsWith(SOUND_DIR)) return v              // songs of 10 MB would push every ARC out
@@ -43,7 +52,8 @@ abstract class Game {
     }
 
     /** an ARC's entry table only: [name, type, size] rows, or null when it is not an ARC */
-    open fun head(path: String): List<HeadRow>? {
+    open fun head(path0: String): List<HeadRow>? {
+        val path = source(path0)
         val h = readRange(path, 0, 8) ?: return null
         if (h.size < 8 || !Arc.isArc(h)) return null
         val cnt = h.be16(6)
@@ -68,7 +78,7 @@ abstract class Game {
     fun list(dir: String): List<Pair<String, Boolean>> {
         val pre = dir.trimEnd('/') + "/"
         val seen = LinkedHashMap<String, Boolean>()
-        for (p in sizes.keys) {
+        for (p in if (aliases.isEmpty()) sizes.keys else sizes.keys + aliases.keys.sorted()) {
             if (!p.startsWith(pre)) continue
             val rest = p.substring(pre.length); val i = rest.indexOf('/')
             val name = if (i < 0) rest else rest.substring(0, i)

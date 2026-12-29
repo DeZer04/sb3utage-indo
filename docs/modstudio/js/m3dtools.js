@@ -14,6 +14,9 @@ import { Lighten, loadSimplifier, heavyFrom, cornersOf, cornersMany } from './m3
 import { Sculpt } from './sculpt.js';
 import { WeightPaint, rounded, STEP } from './weights.js';
 import { BODY, SIDED } from './anim.js';
+import { ROSTER_DIR } from './sb3umod.js';
+import { ownerOf } from './skillmodels.js';
+import { isWorkPath } from './roster.js';
 import { BrushInput, BrushRing, Marks, rayAt, sides } from './brush.js';
 import { esc, icon } from './shell.js';
 
@@ -41,7 +44,7 @@ export function initTools(ctx) {
     const v = S.view;
     await record(label, async () => {
       const was = await bytesNow(), paths = [v.path];
-      for (const [p, a] of S.edits) { const m = p !== v.path && a.get(v.rmd, TYPES.RMD); if (m && equalBytes(m.data, was)) paths.push(p); }
+      for (const [p, a] of S.edits) { const m = p !== v.path && ownerOf(p) === ownerOf(v.path) && a.get(v.rmd, TYPES.RMD); if (m && equalBytes(m.data, was)) paths.push(p); }
       for (const p of paths) {
         if (!S.edits.has(p)) S.edits.set(p, Arc.parse(await S.game.read(p)));
         S.edits.get(p).get(v.rmd, TYPES.RMD).setData(bytes);
@@ -250,6 +253,8 @@ export function initTools(ctx) {
   function fingers(on) { S.viewer.controls.touches.TWO = on ? THREE.TOUCH.DOLLY_ROTATE : THREE.TOUCH.DOLLY_PAN; }
   /** writes go one after the other, in the order of the strokes */
   let queue = Promise.resolve();
+  /** another mod's character (a skin): what isn't edited stays in its place, so the mod carries only the difference */
+  const skin = () => ({ keep: S.view.path.startsWith(ROSTER_DIR) && !isWorkPath(S.view.path) });
   function commit(label, note, bytes) {
     T.writing = true;
     queue = queue.then(() => putModel(label, note, bytes)).catch(e => toastErr(e, 'Perubahan tidak masuk ke mod')).finally(() => { T.writing = false; });
@@ -329,7 +334,7 @@ export function initTools(ctx) {
         if (E.kind === 'cut') { cutPanel(); return; }
         if (!s.changed.size) return;
         s.changed.clear();
-        commit(`${BRUSH[E.kind]}: ${short(S.view.rmd)}`, 'bentuknya diedit', s.bytes());
+        commit(`${BRUSH[E.kind]}: ${short(S.view.rmd)}`, 'bentuknya diedit', s.bytes(skin()));
       },
       cancel() { sculpted(E.s.cancel()); B.ring.show(null); if (E.kind === 'cut') { drawMarks(); cutPanel(); } },
     },
@@ -451,7 +456,7 @@ export function initTools(ctx) {
         const p = K.p;
         if (K.kind === 'pick' || !p.changed.size) return;
         p.changed.clear();
-        commit(`Bobot ${WBRUSH[K.kind].toLowerCase()}${K.kind === 'smooth' ? '' : ' ' + K.name}: ${short(S.view.rmd)}`, 'bobot tulangnya dicat', p.bytes());
+        commit(`Bobot ${WBRUSH[K.kind].toLowerCase()}${K.kind === 'smooth' ? '' : ' ' + K.name}: ${short(S.view.rmd)}`, 'bobot tulangnya dicat', p.bytes(skin()));
       },
       cancel() { S.viewer.playing = K.play; showWeights(K.p.cancel()); B.ring.show(null); },
     },

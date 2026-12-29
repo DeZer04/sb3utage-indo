@@ -68,11 +68,12 @@ object Model3d {
 
     /**
      * new bytes of the open model into the mod, one undo step. Other files of the mod that hold the very same model (the
-     * second costume's file, a stage's copy) get it too. The game's own copies follow when the mod is exported.
+     * second costume's file, a stage's copy) get it too, but never an extra character's for its base's or the other way
+     * round (Studio.owner). The game's own copies follow when the mod is exported.
      */
     fun putModel(s: Studio, path: String, rmd: String, label: String, note: String, bytes: ByteArray) = s.record(label) {
         val was = bytesNow(s, path, rmd); val paths = arrayListOf(path)
-        for ((p, a) in s.edits) if (p != path) { val m = a.get(rmd, ArcTypes.RMD); if (m != null && m.data.contentEquals(was)) paths.add(p) }
+        for ((p, a) in s.edits) if (p != path && Studio.owner(p) == Studio.owner(path)) { val m = a.get(rmd, ArcTypes.RMD); if (m != null && m.data.contentEquals(was)) paths.add(p) }
         for (p in paths) {
             s.edits.getOrPut(p) { s.origArc(p) }.get(rmd, ArcTypes.RMD)!!.setData(bytes)
             addNote(s, p, rmd, note, once = true)
@@ -84,13 +85,14 @@ object Model3d {
      * a copy: when it fails, the mod is as it was.
      */
     fun <T> editModel(s: Studio, path: String, rmd: String, label: String, note: String, fn: (Mdl0Doc, Arc) -> T): T = s.record(label) {
-        val now = s.getArc(path); val arc = Arc(now.version, now.members.mapTo(ArrayList()) { it.snapshot() })
+        val now = s.getArc(path); val arc = now.snapshot()
         val m = arc.get(rmd, ArcTypes.RMD) ?: throw IllegalArgumentException("Member tidak ditemukan: $rmd")
         val doc = Mdl0Docs.readModel(m.data)
         val r = fn(doc, arc)
         m.setData(Mdl0Docs.writeModel(doc))
         s.edits[path] = arc
         addNote(s, path, rmd, note, once = false)
+        s.follow(path, now, note)
         r
     }
 
@@ -176,10 +178,26 @@ object Model3d {
     /** the materials an import can copy: those the model draws with */
     fun materials(m: RmdModel): List<String> { val drawn = m.draws.map { it.mat }.toHashSet(); return m.materials.filter { it.index in drawn }.map { it.name } }
 
-    /** the fields a fresh file starts with, for the open model */
+    /**
+     * Whether a file holds a whole body for this model and not an accessory: as tall as the model (a body without its head
+     * reaches about 0.9), and skinned to half of the joints the model's own meshes move with; least = how tall it must be,
+     * 0.7 for "could be one" (wholeBody of m3dmesh.js).
+     */
+    fun wholeBody(m: RmdModel, imp: ImportFile, least: Double = 0.95): Boolean {
+        if (m.objects.size < 2 || !imp.skinned || single(m)) return false
+        fun span(list: List<FloatArray>, u: Double): Double { var lo = 1e9; var hi = -1e9; for (p in list) for (i in 1 until p.size step 3) { val y = p[i] * u; if (y < lo) lo = y; if (y > hi) hi = y }; return hi - lo }
+        if (span(imp.prims.map { it.pos }, imp.unit) < least * span(m.objects.map { it.geometry.pos }, 1.0)) return false
+        val own = HashSet<String>(); val used = HashSet<String>()
+        for (o in m.objects) { val g = o.geometry; for (i in g.skinI.indices) if (g.skinW[i] > 0) own.add(m.bones[g.skinI[i]].name) }
+        for (p in imp.prims) { val j = p.joints ?: continue; val ix = p.jointIdx ?: continue; val w = p.weights ?: continue; for (i in ix.indices) if (w[i] > 0) j.getOrNull(ix[i])?.let { used.add(it) } }
+        return own.isNotEmpty() && used.count { it in own } >= 0.5 * own.size
+    }
+
+    /** the fields a fresh file starts with, for the open model; a whole body takes the place of every part, not of none */
     fun startForm(m: RmdModel, imp: ImportFile, replace: String? = null): ImportForm {
         val skin = imp.skinned && m.wrapper.joints > 1 && !single(m)
-        val f = ImportForm(replace = replace != null, target = replace ?: m.objects.firstOrNull()?.name ?: "", skin = skin, unit = imp.unit, material = materials(m).firstOrNull() ?: "")
+        val to = replace ?: if (wholeBody(m, imp)) "*" else null
+        val f = ImportForm(replace = to != null, target = to ?: m.objects.firstOrNull()?.name ?: "", skin = skin, unit = imp.unit, material = materials(m).firstOrNull() ?: "")
         return forTarget(m, f.copy(joint = guessJoint(m, imp, f.unit)))
     }
     /** replacing: the part's own material by default, and the bone it is drawn with (weapons: the bone the blade sits on) */
@@ -228,6 +246,8 @@ object Model3d {
         if (size > 400) add('e', "Ukurannya ${JsMath.roundI(size)} cm: terlalu besar untuk aksesori. Di Blender 1 unit = 1 meter = 100 cm game; mungkin skalanya salah (coba ubah \"Satuan file\").")
         else if (size < 1) add('e', "Ukurannya hanya ${jsFixed(size, 2)} cm: terlalu kecil. Mungkin file memakai satuan cm: pilih \"Satuan file\" = 1.")
         if (unknown.isNotEmpty()) add('w', "Tulang tidak dikenal model ini: ${unknown.take(6).joinToString(", ")}${if (unknown.size > 6) "…" else ""}. Titiknya dipasang ke tulang terdekat yang dikenal. Pakai nama tulang dari .glb hasil ekspor studio.")
+        if (!f.replace && wholeBody(m, imp, 0.7)) add('w', "File ini berisi badan utuh. Sebagai aksesori, badan itu menumpuk di atas karakter aslinya. Pilih \"Ganti bagian…\", lalu \"Semua bagian\".")
+        if (f.replace && f.target == "*" && wholeBody(m, imp)) add('i', "File ini berisi badan utuh, jadi semua bagian karakter diganti dengannya. Mau menumpuknya sebagai aksesori? Pilih \"Aksesori baru\".")
         if (over > 0) add('w', "${idNum(over)} titik punya lebih dari ${f.maxInf} pengaruh tulang: yang terkecil dibuang, sisanya dinormalkan.")
         if (noUV > 0) add('w', "$noUV mesh tanpa UV: teksturnya akan tampil satu warna. Buat UV di Blender (U › Smart UV Project).")
         if (noN > 0) add('i', "Normal tidak ada: dihitung otomatis.")

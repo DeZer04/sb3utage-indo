@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { zipSync, unzipSync, strToU8, strFromU8 } from '../../docs/modstudio/vendor/fflate-0.8.2/fflate.esm.js';
 import { Arc, Member, TYPES } from '../../docs/modstudio/js/arc.js';
 import { be16, be32, put16, put32, putf32, sha1Hex, hex8 } from '../../docs/modstudio/js/bin.js';
-import { buildPackage } from '../../docs/modstudio/js/sb3umod.js';
+import { buildPackage, FORMAT_VERSION } from '../../docs/modstudio/js/sb3umod.js';
 import { readModel, writeModel } from '../../docs/modstudio/js/mdl0doc.js';
 import { readDraws, writeDraws, addMesh, removeObject } from '../../docs/modstudio/js/mdl0build.js';
 import { readLmt, writeLmt } from '../../docs/modstudio/js/lmtdoc.js';
@@ -138,6 +138,14 @@ const find = (a, test) => a.members.find(m => test(m));
   await finds('a file the disc does not have', edit((z, m) => { m.files[0].path = PL + 'pl008_xx.arc'; }), 'crash', 'TIDAK_ADA');
   await finds('the same member twice', edit((z, m) => { m.files[0].members.push({ ...m.files[0].members[0] }); }), 'crash', 'GANDA');
   await finds('a result of 100 MB', edit((z, m) => { m.files[0].members[0].dst_size = 100 << 20; }), 'crash', 'UKURAN');
+  // the package's format: every one we know is read, a later one is refused as what it is and not as damaged
+  for (const v of [1, 2, 3, 4]) { const r = await verifyPackage(edit((z, m) => { m.format_version = v; }), game); ok(`format ${v} is read`, r.verdict === 'ok', list(r)); }
+  { const r = await verifyPackage(edit((z, m) => { m.format_version = FORMAT_VERSION + 1; m.files[0].members[0] = { member: 'x', op: 'later' }; }), game), a = answerOf(r);
+    ok('a later format is refused, with one clear sentence', r.verdict === 'crash' && r.findings.length === 1 && r.findings[0].code === 'FORMAT_BARU' && a.list.length === 1 && /format yang lebih baru/.test(a.list[0].what) && !/rusak/.test(a.text + a.list[0].what), list(r)); }
+  // an extra character: its new file starts as a copy (`from`) of its general's, and is measured against that one
+  const chara = from => edit((z, m) => { m.format_version = 2; m.characters = [{ id: 'uji', base: 8, names: { en: 'Uji' }, voice: 'base' }]; Object.assign(m.files[0], { from, path: 'nativeWii/roster/uji/uji/rom/player/pl008/pl008_model_2p.arc' }); });
+  { const r = await verifyPackage(chara(MODEL), game); ok("an extra character's copied file is measured against its general's", r.verdict === 'ok', list(r)); }
+  await finds("an extra character's copy of a file the disc does not have", chara(PL + 'pl008_xx.arc'), 'crash', 'TIDAK_ADA');
   await finds('unsafe file name', edit(z => { z['../x.txt'] = strToU8('x'); }), 'crash', 'PAKET_JALUR');
   const long = 'model\\' + 'a'.repeat(70), tex = copy(member(await arcOf(MODEL), TYPES.TEX));
   const half = await sha1Hex(tex.slice(0, tex.length >> 1)), sha = await sha1Hex(tex), added = name => edit((z, m) => { z['payload/0009.bin'] = tex; m.files[0].members.push({ member: name, type: hex8(TYPES.TEX), flags: 2, op: 'add', dst_size: tex.length, dst_sha1: sha, payload: 'payload/0009.bin' }); });

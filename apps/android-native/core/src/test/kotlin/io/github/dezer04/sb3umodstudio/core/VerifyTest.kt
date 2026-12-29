@@ -126,6 +126,18 @@ class VerifyTest {
         assertEquals(listOf("MACET" to "di sini"), slow.findings.map { it.code to it.where })
     }
 
+    /** the game stops at the loading screen when a file's name gets longer than it has room for (sb3umod.js longNames): the check says so, whoever made the package */
+    @Test fun longNamesOfExtraCharacters() {
+        fun run(mod: String, ch: String): VerifyResult {
+            val d = byteArrayOf(1); val man = jo("format" to "sb3umod", "format_version" to 2, "game" to "S3HJ08", "id" to mod, "name" to "Uji", "version" to "1.0", "author" to "uji",
+                "characters" to listOf(jo("id" to ch, "base" to 2, "costume" to 0, "names" to jo("en" to "Uji"), "voice" to "base", "unlock" to "always", "group" to "mod", "own_names" to true)),
+                "files" to listOf(jo("path" to "nativeWii/roster/$mod/$ch/rom/player/pl002/pl002_model_2p.arc", "kind" to "file", "op" to "add", "dst_size" to 1, "dst_sha1" to sha1Hex(d), "payload" to "payload/p.bin")))
+            return VerifyRun.run(Fflate.zip(listOf("mod.json" to Json.stringify(man, 1).toByteArray(Charsets.UTF_8), "payload/p.bin" to d).map { (n, b) -> Fflate.ZipEntry(n, b, 6, Sb3umod.MTIME) }), null)
+        }
+        assertTrue("JALUR_PANJANG" in run("sasuke-uchiha-2mp4", "sasuke_uchiha").findings.map { it.code })
+        assertTrue(run("sasuke-2mp4", "sasuke").findings.none { it.code == "JALUR_PANJANG" })
+    }
+
     @Test fun heavyModelsFromManifest() {
         fun m(member: String, src: Int, dst: Int, type: String = "58a15856") = jo("member" to member, "type" to type, "op" to "patch", "src_size" to src, "dst_size" to dst)
         fun got(vararg x: Any?) = Verify.heavyModels(jo("files" to listOf(jo("path" to "a.arc", "kind" to "arc", "members" to x.toList()), jo("path" to "b.bin", "kind" to "file", "op" to "add")))).joinToString("; ") { "${it.model} ${jsNum(it.times)} ${jsNum(it.ratio)}" }

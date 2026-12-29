@@ -4,7 +4,7 @@
 // game"); every edit is also kept as an image for the Dolphin HD texture pack (mode "paket tekstur HD").
 import { Arc, TYPES } from './arc.js';
 import { texRGBA, retextureKeep, retexturePalette, recolourPalette, FMT_NAME } from './tex.js';
-import { buildIndex, folderOf, CATEGORIES, categoryOf, groupOf } from './texindex.js';
+import { buildIndex, withAdded, folderOf, CATEGORIES, categoryOf, groupOf } from './texindex.js';
 import { dolphinName } from './dolphin.js';
 import { recolour, colourMask, rgbaToPngBlob, fileToRgba } from './paint.js';
 import { sha1Hex } from './bin.js';
@@ -32,7 +32,7 @@ export function initAllTex(ctx) {
     if (A.index) return;
     const done = busy('Mengindeks semua tekstur di disc…');
     try {
-      A.index = await buildIndex(S.game, (i, n) => busyText(`Mengindeks tabel ARC… ${i}/${n}`));
+      A.index = await withAdded(await buildIndex(S.game, (i, n) => busyText(`Mengindeks tabel ARC… ${i}/${n}`)), S.game);
       // categories (what the texture is) and their groups, once per index
       A.cat = new Uint8Array(A.index.count);
       A.catCount = new Map();
@@ -322,5 +322,14 @@ export function initAllTex(ctx) {
     pump();
     if (A.cur && paths.has(A.cur.arc) && !$('atDetail').hidden) await select(A.cur.i);
   }
-  return { open, close, focus, refresh, state: A };
+  /** a skin kit's textures are in the game now: the page on them, `path` = one of its files */
+  async function kitOpened(path) {
+    A.index = null; A.cur = null; A.arcCache.clear();
+    await go('alltex');
+    await open();
+    $('atCat').value = ''; $('atGroup').value = ''; $('atSize').value = ''; $('atSearch').value = '';
+    $('atFolder').value = folderOf(path);
+    filter();
+  }
+  return { open, close, focus, refresh, kitOpened, state: A };
 }

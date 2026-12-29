@@ -11,11 +11,14 @@ the web studio's Indonesian wording.
    history, base dialog, guide.
 2. 1.1.0-beta (12-24, stage 1): the core brought up to the web of 12-24 (commit d89754b4), Model 3D (M1-M9),
    Ringankan (L1), the mod check (D5) and Kirim ke Library (D10).
-3. **1.2.0-beta (this version)**: the **Suara** tab (voices, music, cutscene tracks: listen, replace, record, trim, volume,
+3. 1.2.0-beta: the **Suara** tab (voices, music, cutscene tracks: listen, replace, record, trim, volume,
    loop), asked for by the owner before the other stages; the core follows the web's 2888cb7f.
-4. Next: **Gerakan + Efek**; then **Edit bentuk + Kuas bobot**; then **Peta, Menu, Cutscene**.
+4. **1.3.0-beta (this version)**: the **Efek** tab (colours, layers, sizes, off, another character's effect in place of one), asked for
+   by the owner before Gerakan. 1.2.1 and 1.2.2 were fixes of the .glb import. Since 12-27 also the web's "Model jurus" group and
+   changes that reach every copy of a model (versionCode 131; 130 was a test APK).
+5. Next: **Gerakan**; then **Edit bentuk + Kuas bobot**; then **Peta, Menu, Cutscene**.
 
-The app hides what it does not have and says it once (start page and help): "Menyusul di aplikasi ini: Gerakan, Efek, Edit
+The app hides what it does not have and says it once (start page and help): "Menyusul di aplikasi ini: Gerakan, Edit
 bentuk, Kuas bobot, dan tekstur yang terlihat di Peta, Menu dan Cutscene. Semuanya sudah ada di Mod Studio versi web.",
 with a button to the web studio.
 
@@ -36,6 +39,8 @@ F:/gradle/gradle-8.10.2/bin/gradle --no-daemon :app:assembleRelease # APK (signi
 #   SB3Utage-Mod-Studio-<version>-android.apk (never ending in -android-arm64.apk: the game app's updater keys on it)
 # golden outputs from the web studio's JS (re-run when the JS or the chosen cases change):
 node golden/make_golden.mjs F:/utage/extracted/DATA/files [suite ...]
+# the packages of the web studio for SkillModelsTest.sameAsTheBrowser (tools/modstudio/serve.mjs has to run; Chrome):
+node ../../tools/modstudio/skill_packages.mjs <dir>  # then the core tests with -Dsb3u.webmods=<dir>
 # the simplifier for the PC tests of Ringankan (the same C++ as the app's libsb3ums_mesh.so; llvm-mingw of U3Wii-Android):
 sh disc/src/test/host/build_mesh_dll.sh      # -> disc/build/host/sb3ums_mesh.dll; without it LightTest / Model3dTest are skipped
 ```
@@ -108,7 +113,10 @@ sh disc/src/test/host/build_mesh_dll.sh      # -> disc/build/host/sb3ums_mesh.dl
 | split part / split UV islands | mdl0edit.js | Mdl0Edit.kt | mdl0edit (5) | ok |
 | import path (mergeImport, encodeTexture, applyImport) | m3dmesh.js | M3dMesh.kt | m3dmesh (3) | ok |
 | LMT document (read / write, old Mod Studio key codes repaired) | lmtdoc.js, lmtrepair.js | LmtDoc.kt | lmtdoc (45) | ok (the Gerakan panel's edits are not ported yet) |
-| effects: EFL / ECO / MEF / EAN readers, the check of a character's effects | fx.js | Fx.kt | fx (4), fxcopy (1: new effect files carried into the copies) | ok (edits not ported yet) |
+| effects: EFL / ECO / MEF / EAN readers, the check of a character's effects | fx.js | Fx.kt | fx (4), fxcopy (2: new effect files, and the models and pictures of a swapped effect, carried into the copies) | ok |
+| effects changed: colours, layers, element groups, sizes, another effect in place of one with its pictures, unused files dropped | fx.js | FxEdit.kt | fxedit (76: every effect of 4 characters) | ok (new calls for motions, importCall / setEffectEvents, come with Gerakan) |
+| an effect's still picture: what is drawn where, layers, main colours | fxpaint.js | FxPaint.kt (drawn by `:app` fx/FxCanvas.kt) | fxedit | ok ("bright", for single calls, comes with Gerakan) |
+| Efek panel's logic: a character's effects with their motions, every step into both files | effects.js | studio/Effects.kt | fxpanel (3 characters, 4 steps each) | ok |
 | indexed meshes, Ringankan (weld, simplify, heavy limits) | objmesh.js, m3dlight.js, vendor/meshoptimizer | ObjMesh.kt, M3dLight.kt, `:disc` libsb3ums_mesh | light (12) | ok (same triangles and bytes as the web's WASM) |
 | the mod check (members, ARCs, pictures, packages, answers) | verify.js, guard.js | Verify.kt, Guard.kt | verify (39: every member of 9 ARCs, 950 broken members, whole packages) | ok |
 | streamed sounds: DSPW read / encode / check, STRQ tables, names and groups | dspw.js, soundlist.js | Dspw.kt, SoundList.kt | suara (145: made-up sounds, every start of broken headers, the game's own files, the names of all 12,408 voice files + music + cutscenes) | ok |
@@ -194,7 +202,12 @@ IDs follow the inventory made from index.html, studio.js, panduan.html and the v
 | Q5 | The drawing with the marks Mulai / Akhir / Ulang dari, number fields, Buang hening, Volume, Samakan volume, loop, Haluskan, "sama dengan lagu asli", hints, size | ok* (core: ok) |
 | Q6 | Pakai di mod (progress, Batal), Kembalikan asli, undo / redo, rows in Perubahan | ok* (core: tested) |
 | G* | Gerakan (ganti gerak, sepaket, waktu, pose, .glb) | next |
-| E* | Efek | next |
+| E1 | Efek tab: a character's effects (own menu, starts with the one that is open), picture, motions, "diubah" | ok* (core: ok) |
+| E2 | Warna: Geser warna / Satu warna (8 colours, "Warna lain", white too), Jenuh / Terang / Pekat; the pictures follow; "Pakai untuk semua efek" | ok* (core: ok) |
+| E3 | One effect: big picture, Lihat kelompok, Pakai warna ini, Matikan / Nyalakan lagi, Kembalikan asli, Ukuran | ok* (core: ok) |
+| E4 | Per lapisan: colour, tampil | ok* (core: ok) |
+| E5 | Ganti dengan efek lain (any character, one group of it) | ok* (core: ok) |
+| E6 | Its own textures open in Tekstur, "← Karakter" comes back | ok* |
 
 ### 3. Semua Tekstur
 | ID | Feature | Status |
@@ -346,8 +359,20 @@ How it is built, and what was measured:
 - 2026-12-24: Kirim ke Library writes to Download/SB3Utage Mod Studio through MediaStore (Android 10+, no permission) and
   opens the site; the portal's /kreator/studio takes posts from the web studio only, so the file is picked by hand there.
 
-### Known gaps (1.2.0-beta)
-- Not in the app: Gerakan, Efek, Edit bentuk, Kuas bobot, Peta, Menu, Cutscene, the "Periksa mod" page for a file
+- 2026-12-26: Efek keeps its own character (a menu in the tab, because the list of characters is another tab here); after a change
+  the colour controls go back to rest, so the picture shows what the mod holds (the web keeps "Satu warna" on). Colours come
+  from presets or three strips and a code: Android has no colour field. The painter keeps at most 24 MB of textures.
+
+- 2026-12-27: Model jurus (studio/SkillModels.kt = js/skillmodels.js): a model belongs to the character its file lies with
+  (Chars.charOf), whichever list is open; a skill's model stands still until a motion is picked. Studio.follow carries a change to
+  the mod's other files that held the very same member; Studio.owner is the border (the game's own files, each extra character).
+- 2026-12-27: Pisahkan bagian left the material count (+0x08) and, for UV islands, the draw count (+0x28 / +0x2C) of the
+  rModel's header at the old numbers, and the copied material's GPU commands off their 32-byte line, on the web and here, up
+  to 1.2.0-beta: the mod check says "crash". Fixed in both.
+
+### Known gaps (1.3.0-beta)
+- Buat Karakter and packages with an extra character (format_version above 1): the web and Windows only.
+- Not in the app: Gerakan, Edit bentuk, Kuas bobot, Peta, Menu, Cutscene, the "Periksa mod" page for a file
   (verify.html), and Tes di game (Windows app only).
 - Suara: as on the web not yet: sound effects and short shouts (other formats), voice lines longer than the original, new
   extra sounds. Codecs, microphone, audio focus and Bluetooth delay are only known from the documentation (no device test).
@@ -394,10 +419,15 @@ How it is built, and what was measured:
    16. Musik: pick an MP3 of 3 to 5 minutes: how long "Membaca suara…" and "Menyimpan suara…" take; drag "Ulang dari",
        "Sambungan ulang"; Pakai di mod; Batal once in between.
    17. Export, install in the SB3Utage app, hear the voice line and the song (with its loop) in a stage.
+   18. Efek: the pictures appear within a few seconds and while scrolling; Satu warna, pick green, "Pakai untuk semua efek"; open
+       one effect, move Geser (how fast does the picture follow?), swap it for one of another character; export, see it in a stage.
+   19. Karakter > Matsu > Model jurus: the hawk and the boar open with their pictures, stand still, move with "Gerakan N";
+       recolour the hawk, export, open the package again, recolour once more: Perubahan shows it in every file that has the hawk;
+       see it in a stage as Matsu, and with Matsu as an opponent.
 2. After the device run: fix what it finds; R8 if the size matters.
 3. Later stages, in the owner's order (2026-12-24):
-   1. **Gerakan + Efek**: LmtDoc.kt and Fx.kt read and write already; to port: motionedit.js, animgltf.js, the edits of
-      fx.js (recolourEfl, setMasks, importEffect, dropUnused) and the two panels.
+   1. **Gerakan**: LmtDoc.kt, Fx.kt and FxEdit.kt read and write already; to port: motionedit.js, animgltf.js, the rest of
+      fx.js (setEffectEvents, importCall, addRecord, importEffect, carryEffects), callsOf / paintCall of effects.js and the panel.
    2. **Edit bentuk + Kuas bobot**: ObjMesh.kt (MeshEdit) is ported and golden-tested; to port: the brushes (sculpt,
       weights) and one-finger painting in ModelView.
    3. **Peta** (P*: MapViewer over core gl/MapBuild + MapCamera, touch fly controls, panels, "Dari Peta"), **Menu** (U*:
@@ -405,6 +435,23 @@ How it is built, and what was measured:
    Also open: keeping edits across process death (Studio.edits / notes / hd saved to filesDir).
 
 ## Session log
+- 2026-12-27 (session 9, branch release/modstudio-1.3.0 from 0b8a34fd): 1.3.0-beta as it is to be released, versionCode 131. The
+  models of the skills (SkillModels, from the web's skillmodels.js) with their own motions; a change reaches every copy of a
+  model (Sb3umod, Studio.follow), never across the game's and an extra character's; the 3D view and the weapon list follow the
+  character of the opened file when two lists are unfolded. Pisahkan bagian: counts and alignment (web too). New suite
+  skillflow (35 cases, five packages through open / change / save); SkillModelsTest.sameAsTheBrowser makes the web's own
+  packages (tools/modstudio/skill_packages.mjs) again: five of five byte for byte. Not run on a device.
+  Tests: core 70 (BasepatchTest needs the translation), app 86 (EfekFlowTest skipped without the game files), 0 failed.
+  Built on the laptop, packed and signed here (:app:packageRelease): 8917929 bytes,
+  sha256 5305f3fe7ff6918d7a45918516d061f5fc01564b046264e7a0cd8cf9cc7c3034, the same certificate as before.
+- 2026-12-26 (session 8, branch feature/modstudio-efek from b0041a14): the Efek tab. FxEdit, FxPaint and studio/Effects in the
+  core, FxCanvas and Efek (controller) and EfekPanel in `:app`; new suites fxedit and fxpanel, fxcopy has a second case.
+  EfekFlowTest plays through the panel with the real game files (needs `sb3u.files`, skipped without them). Found by the check of
+  a whole mod (FxEditTest.webCheckerAgrees): an effect that the character as an opponent has too (enemy/mNNN.arc) went into that
+  copy WITHOUT the models and pictures added for it, on the web as well: the mod check said "crash". Changed in sb3umod.js and
+  Sb3umod.kt; `tools/sb3umod/modpkg.py` (command line only) still lacks it. Not run on a device.
+  Tests: core 65 (1 skipped: BasepatchTest, needs the translation), app 84, 0 failed. Signed release APK, versionCode 130,
+  8917929 bytes, sha256 bf2f157e40123a5191e8b3e9adbdb7f94d663f37eb8af79b62c2ea453c639d1b, the same certificate as before.
 - 2026-12-24 (session 6): the Suara tab. The core of the web's 2888cb7f in Kotlin (Dspw, Pcm, SoundList, Sounds,
   SoundPanel, Samples, WavIn), new suites suara, suaraedit, suarapaket; the panel, player, recorder and decoders in `:app`.
   Found from the screenshots and the review: marks at the very ends could not be seen, the search hint broke into two

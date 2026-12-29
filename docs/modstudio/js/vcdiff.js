@@ -91,6 +91,19 @@ function encodeWindow(source, tgt, out, chain, near) {
   out.varint(b.length); out.bytes(b);
 }
 
+/** How many bytes of the result a VCDIFF writes itself (its data sections); the rest comes from the source. */
+export function vcdiffOwnBytes(d) {
+  let p = 5, n = 0;
+  const num = () => { let v = 0, c; do { c = d[p++]; v = v * 128 + (c & 127); } while (c & 128); return v; };
+  if (d[4] & 4) { const skip = num(); p += skip; }
+  while (p < d.length) {
+    if (d[p++] & 1) { num(); num(); }
+    const len = num(), end = p + len;
+    num(); p++;
+    n += num(); p = end;
+  }
+  return n;
+}
 /**
  * VCDIFF of `target` against `source` (Uint8Arrays). `chain`: hash chain depth (speed vs size). `near(i)`: a place in
  * the source that may hold what the target has at i, or -1 (big files of noise-like data, where a short chain misses it).

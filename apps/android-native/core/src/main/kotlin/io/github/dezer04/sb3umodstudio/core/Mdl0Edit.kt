@@ -73,6 +73,7 @@ object Mdl0Edit {
         if (texs.any { it.name == newTex }) throw IllegalArgumentException("nama tekstur sudah dipakai di model: $newTex")
         val g = Growing(rmd)
         g.align(32)
+        if (mo and 31 != 0) g.put(ByteArray(mo and 31))                 // its GPU commands stay 32-aligned, as in the original
         val newIdx = mats.size; val newName = "${src.name}_$newTex".take(60)
         val at = g.put(rmd.copyOfRange(mo, mo + msize))
         g.b.put32(at + 4, m - at)
@@ -159,6 +160,7 @@ object Mdl0Edit {
         res.put32(m + 4, end - m)
         res.put32(bres + 8, end - bres)
         res.put32(0x15C, end - bres)
+        res.put32(0x08, mNames.size)                                    // the wrapper counts the materials: the game makes room by it
         res.put32(0x0C, paths.size)
         res.put32(0x148, tabAt)
         return SplitResult(res, uvBox, newName, newIdx)
@@ -277,6 +279,7 @@ object Mdl0Edit {
         res.put32(m + 4, e - m)
         res.put32(bres + 8, e - bres)
         res.put32(0x15C, e - bres)
+        res.put32(if (dl.name == "DrawXlu") 0x2C else 0x28, (list.size - 1) / 8)       // and the solid / see-through draws
         return SplitResult(res, first.uvBox, first.material, first.materialIndex, newName, newIdx, nMine, nKeep)
     }
 }

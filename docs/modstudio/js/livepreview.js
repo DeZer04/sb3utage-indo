@@ -16,6 +16,7 @@ import { rgbaToPngBlob } from './paint.js';
 import { buildPackage, copyCandidates } from './sb3umod.js';
 import { readTranslationPatch } from './basepatch.js';
 import { equalBytes } from './bin.js';
+import { isWorkPath } from './roster.js';
 import { esc, icon, store, toast, toastErr } from './shell.js';
 
 const TICK_MS = 600;
@@ -256,12 +257,17 @@ export function initLivePreview({ S, histVersion, busy, busyText }) {
   }
   async function liveEdits() {
     const edits = new Map();
-    for (const [path, arc] of S.edits) {
-      const orig = await origArc(path);
+    // an extra character (Karakter Baru) is tried on its base: its copies go in place of the base's files (the
+    // runtime's select pages need the exported package); they come last, so they win over edits of the same files
+    const order = [...S.edits.keys()].sort((a, b) => isWorkPath(a) - isWorkPath(b));
+    let tried = 0;
+    for (const path of order) {
+      const arc = S.edits.get(path), orig = await origArc(path);
       const members = arc.members.map(m => (viaPng(path, m) && orig.get(m.name, m.type)) || m);
       const same = members.length === orig.members.length && members.every(m => { const o = orig.get(m.name, m.type); return o && (o === m || equalBytes(o.data, m.data)); });
-      if (!same) edits.set(path, new Arc(arc.version, members));
+      if (!same) { edits.set(isWorkPath(path) ? S.game.source(path) : path, new Arc(arc.version, members)); tried += isWorkPath(path); }
     }
+    if (tried && !L.triedNote) { L.triedNote = true; note('Karakter baru dicoba sebagai kostum karakter dasarnya: pilih karakter dasar dengan kostum itu. Layar pilih karakter baru hanya lewat paket yang diekspor.'); }
     return edits;
   }
   async function heads() {

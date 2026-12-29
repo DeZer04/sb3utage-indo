@@ -10,6 +10,7 @@ import io.github.dezer04.sb3umodstudio.core.Game
 import io.github.dezer04.sb3umodstudio.core.HeadRow
 import io.github.dezer04.sb3umodstudio.core.Member
 import io.github.dezer04.sb3umodstudio.core.SoundList
+import io.github.dezer04.sb3umodstudio.core.equalBytes
 import io.github.dezer04.sb3umodstudio.core.jsNum
 import java.io.InputStream
 
@@ -70,12 +71,49 @@ class Studio(val game: Game) {
     /** put member data into the edited copy of an ARC (made on first edit); one undo step unless inside one */
     fun setMember(path: String, name: String, type: Int, data: ByteArray, note: String?) {
         record(note?.takeIf { it.isNotEmpty() } ?: "${short(name)}: dikembalikan") {
-            val arc = edits.getOrPut(path) { origArc(path) }
+            val arc = edits.getOrPut(path) { origArc(path) }; val was = arc.snapshot()
             val m = arc.get(name, type) ?: throw IllegalArgumentException("Member tidak ditemukan: $name")
             m.setData(data)
             notes.getOrPut(path) { LinkedHashMap() }[key(name, type)] = note ?: ""
+            for (p in follow(path, was, note ?: "")) pruneEdits(p)
             pruneEdits(path)
         }
+    }
+
+    /**
+     * A change in one file of the mod, carried to its other files that held the very same thing until now (follow of
+     * skillmodels.js): without this, an opened package keeps the old model in the copies (the character as an opponent,
+     * plNNN.arc). A copy the modder changed on its own stays, and an extra character's files (nativeWii/roster/) stay apart
+     * from its base's and from another one's. was: the ARC before the change. Only models, pictures and palettes. Returns
+     * the paths it wrote.
+     */
+    fun follow(path: String, was: Arc, note: String): Set<String> {
+        val now = edits[path] ?: return emptySet(); val done = LinkedHashSet<String>()
+        val changed = ArrayList<Pair<Member, Member>>(); val added = ArrayList<Member>()
+        for (m in now.members) {
+            if (m.type != ArcTypes.RMD && m.type != ArcTypes.TEX && m.type != ArcTypes.PLT) continue
+            val w = was.get(m.name, m.type)
+            if (w == null) added.add(m) else if (w.ref !== m.ref && !equalBytes(w.data, m.data)) changed.add(m to w)
+        }
+        for ((other, arc) in edits) {
+            if (other == path || owner(other) != owner(path)) continue
+            var models = false; val n = notes[other] ?: LinkedHashMap()
+            for ((m, w) in changed) {
+                val x = arc.get(m.name, m.type) ?: continue
+                if (!equalBytes(x.data, w.data)) continue
+                x.setData(m.data)
+                n[key(m.name, m.type)] = note; done.add(other)
+                if (m.type == ArcTypes.RMD) models = true
+            }
+            if (models) for (m in added) {                 // pictures that came with the model
+                if (arc.get(m.name, m.type) != null) continue
+                val i = now.members.indexOf(m); val at = if (i > 0) arc.find(now.members[i - 1].name, now.members[i - 1].type) else -1
+                arc.members.add(if (at >= 0) at + 1 else arc.members.size, m.snapshot())
+                n[key(m.name, m.type)] = note
+            }
+            if (other in done) notes[other] = n
+        }
+        return done
     }
 
     /** drop members / files that are back to the original */
@@ -94,6 +132,27 @@ class Studio(val game: Game) {
         val a = m.raw; val b = o.raw
         if (a != null && b != null && a.contentEquals(b)) return true
         return m.size == o.size && m.data.contentEquals(o.data)
+    }
+
+    /** ARCs to work on before anything goes into the mod; arc = a copy that may be changed freely (studio.js openDraft) */
+    class Draft(val path: String, val orig: Arc, val was: Arc, val arc: Arc)
+    fun openDraft(paths: List<String>): List<Draft> = paths.map { p ->
+        val was = getArc(p)
+        Draft(p, origArc(p), was, was.snapshot())
+    }
+    /** a draft into the mod as one undo step. note(member, isNew) -> the line under "Perubahan" (saveDraft) */
+    fun saveDraft(files: List<Draft>, label: String, note: (Member, Boolean) -> String) = record(label) {
+        for (f in files) {
+            val n = LinkedHashMap(notes[f.path] ?: emptyMap()); val keys = f.arc.members.mapTo(HashSet()) { it.key }
+            for (m in f.arc.members) {
+                val w = f.was.get(m.name, m.type)
+                if (w != null && ((w.raw != null && w.raw === m.raw) || equalBytes(w.data, m.data))) continue
+                n[key(m.name, m.type)] = note(m, f.orig.get(m.name, m.type) == null).ifEmpty { "diubah" }
+            }
+            for (w in f.was.members) if (w.key !in keys) n.remove(key(w.name, w.type))
+            edits[f.path] = f.arc; notes[f.path] = n
+            pruneEdits(f.path)
+        }
     }
 
     /** the current bytes of a member by its resource path, from any edited ARC first (MT shares resources by path) */
@@ -124,10 +183,11 @@ class Studio(val game: Game) {
             }
             hd.remove("$path|${row.name}")
             val arc = edits[path] ?: return@record
-            val o = origArc(path).get(row.name, row.type); val i = arc.find(row.name, row.type)
+            val o = origArc(path).get(row.name, row.type); val i = arc.find(row.name, row.type); val was = arc.snapshot()
             if (o != null && i >= 0) arc.members[i].setData(o.data)
             else if (o == null && i >= 0) arc.members.removeAt(i)          // added by the studio: removed
             notes[path]?.remove(row.key)
+            for (p in follow(path, was, "dikembalikan")) pruneEdits(p)
             pruneEdits(path)
         }
         return "$label."
@@ -180,6 +240,9 @@ class Studio(val game: Game) {
     companion object {
         fun key(name: String, type: Int) = name + ":" + Integer.toUnsignedString(type)
         fun short(n: String) = n.substringAfterLast('\\')
+        private const val ROSTER_DIR = "nativeWii/roster/"
+        /** whose file it is: "" the game's own, "<mod>/<character>" an extra character's. A change never goes from one to another */
+        fun owner(path: String): String = if (path.startsWith(ROSTER_DIR)) path.split('/').drop(2).take(2).joinToString("/") else ""
     }
 }
 
@@ -197,10 +260,9 @@ class History(private val s: Studio) {
     val canUndo get() = undo.isNotEmpty()
     val canRedo get() = redo.isNotEmpty()
 
-    private fun cloneArc(a: Arc) = Arc(a.version, a.members.mapTo(ArrayList()) { it.snapshot() })
-    private fun snap() = Snap(LinkedHashMap(s.edits.mapValues { cloneArc(it.value) }), LinkedHashMap(s.notes.mapValues { LinkedHashMap(it.value) }), LinkedHashMap(s.hd), LinkedHashMap(s.sounds))
+    private fun snap() = Snap(LinkedHashMap(s.edits.mapValues { it.value.snapshot() }), LinkedHashMap(s.notes.mapValues { LinkedHashMap(it.value) }), LinkedHashMap(s.hd), LinkedHashMap(s.sounds))
     private fun restore(x: Snap) {
-        s.edits = LinkedHashMap(x.edits.mapValues { cloneArc(it.value) })
+        s.edits = LinkedHashMap(x.edits.mapValues { it.value.snapshot() })
         s.notes = LinkedHashMap(x.notes.mapValues { LinkedHashMap(it.value) })
         s.hd = LinkedHashMap(x.hd); s.sounds = LinkedHashMap(x.sounds)
     }

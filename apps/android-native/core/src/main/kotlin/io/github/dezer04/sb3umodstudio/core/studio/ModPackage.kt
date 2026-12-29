@@ -20,6 +20,7 @@ import io.github.dezer04.sb3umodstudio.core.Verify
 import io.github.dezer04.sb3umodstudio.core.VerifyResult
 import io.github.dezer04.sb3umodstudio.core.VerifyRun
 import io.github.dezer04.sb3umodstudio.core.idFixed
+import io.github.dezer04.sb3umodstudio.core.jsNum
 
 /** the Info step (the form fields, trimmed when read) */
 data class ModForm(val id: String = "", val name: String = "", val version: String = "1.0", val author: String = "", val description: String = "", val license: String = "")
@@ -256,7 +257,7 @@ object ModPackage {
         if (res.refused.isNotEmpty()) throw IllegalArgumentException(res.refused[0].second)
         log.add("Zip Riivolution: ${res.files.size} file. Ekstrak ke folder Load/Riivolution Dolphin (gabung dengan yang sudah ada), " +
             "lalu klik kanan game → Start with Riivolution Patches → aktifkan \"Mods\". Mulai game dari awal (jangan load state).")
-        return Sb3umod.riivolutionZip(res.files, res.create) to log
+        return Sb3umod.riivolutionZip(res.files, res.createDisc) to log
     }
     fun riivolutionName(c: Checked) = "sb3umods-${c.pkg.manifest["id"]}-riivolution.zip"
 
@@ -277,6 +278,9 @@ object ModPackage {
     @Suppress("UNCHECKED_CAST")
     fun open(s: Studio, bytes: ByteArray): OpenedPackage {
         val p = Sb3umod.readPackage(bytes)
+        // extra characters and skins can't be changed in this studio: it would leave out what it doesn't know when the mod is saved again
+        if (p.manifest["characters"] != null || (p.manifest["files"] as List<Map<String, Any?>>).any { (it["path"] as String).startsWith(Sb3umod.ROSTER_DIR) })
+            throw IllegalArgumentException("mod.json: format_version ${jsNum((p.manifest["format_version"] as Number).toDouble())} lebih baru dari studio ini")
         val res = Sb3umod.applyPackages(s.game, listOf(p))
         if (res.refused.isNotEmpty()) throw IllegalArgumentException(res.refused[0].second)
         val id = p.manifest["id"]; val ver = p.manifest["version"]

@@ -21,6 +21,8 @@ import io.github.dezer04.sb3umodstudio.core.gl.ShaderGen
 class CharEntry(val pl: String, val name: String) { val id: String get() = pl.substring(2) }
 class ModelEntry(val path: String, val rmd: String) {
     val label: String get() = rmd.substringAfterLast('\\')
+    /** "Beruang": what a skill's model is; null for the others */
+    val plain: String? get() = SkillModels.nameOf(rmd)
     /** the ARC's name without the character prefix: "model", "wep01_2p" ... */
     fun file(pl: String) = path.substringAfterLast('/').replace(pl, "").replace(".arc", "").removePrefix("_")
 }
@@ -82,7 +84,14 @@ object Chars {
     /** "Cari karakter…": name or number */
     fun matches(c: CharEntry, q: String) = q.isBlank() || c.name.lowercase().contains(q.trim().lowercase()) || c.pl.contains(q.trim().lowercase())
 
-    /** toggleChar: Kostum 1/2, Senjata kostum 1/2, Senjata bawaan, Close-up cutscene (only groups with an RMD) */
+    private val OWN = Regex("^.+/rom/player/(pl\\d{3})/")
+    /**
+     * The character a player file belongs to (charOf of studio.js). A model's pictures, motions and weapons are its own
+     * character's, whatever list was unfolded since: open, weaponChoices, weaponsInHand and motions ask this first.
+     */
+    fun charOf(path: String): String? = OWN.find(path)?.groupValues?.get(1)
+
+    /** toggleChar: Kostum 1/2, Senjata kostum 1/2, Senjata bawaan, Close-up cutscene, Model jurus (only groups with an RMD) */
     fun groups(s: Studio, pl: String): List<ModelGroup> {
         val dir = "nativeWii/rom/player/$pl/"
         fun f(n: String) = dir + pl + n
@@ -92,18 +101,19 @@ object Chars {
             "Senjata bawaan" to listOf(f("_def.arc")),
             "Close-up cutscene" to listOf(f("_ev_face.arc"), f("_ev_hand.arc"), f("_ev_face_2p.arc"), f("_ev_hand_2p.arc")),
         )
-        s.heads(groups.flatMap { it.second })
-        return groups.mapNotNull { (title, paths) ->
-            val items = paths.flatMap { p -> (s.heads[p] ?: emptyList()).filter { it.second == ArcTypes.RMD }.map { ModelEntry(p, it.first) } }
-            if (items.isEmpty()) null else ModelGroup(title, items)
+        s.heads(groups.flatMap { it.second } + SkillModels.paths(pl))
+        val offered = HashSet<String>()
+        val out = groups.map { (title, paths) ->
+            ModelGroup(title, paths.flatMap { p -> (s.heads[p] ?: emptyList()).filter { it.second == ArcTypes.RMD }.map { offered.add(it.first); ModelEntry(p, it.first) } })
         }
+        return (out + ModelGroup(SkillModels.TITLE, SkillModels.models(pl, s.heads, offered))).filter { it.models.isNotEmpty() }
     }
 
     /** openModel + modelTextures: the model with every texture its materials name, resolved like the game (this ARC first) */
     fun open(s: Studio, path: String, rmd: String, char: String?, maxView: Int): OpenedModel {
         val m = s.getArc(path).get(rmd, ArcTypes.RMD) ?: throw IllegalArgumentException("Member tidak ditemukan: $rmd")
         val model = Rmd.parse(m.data)
-        val (refs, texMap) = textures(s, path, rmd, model, char, maxView)
+        val (refs, texMap) = textures(s, path, rmd, model, charOf(path) ?: char, maxView)
         return OpenedModel(path, rmd, model, refs, texMap)
     }
 
@@ -135,7 +145,8 @@ object Chars {
 
     // -------------------------------------------------------------------------------------------- weapons in hand
     /** loadWeaponChoices: (choices, the one shown first); empty when the model has no weapon joints */
-    fun weaponChoices(s: Studio, char: String?, path: String, model: RmdModel): Pair<List<WeaponChoice>, String> {
+    fun weaponChoices(s: Studio, openChar: String?, path: String, model: RmdModel): Pair<List<WeaponChoice>, String> {
+        val char = charOf(path) ?: openChar
         if (char == null || !Regex("_model(_2p)?\\.arc$").containsMatchIn(path) || model.bones.none { Regex("^wep_j\\d+$", RegexOption.IGNORE_CASE).matches(it.name) })
             return emptyList<WeaponChoice>() to ""
         val c2 = path.endsWith("_model_2p.arc"); val dir = "nativeWii/rom/player/$char/"
@@ -161,13 +172,14 @@ object Chars {
         }
         val (plan, skipped) = Weapons.weaponPlan(body, models)
         val tex = LinkedHashMap<String, Map<String, Rgba>>()
-        for (p in plan) { val rmd = p.m.tag as String; if (rmd !in tex) tex[rmd] = textures(s, arcPath, rmd, p.m.model, char, maxView).second }
+        for (p in plan) { val rmd = p.m.tag as String; if (rmd !in tex) tex[rmd] = textures(s, arcPath, rmd, p.m.model, charOf(arcPath) ?: char, maxView).second }
         return WeaponsInHand(plan, skipped, tex)
     }
 
     // -------------------------------------------------------------------------------------------- motions
     /** loadMotions: the Gerakan groups for a model (empty: "Pose diam" only) */
-    fun motions(s: Studio, char: String?, path: String, rmd: String, model: RmdModel): List<MotionSet> {
+    fun motions(s: Studio, openChar: String?, path: String, rmd: String, model: RmdModel): List<MotionSet> {
+        val char = charOf(path) ?: openChar
         val rooted = model.wrapper.joints >= 10 && model.wrapper.records.any { it.joint == 0 && it.parent == 0xFF }
         val enemy = path.contains("/rom/enemy/")
         val em = if (enemy) Regex("^em(\\d\\d)\\d\\d_").find(Studio.short(rmd)) else null
@@ -180,6 +192,9 @@ object Chars {
             }
             return out
         }
+        // a model of a skill: the motions beside it, never the character's
+        if (char != null && path in SkillModels.paths(char))
+            return SkillModels.motions(s.getArc(path), rmd).map { m -> MotionSet(path, m.name, m.data, m.short, Lmt.listMotions(m.data).map { it to "Gerakan ${it.index}" }) }
         if (char == null || !rooted || enemy) return emptyList()
         val dir = "nativeWii/rom/player/$char/"
         val files = s.heads(listOf("$dir${char}_def.arc", "$dir$char.arc", "$dir${char}_id.arc"))

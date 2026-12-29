@@ -71,8 +71,10 @@ class MainActivity : ComponentActivity(), Host {
                         ui.atDetail != null -> vm.atClose()
                         ui.section == Section.CHARS && ui.light != null -> vm.closeLight()
                         ui.section == Section.CHARS && ui.imp != null -> vm.cancelImport()
+                        ui.section == Section.CHARS && ui.panelTab == "efek" && ui.fx.open != null -> vm.effects.close()
                         ui.section == Section.CHARS && ui.panelTab == "suara" && ui.snd.open != null -> vm.sound.close()
-                        ui.section == Section.ALLTEX || ui.section == Section.MOD || (ui.section == Section.START && ui.hasGame) -> vm.go(Section.CHARS)
+                        ui.section == Section.MAKER && ui.maker.d != null -> vm.maker.home()
+                        ui.section == Section.MAKER || ui.section == Section.ALLTEX || ui.section == Section.MOD || (ui.section == Section.START && ui.hasGame) -> vm.go(Section.CHARS)
                         else -> vm.confirmExit { finish() }
                     }
                 }

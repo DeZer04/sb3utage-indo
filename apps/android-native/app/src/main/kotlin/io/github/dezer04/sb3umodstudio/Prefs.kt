@@ -36,6 +36,11 @@ class Prefs(context: Context) {
         get() = p.getBoolean("basesOnly", false)
         set(v) = p.edit().putBoolean("basesOnly", v).apply()
 
+    /** the beta switch of Buat Karakter */
+    var maker: Boolean
+        get() = p.getBoolean("maker", true)
+        set(v) = p.edit().putBoolean("maker", v).apply()
+
     /** the last game: Uri, "disc" or "folder", display name */
     class Last(val uri: String, val kind: String, val name: String)
     var last: Last?

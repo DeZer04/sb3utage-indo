@@ -101,6 +101,16 @@ class Model3dTest {
         val rep = Model3d.startForm(om.model, glb("cape.glb"), om.model.objects[2].name)
         assertTrue(rep.replace); assertEquals(om.model.objects[2].name, rep.target); assertTrue(rep.material in Model3d.materials(om.model))
         assertEquals(hat.prims.size, Model3d.preview(om.model, hat, f).size)
+        // a whole body takes the place of every part; asked for one part, it is that part
+        val body = Model3d.readImport("badan.glb", Model3d.exportGlb(s, om)) { Gltf.decodePng(it) }; val whole = Model3d.startForm(om.model, body)
+        assertTrue(whole.replace); assertEquals("*", whole.target); assertTrue(whole.skin)
+        assertEquals('i', Model3d.analyse(om.model, body, whole).warnings.first { "badan utuh" in it.text }.kind)
+        assertEquals('w', Model3d.analyse(om.model, body, whole.copy(replace = false)).warnings.first { "badan utuh" in it.text }.kind)
+        assertEquals(om.model.objects[1].name, Model3d.startForm(om.model, body, om.model.objects[1].name).target)
+        assertFalse(Model3d.wholeBody(om.model, hat)); assertFalse(Model3d.wholeBody(om.model, glb("cape.glb"))); assertFalse(Model3d.startForm(om.model, glb("cape.glb")).replace)
+        // files that are none, said in words
+        for ((b, t) in listOf(ByteArray(0) to "File ini kosong (0 byte)", "halo".toByteArray() to "Bukan file glTF 2.0.", ByteArray(40) to "Bukan file glTF 2.0."))
+            try { Model3d.readImport("x.glb", b) { Gltf.decodePng(it) }; throw AssertionError("read") } catch (e: IllegalArgumentException) { assertTrue(e.message, e.message!!.startsWith(t)) }
         assertEquals(listOf("Segitiga", "Titik (unik)", "Matriks per batch", "Ukuran model"), Model3d.budget(s, om).map { it.label })
         assertNull(Model3d.heavy(s, P, r))
         val g = Model3d.exportGlb(s, om); val back = Gltf.primitives(Gltf.readGlb(g))

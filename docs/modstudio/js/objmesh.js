@@ -4,6 +4,8 @@
 //   const E = new MeshEdit(doc); const m = E.mesh(k);   // the k-th object
 //   m.index = ...            fewer triangles, or E.move(m, v, xyz, nrm) / E.setMatrix(m, v, id) per vertex
 //   E.touch(m); E.finish()   the arrays and display lists of the touched parts are written into the document
+//   E.finish({ keep: true })   the same, but every number that needn't change stays in its place: a skin carries only the
+//                              difference (docs/sb3umod-spec.md "What a skin carries"). Moves and weights only.
 // Writing: an array used only by touched parts is rebuilt (equal and unused entries go), one that an untouched part
 // also uses only grows; triangles go out in batches of at most 10 matrices as triangle strips, like the game's files
 // (a strip corner costs a third of a triangle list's). Numbers 255 / 65535 are never used as an index: the GPU skips
@@ -76,9 +78,9 @@ function writeValue(d, p, v, f) {
 /**
  * {k, name, attrs: [vertex attributes, no matrix ones], texBase: Map(texmtxN -> 0 | 30), multi, single (matrix id),
  *  nv, mtx Int32Array, at: {attr: Int32Array of array numbers}, index Uint32Array (counter-clockwise, no empty
- *  triangles), texLoads}
+ *  triangles), texLoads}; corner(p, v): called per corner of the list, its place in the bytes and its vertex
  */
-export function readMesh(doc, k) {
+export function readMesh(doc, k, corner = null) {
   const o = doc.objects[k], lay = vtxLayout(o), d = o.prim, multi = lay.some(([n]) => n === 'pnmtx');
   const attrs = lay.filter(([n]) => !n.includes('mtx')).map(([n]) => n), texs = lay.filter(([n]) => n.startsWith('texmtx')).map(([n]) => n);
   const vsz = lay.reduce((n, [, s]) => n + s, 0), nA = attrs.length, single = s32(o.head, 0x08), corners = be32(o.head, 0x40);
@@ -109,6 +111,7 @@ export function readMesh(doc, k) {
         texBase.set(texs[j], b);
       }
       run[i] = rows.add(row);
+      if (corner) corner(p, run[i]);
     }
     // GX front faces wind clockwise: counter-clockwise here, as rmd.js
     if (op === 0x90) for (let i = 0; i + 2 < cnt; i += 3) tri(run[i], run[i + 2], run[i + 1]);
@@ -116,6 +119,7 @@ export function readMesh(doc, k) {
     else for (let i = 1; i + 1 < cnt; i++) tri(run[0], run[i + 1], run[i]);
   }
   const nv = rows.n, m = { k, name: o.name, attrs, texBase, texLoads, multi, single, nv, mtx: new Int32Array(nv), at: {}, index: index.slice(0, n) };
+  m.read = m.index;                                        // the list still holds these triangles
   attrs.forEach((a, j) => { const x = new Int32Array(nv); for (let v = 0; v < nv; v++) x[v] = rows.rows[v * (nA + 1) + j]; m.at[a] = x; });
   for (let v = 0; v < nv; v++) m.mtx[v] = rows.rows[v * (nA + 1) + nA];
   return m;
@@ -261,9 +265,9 @@ export class MeshEdit {
   }
 
   // ---------------------------------------------------------------------------------------------- write
-  finish() {
+  finish({ keep = false } = {}) {
     const doc = this.doc, T = [...this.touched];
-    if (!T.length) return;
+    if (!T.length || (keep && this.keepPlaces(T))) return;
     // vertices nobody uses go
     for (const m of T) {
       const map = new Int32Array(m.nv).fill(-1), idx = new Uint32Array(m.index.length);
@@ -281,6 +285,150 @@ export class MeshEdit {
     for (const o of doc.objects) { v += be32(o.head, 0x40); f += be32(o.head, 0x44); }
     doc.info = doc.info.slice(); put32(doc.info, 0x10, v); put32(doc.info, 0x14, f);
     this.touched.clear(); this.floats.clear();
+  }
+  /**
+   * The touched parts with every number left where it was: a moved vertex's new row goes into its old place, or after the
+   * last row when something else still needs the old one; a batch changes only when one of its vertices follows another
+   * matrix. False, and nothing written, when that can't be: triangles went, a value needs another number format, or a
+   * one-byte number would have to grow.
+   */
+  keepPlaces(T) {
+    const doc = this.doc, kinds = [['Vertices', 'pos', 'newP', 'P', xf], ['Normals', 'nrm', 'newN', 'N', xfn]], arrays = new Map(), at = new Map();
+    if (T.some(m => m.index !== m.read)) return false;
+    for (const m of T) at.set(m, { ...m.at });
+    // 1. the arrays
+    for (const [sec, a, flag, src, turn] of kinds) for (const m0 of T) {
+      const A = m0[flag] && this.array(m0, a);
+      if (!A || arrays.has(A)) continue;
+      const f = arrayFormat(sec, A), id = be32(A.head, 0x10), users = [];
+      if (sec === 'Normals' && f.comps !== 3) return false;
+      doc.objects.forEach((o, k) => { if (s16(o.head, FIELD[a]) === id && vtxLayout(o).some(([n]) => n === a)) users.push(this.mesh(k)); });
+      const old = new Uint8Array(f.count), asked = new Map(), rowOf = new Map(), extra = [];     // asked: row -> its new values
+      const jobs = [];
+      for (const m of users) for (let v = 0; v < m.nv; v++) {
+        const r = m.at[a][v];
+        if (!m[flag] || !m[flag][v]) { old[r] = 1; continue; }
+        const b = this.boneSpace(m.mtx[v]), x = m[src].subarray(3 * v, 3 * v + 3), p = b ? turn(b.inv, x[0], x[1], x[2]) : [x[0], x[1], x[2]];
+        if ((f.comps < 3 && p[2]) || !p.every(q => fits(q, f))) return false;
+        const row = new Uint8Array(f.stride);
+        for (let c = 0; c < f.comps; c++) writeValue(row, c * SIZE[f.type], p[c], f);
+        const key = row.join();
+        jobs.push([m, v, r, key, row]);
+        if (!asked.has(r)) asked.set(r, new Set());
+        asked.get(r).add(key);
+      }
+      const data = A.data.slice();
+      for (const [m, v, r, key, row] of jobs) {
+        let to = r;
+        if (row.every((x, i) => x === A.data[r * f.stride + i])) old[r] = 1;                       // it came back to where it was
+        else if (!old[r] && asked.get(r).size === 1) data.set(row, r * f.stride);
+        else { if (!rowOf.has(key)) { rowOf.set(key, f.count + extra.length); extra.push(row); } to = rowOf.get(key); }
+        if (!at.has(m)) at.set(m, { ...m.at });
+        if (at.get(m)[a] === m.at[a]) at.get(m)[a] = m.at[a].slice();
+        at.get(m)[a][v] = to;
+        const wide = vtxLayout(doc.objects[m.k]).find(([n]) => n === a)[1] === 2;
+        if (to >= (wide ? 65535 : 255)) return false;
+      }
+      arrays.set(A, { sec, f, data, extra });
+    }
+    // 2. the display lists
+    const lists = new Map();
+    for (const m of T) lists.set(m, this.keepList(m, at.get(m)));
+    // 3. into the document
+    for (const [A, { sec, f, data, extra }] of arrays) {
+      const n = f.count + extra.length, head = A.head = A.head.slice();
+      A.data = new Uint8Array(Math.max(data.length, (n * f.stride + 31) & ~31));
+      A.data.set(data); extra.forEach((x, i) => A.data.set(x, (f.count + i) * f.stride));
+      put16(head, 0x1E, n);
+      this.box(sec, A, f, n);
+    }
+    let v = 0, t = 0;
+    for (const m of T) {
+      const o = doc.objects[m.k], w = lists.get(m), head = o.head = o.head.slice();
+      o.prim = w.prim;
+      if (m.multi) o.mtx = [...new Set(m.mtx)].sort((a, b) => a - b);
+      put32(head, 0x24, w.prim.length); put32(head, 0x28, w.prim.length);
+      if (w.count) { put32(head, 0x40, w.count[0]); put32(head, 0x44, w.count[1]); }
+      m.at = at.get(m);
+    }
+    for (const o of doc.objects) { v += be32(o.head, 0x40); t += be32(o.head, 0x44); }
+    doc.info = doc.info.slice(); put32(doc.info, 0x10, v); put32(doc.info, 0x14, t);
+    this.touched.clear(); this.floats.clear();
+    return true;
+  }
+  /** the display list of m with the array numbers `at` and the matrices m.mtx, otherwise as it is: {prim, count: [corners, triangles] when a batch was made anew} */
+  keepList(m, at) {
+    const o = this.doc.objects[m.k], d = o.prim, lay = vtxLayout(o), off = new Map(), vOf = new Map();
+    let vsz = 0;
+    for (const [n, s] of lay) { off.set(n, [vsz, s]); vsz += s; }
+    const was = readMesh(this.doc, m.k, (p, v) => vOf.set(p, v)), pn = off.get('pnmtx'), out = [], now = new Array(MAX_SLOTS).fill(-1);
+    // batches: the matrix loads, then what is drawn with them
+    const batches = [];
+    let b = null;
+    for (let p = 0; p < d.length;) {
+      const op = d[p];
+      if (op === 0) { p++; continue; }
+      if (op === 0x20 || op === 0x28 || op === 0x30) { if (!b || b.draws.length) batches.push(b = { loads: [], draws: [] }); b.loads.push(d.slice(p, p + 5)); p += 5; continue; }
+      if (!b) batches.push(b = { loads: [], draws: [] });
+      const n = be16(d, p + 1), D = { op, n, at: p + 3, bytes: d.slice(p, p + 3 + n * vsz) };
+      b.draws.push(D); p += D.bytes.length;
+    }
+    const slotOf = L => { const a = be16(L, 3) & 0xFFF; return L[0] === 0x20 ? a / 12 : L[0] === 0x28 ? (a - 0x400) / 9 : (a - 0x78) / 12; };
+    const loadsOf = (id, s) => [...(m.texLoads ? [[0x30, 0xB000 | (0x78 + 12 * s)]] : []), [0x20, 0xB000 | (12 * s)], [0x28, 0x8000 | (0x400 + 9 * s)]]
+      .map(([op, a]) => { const L = new Uint8Array(5); L[0] = op; put16(L, 1, id); put16(L, 3, a); return L; });
+    const load = L => { out.push(L); if (L[0] === 0x20) now[slotOf(L)] = be16(L, 1); };
+    const setCorner = (B, p, v, s) => {
+      if (pn) { B[p + pn[0]] = 3 * s; for (const [t, base] of m.texBase) B[p + off.get(t)[0]] = base + 3 * s; }
+      for (const a of m.attrs) { const [q, w] = off.get(a), x = at[a][v]; if (w === 2) { B[p + q] = x >> 8; B[p + q + 1] = x; } else B[p + q] = x; }
+    };
+    let anew = false;
+    for (const { loads, draws } of batches) {
+      const corners = [];
+      for (const D of draws) for (let i = 0; i < D.n; i++) corners.push([D, 3 + i * vsz, vOf.get(D.at + i * vsz)]);
+      if (!m.multi) { loads.forEach(load); for (const [D, p, v] of corners) setCorner(D.bytes, p, v, 0); for (const D of draws) out.push(D.bytes); continue; }
+      // the matrix each slot has to hold: as it was where a vertex keeps its matrix, then room for the new ones
+      const holds = new Array(MAX_SLOTS).fill(-1), waiting = new Set(), loaded = new Set(loads.map(slotOf));
+      for (const [D, p, v] of corners) { const s = D.bytes[p + pn[0]] / 3; if (m.mtx[v] === was.mtx[v]) holds[s] = m.mtx[v]; }
+      for (const [, , v] of corners) if (!holds.includes(m.mtx[v])) waiting.add(m.mtx[v]);
+      const free = [...holds.keys()].filter(s => holds[s] < 0).sort((x, y) => loaded.has(y) - loaded.has(x) || x - y);
+      if (waiting.size > free.length) {                      // more than 10 matrices: this batch's triangles in new batches
+        const tri = [], put = (x, y, z) => { if (x !== y && y !== z && x !== z) tri.push(x, y, z); };
+        for (const D of draws) {
+          const r = Array.from({ length: D.n }, (_, i) => vOf.get(D.at + i * vsz));
+          if (D.op === 0x90) for (let i = 0; i + 2 < r.length; i += 3) put(r[i], r[i + 2], r[i + 1]);
+          else if (D.op === 0x98) for (let i = 0; i + 2 < r.length; i++) { if (i & 1) put(r[i], r[i + 1], r[i + 2]); else put(r[i], r[i + 2], r[i + 1]); }
+          else for (let i = 1; i + 1 < r.length; i++) put(r[0], r[i + 1], r[i]);
+        }
+        const index = Uint32Array.from(tri);
+        for (const nb of makeBatches(index, m.mtx, true)) {
+          const L = nb.slots.map((id, s) => loadsOf(id, s)), { strips, alone } = makeStrips(index, nb.tris);
+          for (let k = 0; k < (L[0] || []).length; k++) for (const l of L) load(l[k]);
+          const draw = (op, vs) => { const B = new Uint8Array(3 + vs.length * vsz); B[0] = op; put16(B, 1, vs.length); vs.forEach((v, i) => setCorner(B, 3 + i * vsz, v, nb.slots.indexOf(m.mtx[v]))); out.push(B); };
+          for (const s of strips) for (let i = 0; i < s.length - 2; i += 65532) draw(0x98, s.slice(i, i + 65534));
+          for (let i = 0; i < alone.length; i += 65535) draw(0x90, alone.slice(i, i + 65535));
+        }
+        anew = true;
+        continue;
+      }
+      for (const id of waiting) holds[free.shift()] = id;
+      for (const L of loads) { const id = holds[slotOf(L)]; if (id >= 0 && id !== be16(L, 1)) put16(L, 1, id); load(L); }
+      const more = [];
+      holds.forEach((id, s) => { if (id >= 0 && now[s] !== id) more.push(loadsOf(id, s)); });
+      for (let k = 0; k < (more[0] || []).length; k++) for (const l of more) load(l[k]);
+      const keepSlot = (D, p, v) => (m.mtx[v] === was.mtx[v] ? D.bytes[p + pn[0]] / 3 : holds.indexOf(m.mtx[v]));
+      for (const [D, p, v] of corners) setCorner(D.bytes, p, v, keepSlot(D, p, v));
+      for (const D of draws) out.push(D.bytes);
+    }
+    const len = out.reduce((n, x) => n + x.length, 0), prim = new Uint8Array(Math.max(32, d.length === ((len + 31) & ~31) ? d.length : (len + 31) & ~31));
+    let p = 0, corners = 0, tris = 0;
+    for (const x of out) { prim.set(x, p); p += x.length; if (x[0] >= 0x80) { const n = be16(x, 1); corners += n; tris += x[0] === 0x90 ? n / 3 : n - 2; } }
+    return { prim, count: anew ? [corners, tris] : null };
+  }
+  /** the box of an array's values in its head */
+  box(sec, A, f, n) {
+    if (A.head.length < 0x40 || !n || !f.comps || f.comps > 3) return;
+    const F = arrayFloats(sec, A);
+    for (let k = 0; k < f.comps; k++) { let lo = Infinity, hi = -Infinity; for (let i = k; i < F.length; i += f.comps) { if (F[i] < lo) lo = F[i]; if (F[i] > hi) hi = F[i]; } putf32(A.head, 0x20 + 4 * k, lo); putf32(A.head, 0x20 + 4 * f.comps + 4 * k, hi); }
   }
   /** the arrays of one kind that touched parts use: rebuilt when only touched parts use them, else only added to */
   writeArrays(sec, T) {
@@ -331,10 +479,7 @@ export class MeshEdit {
       B.data = data;
       put16(head, 0x1E, n);
       if (sec !== 'Colors') { put32(head, 0x18, out.type); head[0x1C] = out.frac; head[0x1D] = out.stride; if (sec === 'Vertices') put32(head, 0x14, 1); }
-      if (head.length >= 0x40 && n && out.comps && out.comps <= 3) {    // the box of the values
-        const F = arrayFloats(sec, B);
-        for (let k = 0; k < out.comps; k++) { let lo = Infinity, hi = -Infinity; for (let i = k; i < F.length; i += out.comps) { if (F[i] < lo) lo = F[i]; if (F[i] > hi) hi = F[i]; } putf32(head, 0x20 + 4 * k, lo); putf32(head, 0x20 + 4 * out.comps + 4 * k, hi); }
-      }
+      this.box(sec, B, out, n);
       if (sec === 'Vertices' && !same) for (const [m] of uses) m.posFormat = out;
       if (sec === 'Normals' && !same) for (const [m] of uses) m.nrmFormat = out;
     }

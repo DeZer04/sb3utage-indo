@@ -1,7 +1,7 @@
 {
   "name": "sb3utage-mod-studio",
   "productName": "SB3Utage Mod Studio",
-  "version": "1.2.0-beta",
+  "version": "1.3.0-beta",
   "description": "Mod Studio SB3Utage (Sengoku BASARA 3 Utage) for Windows, offline",
   "homepage": "https://tools.basaraserver.ai.id/modstudio/",
   "author": "DeZer04",
@@ -9,7 +9,7 @@
   "private": true,
   "main": "main.js",
   "scripts": {
-    "sync": "node ../sync-web.mjs web",
+    "sync": "node ../sync-web.mjs web --no-maker",
     "start": "npm run sync && electron .",
     "dist": "npm run sync && electron-builder --win --x64",
     "test:e2e": "node test/e2e.mjs"

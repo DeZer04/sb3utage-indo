@@ -88,14 +88,14 @@ export function changeRows(S) {
       rows.push({ key, name: key.slice(0, i), type, note: note || 'diubah' });
     }
     if (notes.size && !rows.length) continue;
-    out.push({ path: p, file: p.split('/').pop(), rows });
+    out.push({ path: p, file: S.fileLabel ? S.fileLabel(p) : p.split('/').pop(), rows });
   }
   for (const [p, s] of [...S.sounds].sort((a, b) => (a[0] < b[0] ? -1 : 1))) out.push({ path: p, file: soundLine(p, S.charName), rows: [], sound: s.note || 'diganti' });
   // pictures kept only for the HD pack (their member is unchanged)
   for (const h of S.hd.values()) {
     if (S.edits.has(h.path) && (S.notes.get(h.path) || new Map()).has(h.member + ':' + 0x241f5deb)) continue;
     let f = out.find(x => x.path === h.path);
-    if (!f) { f = { path: h.path, file: h.path.split('/').pop(), rows: [], hdOnly: true }; out.push(f); }
+    if (!f) { f = { path: h.path, file: S.fileLabel ? S.fileLabel(h.path) : h.path.split('/').pop(), rows: [], hdOnly: true }; out.push(f); }
     f.rows.push({ key: h.member + ':' + 0x241f5deb, name: h.member, type: 0x241f5deb, note: `HD ${h.w}×${h.h}: ${h.note || ''}`, hd: true });
   }
   return out;

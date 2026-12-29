@@ -56,12 +56,15 @@ $WM_SETTEXT = 0x000C; $BM_CLICK = 0x00F5
 if ($SaveIn) { $target = Join-Path $SaveIn (Split-Path -Leaf ([W.U]::Text($box))); $verb = 'saved' } else { $target = $Folder; $verb = 'picked' }
 [void][W.U]::SendMessage($box, $WM_SETTEXT, [IntPtr]::Zero, $target)
 [void][W.U]::PostMessage($ok, $BM_CLICK, [IntPtr]::Zero, [IntPtr]::Zero)
-# a folder typed as a path may only navigate into it: then OK again picks the folder now shown
-for ($i = 0; $i -lt 3 -and -not $SaveIn; $i++) {
-  Start-Sleep -Milliseconds 1200
+# a folder typed as a path may only navigate into it: then OK again picks the folder now shown. On a busy computer the
+# dialog can also miss the first text: then the path is typed again. A dialog that stays open is said, not called picked.
+for ($i = 0; $i -lt 10; $i++) {
+  for ($k = 0; $k -lt 8 -and [W.U]::IsWindow($ok); $k++) { Start-Sleep -Milliseconds 200 }
   if (-not [W.U]::IsWindow($ok)) { break }
-  [void][W.U]::SendMessage($box, $WM_SETTEXT, [IntPtr]::Zero, '')
+  if ($SaveIn) { continue }
+  [void][W.U]::SendMessage($box, $WM_SETTEXT, [IntPtr]::Zero, $(if ($i % 2) { $target } else { '' }))
   [void][W.U]::PostMessage($ok, $BM_CLICK, [IntPtr]::Zero, [IntPtr]::Zero)
 }
+if ([W.U]::IsWindow($ok)) { Write-Output "still open: $target"; exit 1 }
 Write-Output "$verb $target"
 exit 0

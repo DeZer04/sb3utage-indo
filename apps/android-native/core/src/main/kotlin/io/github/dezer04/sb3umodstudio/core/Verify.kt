@@ -695,8 +695,11 @@ object Verify {
      * The merged ARC against the original one. info: member key -> checkMember's info of the changed members.
      * folder: the unpacked size of the largest original ARC in the same folder (0 = unknown).
      * shared: names of battle.arc, where effects find what their own ARC lacks (null = unknown, effects not checked).
+     * mine: a file of an extra character, as the set of the pictures in his model file: his scene hands and head take them from
+     * there, as the game's own hands take the general's. Its battle files don't share the game's heap: together they may take
+     * 11,500 KB, a general of the disc takes 3,939 to 4,366 KB, so one file may well be a few hundred KB bigger.
      */
-    fun checkArc(arc: Arc, orig: Arc?, info: Map<String, Look>, folder: Long, shared: Set<String>?, add: (String, String, String, String?) -> Unit) {
+    fun checkArc(arc: Arc, orig: Arc?, info: Map<String, Look>, folder: Long, shared: Set<String>?, mine: Set<String>? = null, add: (String, String, String, String?) -> Unit) {
         val seen = HashSet<String>()
         var total = 0L
         for (m in arc.members) {
@@ -712,9 +715,9 @@ object Verify {
         for (m in orig?.members ?: emptyList()) if (m.key !in seen) add("risk", "DIHAPUS", "Member asli dihapus. Game crash bila masih memintanya.", label(m.name, m.type))
         val first = orig?.members?.sumOf { it.size.toLong() } ?: 0L
         if (orig != null && total > first) {
-            val most = maxOf(first, folder)
-            if (total > 1.1 * most) add("risk", "BESAR", "Setelah dibuka ${mb(total)}, aslinya ${mb(first)}, yang terbesar di folder ini ${mb(most)}. Memori game bisa habis.", null)
-            else if (total > 1.25 * first) add("info", "BESAR", "Setelah dibuka ${mb(total)}, aslinya ${mb(first)} (yang terbesar di folder ini ${mb(most)}).", null)
+            val most = if (mine != null) first + (2 shl 20) else maxOf(first, folder); val said = if (mine != null) "paling banyak" else "yang terbesar di folder ini"
+            if (if (mine != null) total > most else total > 1.1 * most) add("risk", "BESAR", "Setelah dibuka ${mb(total)}, aslinya ${mb(first)}, $said ${mb(most)}. Memori game bisa habis.", null)
+            else if (total > 1.25 * first) add("info", "BESAR", "Setelah dibuka ${mb(total)}, aslinya ${mb(first)} ($said ${mb(most)}).", null)
         }
         // a character's effects: every one in the list there, every call and motion naming one that exists, pictures along
         val lists = if (shared != null) arc.members.filter { it.type == ArcTypes.ECO && ECO_NAME.matches(it.name) } else emptyList()
@@ -734,7 +737,7 @@ object Verify {
             if (m.type == ArcTypes.RMD && c is RmdInfo) {
                 val old = orig?.get(m.name, m.type)?.let { checkRmd(it.data, quiet).texPaths.toHashSet() } ?: emptySet<String>()
                 for (p in c.texPaths) {
-                    if (has(p, ArcTypes.TEX)) continue
+                    if (has(p, ArcTypes.TEX) || (mine != null && p in mine)) continue
                     if (p in old && orig!!.get(p, ArcTypes.TEX) == null) continue            // the original model also takes it from another ARC
                     add("risk", "TEKSTUR_HILANG", "Tekstur $p dipakai model ini, tapi tidak ada di file yang sama.", l)
                 }
@@ -822,13 +825,16 @@ object Verify {
 
     // -------------------------------------------------------------------------------------------- the package
     /** the package itself is broken: the app refuses it, so nothing reaches the game */
-    private val PACKAGE = Regex("^(PAKET|PAKET_JALUR|MANIFEST|PATCH_RUSAK|HASIL_BEDA|DITOLAK|BEDA_ASLI|TIDAK_ADA)$")
+    private val PACKAGE = Regex("^(PAKET|PAKET_JALUR|FORMAT_BARU|MANIFEST|PATCH_RUSAK|HASIL_BEDA|SALINAN_BEDA|DITOLAK|BEDA_ASLI|TIDAK_ADA)$")
     private class Plain(re: String, val what: String, val todo: String, val level: String? = null) { val re = Regex(re) }
     /** what a finding means and what to do about it, without technical words */
     private val PLAIN = listOf(
         Plain("^BEDA_ASLI$", "Mod dibuat dari game yang sudah dipatch.", "Buat ulang dari game asli Jepang.", "crash"),
         Plain("^BEDA_ASLI$", "File game yang kamu buka bukan yang asli.", "Pilih RVZ/ISO asli Jepang, lalu periksa lagi.", "risk"),
         Plain("^BUTUH_GAME$", "Isi mod belum dibandingkan dengan game.", "Pilih file game untuk cek lengkap."),
+        Plain("^FORMAT_BARU$", "File mod ini memakai format yang lebih baru dari pemeriksa ini.", "Perbarui Mod Studio, lalu periksa lagi. Filenya sendiri belum tentu salah."),
+        Plain("^JALUR_PANJANG$", "Kode mod dan karakternya terlalu panjang. Game bisa macet di loading.", "Pendekkan ID mod dan ID karakternya (berdua paling banyak 21 huruf), lalu ekspor lagi. Levelnya di game mulai dari awal.", "crash"),
+        Plain("^JALUR_PANJANG$", "Kode mod dan karakternya terlalu panjang, jadi sebagian filenya tidak pernah dilepas dari memori.", "Kalau mod ini belum dibagikan, pendekkan ID mod dan ID karakternya."),
         Plain(PACKAGE.pattern, "File mod rusak atau tidak lengkap.", "Ekspor ulang dari Mod Studio, lalu kirim lagi."),
         Plain("^RMD_JUMLAH_GAMBAR$", "Model punya bagian tambahan yang tidak muat di memori game.", "Mod ini dibuat dengan Mod Studio lama. Buat ulang aksesorinya di Mod Studio terbaru, lalu ekspor lagi.", "crash"),
         Plain("^RMD_(TULANG|BAGIAN)_HILANG$", "Ada tulang atau bagian model asli yang hilang.", "Coba serangan, ganti senjata, dan cutscene karakter ini."),
@@ -883,7 +889,7 @@ object Verify {
         val real = hard.filter { !PACKAGE.matches(it.code) }; val codes = heavy.mapTo(HashSet()) { it.code }
         val level = if (real.isNotEmpty()) "crash" else if (heavy.isNotEmpty()) "risk" else "ok"
         val text = if (real.isNotEmpty()) "Ada data rusak yang bisa menghentikan game."
-            else if (hard.isNotEmpty()) "File mod ini tidak bisa dipasang."
+            else if (hard.isNotEmpty()) (if ("FORMAT_BARU" in codes) "File mod ini belum bisa diperiksa di sini." else "File mod ini tidak bisa dipasang.")
             else if (codes.size == 1 && "BUTUH_GAME" in codes) "Filenya utuh, tapi isinya baru bisa dicek penuh dengan file game."
             else if ("BEDA_ASLI" in codes) "File game yang dipakai bukan yang asli, jadi belum semua bisa dicek."
             else if (heavy.isNotEmpty()) "Tidak ada yang pasti membuat crash, tapi coba dulu di game." else "Tidak ditemukan penyebab crash yang dikenal."
@@ -923,6 +929,25 @@ object Verify {
     private fun whole(v: Any?): Long? = (v as? Number)?.toDouble()?.let { if (it == Math.floor(it) && !it.isInfinite()) it.toLong() else null }
     private fun jsStr(v: Any?): String = when (v) { null -> ""; is String -> v; is Double -> jsNum(v); is Boolean -> v.toString(); else -> v.toString() }
 
+    private val SCENE_FILE = Regex("^(.*/pl\\d{3})_ev_(?:face|hand)(_2p)?\\.arc$")
+    /** the pictures of an extra character's model file, for his scene hands and head */
+    private fun modelPictures(files: Map<String, ByteArray>, path: String): Set<String> {
+        val m = SCENE_FILE.find(path) ?: return emptySet(); val d = files["${m.groupValues[1]}_model${m.groupValues[2]}.arc"] ?: return emptySet()
+        return try { Arc.parse(d).members.filter { it.type == ArcTypes.TEX }.mapTo(HashSet()) { it.name } } catch (e: RuntimeException) { emptySet() }
+    }
+    /** the general the character is made from whose folder holds `path` */
+    private fun baseOf(man: Map<String, Any?>, path: String): Int {
+        val c = (man["characters"] as? List<*>)?.firstOrNull { path.startsWith("${Sb3umod.ROSTER_DIR}${man["id"]}/${(it as? Map<*, *>)?.get("id")}/") } as? Map<*, *>
+        return whole(c?.get("base"))?.toInt() ?: -1
+    }
+    private val PARTNER = Regex("^\\s*default_ally\\s*=\\s*(\\d{1,3})\\s*$"); private val NOTE = Regex("^\\s*#"); private val LINES = Regex("\r?\n")
+    /** a moveset file that only names the partner who comes along: default_ally = 0..108 (the game's list of partners) */
+    private fun onlyPartner(d: ByteArray): Boolean {
+        val l = latin1Str(d).split(LINES).filter { it.isNotBlank() && !NOTE.containsMatchIn(it) }
+        return l.size == 1 && PARTNER.find(l[0])?.let { it.groupValues[1].toInt() < 109 } == true
+    }
+    private val SAID_BELOW = Regex(": (member .* tercantum dua kali|nama member kosong atau terlalu panjang)$")
+
     /** what a run tells its watcher while it goes on */
     class Watch(val onProgress: (String) -> Unit = {}, val onFinding: (Finding) -> Unit = {}, val onStart: (VerifyResult) -> Unit = {}, val reading: (Boolean) -> Unit = {})
 
@@ -953,10 +978,19 @@ object Verify {
         val man = man0 as Map<String, Any?>
         res.id = jsStr(man["id"]).take(200); res.name = jsStr(man["name"]).take(200); res.version = jsStr(man["version"]).take(200); res.author = jsStr(man["author"]).take(200)
         w.onStart(res)
-        val errs = try { Sb3umod.checkManifest(man, zf.keys) } catch (e: RuntimeException) { listOf(why(e)) }
+        // a format this studio doesn't know: said as it is, and nothing else is judged by rules that may be old
+        val format = whole(man["format_version"])
+        if (format != null && format > Sb3umod.FORMAT_VERSION) {
+            put("crash", "FORMAT_BARU", "Paket ini memakai format $format. Pemeriksa ini mengenal format 1 sampai ${Sb3umod.FORMAT_VERSION}.")
+            return finish()
+        }
+        val errs = (try { Sb3umod.checkManifest(man, zf.keys) } catch (e: RuntimeException) { listOf(why(e)) }).filter { !SAID_BELOW.containsMatchIn(it) }      // said below, member by member
         val blank = errs.filter { BLANK.matches(it) }                         // the data can still be checked
         for (e in errs.take(20)) put(if (e in blank) "risk" else "crash", "MANIFEST", "mod.json: $e.")
         if (errs.size > blank.size) return finish()
+        // the game's own room for a file's name; 64 letters end on a byte that is 0 anyway
+        val long = Sb3umod.longNames(man).filter { it.letters > Sb3umod.NAME_LETTERS + 1 }
+        long.firstOrNull()?.let { put(if (it.letters >= Sb3umod.NAME_BREAKS) "crash" else "risk", "JALUR_PANJANG", "Nama ${long.size} file terlalu panjang untuk game: sampai ${it.letters} huruf, paling banyak ${Sb3umod.NAME_LETTERS}. ID mod dan ID karakter bersama-sama paling banyak ${Sb3umod.IDS_LETTERS} huruf.", short(it.path)) }
         val requires = man["requires"] as? List<Any?> ?: emptyList()
         if (requires.isNotEmpty()) put("info", "BUTUH_MOD", "Butuh mod lain (${requires.joinToString(", ") { jsStr(it) }}). Yang diperiksa hanya mod ini sendiri.")
 
@@ -973,7 +1007,8 @@ object Verify {
         class SoundIn(val info: Dspw.Info?, val orig: Dspw.Info?)
         val soundsIn = LinkedHashMap<String, SoundIn>()
         var failed = false
-        class Got(val data: ByteArray?)
+        class Got(val data: ByteArray?, val disc: Boolean = false)
+        val pieces = HashMap<String, Arc?>()                                  // the disc files that `copy` names
         fun op(o: Map<String, Any?>, src: ByteArray?, where: String): Got? {
             val kind = o["op"]; val dst = whole(o["dst_size"])
             if (!(dst != null && dst >= 0) && kind != "remove") { put("crash", "MANIFEST", "Ukuran hasil di mod.json salah.", where); return null }
@@ -989,6 +1024,14 @@ object Verify {
                 }
             }
             if (kind == "remove") return Got(null)
+            (o["copy"] as? Map<String, Any?>)?.let { c ->                          // a piece of the player's disc under another name
+                if (game == null) { res.needGame = true; return Got(null) }
+                val d = fromGame { Sb3umod.discPiece(game, c, pieces) }
+                if (d != null && d.size.toLong() == dst && sha1Hex(d) == o["dst_sha1"]) return Got(d, true)
+                if (game.original == true) put("crash", "SALINAN_BEDA", "Mod ini memakai bagian game ${short(c["path"] as String)} › ${c["member"]}, tapi di disc asli tidak ada atau berbeda; aplikasi akan menolaknya.", where)
+                else put("risk", "BEDA_ASLI", "File di game yang kamu buka berbeda dari yang dipakai pembuat mod. Buka disc asli (RVZ/ISO) untuk memastikan; bagian ini belum diperiksa.", where)
+                return null
+            }
             if (dst!! > LIMIT_MEMBER) { put("crash", "UKURAN", "Hasilnya ${mb(dst)}, terlalu besar untuk memori Wii.", where); return null }
             if (game == null && kind == "patch") { val e = form(o); if (e.isNotEmpty()) { put("crash", "PATCH_RUSAK", "Data selisihnya rusak: $e", where); return null }; return Got(null) }
             val pay = zf[o["payload"]]!!
@@ -1010,7 +1053,8 @@ object Verify {
         }
         val files = man["files"] as? List<Map<String, Any?>> ?: emptyList()
         for (f in files) {
-            val path = f["path"] as String; val where = short(path); val od = if (game != null) fromGame { game.read(path) } else null
+            val path = f["path"] as String; val where = short(path)
+            val od = if (game != null) fromGame { game.read(f["from"] as? String ?: path) } else null      // an extra character's copy of its general's file is measured against the file it is made from
             checked.files++
             w.onProgress(where)
             val os = whole(f["orig_size"])
@@ -1039,7 +1083,7 @@ object Verify {
                     if (r == null) { failed = true; continue }
                     if (r.data == null) continue
                     if (type !in GAME_TYPES && om == null) put("risk", "JENIS_ASING", "Jenis ini tidak dipakai di game mana pun di disc asli; game mungkin tidak bisa memuatnya.", at)
-                    info[k] = look(type, member, r.data, om?.data, at)
+                    info[k] = look(type, member, r.data, if (r.disc) r.data else om?.data, at)       // a piece of the disc is the game's own work: measured against itself
                 }
             } else {
                 val r = op(f, if (f["op"] == "add") null else od, where)
@@ -1066,6 +1110,8 @@ object Verify {
                         checked.members++; checked.byType["suara"] = (checked.byType["suara"] ?: 0) + 1
                         continue
                     }
+                    // a character's file with its partner and its mixed skills, every line as the character creator writes it; any other moveset has no reader here
+                    if (path.endsWith("/moveset.toml") && path.startsWith(Sb3umod.ROSTER_DIR) && (onlyPartner(r.data) || Moves.parse(latin1Str(r.data), baseOf(man, path)) != null)) { checked.members++; checked.byType["toml"] = (checked.byType["toml"] ?: 0) + 1; continue }
                     if (ext == "tex") look(ArcTypes.TEX, where, r.data, od, where)
                     else look(0, where, r.data, od, where)
                     unknown.remove("00000000")
@@ -1118,8 +1164,9 @@ object Verify {
             w.onProgress("Menggabungkan dengan file asli")
             var out: Sb3umod.Applied? = null
             try {
-                val alone = LinkedHashMap(man); alone["requires"] = emptyList<Any?>(); alone["conflicts"] = emptyList<Any?>(); alone["bases"] = emptyMap<String, Any?>()
-                out = Sb3umod.applyPackages(game, listOf(Sb3umod.Package(alone, zf, res.sha256)))
+                val lower = fromGame { Sb3umod.skinBase(game, man) }                // a skin goes onto the character it changes
+                val alone = LinkedHashMap(man); alone["requires"] = lower.map { it.id }; alone["conflicts"] = emptyList<Any?>(); alone["bases"] = emptyMap<String, Any?>()
+                out = Sb3umod.applyPackages(game, lower + Sb3umod.Package(alone, zf, res.sha256))
                 if (out.refused.isNotEmpty()) { put("crash", "DITOLAK", "Mod ditolak saat dipasang: ${out.refused[0].second}."); out = null }
             } catch (e: RuntimeException) { put("crash", "DITOLAK", "Mod tidak bisa dipasang: ${why(e)}."); out = null }
             if (out != null) checkSoundLists(out.files)
@@ -1138,7 +1185,7 @@ object Verify {
                 }
                 if (shared == null && arc.members.any { it.type == ArcTypes.ECO }) shared = fromGame { game.head("nativeWii/rom/battle.arc")?.mapTo(HashSet()) { it.first } }
                 checkTables(arc, oa, where)
-                checkArc(arc, oa, changed.getValue(path), largest[dir] ?: 0L, shared) { l, c, t, m -> put(l, c, t, if (m != null) "$where › $m" else where, m ?: where) }
+                checkArc(arc, oa, changed.getValue(path), largest[dir] ?: 0L, shared, if (path.startsWith(Sb3umod.ROSTER_DIR)) modelPictures(out!!.files, path) else null) { l, c, t, m -> put(l, c, t, if (m != null) "$where › $m" else where, m ?: where) }
             }
         }
 

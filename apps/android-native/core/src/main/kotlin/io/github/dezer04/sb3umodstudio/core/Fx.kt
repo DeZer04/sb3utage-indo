@@ -1,18 +1,48 @@
-// Character effects, read only (port of the readers and checkFx of fx.js; the "Efek" panel follows in a later version):
+// Character effects, read (port of the readers and checkFx of fx.js; the changes are in FxEdit.kt, the pictures in FxPaint.kt):
 //   motion event (LMT group 1, a bit that switches on with remap[bit] != 0)
 //     -> MEF record remap[bit]   effect\mef\plNNN: which effect, which element groups, joint, offset, angle, size
 //       -> ECO slot              effect\xls\efl_PLNNN: slot number -> path of the effect (kind 1 = EFL, 2 = E2D)
 //         -> EFL                 effect\efl\pl\plNNN\plNNN_xxx: the elements (sprites, streaks, models, lights)
 package io.github.dezer04.sb3umodstudio.core
 
-class EflElement(val k: Int, val type: Int, val com: Int, val comSize: Int, val body: Int, val bodySize: Int, val mask: Long, val assets: List<String>) {
+/** one layer of an effect; com and body are offsets in the file d */
+class EflElement(val d: ByteArray, val k: Int, val type: Int, val com: Int, val comSize: Int, val body: Int, val bodySize: Int, val mask: Long, val assets: List<String>) {
     val tex get() = assets.firstOrNull { it.startsWith("effect\\tex\\") }
     val ean get() = assets.firstOrNull { it.startsWith("effect\\ean\\") }
     val model get() = assets.firstOrNull { !it.startsWith("effect\\tex\\") && !it.startsWith("effect\\ean\\") }
+    val blend get() = d.u8(body + 0x12) shr 4
+    /** subtracts its colour from the picture */
+    val sub get() = blend == 9 || blend == 13
+    val size get() = d.f32(body + 0x20)
+    fun pos(i: Int) = d.f32(com + 0x30 + 4 * i)
+    val textured get() = type in TEXTURED
+    /** its pictures in the atlas table: group, first, how many (only layers with a texture) */
+    val cell: IntArray? get() = if (textured) intArrayOf(d.u8(body + 0x52), d.be16(body + 0x54), d.be16(body + 0x56)) else null
+    /** offsets in the file of its RGBA words: its pair, the second pair, the keys of its colour track */
+    val colours: IntArray by lazy(LazyThreadSafetyMode.NONE) {
+        val b = body; val out = ArrayList<Int>()
+        if (type == 9) { out.add(b + 0x50); out.add(b + 0x54) } else { out.add(b + 0x48); out.add(b + 0x4C) }
+        SECOND[type]?.let { two -> if (two + 8 <= bodySize) { out.add(b + two); out.add(b + two + 4) } }
+        val t = if (type == 10) d.be16(b + 0x46) else if (type in TRACK) d.be16(b + 0x42) else 0
+        if (t >= 0x50 && t + 4 <= bodySize) {
+            val n = d.u8(b + t); var ok = n > 0 && t + 4 + 12 * n <= bodySize; var last = 0L
+            for (i in 0 until n) { if (!ok) break; val f = d.be32(b + t + 4 + 12 * i); ok = f >= last && f < 100000; last = f }
+            if (ok) for (i in 0 until n) { out.add(b + t + 8 + 12 * i); out.add(b + t + 12 + 12 * i) }
+        }
+        out.toIntArray()
+    }
+    private companion object {
+        val TEXTURED = setOf(0, 1, 2, 6, 12, 15, 20, 23)
+        val TRACK = setOf(0, 1, 2, 5, 6, 8, 20, 23)
+        // where a layer with two colours (inner and outer, or both ends) keeps the second pair; the other types have angles there
+        val SECOND = mapOf(1 to 0x138, 4 to 0x58, 6 to 0x138, 12 to 0x138, 14 to 0x58, 15 to 0x140)
+    }
 }
 class EflFile(val size: Long, val els: List<EflElement>)
 class EcoSlot(val kind: Long, val path: String?)
-class MefCall(val i: Int, val raw: ByteArray, val coll: Long, val slot: Long, val joint: Long, val mask: Long, val next: List<LongArray>)
+class MefCall(val i: Int, val raw: ByteArray, val coll: Long, val slot: Long, val joint: Long, val mask: Long, val next: List<LongArray>) {
+    val scale: Double get() = raw.f32(80).toDouble()
+}
 class EffectEvent(val frame: Int, val bit: Int, val rec: Int, val len: Int)
 
 object Fx {
@@ -39,7 +69,7 @@ object Fx {
             val comSize = ((offs.higher(co) ?: size) - co).toInt(); val bodySize = ((offs.higher(bo) ?: size) - bo).toInt()
             if (comSize < 0x50 || bodySize < 0x50) throw IllegalArgumentException("EFL elemen $k: data terlalu pendek")
             val b = 0x20 + bo.toInt()
-            EflElement(k, type, 0x20 + co.toInt(), comSize, b, bodySize, d.be32(0x20 + co.toInt()), ASSET.findAll(latin1Str(d, b, b + bodySize)).map { it.value }.toList())
+            EflElement(d, k, type, 0x20 + co.toInt(), comSize, b, bodySize, d.be32(0x20 + co.toInt()), ASSET.findAll(latin1Str(d, b, b + bodySize)).map { it.value }.toList())
         }
         return EflFile(size, els)
     }
@@ -77,6 +107,12 @@ object Fx {
             if (g and 0xFFFF == 0xFFFFL) Guard.tick()
         }
         return out
+    }
+
+    /** atlas tables: the pictures of each group as [x, y, w, h] */
+    fun readAtlas(d: ByteArray): List<List<IntArray>> = readEan(d).mapIndexed { g, n ->
+        val at = 0x10 + d.s32(0x10 + 0x20 * g)
+        List(n) { i -> IntArray(4) { d.be16(at + 8 * i + 2 * it) } }
     }
 
     fun ownColl(pl: String): Long = 10L + pl.substring(2).toInt()

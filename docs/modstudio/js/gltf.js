@@ -212,6 +212,7 @@ export function exportGlb(model, opts = {}) {
 export function readGlb(bytes) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let json, bin = null;
+  if (!bytes.length) throw new Error('File ini kosong (0 byte). Unduh atau salin ulang filenya.');
   if (bytes.length >= 12 && dv.getUint32(0, true) === 0x46546C67) {
     if (dv.getUint32(4, true) !== 2) throw new Error('glTF ini bukan versi 2.0');
     let p = 12;
@@ -220,7 +221,7 @@ export function readGlb(bytes) {
       if (type === 0x4E4F534A) json = JSON.parse(strFromU8(d)); else if (type === 0x004E4942) bin = d;
       p += 8 + len;
     }
-  } else json = JSON.parse(strFromU8(bytes));
+  } else try { json = JSON.parse(strFromU8(bytes)); } catch { json = null; }
   if (!json || !json.asset || !/^2\./.test(json.asset.version || '')) throw new Error('Bukan file glTF 2.0.');
   const buffers = (json.buffers || []).map((b, i) => {
     if (b.uri === undefined) { if (i === 0 && bin) return bin; throw new Error('buffer glTF tidak ada'); }

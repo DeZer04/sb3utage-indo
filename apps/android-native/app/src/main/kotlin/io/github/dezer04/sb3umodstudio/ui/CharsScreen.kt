@@ -1,5 +1,5 @@
 // Karakter on a phone (index.html #studio, phone layout): the 3D view with its toolbar on top, the panel below with the
-// tabs Karakter (the list), Tekstur (the model's textures and the tools), Senjata (weapon swap), Model 3D and Suara. The handle
+// tabs Karakter (the list), Tekstur (the model's textures and the tools), Senjata (weapon swap), Model 3D, Efek and Suara. The handle
 // switches it between small, half and full.
 package io.github.dezer04.sb3umodstudio.ui
 
@@ -72,9 +72,9 @@ fun CharsScreen(ui: UiState, a: StudioActions) {
                 Box(Modifier.size(44.dp, 5.dp).clip(RoundedCornerShape(3.dp)).background(c.line))
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                for ((t, label, icon) in listOf(Triple("chars", "Karakter", "users"), Triple("tex", "Tekstur", "palette"), Triple("wep", "Senjata", "sword"), Triple("m3d", "Model 3D", "box"), Triple("suara", "Suara", "volume-2"))) {
+                for ((t, label, icon) in listOf(Triple("chars", "Karakter", "users"), Triple("tex", "Tekstur", "palette"), Triple("wep", "Senjata", "sword"), Triple("m3d", "Model 3D", "box"), Triple("efek", "Efek", "wand-sparkles"), Triple("suara", "Suara", "volume-2"))) {
                     val on = ui.panelTab == t
-                    // the icon over the word: five tabs fit a 360 dp phone
+                    // the icon over the word: six tabs fit a 360 dp phone
                     Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (on) c.crimsonWash else Color.Transparent).selectable(on, role = Role.Tab) { a.showTab(t) }
                         .heightIn(min = 50.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
                         Ico(icon, Modifier.size(18.dp), if (on) c.crimson else c.muted); Text(label, color = if (on) c.crimson else c.ink, fontSize = 12.sp,
@@ -88,6 +88,7 @@ fun CharsScreen(ui: UiState, a: StudioActions) {
                     "chars" -> CharList(ui, a)
                     "tex" -> TexPanel(ui, a)
                     "m3d" -> Model3dPanel(ui, a)
+                    "efek" -> EfekPanel(ui.fx, a.effects)
                     "suara" -> SuaraPanel(ui, a)
                     else -> WeaponPanel(ui, a)
                 }
@@ -193,7 +194,9 @@ private fun CharList(ui: UiState, a: StudioActions) {
                                     val on = ui.model?.path == m.path && ui.model?.rmd == m.rmd
                                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if (on) c.crimsonWash else Color.Transparent)
                                         .clickable { a.openModel(m) }.heightIn(min = 48.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Txt(m.label, Modifier.weight(1f), size = 14.sp, color = if (on) c.crimson else c.ink)
+                                        val plain = m.plain
+                                        Txt(plain ?: m.label, Modifier.weight(1f), size = 14.sp, color = if (on) c.crimson else c.ink)
+                                        if (plain != null) Txt(m.label, Modifier.padding(end = 8.dp), size = 11.sp, muted = true)
                                         if (m.path in ui.editedPaths) Text("● ", color = c.crimson, fontSize = 12.sp)
                                         Txt(m.file(ch.pl), size = 11.sp, muted = true)
                                     }

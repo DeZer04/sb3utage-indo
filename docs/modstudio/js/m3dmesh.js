@@ -7,6 +7,22 @@ import { boneTable, readDraws, addMesh, cloneMaterial, removeObject, addTextureP
 
 const short = n => n.split('\\').pop();
 
+/**
+ * Whether a file holds a whole body for this model and not an accessory: as tall as the model (a body without its head
+ * reaches about 0.9), and skinned to half of the joints the model's own meshes move with. unit = the file's unit in cm;
+ * least = how tall it must be, 0.7 for "could be one".
+ */
+export function wholeBody(model, prims, unit, least = 0.95) {
+  if (model.objects.length < 2) return false;
+  const span = (list, u) => { let lo = 1e9, hi = -1e9; for (const p of list) for (let i = 1; i < p.length; i += 3) { const y = p[i] * u; if (y < lo) lo = y; if (y > hi) hi = y; } return hi - lo; };
+  if (span(prims.map(p => p.pos), unit) < least * span(model.objects.map(o => o.geometry.pos), 1)) return false;
+  const own = new Set(), used = new Set();
+  for (const o of model.objects) { const g = o.geometry; for (let i = 0; i < g.skinI.length; i++) if (g.skinW[i] > 0) own.add(model.bones[g.skinI[i]].name); }
+  for (const p of prims) if (p.joints) for (let i = 0; i < p.jointIdx.length; i++) if (p.weights[i] > 0) used.add(p.joints[p.jointIdx[i]]);
+  let n = 0; for (const j of used) if (own.has(j)) n++;
+  return own.size > 0 && n >= 0.5 * own.size;
+}
+
 /** all primitives of an import as one mesh in model space (cm, the gizmo transform T baked in) */
 export function mergeImport(imp, unit, T, skin) {
   let nv = 0, ni = 0;

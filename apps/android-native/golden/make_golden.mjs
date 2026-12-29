@@ -1015,6 +1015,65 @@ const suites = {
     }
     s.write();
   },
+  // the Efek panel: every change of one effect, and its picture as the list of pieces that are drawn
+  fxedit() {
+    const s = new Suite('fxedit'), battle = Arc.parse(R('nativeWii/rom/battle.arc'));
+    const ops = [{ hue: 120 }, { hue: -95, sat: 1.5, light: 0.8, alpha: 0.5 }, { tint: [255, 59, 48] }, { tint: [58, 123, 255], white: true }, { tint: [128, 128, 128], white: true, light: 1.4 }, { hue: 0 }];
+    const r4 = v => Math.round(v * 1e4) / 1e4;
+    // a canvas that writes down what is drawn on it
+    const canvas = (w = 0, h = 0) => {
+      const cv = { width: w, height: h, im: null, out: [] };
+      let st = {}, keep = [];
+      const g = { canvas: cv, save() { keep.push(st); st = {}; }, restore() { st = keep.pop(); }, translate(x, y) { st.x = x; st.y = y; }, rotate(a) { st.a = a; }, createRadialGradient: () => ({ stops: [], addColorStop(p, c) { this.stops.push(c); } }),
+        createImageData: (W, H) => ({ width: W, height: H, data: new Uint8ClampedArray(W * H * 4) }), putImageData(im) { cv.im = im; }, note(kind, w, h) { cv.out.push([kind, r4(st.x), r4(st.y), r4(w), r4(h), r4(st.a || 0), r4(g.globalAlpha), g.globalCompositeOperation]); },
+        drawImage(c, x, y, w, h) { g.note([c.width, c.height, sha(new Uint8Array(c.im.data.buffer))], w, h); }, fillRect(x, y, w, h) { if (st.x !== undefined) g.note(g.fillStyle.stops[0].match(/[\d.]+/g).map(Number), w, h); } };
+      cv.getContext = () => g;
+      return cv;
+    };
+    globalThis.document ??= { createElement: () => canvas() };
+    for (const pl of ['pl000', 'pl008', 'pl015', 'pl024']) {
+      const p = `nativeWii/rom/player/${pl}/${pl}_def.arc`, arc = Arc.parse(R(p));
+      for (const m of arc.members.filter(q => q.type === TYPES.EFL)) {
+        const d = m.data, L = layersOf(d), last = L[L.length - 1].els, g = groupBits(d), calls = [1, 6, 0xFFFFFFFF, 0x80000000], paint = mask => { const c = canvas(520, 300); createPainter(() => [arc, battle]).paint(c, d, { mask }); return c.out; };
+        s.add(`${p}|${m.name}`, { ops: ops.map(o => sha(recolourEfl(d, o))), one: sha(recolourEfl(d, ops[0], last)), layers: L.map(l => [l.type, l.tex, l.model, l.rgba, l.sub, l.off, [...l.els]]), main: mainColours(d), bits: g, reach: [sizeReach(d), sizeReach(d, 1)],
+          layer: sha(setLayerColour(d, last, [10, 200, 90])), off: sha(setMasks(d, new Map(readEfl(d).els.map(e => [e.k, 0])))), hide: sha(setMasks(d, new Map([...last].map(k => [k, 0])))),
+          fit: [sha(fitGroups(d, calls)), sha(fitGroups(d, calls, g.length ? (1 << g[g.length - 1]) >>> 0 : 1))], assets: assetsFor(d, arc, texturesOf).map(q => q.key), paint: paint(0xFFFFFFFF), group: g.length > 1 ? paint((1 << g[0]) >>> 0) : null }, m === arc.members.find(q => q.type === TYPES.EFL));
+      }
+    }
+    s.write();
+  },
+  // the Efek panel's steps on a character's two files: another character's effect in place of one, sizes, an own effect, back again
+  fxpanel: async () => {
+    const s = new Suite('fxpanel');
+    for (const [pl, from] of [['pl000', 'pl008'], ['pl008', 'pl015'], ['pl024', 'pl000']]) {
+      const paths = [...fxPaths(pl), ...fxPaths(from), `nativeWii/rom/player/${pl}/${pl}.arc`, `nativeWii/rom/player/${from}/${from}.arc`];
+      const S = { edits: new Map(), heads: new Map(), game: new MapGame(async q => (existsSync(path.join(root, q)) ? R(q) : null), paths) }, getArc = async q => S.edits.get(q) || Arc.parse(R(q));
+      const heads = async ps => { for (const q of ps) if (!S.heads.has(q)) S.heads.set(q, Arc.parse(R(q)).members.map(m => [m.name, m.type, m.size])); return ps; };
+      const fx = initEffects({ S, getArc, heads, charName: q => CHARS[+q.slice(2)] }), sorted = l => [...l].sort((a, b) => (b.uses.length > 0) - (a.uses.length > 0) || (a.uses.length && b.uses.length ? a.uses[0].idx - b.uses[0].idx : a.slot - b.slot));
+      const list = async q => sorted((await fx.readChar(q, { uses: true })).list), row = e => [e.slot, e.path, e.name, e.isNew, e.changed, sha(e.data), e.recs.map(r => r.i), e.uses.map(u => [u.file, u.idx, u.frame, u.mask])];
+      const own = ownColl(pl), B = fxPaths(from).map(q => Arc.parse(R(q)))[0], state = async () => ({ list: (await list(pl)).map(row), arcs: fxPaths(pl).map(q => { const a = S.edits.get(q); return a ? sha(a.build()) : null; }) });
+      const step = async fn => {
+        const files = fxPaths(pl).map(q => ({ path: q, orig: Arc.parse(R(q)), arc: S.edits.get(q) || Arc.parse(R(q)) })), C = await fx.readChar(pl, { uses: true });
+        await fn(files, C, sorted(C.list));
+        for (const f of files) { if (f.arc.members.length === f.orig.members.length && f.arc.members.every(m => { const o = f.orig.get(m.name, m.type); return o && equalBytes(o.data, m.data); })) S.edits.delete(f.path); else S.edits.set(f.path, f.arc); }
+        out.push(await state());
+      };
+      const setEfl = (files, q, data) => files.forEach(f => f.arc.get(q, TYPES.EFL).setData(data));
+      const swap = (files, e, x, src, pick, op) => {
+        const data = recolourEfl(fitGroups(x.data, [...e.recs.map(r => r.mask), ...readEfl(e.data).els.map(q => q.mask)], pick), op), need = src ? assetsFor(x.data, src, texturesOf) : [];
+        for (const f of files) insertFx(f.arc, need);
+        setEfl(files, e.path, data); dropUnused(pl, files, []);
+      };
+      const first = await state(), theirs = await list(from), out = [first, theirs.map(row)];
+      const withFile = theirs.find(e => assetsFor(e.data, B, texturesOf).length > 2 && e.uses.length) || theirs[0];
+      await step((f, C, l) => swap(f, l[0], withFile, B, 0, { hue: 40 }));
+      await step((f, C, l) => { for (const q of f) { const m = mefOf(q.arc, pl); m.setData(writeMef(m.data, readMef(m.data).map(r => (r.coll === own && r.slot === l[1].slot ? { raw: editRec(r, { scale: r.scale * (1.3 / (l[1].recs[0].scale || 1)) }) } : r)))); } });
+      await step((f, C, l) => swap(f, l[0], l[2], null, 0, {}));
+      await step((f, C, l) => { for (const q of f) { const e = l[0], m = q.arc.get(e.path, TYPES.EFL), mm = mefOf(q.arc, pl), om = readMef(mefOf(q.orig, pl).data); m.setData(q.orig.get(e.path, TYPES.EFL).data); mm.setData(writeMef(mm.data, readMef(mm.data).map(r => (r.coll === own && r.slot === e.slot && om[r.i] ? om[r.i] : r)))); } dropUnused(pl, f, []); });
+      s.add(`${pl}|${from}|${withFile.slot}`, out, pl === 'pl024');
+    }
+    s.write();
+  },
   // a character's list of effects changed and two effect files added next to it: the copies of the list (the character as
   // an opponent) get the new files too, each at its place in the ARC
   fxcopy: async () => {
@@ -1030,6 +1089,11 @@ const suites = {
     const built = await buildPackage({ meta, edits: new Map([[p, arc]]), game, heads, extra: {}, log: () => {} });
     const done = await applyPackages(game, [await readPackage(built.bytes)]);
     s.add('package', { candidates: cand, copies: built.copies, manifest: built.manifest, bytes: sha(built.bytes), files: [...done.files].map(([q, d]) => [q, sha(d)]), refused: done.refused }, true);
+    // another character's effect with models of its own in place of one that the character as an opponent has too
+    const src = Arc.parse(R('nativeWii/rom/player/pl015/pl015_def.arc')), x = src.get('effect\\efl\\pl\\pl015\\pl015_300', TYPES.EFL), a2 = Arc.parse(R(p));
+    insertFx(a2, assetsFor(x.data, src, texturesOf)); a2.get('effect\\efl\\pl\\pl000\\pl000_000', TYPES.EFL).setData(x.data.slice());
+    const b2 = await buildPackage({ meta, edits: new Map([[p, a2]]), game, heads, extra: {}, log: () => {} }), d2 = await applyPackages(game, [await readPackage(b2.bytes)]);
+    s.add('swap', { candidates: cand, copies: b2.copies, manifest: b2.manifest, bytes: sha(b2.bytes), files: [...d2.files].map(([q, d]) => [q, sha(d)]), refused: d2.refused }, true);
     s.write();
   },
   // "Ringankan" and what it stands on: indexed meshes written back, welding, the simplifier's choice, the bytes
@@ -1125,6 +1189,91 @@ const suites = {
     const check = await applyPackages(game, [await readPackage(built.bytes)]), v = await verifyPackage(built.bytes, game), a = answerOf(v);
     s.add('package', { bytes: sha(built.bytes), len: built.bytes.length, copies: built.copies, files: [...check.files].map(([q, d]) => [q, sha(d)]), refused: check.refused,
       verdict: v.verdict, findings: v.findings.map(f => [f.level, f.code, f.where, f.text]), answer: [a.level, a.title, a.text], heavy: heavyModels(built.manifest).map(m => [m.model, m.times, m.ratio]) }, true);
+    s.write();
+  },
+  // the models of the skills (skillmodels.js): the lists of all 30 characters with names and motions, what a change carries
+  // to the mod's other files, and whole mods: Matsu's hawk and boar, the package opened and changed again, a part's own
+  // texture, a revert, and a character file that the mod changes for another reason too
+  skillflow: async () => {
+    const s = new Suite('skillflow'), BS = String.fromCharCode(92), sh = n => n.slice(n.lastIndexOf(BS) + 1);
+    const all = [];
+    (function walk(d) { for (const e of ls(d)) { const q = `${d}/${e}`; if (statSync(path.join(root, q)).isDirectory()) walk(q); else all.push(q); } })('nativeWii/rom');
+    const game = new MapGame(async q => (existsSync(path.join(root, q)) ? R(q) : null), all);
+    const rowsOf = q => (existsSync(path.join(root, q)) ? Arc.parse(R(q)).members.map(m => [m.name, m.type, m.size]) : []);
+    for (let i = 0; i < 30; i++) {
+      const pl = 'pl' + String(i).padStart(3, '0'), f = n => `nativeWii/rom/player/${pl}/${pl}${n}.arc`, taken = new Set(), rows = new Map(skillPaths(pl).map(q => [q, rowsOf(q)]));
+      const named = [];                                    // of the models in the other groups, those with a plain name
+      for (const q of ['_model', '_model_2p', ...[0, 1, 2, 3, 4, 5, 6].flatMap(k => ['_wep0' + k, `_wep0${k}_2p`]), '_def', '_ev_face', '_ev_hand', '_ev_face_2p', '_ev_hand_2p'].map(f))
+        for (const [n, t] of rowsOf(q)) if (t === TYPES.RMD) { taken.add(n); if (skillName(n)) named.push([q, n, skillName(n)]); }
+      s.add('list|' + pl, { title: SKILL_TITLE, named, models: skillModels(pl, rows, taken).map(([q, n]) => [q, n, skillName(n), skillMotions(Arc.parse(R(q)), n).map(m => [m.name, listMotions(m.data).map(x => x.index)])]) }, true);
+    }
+    // the studio's state and the edits of studio.js / model3d.js
+    const start = () => ({ edits: new Map(), notes: new Map(), hd: new Map() });
+    const prune = (S, p) => {
+      const arc = S.edits.get(p); if (!arc) return;
+      const orig = Arc.parse(R(p)), n = S.notes.get(p) || new Map(); let changed = arc.members.length !== orig.members.length;
+      for (const m of arc.members) { const o = orig.get(m.name, m.type); if (o && equalBytes(m.data, o.data)) n.delete(m.name + ':' + m.type); else changed = true; }
+      if (!changed) { S.edits.delete(p); S.notes.delete(p); }
+    };
+    const own = (S, p) => { if (!S.edits.has(p)) S.edits.set(p, Arc.parse(R(p))); return S.edits.get(p); };
+    const note = (S, p, k, t) => { const n = S.notes.get(p) || new Map(); n.set(k, t); S.notes.set(p, n); };
+    const setMember = (S, p, name, type, data, t) => {
+      const arc = own(S, p), was = cloneArc(arc); arc.get(name, type).setData(data); note(S, p, name + ':' + type, t);
+      for (const q of [...follow(S, p, was, t), p]) prune(S, q);
+    };
+    const recolourTex = (S, p, name, deg) => {
+      const m = (S.edits.get(p) || Arc.parse(R(p))).get(name, TYPES.TEX), t = parseTex(m.data), L = t.levels[0]; if ([8, 9, 10].includes(t.fmt)) throw new Error('palette');
+      const work = recolour(texRGBA(m.data, null).rgba, null, { hue: deg, sat: 1, val: 1, colorize: false, colorHue: ((deg % 360) + 360) % 360 });
+      setMember(S, p, name, TYPES.TEX, retexture(m.data, work, L.w, L.h), `${sh(name)}: warna: hue ${deg}°, sat 100%, terang 100%`);
+    };
+    const hide = (S, p, rmd, k) => {
+      const arc = own(S, p), m = arc.get(rmd, TYPES.RMD), doc = readModel(m.data), was = cloneArc(arc), t = doc.objects[k].name + ' disembunyikan';
+      hideObject(doc, k); m.setData(writeModel(doc)); const key = rmd + ':' + TYPES.RMD, old = (S.notes.get(p) || new Map()).get(key); note(S, p, key, (old ? old + '; ' : '') + t); follow(S, p, was, t);
+    };
+    const split = (S, p, rmd, tex, size) => {              // Pisahkan bagian: the first part that uses the texture
+      const arc = own(S, p), rm = arc.get(rmd, TYPES.RMD), dir = rmd.slice(0, rmd.lastIndexOf(BS) + 1), M = parseRmd(rm.data), short = sh(tex);
+      const d = M.draws.find(x => M.materials.find(y => y.index === x.mat).layers.some(l => l.tex === short)), o = M.objects.find(x => x.index === d.obj);
+      let k = o.index, newTex; do { newTex = `${short}_p${k++}`; } while (arc.get(dir + newTex, TYPES.TEX) || newTex.length > 40);
+      const r = splitPart(rm.data, { objIndex: o.index, layerTex: short, newTex, newPath: dir + newTex, fillUV: false });
+      const T = parseTex(arc.get(tex, TYPES.TEX).data), L = T.levels[0], from = texRGBA(arc.get(tex, TYPES.TEX).data, null).rgba, h = Math.max(8, Math.round(size * L.h / L.w)), img = new Uint8Array(size * h * 4);
+      for (let y = 0; y < h; y++) for (let x = 0; x < size; x++) { const sx = Math.min(L.w - 1, Math.floor((x + 0.5) / size * L.w)), sy = Math.min(L.h - 1, Math.floor((y + 0.5) / h * L.h)); img.set(from.subarray((sy * L.w + sx) * 4, (sy * L.w + sx) * 4 + 4), (y * size + x) * 4); }
+      const mips = Math.max(1, Math.min(T.mips, 1 + Math.floor(Math.log2(Math.min(size, h))))), was = cloneArc(arc);
+      rm.setData(r.data); const at = arc.find(tex, TYPES.TEX);
+      arc.members.splice(at >= 0 ? at + 1 : arc.members.length, 0, new Member(dir + newTex, TYPES.TEX, 2, { data: buildTex({ name: newTex, fmt: 14, width: size, height: h, mips, data: encodeMips(img, size, h, 14, mips) }) }));
+      note(S, p, rmd + ':' + TYPES.RMD, `${o.name}: material ${r.material}`); note(S, p, dir + newTex + ':' + TYPES.TEX, `tekstur baru ${newTex} ${size}×${h}`);
+      follow(S, p, was, `${o.name}: material ${r.material}`);
+    };
+    const revert = (S, p, name, type) => {
+      const arc = S.edits.get(p), was = cloneArc(arc); arc.get(name, type).setData(Arc.parse(R(p)).get(name, type).data); S.notes.get(p).delete(name + ':' + type);
+      for (const q of [...follow(S, p, was, 'dikembalikan'), p]) prune(S, q);
+    };
+    const cand = copyCandidates(game), t = await game.heads(cand), heads = Object.fromEntries(cand.filter(q => t[q]).map(q => [q, t[q]]));
+    const make = async (S, id, version) => {
+      const built = await buildPackage({ meta: { id, name: 'Jurus uji', version, author: 'uji', description: 'uji', app_min: '1.0.8.1', bases: { any: true, tested: ['jp'] } }, edits: S.edits, game, heads, extra: {}, log: () => {} });
+      const check = await applyPackages(game, [await readPackage(built.bytes)]), v = await verifyPackage(built.bytes, game);
+      s.add(`mod|${id}|${version}`, { notes: [...S.notes].map(([p, m]) => [p, [...m]]), bytes: sha(built.bytes), len: built.bytes.length, manifest: built.manifest, copies: built.copies,
+        files: [...check.files].map(([q, d]) => [q, sha(d)]), refused: check.refused, verdict: v.verdict, findings: v.findings.map(f => [f.level, f.code, f.where, f.text]) }, true);
+      return built.bytes;
+    };
+    const open = async bytes => {
+      const p = await readPackage(bytes), res = await applyPackages(game, [p]), S = start(), from = `dari paket ${p.manifest.id} ${p.manifest.version}`;
+      for (const [q, b] of res.files) { S.edits.set(q, Arc.parse(b)); S.notes.set(q, new Map(((p.manifest.files.find(x => x.path === q) || {}).members || []).map(m => [m.member + ':' + parseInt(m.type, 16), from]))); prune(S, q); }
+      return S;
+    };
+    const P = n => `nativeWii/rom/player/pl024/pl024${n}.arc`, HAWK = ['model', 'game', 'pl024', 'wp024_09'].join(BS), BOAR = HAWK.replace('_09', '_10'), BEAR = HAWK.replace('_09', '_07');
+    let S = start();
+    recolourTex(S, P('_ab'), HAWK + '_BM', 120); hide(S, P('_b'), BOAR, 0);
+    S = await open(await make(S, 'jurus-uji', '1.1'));
+    recolourTex(S, P('_ab'), HAWK + '_BM', -60); revert(S, P('_b'), BOAR, TYPES.RMD);
+    S = await open(await make(S, 'jurus-uji', '1.2'));
+    split(S, P('_ab'), HAWK, HAWK + '_BM', 128);
+    await make(S, 'jurus-uji', '1.3');
+    revert(S, P('_ab'), HAWK + '_BM', TYPES.TEX);
+    await make(S, 'jurus-uji', '1.4');
+    S = start();
+    { const m = Arc.parse(R(P(''))).members.find(x => x.type === TYPES.LMT && sh(x.name) === 'pl024_ab'), d = m.data.slice(); d[d.length - 1] ^= 1; setMember(S, P(''), m.name, TYPES.LMT, d, 'gerak'); }
+    recolourTex(S, P('_zab0'), BEAR + '_BM', 90); recolourTex(S, P('_ab'), HAWK + '_BM', 45);
+    await make(S, 'jurus-gerak', '1.0');
     s.write();
   },
   // the mod check: every member of some of the game's ARCs, the same members broken in many small ways, whole ARCs,
@@ -1553,7 +1702,9 @@ const { exportGlb, readGlb, gltfPrimitives, gltfImage, gltfUnit, decodePng, enco
 const { mergeImport, encodeTexture, applyImport } = await imp('m3dmesh.js');
 const { readModel, writeModel, ARRAYS } = await imp('mdl0doc.js');
 const { readLmt, writeLmt, repairLmt } = await imp('lmtdoc.js');
-const { readEfl, readEco, readMef, readEan, ecoOf, mefOf, effectEvents, checkFx } = await imp('fx.js');
+const { readEfl, readEco, readMef, readEan, ecoOf, mefOf, effectEvents, checkFx, recolourEfl, setLayerColour, setMasks, groupBits, fitGroups, sizeReach, assetsFor, insertFx, dropUnused, editRec, writeMef, ownColl } = await imp('fx.js');
+const { createPainter, layersOf, mainColours } = await imp('fxpaint.js');
+const { initEffects, texturesOf, fxPaths } = await imp('effects.js');
 const { MeshEdit, weld, geometryOf } = await imp('objmesh.js');
 const { Lighten, loadSimplifier, heavyFrom, cornersOf } = await imp('m3dlight.js');
 const { checkMember, checkArc, checkPicture, verifyPackage, answerOf, heavyModels, reportText } = await imp('verify.js');
@@ -1569,7 +1720,8 @@ const { dspwInfo, readDspw, writeDspw, encodeDspw, decodeDspw, checkDspw, readSt
 const { resample, mix, loudness, loudness16, soundRange, peaks, render } = await imp('pcm.js');
 const { SOUND, MUSIC_DIR, EVENT_DIR, MUSIC_TABLES, voiceDirs, nameSound, soundLine } = await imp('soundlist.js');
 const { initSounds, soundBytes } = await imp('sounds.js');
-const { changeRows } = await imp('history.js');
+const { changeRows, cloneArc } = await imp('history.js');
+const { SKILL_TITLE, skillPaths, skillModels, skillName, skillMotions, follow } = await imp('skillmodels.js');
 const V = SOUND + 'voice/3h001/data/3h001_001.dspw', M = SOUND + 'bgm/data/bgm_bs001_sanada.dspw', C = SOUND + 'event/data/evp000_00.dspw', ONCE = SOUND + 'bgm/data/bgm_etc005_over.dspw';
 const SOUND_FILES = [V, M, C, ONCE];
 const { equalBytes } = await imp('bin.js');
@@ -1596,6 +1748,9 @@ const TEX_ARCS = [
 ];
 const { parseTex, texRGBA, buildTex, encodeCMPR, encodeLevel, downsample, retexture, encodeMips, parsePlt, paletteImage, retextureKeep,
   retexturePalette, medianCut, recolourPalette, paletteEntry, withPaletteEntries } = await imp('tex.js');
+
+// the character creator's cases have a file of their own
+Object.assign(suites, await (await import('./maker_golden.mjs')).default({ Suite, imp, R, root, sha, shaS }));
 
 for (const [name, fn] of Object.entries(suites)) {
   if (only.length && !only.includes(name)) continue;

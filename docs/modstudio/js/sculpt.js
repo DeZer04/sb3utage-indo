@@ -273,8 +273,8 @@ export class Sculpt {
   /** the triangles that are left of part i (a number in S.meshes) */
   index(i) { const S = this.S, m = S.meshes[i], out = []; for (let t = 0; t < S.nt; t++) if (S.alive[t] && S.part[t] === i) out.push(m.index[S.at[t]], m.index[S.at[t] + 1], m.index[S.at[t] + 2]); return Uint32Array.from(out); }
 
-  /** the model with everything done so far */
-  bytes() {
+  /** the model with everything done so far; keep: what isn't changed stays in its place (MeshEdit.finish) */
+  bytes({ keep = false } = {}) {
     const S = this.S, doc = readModel(this.rmd), E = new MeshEdit(doc), hide = [], lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
     let grown = false;
     S.meshes.forEach((m, i) => {
@@ -291,7 +291,7 @@ export class Sculpt {
         if (mv || tn) E.move(x, v, mv ? P : null, tn ? N : null);
       }
     });
-    E.finish();
+    E.finish({ keep });
     if (grown) growBounds(doc, lo, hi);
     for (const k of hide) hideObject(doc, k);
     return writeModel(doc);

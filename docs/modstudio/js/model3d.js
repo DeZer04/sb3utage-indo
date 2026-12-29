@@ -9,12 +9,14 @@ import { parseRmd } from './rmd.js';
 import { texRGBA } from './tex.js';
 import { readModel, writeModel } from './mdl0doc.js';
 import { readDraws, writeDraws, hideObject, removeObject, objIndex, matIndex } from './mdl0build.js';
-import { mergeImport, encodeTexture, applyImport } from './m3dmesh.js';
+import { mergeImport, encodeTexture, applyImport, wholeBody } from './m3dmesh.js';
 import { exportGlb, readGlb, gltfPrimitives, gltfImage, gltfUnit } from './gltf.js';
 import { fileToRgba } from './paint.js';
 import { initTools } from './m3dtools.js';
 import { heavyFrom } from './m3dlight.js';
 import { esc, icon } from './shell.js';
+import { cloneArc } from './history.js';
+import { follow } from './skillmodels.js';
 
 const $ = id => document.getElementById(id);
 const short = n => n.split('\\').pop();
@@ -99,7 +101,7 @@ export function initModel3D(ctx) {
         `<button class="iconbtn" type="button" data-act="del" aria-label="Hapus ${esc(o.name)}" title="Hapus dari model">${icon('trash-2')}</button>`;
       row.querySelector('[data-act=vis]').onclick = () => (hidden ? showPart(o) : editModel(`Sembunyikan ${o.name}`, `${o.name} disembunyikan`, doc => hideObject(doc, docObject(doc, o.name))));
       row.querySelector('[data-act=del]').onclick = () => { if (confirm(`Hapus ${o.name} dari model? (Bisa diurungkan.)`)) editModel(`Hapus ${o.name}`, `${o.name} dihapus`, doc => removeObject(doc, docObject(doc, o.name))); };
-      row.querySelector('[data-act=rep]').onclick = () => { $('m3dMode').value = 'replace'; fillSelects(); $('m3dReplaceObj').value = o.name; modeChanged(); $('m3dFile').click(); };
+      row.querySelector('[data-act=rep]').onclick = () => { $('m3dMode').value = 'replace'; fillSelects(); $('m3dReplaceObj').value = o.name; modeChanged(); M.part = true; $('m3dFile').click(); };
       box.appendChild(row);
     }
   }
@@ -129,12 +131,13 @@ export function initModel3D(ctx) {
       await record(label, async () => {
         let arc = S.edits.get(v.path);
         if (!arc) { arc = Arc.parse(await S.game.read(v.path)); S.edits.set(v.path, arc); }
-        const m = arc.get(v.rmd, TYPES.RMD), doc = readModel(m.data);
+        const m = arc.get(v.rmd, TYPES.RMD), doc = readModel(m.data), was = cloneArc(arc);
         report = await fn(doc, arc);
         m.setData(writeModel(doc));
         const n = S.notes.get(v.path) || new Map();
         n.set(v.rmd + ':' + TYPES.RMD, (n.get(v.rmd + ':' + TYPES.RMD) ? n.get(v.rmd + ':' + TYPES.RMD) + '; ' : '') + note);
         S.notes.set(v.path, n);
+        follow(S, v.path, was, note);
       });
       renderEdits(); markEdited();
       await openModel(v.path, v.rmd, { keepTab: true });
@@ -144,9 +147,10 @@ export function initModel3D(ctx) {
   }
 
   // ---------------------------------------------------------------------------------------------- import
+  $('m3dFile').addEventListener('cancel', () => { M.part = false; });
   $('m3dFile').onchange = async e => {
-    const f = e.target.files[0];
-    e.target.value = '';
+    const f = e.target.files[0], part = M.part;          // part: asked for from the list of parts
+    e.target.value = ''; M.part = false;
     if (!f) return;
     if (!S.view) { toast('Buka model tujuannya dulu (karakter atau senjata), lalu impor .glb.'); return; }
     const done = busy('Membaca ' + f.name + '…');
@@ -159,7 +163,7 @@ export function initModel3D(ctx) {
         const im = gltfImage(g, p.material.texture);
         try { images.set(p.material.texture, { ...(await fileToRgba(new Blob([im.bytes], { type: im.mime }))), name: im.name }); } catch { /* unreadable image: no texture */ }
       }
-      M.imp = { file: f.name, g, prims, unit: gltfUnit(g), images, T: new THREE.Matrix4() };
+      M.imp = { file: f.name, g, prims, unit: gltfUnit(g), images, part, T: new THREE.Matrix4() };
       $('m3dUnit').value = String(M.imp.unit);
       $('m3dImport').hidden = false;
       fillSelects(true);
@@ -187,6 +191,10 @@ export function initModel3D(ctx) {
     const skinned = imp && imp.prims.some(p => p.joints);
     $('m3dAttach').querySelector('[value=skin]').disabled = !skinned;
     if (fresh) $('m3dAttach').value = skinned && m.wrapper.joints > 1 && !isSingleModel() ? 'skin' : 'rigid';
+    // a whole body laid over the character's own looks broken: it takes the place of every part
+    if (imp) { const is = least => skinned && !isSingleModel() && wholeBody(m, imp.prims, imp.unit, least); imp.body = is(); imp.tall = imp.body || is(0.7); }
+    if (fresh && imp.body && !imp.part) { $('m3dMode').value = 'replace'; ro.value = '*'; }
+    else if (fresh && !imp.part && ro.value === '*') $('m3dMode').value = 'add';
     modeChanged();
   }
   const isSingleModel = () => S.view && !S.view.model.objects.some(o => o.single < 0);
@@ -241,6 +249,8 @@ export function initModel3D(ctx) {
     if (size > 400) out.push(['e', `Ukurannya ${Math.round(size)} cm: terlalu besar untuk aksesori. Di Blender 1 unit = 1 meter = 100 cm game; mungkin skalanya salah (coba ubah "Satuan file").`]);
     else if (size < 1) out.push(['e', `Ukurannya hanya ${size.toFixed(2)} cm: terlalu kecil. Mungkin file memakai satuan cm: pilih "Satuan file" = 1.`]);
     if (unknown.size) out.push(['w', `Tulang tidak dikenal model ini: ${[...unknown].slice(0, 6).join(', ')}${unknown.size > 6 ? '…' : ''}. Titiknya dipasang ke tulang terdekat yang dikenal. Pakai nama tulang dari .glb hasil ekspor studio.`]);
+    if (imp.tall && $('m3dMode').value !== 'replace') out.push(['w', 'File ini berisi badan utuh. Sebagai aksesori, badan itu menumpuk di atas karakter aslinya. Pilih "Ganti bagian…", lalu "Semua bagian".']);
+    else if (imp.body && $('m3dReplaceObj').value === '*') out.push(['i', 'File ini berisi badan utuh, jadi semua bagian karakter diganti dengannya. Mau menumpuknya sebagai aksesori? Pilih "Aksesori baru".']);
     if (over) out.push(['w', `${over.toLocaleString('id-ID')} titik punya lebih dari ${maxInf} pengaruh tulang: yang terkecil dibuang, sisanya dinormalkan.`]);
     if (noUV) out.push(['w', `${noUV} mesh tanpa UV: teksturnya akan tampil satu warna. Buat UV di Blender (U › Smart UV Project).`]);
     if (noN) out.push(['i', 'Normal tidak ada: dihitung otomatis.']);
@@ -259,6 +269,7 @@ export function initModel3D(ctx) {
     const V = S.viewer;
     if (M.gizmo) { M.gizmo.detach(); V.scene.remove(M.gizmo.getHelper()); M.gizmo.dispose(); M.gizmo = null; }
     if (M.helper) { V.scene.remove(M.helper); M.helper = null; }
+    if (V) for (const m of V.meshes || []) m.visible = true;
     if (M.preview) { for (const m of M.preview) { V.group.remove(m); m.geometry.dispose(); if (m.material.map) m.material.map.dispose(); m.material.dispose(); } M.preview = null; }
   }
   /** the import as skinned meshes on the viewer's skeleton (rigid: every vertex on the chosen joint), so it follows the motion */
@@ -292,6 +303,8 @@ export function initModel3D(ctx) {
       mesh.frustumCulled = false; mesh.renderOrder = 5;
       V.group.add(mesh); M.preview.push(mesh);
     }
+    // what it replaces is not in the way
+    if ($('m3dMode').value === 'replace') { const t = $('m3dReplaceObj').value; for (const m of V.meshes) m.visible = t !== '*' && m.userData.object.name !== t; }
     // the gizmo moves a helper at the import's centre; its transform is baked into the vertices
     const c = centre(imp);
     M.helper = new THREE.Object3D();

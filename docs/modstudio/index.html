@@ -22,6 +22,8 @@
   <span class="beta-tag" title="Beta: belum semua fitur dicoba di dalam game">Beta</span>
   <nav class="appnav" id="appnav" aria-label="Bagian studio">
     <button class="nav" type="button" data-view="chars" id="navChars"><svg class="i" aria-hidden="true"><use href="#user"/></svg><span>Karakter</span></button>
+    <button class="nav" type="button" data-view="roster" id="navRoster" hidden><svg class="i" aria-hidden="true"><use href="#user-plus"/></svg><span><span class="lbl-long">Karakter </span>Baru</span></button>
+    <button class="nav" type="button" data-view="maker" id="navMaker" hidden><svg class="i" aria-hidden="true"><use href="#user-plus"/></svg><span>Buat<span class="lbl-long"> Karakter</span></span></button>
     <button class="nav" type="button" data-view="map" id="mapBtn"><svg class="i" aria-hidden="true"><use href="#map"/></svg><span>Peta</span></button>
     <button class="nav" type="button" data-view="alltex" id="allTexBtn"><svg class="i" aria-hidden="true"><use href="#images"/></svg><span>Semua <span class="lbl-long">Tekstur</span></span></button>
     <button class="nav" type="button" data-view="menu" id="navMenu"><svg class="i" aria-hidden="true"><use href="#layout-template"/></svg><span>Menu</span></button>
@@ -484,6 +486,12 @@
 <!-- ================================================================ Cutscene (M-E) -->
 <section id="cutView" class="view mapview" data-view="cut" hidden aria-label="Cutscene"></section>
 
+<!-- ================================================================ Karakter Baru (extra characters: js/rosterwiz.js) -->
+<section id="rosterView" class="view scroll" data-view="roster" hidden aria-labelledby="rosterTitle"></section>
+
+<!-- ================================================================ Buat Karakter (beta: js/charwiz.js) -->
+<section id="makerView" class="view scroll" data-view="maker" hidden aria-labelledby="makerTitle"></section>
+
 <!-- ================================================================ Mod -->
 <section id="modView" class="view scroll" data-view="mod" hidden aria-labelledby="modTitle">
   <div class="wiz">
@@ -594,6 +602,8 @@
 
 <nav class="bottomnav" aria-label="Bagian studio">
   <button class="nav" type="button" data-view="chars" id="navChars2"><svg class="i lg" aria-hidden="true"><use href="#user"/></svg><span>Karakter</span></button>
+  <button class="nav" type="button" data-view="roster" id="navRoster2" hidden><svg class="i lg" aria-hidden="true"><use href="#user-plus"/></svg><span>Baru</span></button>
+  <button class="nav" type="button" data-view="maker" id="navMaker2" hidden><svg class="i lg" aria-hidden="true"><use href="#user-plus"/></svg><span>Buat</span></button>
   <button class="nav" type="button" data-view="map" id="mapBtn2"><svg class="i lg" aria-hidden="true"><use href="#map"/></svg><span>Peta</span></button>
   <button class="nav" type="button" data-view="alltex" id="allTexBtn2"><svg class="i lg" aria-hidden="true"><use href="#images"/></svg><span>Tekstur</span></button>
   <button class="nav" type="button" data-view="menu" id="navMenu2"><svg class="i lg" aria-hidden="true"><use href="#layout-template"/></svg><span>Menu</span></button>
@@ -633,6 +643,7 @@
       <dt><kbd>Esc</kbd></dt><dd>Tutup panel atau dialog</dd>
     </dl>
     <p class="small muted">Tanda <span class="tip" aria-hidden="true"></span> menjelaskan istilah: arahkan kursor atau ketuk.</p>
+    <label class="chk small"><input id="betaMaker" type="checkbox"> Tampilkan fitur beta "Buat Karakter"</label>
     <p class="small"><a href="panduan.html">Panduan lengkap Mod Studio</a> · <a href="https://t.me/deoexp">Lapor masalah</a></p>
   </div>
 </dialog>

@@ -223,6 +223,7 @@ object Gltf {
     /** .glb or .gltf (with data: URIs) -> json + buffers */
     fun readGlb(bytes: ByteArray): GlbFile {
         var json: Map<String, Any?>? = null; var bin: ByteArray? = null
+        if (bytes.isEmpty()) throw IllegalArgumentException("File ini kosong (0 byte). Unduh atau salin ulang filenya.")
         if (bytes.size >= 12 && le32(bytes, 0) == 0x46546C67) {
             if (le32(bytes, 4) != 2) throw IllegalArgumentException("glTF ini bukan versi 2.0")
             var p = 12
@@ -231,7 +232,7 @@ object Gltf {
                 if (type == 0x4E4F534A) json = Json.parse(String(d, Charsets.UTF_8)) as Map<String, Any?> else if (type == 0x004E4942) bin = d
                 p += 8 + len
             }
-        } else json = Json.parse(String(bytes, Charsets.UTF_8)) as? Map<String, Any?>
+        } else json = try { Json.parse(String(bytes, Charsets.UTF_8)) as? Map<String, Any?> } catch (_: RuntimeException) { null }
         val asset = json?.get("asset") as? Map<String, Any?>
         if (json == null || asset == null || !((asset["version"] as? String) ?: "").startsWith("2.")) throw IllegalArgumentException("Bukan file glTF 2.0.")
         val buffers = ((json["buffers"] as? List<Map<String, Any?>>) ?: emptyList()).mapIndexed { i, b ->

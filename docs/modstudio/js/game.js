@@ -1,6 +1,7 @@
 // The player's own game, read on demand: an RVZ / Wii ISO (disc-worker.js) or an extracted folder (File System
 // Access API directory, or a webkitdirectory file list). Paths are disc paths below files/: 'nativeWii/rom/...'.
 // Nothing is uploaded or written; files are cached in memory up to a small budget.
+import { Arc } from './arc.js';
 
 export const ORIGINAL_TMD = 'f426aa79058a402be679306b6cfe7baa880dcc71';    // TMD content hash of the JP disc
 const KNOWN = {
@@ -35,11 +36,19 @@ async function peekFiles(paths, n, fileOf) {
 }
 
 class BaseGame {
-  constructor() { this.cache = new Cache(); this.sizes = new Map(); }
+  constructor() { this.cache = new Cache(); this.sizes = new Map(); this.aliases = new Map(); this.added = new Map(); }
+  /** a file the disc doesn't have, given as bytes: another mod's character, from its skin kit */
+  add(path, bytes) { this.added.set(path, bytes); }
+  /** sb3umod draft 3 copies: a path the disc doesn't have that reads as another disc file (an extra character's
+   *  copy of its base's file, nativeWii/roster/...). has/read/list/heads see it; onDisc() and sizes don't. */
+  alias(path, from) { this.aliases.set(path, from); }
+  dropAliases(prefix) { for (const p of [...this.aliases.keys()]) if (p.startsWith(prefix)) this.aliases.delete(p); }
+  source(path) { return this.aliases.get(path) || path; }
+  onDisc(path) { return this.sizes.has(path); }
   /** names in a directory: [{name, dir: bool}] */
   list(dir) {
     const pre = dir.replace(/\/?$/, '/'), seen = new Map();
-    for (const p of this.sizes.keys()) {
+    for (const p of [...this.sizes.keys(), ...this.aliases.keys(), ...this.added.keys()]) {
       if (!p.startsWith(pre)) continue;
       const rest = p.slice(pre.length), i = rest.indexOf('/');
       const name = i < 0 ? rest : rest.slice(0, i);
@@ -47,8 +56,10 @@ class BaseGame {
     }
     return [...seen].map(([name, isDir]) => ({ name, dir: isDir })).sort((a, b) => a.name.localeCompare(b.name));
   }
-  has(path) { return this.sizes.has(path); }
+  has(path) { return this.sizes.has(path) || this.aliases.has(path) || this.added.has(path); }
   async read(path) {
+    if (this.added.has(path)) return this.added.get(path);
+    path = this.source(path);
     let v = this.cache.get(path);
     if (v) return v;
     v = await this.readRaw(path);
@@ -65,10 +76,15 @@ class BaseGame {
   }
   /** ARC entry tables of many files: {path: [[name, type, size]]} */
   async heads(paths, onProgress) {
+    const out = await this.diskHeads(paths.filter(p => !this.added.has(p)), onProgress);
+    for (const p of paths) if (this.added.has(p)) out[p] = Arc.parse(this.added.get(p)).members.map(m => [m.name, m.type, m.size]);
+    return out;
+  }
+  async diskHeads(paths, onProgress) {
     const out = {};
     let i = 0;
     for (const p of paths) {
-      const t = await this.head(p);
+      const t = await this.head(this.source(p));
       if (t) out[p] = t;
       if (onProgress && ++i % 25 === 0) onProgress(i, paths.length);
     }
@@ -99,11 +115,12 @@ export class DiscGame extends BaseGame {
   call(msg) {
     return new Promise((res, rej) => { const id = ++this.seq; this.calls.set(id, { res, rej }); this.worker.postMessage(Object.assign({ id }, msg)); });
   }
-  async readRaw(path) { return this.has(path) ? (await this.call({ type: 'read', path })).bytes : null; }
-  async heads(paths, onProgress) {
+  async readRaw(path) { return this.onDisc(path) ? (await this.call({ type: 'read', path })).bytes : null; }
+  async diskHeads(paths, onProgress) {
     const out = {};
     for (let i = 0; i < paths.length; i += 100) {
-      Object.assign(out, (await this.call({ type: 'heads', paths: paths.slice(i, i + 100) })).tables);
+      const part = paths.slice(i, i + 100), t = (await this.call({ type: 'heads', paths: part.map(p => this.source(p)) })).tables;
+      for (const p of part) if (t[this.source(p)]) out[p] = t[this.source(p)];
       if (onProgress) onProgress(Math.min(paths.length, i + 100), paths.length);
     }
     return out;

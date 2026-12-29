@@ -105,6 +105,7 @@ export function splitPart(rmd, { objIndex, layerTex, newTex, newPath, fillUV = f
   if (texs.some(t => t.name === newTex)) throw new Error('nama tekstur sudah dipakai di model: ' + newTex);
   const g = new Growing(rmd);
   g.align(32);
+  if (mo & 31) g.put(new Uint8Array(mo & 31));                           // its GPU commands stay 32-aligned, as in the original
   // 1. the clone of the material
   const newIdx = mats.length, newName = `${src.name}_${newTex}`.slice(0, 60);
   const at = g.put(rmd.slice(mo, mo + msize));
@@ -194,6 +195,7 @@ export function splitPart(rmd, { objIndex, layerTex, newTex, newPath, fillUV = f
   put32(res, m + 4, end - m);
   put32(res, bres + 8, end - bres);
   put32(res, 0x15C, end - bres);
+  put32(res, 0x08, mNames.length);                                     // the wrapper counts the materials: the game makes room by it
   put32(res, 0x0C, paths.length);
   put32(res, 0x148, tabAt);
   return { data: res, uvBox, material: newName, materialIndex: newIdx };
@@ -320,5 +322,6 @@ export function splitIslands(rmd, { objIndex, tris, layerTex, newTex, newPath })
   put32(res, m + 4, e - m);
   put32(res, bres + 8, e - bres);
   put32(res, 0x15C, e - bres);
+  put32(res, drawList.name === 'DrawXlu' ? 0x2C : 0x28, (list.length - 1) / 8);        // and the solid / see-through draws
   return { data: res, uvBox: first.uvBox, material: first.material, materialIndex: first.materialIndex, object: newName, objectIndex: newIdx, moved: nMine, kept: nKeep };
 }

@@ -6,7 +6,7 @@ export const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').r
 export const icon = (name, cls = 'i') => `<svg class="${cls}" aria-hidden="true"><use href="#${name}"/></svg>`;
 export const REDUCED_MOTION = matchMedia('(prefers-reduced-motion: reduce)');
 
-const VIEWS = ['chars', 'map', 'alltex', 'menu', 'cut', 'mod'];
+const VIEWS = ['chars', 'map', 'alltex', 'menu', 'cut', 'mod', 'roster', 'maker'];
 const shell = { views: new Map(), current: 'start', hasGame: () => false, onUndo: null, onRedo: null };
 
 // ------------------------------------------------------------------------------------------------ icons
@@ -134,6 +134,7 @@ function idb() {
 export const kv = {
   async get(k) { try { const db = await idb(); return await new Promise(res => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(undefined); }); } catch { return undefined; } },
   async set(k, v) { try { const db = await idb(); await new Promise(res => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = res; }); } catch { /* no IndexedDB */ } },
+  async del(k) { try { const db = await idb(); await new Promise(res => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').delete(k); t.oncomplete = res; t.onerror = res; }); } catch { /* no IndexedDB */ } },
 };
 
 // ------------------------------------------------------------------------------------------------ dialogs, drawer, sheets
@@ -177,7 +178,7 @@ function initKeys() {
       if (k === 'z' && !typing) { e.preventDefault(); if (e.shiftKey) shell.onRedo && shell.onRedo(); else shell.onUndo && shell.onUndo(); return; }
       if (k === 'y' && !typing) { e.preventDefault(); shell.onRedo && shell.onRedo(); return; }
     }
-    if (e.altKey && /^[1-6]$/.test(e.key)) { e.preventDefault(); go(VIEWS[+e.key - 1]); return; }
+    if (e.altKey && /^[1-7]$/.test(e.key)) { e.preventDefault(); go(VIEWS[+e.key - 1]); return; }
     if (typing) return;
     if (e.key === '?') { e.preventDefault(); openDialog('helpDlg'); return; }
     if (e.key === 'Escape') { hideTip(); if (!$('changesPanel').hidden) toggleDrawer(false); return; }

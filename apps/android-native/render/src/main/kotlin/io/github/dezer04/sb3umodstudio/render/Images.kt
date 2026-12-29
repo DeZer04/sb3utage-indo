@@ -2,6 +2,8 @@ package io.github.dezer04.sb3umodstudio.render
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import io.github.dezer04.sb3umodstudio.core.Rgba
 
 /**
@@ -14,6 +16,29 @@ object Images {
         val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 })
             ?: throw IllegalArgumentException("Gambar tidak bisa dibaca.")
         return try { Rgba(toRgba(bmp), bmp.width, bmp.height) } finally { bmp.recycle() }
+    }
+
+    /** a picture from the player's files as a bitmap: read in steps of 2 until its long side is below 2 x `about` (a photo of 50 megapixels
+     *  does not fit into the app), turned as the camera noted in it */
+    fun open(bytes: ByteArray, about: Int): Bitmap {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }; BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+        val long = maxOf(o.outWidth, o.outHeight); val jpeg = o.outMimeType == "image/jpeg"
+        o.inJustDecodeBounds = false; o.inPreferredConfig = Bitmap.Config.ARGB_8888; o.inSampleSize = 1
+        while (long / o.inSampleSize >= about * 2) o.inSampleSize *= 2
+        val b = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o) ?: throw IllegalArgumentException("Gambar tidak bisa dibaca.")
+        val how = if (!jpeg) 1 else try { ExifInterface(bytes.inputStream()).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1) } catch (e: Exception) { 1 }
+        val m = Matrix()
+        when (how) { 2 -> m.setScale(-1f, 1f); 3 -> m.setRotate(180f); 4 -> m.setScale(1f, -1f); 5 -> { m.setRotate(90f); m.postScale(-1f, 1f) }
+            6 -> m.setRotate(90f); 7 -> { m.setRotate(-90f); m.postScale(-1f, 1f) }; 8 -> m.setRotate(-90f); else -> return b }
+        return Bitmap.createBitmap(b, 0, 0, b.width, b.height, m, true).also { if (it !== b) b.recycle() }
+    }
+    /** much smaller without flicker: halves first, the rest filtered (imageSmoothingQuality 'high') */
+    fun scaled(src: Bitmap, w: Int, h: Int): Bitmap {
+        var b = src
+        while (b.width >= w * 2 && b.height >= h * 2) { val n = Bitmap.createScaledBitmap(b, maxOf(1, b.width / 2), maxOf(1, b.height / 2), true); if (b !== src) b.recycle(); b = n }
+        val out = Bitmap.createScaledBitmap(b, w, h, true)
+        if (b !== src && b !== out) b.recycle()
+        return out
     }
 
     /** filtered scaling (Bitmap.createScaledBitmap with filter = true), the browser canvas's drawImage */

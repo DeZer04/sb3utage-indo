@@ -71,6 +71,7 @@ fun StartScreen(ui: UiState, a: StudioActions) {
         Card("Warna & tekstur", "palette", "Ubah warna per bagian model, atau ekspor tekstur ke PNG, edit di aplikasi gambar, lalu impor lagi.", Modifier.fillMaxWidth())
         Card("Model 3D", "box", "Aksesori baru atau pengganti satu bagian dari file .glb (Blender), dan Ringankan untuk model yang terlalu berat.", Modifier.fillMaxWidth())
         Card("Tukar senjata", "swords", "Pasang model senjata dari set lain ke slot senjata karakter; teksturnya ikut dipindah.", Modifier.fillMaxWidth())
+        Card("Efek jurus", "wand-sparkles", "Ganti warna tebasan, api dan cahaya, ubah ukurannya, matikan, atau tukar dengan efek karakter lain.", Modifier.fillMaxWidth())
         Card("Suara & musik", "volume-2", "Dengarkan suara karakter, musik dan cutscene, lalu ganti dengan file atau rekamanmu sendiri.", Modifier.fillMaxWidth())
         Card("Ekspor mod", "package", "Diperiksa dulu supaya tidak membuat game crash, lalu jadi paket .sb3umod untuk aplikasi SB3Utage dan Library Mod, zip untuk Dolphin, atau paket tekstur HD.", Modifier.fillMaxWidth())
         Row(verticalAlignment = Alignment.Top) {

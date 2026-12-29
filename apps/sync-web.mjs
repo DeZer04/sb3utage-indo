@@ -1,5 +1,6 @@
 // Copies the Mod Studio web app into a wrapper's bundle (the Windows app runs it offline):
-//   node apps/sync-web.mjs <out dir>
+//   node apps/sync-web.mjs <out dir> [--no-maker]
+// --no-maker: a bundle without "Buat Karakter" (beta): its menu entry and its switch in the help stay hidden.
 // The out dir mirrors docs/, so every relative link of the studio still resolves:
 //   modstudio/**                    docs/modstudio, as is
 //   patcher/disc/engine.js, vendor  the ISO patcher's disc engine and zstd decoder (js/disc-worker.js imports them)
@@ -20,7 +21,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DOCS = path.join(ROOT, 'docs');
 const HOME = 'https://basaraserver.ai.id/', MAIN = 'https://dezer04.github.io/sb3utage-indo/';
 const out = process.argv[2] && path.resolve(process.argv[2]);
-if (!out) { console.error('usage: node apps/sync-web.mjs <out dir>'); process.exit(2); }
+const maker = !process.argv.includes('--no-maker');
+if (!out) { console.error('usage: node apps/sync-web.mjs <out dir> [--no-maker]'); process.exit(2); }
 
 const git = (...a) => execFileSync('git', a, { cwd: ROOT, encoding: 'buffer', stdio: ['ignore', 'pipe', 'ignore'] });
 rmSync(out, { recursive: true, force: true });
@@ -57,6 +59,14 @@ for (const f of readdirSync(path.join(out, 'modstudio')).filter(n => n.endsWith(
     .replace('</head>', '<link rel="stylesheet" href="../assets/basara/theme.css">\n</head>'));
 }
 
+if (!maker) {
+  for (const [f, from, to] of [['js/charwiz.js', 'store.get(SWITCH, true) !== false', 'false'], ['index.html', '<label class="chk small"><input id="betaMaker"', '<label class="chk small" style="display:none"><input id="betaMaker"']]) {
+    const p = path.join(out, 'modstudio', f), t = readFileSync(p, 'utf8');
+    if (t.split(from).length !== 2) { console.error(`--no-maker: "${from}" is not in ${f} once`); process.exit(1); }
+    writeFileSync(p, t.replace(from, to));
+  }
+}
+
 // every file named by a page, a script or a stylesheet (relative addresses in quotes) must be in the bundle
 const files = readdirSync(out, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => path.join(e.parentPath, e.name)), missing = [];
 for (const p of files) {
@@ -74,9 +84,9 @@ if (missing.length) { console.error('Not in the bundle:\n  ' + missing.join('\n 
 
 let commit = 'unknown';
 try { commit = git('rev-parse', '--short', 'HEAD').toString().trim(); } catch { /* not a git checkout */ }
-writeFileSync(path.join(out, 'bundle.json'), JSON.stringify({ commit, assets: assetsFrom, built: new Date().toISOString() }, null, 1));
+writeFileSync(path.join(out, 'bundle.json'), JSON.stringify({ commit, maker, assets: assetsFrom, built: new Date().toISOString() }, null, 1));
 
 let n = 0, bytes = 0;
 const count = d => { for (const e of readdirSync(d)) { const p = path.join(d, e), s = statSync(p); if (s.isDirectory()) count(p); else { n++; bytes += s.size; } } };
 count(out);
-console.log(`sync-web: ${n} files, ${(bytes / 1048576).toFixed(1)} MiB -> ${out} (studio ${commit}, assets from ${assetsFrom})`);
+console.log(`sync-web: ${n} files, ${(bytes / 1048576).toFixed(1)} MiB -> ${out} (studio ${commit}, assets from ${assetsFrom}${maker ? '' : ', without Buat Karakter'})`);

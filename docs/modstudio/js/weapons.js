@@ -12,10 +12,11 @@ const short = p => p.split('\\').pop();
 const roleOf = n => { const m = /_([A-Za-z]{2})$/.exec(n); return m ? m[1].toUpperCase() : n; };
 const twoP = n => /_2p(_|$)/i.test(n);
 
-export function weaponSlots(game, pl) {
+/** the weapon set files of a character; `dir` = its player folder (an extra character's working copies) */
+export function weaponSlots(game, pl, dir = null) {
   const out = [];
   for (let s = 0; s <= 6; s++) for (const c of [1, 2]) {
-    const p = `nativeWii/rom/player/${pl}/${pl}_wep${String(s).padStart(2, '0')}${c === 2 ? '_2p' : ''}.arc`;
+    const p = `${dir || `nativeWii/rom/player/${pl}/`}${pl}_wep${String(s).padStart(2, '0')}${c === 2 ? '_2p' : ''}.arc`;
     if (game.has(p)) out.push({ set: s, costume: c, path: p });
   }
   return out;

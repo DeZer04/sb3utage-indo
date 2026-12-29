@@ -9,10 +9,12 @@ import path from 'node:path';
 import { Arc, Member, TYPES } from '../../docs/modstudio/js/arc.js';
 import { parseRmd, parseWrapper } from '../../docs/modstudio/js/rmd.js';
 import { splitPart } from '../../docs/modstudio/js/mdl0edit.js';
+import { readModel, writeModel } from '../../docs/modstudio/js/mdl0doc.js';
 import { parseTex, texRGBA, encodeMips, buildTex } from '../../docs/modstudio/js/tex.js';
 import { be16, be32, s32, cstr, latin1 } from '../../docs/modstudio/js/bin.js';
 import { MapGame } from '../../docs/modstudio/js/game.js';
 import { buildPackage } from '../../docs/modstudio/js/sb3umod.js';
+import { checkMember } from '../../docs/modstudio/js/verify.js';
 
 const [root, out] = process.argv.slice(2);
 const P = (pl, f) => path.join(root, 'nativeWii', 'rom', 'player', pl, `${pl}_${f}.arc`);
@@ -38,14 +40,17 @@ function dictsOk(d) {
 }
 
 function split(arc, rmdName, objIndex, layerTex, size, fill) {
-  const m = arc.get(rmdName, TYPES.RMD), before = parseRmd(m.data);
+  const m = arc.get(rmdName, TYPES.RMD), before = parseRmd(m.data), before0 = m.data;
   const newTex = `${layerTex}_p${objIndex}`, dir = rmdName.slice(0, rmdName.lastIndexOf('\\') + 1), newPath = dir + newTex;
   const r = splitPart(m.data, { objIndex, layerTex, newTex, newPath, fillUV: fill });
   const after = parseRmd(r.data);
   ok(after.materials.length === before.materials.length + 1, `${rmdName}: one more material`);
   ok(after.draws.filter(x => x.obj === objIndex).every(x => x.mat === r.materialIndex), `${rmdName}: the part draws with the clone`);
   ok(after.wrapper.texPaths.at(-1) === newPath && after.textures.includes(newTex), `${rmdName}: new texture path and name`);
-  const err = dictsOk(r.data);
+  const found = []; checkMember(TYPES.RMD, r.data, before0, (level, code) => { if (level !== 'info') found.push(code); });
+  ok(!found.length, `${rmdName}: the studio's check finds ${found}`);
+  const err = dictsOk(r.data), whole = writeModel(readModel(r.data));
+  ok([8, 0x28, 0x2C].every(at => be32(r.data, at) === be32(whole, at)), `${rmdName}: the header counts its materials and draws`);
   ok(!err, `${rmdName}: dictionaries ${err}`);
   // the new TEX member: the old texture (its UV box stretched to the new size when fill)
   const srcTex = arc.get(dir + layerTex, TYPES.TEX), src = texRGBA(srcTex.data);

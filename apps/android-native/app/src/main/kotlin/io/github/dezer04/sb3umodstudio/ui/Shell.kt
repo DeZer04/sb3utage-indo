@@ -71,7 +71,7 @@ val LINKS = listOf(
     Triple("disc-3", "Patcher ISO (Dolphin & Wii)", SITE + "patcher/"), Triple("folder-open", "Patcher Riivolution", SITE + "patcher/riivolution.html"),
     Triple("external-link", "Lapor masalah (Telegram)", "https://t.me/deoexp"), Triple("external-link", "GitHub Issues", "https://github.com/DeZer04/sb3utage-indo/issues"),
 )
-const val LATER_NOTE = "Menyusul di aplikasi ini: Gerakan, Efek, Edit bentuk, Kuas bobot, dan tekstur yang terlihat di Peta, Menu dan Cutscene. Semuanya sudah ada di Mod Studio versi web."
+const val LATER_NOTE = "Menyusul di aplikasi ini: Gerakan, Edit bentuk, Kuas bobot, dan tekstur yang terlihat di Peta, Menu dan Cutscene. Semuanya sudah ada di Mod Studio versi web."
 
 @Composable
 fun StudioApp(ui: UiState, a: StudioActions) {
@@ -83,6 +83,7 @@ fun StudioApp(ui: UiState, a: StudioActions) {
                 when (ui.section) {
                     Section.START -> StartScreen(ui, a)
                     Section.CHARS -> CharsScreen(ui, a)
+                    Section.MAKER -> MakerScreen(ui.maker, a.maker)
                     Section.ALLTEX -> AllTexScreen(ui, a)
                     Section.MOD -> ModScreen(ui, a)
                 }
@@ -168,7 +169,8 @@ private fun BottomNav(ui: UiState, a: StudioActions) {
     val c = LocalStudio.current
     HorizontalDivider(color = c.line)
     Row(Modifier.fillMaxWidth().background(c.paper).navigationBarsPadding().height(60.dp)) {
-        for ((s, icon) in listOf(Section.CHARS to "user", Section.ALLTEX to "images", Section.MOD to "package")) {
+        for ((s, icon) in listOf(Section.CHARS to "user", Section.MAKER to "user-plus", Section.ALLTEX to "images", Section.MOD to "package")) {
+            if (s == Section.MAKER && !ui.maker.shown) continue
             val on = ui.section == s
             Column(Modifier.weight(1f).fillMaxSize().selectable(on) { a.go(s) }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Box {
@@ -269,12 +271,12 @@ fun DrawerContent(ui: UiState, a: StudioActions) {
 @Composable
 private fun HelpDialog(ui: UiState, a: StudioActions) {
     AlertDialog(onDismissRequest = { ui.helpOpen = false }, confirmButton = { TextButton({ ui.helpOpen = false }) { Text("Tutup") } },
-        title = { Text("Bantuan & pintasan") }, text = { HelpContent(a) })
+        title = { Text("Bantuan & pintasan") }, text = { HelpContent(a, ui.maker.shown) })
 }
 
 /** the help dialog's text (G1) */
 @Composable
-fun HelpContent(a: StudioActions) {
+fun HelpContent(a: StudioActions, maker: Boolean = true) {
     run {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Txt("Alurnya sama di setiap bagian: pilih sesuatu, lihat detailnya, edit, hasilnya langsung terlihat, dan otomatis masuk ke mod. Ekspor di bagian Mod.", size = 13.sp, muted = true)
@@ -284,10 +286,13 @@ fun HelpContent(a: StudioActions) {
                     Row { Txt(k, Modifier.width(150.dp), size = 12.sp, mono = true); Txt(d, size = 12.sp) }
                 Txt("Tanda (i) menjelaskan istilah: ketuk untuk membaca.", size = 13.sp, muted = true)
                 Txt("Di bagian Model 3D: ketuk bagian model untuk melihat namanya di daftar. Saat memasang .glb, nyalakan \"Seret di tampilan 3D\" untuk menggesernya dengan jari.", size = 13.sp)
+                Txt("Efek", bold = true, size = 13.sp)
+                Txt("Buka tab Efek di Karakter: semua tebasan, api, cahaya dan debu karakter itu. Ganti warna semuanya sekaligus, atau ketuk satu efek untuk mengubah warna, ukuran dan lapisannya, mematikannya, atau menukarnya dengan efek lain, juga dari karakter lain.", size = 13.sp)
                 Txt("Suara", bold = true, size = 13.sp)
                 Txt("Buka tab Suara di Karakter: suara karakter yang sedang dibuka, musik, dan cutscene. Tombol putar untuk mendengar aslinya, ketuk namanya untuk menggantinya dengan file (MP3, OGG, WAV, M4A, FLAC) atau rekaman mikrofon. Geser garis di gambar suara untuk memilih bagian yang dipakai.", size = 13.sp)
                 Txt("Panjang suara karakter dan cutscene selalu sama dengan aslinya; musik boleh lebih pendek atau lebih panjang. Satu menit musik menambah sekitar 2 MB, dan Mod Library menerima mod sampai 64 MB. Kalau mod musikmu mau dipakai bareng mod musik lain, centang \"Panjang dan titik ulang sama dengan lagu asli\".", size = 13.sp)
                 Txt("Pakai suara dan lagu buatanmu sendiri, atau yang sudah diizinkan pemiliknya.", size = 13.sp, muted = true)
+                Check("Tampilkan fitur beta \"Buat Karakter\"", maker) { a.maker.show(it) }
                 Txt(LATER_NOTE, size = 13.sp, color = LocalStudio.current.warn)
                 Buttons { Quiet("Buka versi web", "external-link") { a.openLink(WEB_STUDIO) }; Quiet("Panduan lengkap", "lightbulb") { a.openLink(PANDUAN) }; Quiet("Lapor masalah", "external-link") { a.openLink("https://t.me/deoexp") } }
                 Txt("Memakai meshoptimizer (MIT), Zstandard (BSD), fflate (MIT) dan ikon Lucide (ISC). Teks lisensinya ada di dalam APK, folder assets/licenses.", size = 11.sp, muted = true)

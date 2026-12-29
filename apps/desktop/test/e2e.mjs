@@ -1,10 +1,14 @@
 // End-to-end test of the Windows app (Playwright's Electron driver), with the modder's real path through the app:
 //   node test/e2e.mjs <game folder (holds nativeWii/)> <shots dir> [--app <exe> | --app dev] [--disc <RVZ/ISO>]
-//        [--old <exe of the version before>] [--parts base,disc,efek,model,suara,format,rekam,paket,lagi,live,lama]
+//        [--old <exe of the version before>] [--web <dir>] [--parts base,disc,jurus,efek,model,suara,format,rekam,paket,lagi,live,lama,karakter]
 // Default app: dist/win-unpacked/SB3Utage Mod Studio.exe (npm run dist) if built; "dev": electron . (npm run sync).
 //   base   start page -> "Pilih folder" -> Karakter, open a model -> export its first texture as PNG and the model as
 //          .glb -> Peta st005:m005 -> Semua Tekstur, Menu, Cutscene
 //   disc   (with --disc) "Pilih file RVZ/ISO", open a model from the disc; its sounds: lists, listening, a song replaced
+//   jurus  Model jurus: Matsu's list, the hawk in another colour, a box in the boar's place, saved, opened again, changed once
+//          more, saved; with --web (the packages of tools/modstudio/skill_packages.mjs) the same contents as the web studio's
+//   karakter  Buat Karakter (only in a bundle with it, sync-web.mjs without --no-maker): name, crest, strength, skill, saved
+//          with the Windows dialog, still there after a restart
 //   efek   Efek (one effect, then all of them recoloured), Gerakan (a whole set of motions of another character),
 //          the wizard's Periksa, the .sb3umod saved
 //   model  Ringankan, Edit bentuk, Kuas bobot, each with real strokes on the 3D view, the .sb3umod saved
@@ -32,8 +36,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url)), APPDIR = path.resolve
 const VERIFY = path.resolve(APPDIR, '../../tools/modstudio/verify_mod.mjs'), FFLATE = new URL('../../../docs/modstudio/vendor/fflate-0.8.2/fflate.esm.js', import.meta.url);
 const args = process.argv.slice(2), flag = k => { const i = args.indexOf(k); return i >= 0 ? args.splice(i, 2)[1] : null; };
 const exeArg = flag('--app'), discArg = flag('--disc'), disc = discArg && path.resolve(discArg);         // a Windows path: the dialog takes no "/"
-const old = flag('--old') || '';
-const parts = (flag('--parts') || `base,${disc ? 'disc,' : ''}efek,model,suara,format,rekam,paket,lagi,live${old ? ',lama' : ''}`).split(',');
+const old = flag('--old') || '', web = flag('--web') || '';
+const parts = (flag('--parts') || `base,${disc ? 'disc,' : ''}jurus,efek,model,suara,format,rekam,paket,lagi,live${old ? ',lama' : ''}`).split(',');
 const [gameDir, shots] = args.map(a => path.resolve(a));
 if (!gameDir || !shots) { console.error('usage: node test/e2e.mjs <game folder> <shots dir> [--app <exe> | --app dev] [--disc <file>] [--old <exe>] [--parts ...]'); process.exit(2); }
 const require = createRequire(import.meta.url);
@@ -111,6 +115,19 @@ function checked(file) {
   console.log(`    verify_mod.mjs: exit ${code}, ${path.basename(file)} ${statSync(file).size} bytes | ${out.split(/\r?\n/).filter(Boolean).slice(0, 4).join(' | ').slice(0, 300)}`);
   if (code !== 0) throw new Error('verify_mod.mjs: ' + out.slice(0, 600));
   return file;
+}
+/** the wizard's export with given data; onto the web's package of the same steps, when it is there */
+async function saveAs(meta, twin) {
+  await page.click('#navMod'); await page.click('.step[data-step="info"]');
+  for (const [k, v] of Object.entries(meta)) await page.fill(`#metaForm [name=${k}]`, v);
+  await page.click('.step[data-step="export"]');
+  const dlg = answer('-SaveIn', downloads); await page.click('#exportBtn'); console.log('    dialog:', await dlg); await idle();
+  const f = checked(await waitFile(new RegExp(`^${meta.id}-${meta.version.replace('.', '\\.')}\\.sb3umod$`)));
+  if (web) {                                         // all but the photo of the 3D view, which another graphics card draws a little differently
+    const { unzipSync } = await import(FFLATE.href), [a, b] = [f, path.join(web, twin)].map(x => { const z = unzipSync(new Uint8Array(readFileSync(x))); delete z['preview.jpg']; return z; }), names = Object.keys(b);
+    must(Object.keys(a).join() === names.join() && names.every(n => Buffer.from(a[n]).equals(Buffer.from(b[n]))), `${path.basename(f)} holds what ${twin} of the web studio holds, byte for byte: ${names.join(', ')}`);
+  }
+  return f;
 }
 /** a place in the 3D view (0..1), a stroke there with the mouse, and a joint's place */
 const at = (x, y) => page.evaluate(([x, y]) => { const r = document.getElementById('canvas').getBoundingClientRect(); return [r.left + r.width * x, r.top + r.height * y]; }, [x, y]);
@@ -220,6 +237,60 @@ const PARTS = {
     });
     await shot('base-08-cutscene');
 
+  },
+
+  async jurus() {
+    const recolour = async deg => { await tab('tex'); await page.click('.tex-item >> nth=0'); await idle(); await set('#hue', deg); await page.waitForTimeout(400); await page.click('#applyBtn'); await page.waitForTimeout(300); await idle(); };
+    const model = async (arc, name) => { await page.click('#navChars'); await page.click(`.char[data-pl="pl024"] .models button[data-path$="/${arc}.arc"][data-rmd$="${name}"]`); await idle(); await page.waitForTimeout(500); };
+    const data = v => ({ id: 'matsu-web', name: 'Binatang Matsu (uji)', author: 'uji', version: v, description: 'Elang ganti warna, babi hutan diganti kotak' });
+    await step('open folder with the Windows dialog', openFolder);
+    await step('Model jurus of Matsu', async () => {
+      await page.click('.char[data-pl="pl024"] > button'); await page.waitForSelector('.char[data-pl="pl024"] .models button');
+      const l = await page.evaluate(() => { const g = [...document.querySelectorAll('.char[data-pl="pl024"] .grp')].find(x => /^Model jurus/.test(x.textContent)), o = [g.textContent]; for (let e = g.nextElementSibling; e && e.tagName === 'BUTTON'; e = e.nextElementSibling) o.push(e.textContent.replace(/\s+/g, ' ').trim()); return o; });
+      must(l.length === 8, l.join(' | '));
+    });
+    await step('the hawk in another colour', async () => { await model('pl024_ab', 'wp024_09'); await recolour(120); });
+    await shot('jurus-01-elang');
+    await step('a box in the boar\'s place', async () => {
+      await model('pl024_b', 'wp024_10'); await tab('m3d'); await page.setInputFiles('#m3dFile', path.join(web || HERE, 'kotak.glb')); await page.waitForTimeout(500); await idle();
+      await set('#m3dMode', 'replace'); await page.waitForTimeout(300); await page.click('#m3dApply'); await page.waitForTimeout(500); await idle();
+    });
+    await shot('jurus-02-babi');
+    let f;
+    await step('saved', async () => { f = await saveAs(data('1.1'), 'matsu-1.sb3umod'); });
+    await step('opened again, the hawk changed once more: its copies follow', async () => {
+      await page.setInputFiles('#openPkg', f); await page.waitForTimeout(600); await idle(); await model('pl024_ab', 'wp024_09'); await recolour(-60);
+      await saveAs(data('1.2'), 'matsu-2.sb3umod');
+    });
+    await undoAll();
+  },
+
+  async karakter() {
+    const go = async k => { await page.click(`#makerView .step[data-mstep="${k}"]`); await idle(); };
+    await step('open folder with the Windows dialog', openFolder);
+    await step('a new character', async () => {
+      await page.click('#navMaker'); await idle(); await page.click('#mkNew'); await idle();
+      const bases = await page.$$eval('#mkBases input[name="mkBase"]', l => l.map(x => x.value).sort((a, b) => a - b).join());
+      must(bases === '2,7,19,22,23,28', 'generals: ' + bases);
+      await page.check('#mkBases input[value="22"]', { force: true }); await idle(); await go('name');
+      for (const [k, v] of [['#mkName', 'Kaze Rin'], ['#mkArmy', 'Kaze'], ['#mkJa', 'KAZE'], ['#mkAuthor', 'Tes']]) if (await page.$(k)) await page.fill(k, v);
+      await go('colour'); await page.waitForTimeout(1500);
+    });
+    await shot('karakter-01-warna');
+    await step('picture, strength and skill', async () => {
+      await go('picture'); await page.click('#mkPhoto'); await page.waitForTimeout(600); await go('strength'); await page.check('input[name="mkS_attack"][value="strong"]');
+      await go('moves'); await page.waitForTimeout(1500); await page.selectOption('[data-skill="b"][data-at="0"]', 'ab'); await idle();
+    });
+    await shot('karakter-02-jurus');
+    await go('check'); console.log('    ' + await text('#mkNotes'));
+    await step('saved with the Windows dialog', async () => {
+      const dlg = answer('-SaveIn', downloads); await page.click('#mkSave'); console.log('    dialog:', await dlg); await idle(); await page.waitForFunction(() => /Tersimpan/.test(document.getElementById('mkDone').textContent), null, { timeout: 60000 });
+      checked(await waitFile(/^kaze-rin-.*\.sb3umod$/));
+    });
+    await shot('karakter-03-tersimpan');
+    await step('still there after a restart', async () => {
+      await page.click('#navChars'); await page.waitForTimeout(800); await app.close(); await launch(exe); await openFolder(); await page.click('#navMaker'); await page.waitForSelector('#mkList [data-open]'); must(/Kaze Rin/.test(await text('#mkList')), 'the list: ' + await text('#mkList'));
+    });
   },
 
   async disc() {
@@ -543,6 +614,7 @@ const PARTS = {
 
   async lagi() {
     await step('"Buka lagi" after a restart: no dialog', async () => {
+      await page.waitForSelector('#reopenBtn', { state: 'visible', timeout: 15000 }).catch(() => {});      // read from the store: a moment after the page
       must(await page.isVisible('#reopenBtn'), 'offered: ' + await text('#reopenName'));
       await page.click('#reopenBtn');
       await page.waitForFunction(() => window.__studio.S.game, null, { timeout: 120000 });
@@ -770,6 +842,7 @@ const PARTS = {
     await step('a sound: Terapkan sends it with the mod\'s files', async () => {
       const n = log().length;
       await tab('suara');
+      await page.waitForSelector('.snd-row [data-snd]', { timeout: 120000 });                 // the list comes after the character's sound files
       await rows(await page.locator('.snd-row').count());
       const p = VOICE.replaceAll('3h001', '3h008') + (await page.evaluate(() => document.querySelector('.snd-row [data-snd]').dataset.snd)).split('_').slice(1).join('_');
       await openRow(p);
@@ -817,6 +890,8 @@ async function launch(program) {
   page = await app.firstWindow();
   page.on('console', m => { if (m.type() === 'error') errors.push(`${part}: ${m.text()}`); });
   page.on('pageerror', e => errors.push(`${part}: [pageerror] ${e.message}`));
+  // the leave question belongs to the app (main.js answers it at once): Playwright's own answer may come too late, which is no error
+  page.on('dialog', d => d.accept().catch(() => {}));
   await page.waitForFunction(() => !!window.__studio, null, { timeout: 60000 });
   await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.setContentSize(1400, 860); });
 }

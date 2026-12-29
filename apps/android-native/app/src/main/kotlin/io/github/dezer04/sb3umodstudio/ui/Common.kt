@@ -107,7 +107,7 @@ fun Txt(text: String, modifier: Modifier = Modifier, size: TextUnit = 14.sp, mut
 
 /** a <select>: the current label, a menu of options */
 @Composable
-fun <T> Select(label: String?, options: List<Pair<T, String>>, value: T, modifier: Modifier = Modifier, enabled: Boolean = true, onChange: (T) -> Unit) {
+fun <T> Select(label: String?, options: List<Pair<T, String>>, value: T, modifier: Modifier = Modifier, enabled: Boolean = true, heads: Map<T, String> = emptyMap(), onChange: (T) -> Unit) {
     val c = LocalStudio.current
     var open by remember { mutableStateOf(false) }
     Column(modifier) {
@@ -120,7 +120,11 @@ fun <T> Select(label: String?, options: List<Pair<T, String>>, value: T, modifie
                 Ico("chevron-down", Modifier.size(16.dp), c.muted)
             }
             DropdownMenu(open, { open = false }, Modifier.heightIn(max = 420.dp)) {
-                for ((v, t) in options) DropdownMenuItem(text = { Text(t, color = if (v == value) c.crimson else c.ink) }, onClick = { open = false; onChange(v) })
+                for ((v, t) in options) {
+                    // <optgroup>: said over the first of its options
+                    heads[v]?.let { h -> DropdownMenuItem(text = { Text(h, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = c.muted) }, onClick = {}, enabled = false) }
+                    DropdownMenuItem(text = { Text(t, color = if (v == value) c.crimson else c.ink) }, onClick = { open = false; onChange(v) })
+                }
             }
         }
     }
@@ -207,13 +211,14 @@ fun Card(title: String, icon: String, text: String, modifier: Modifier = Modifie
 
 /** a text field in the studio's look */
 @Composable
-fun Field(label: String, value: String, placeholder: String = "", tip: String? = null, lines: Int = 1, modifier: Modifier = Modifier, onChange: (String) -> Unit) {
+fun Field(label: String, value: String, placeholder: String = "", tip: String? = null, lines: Int = 1, modifier: Modifier = Modifier, number: Boolean = false, onChange: (String) -> Unit) {
     val c = LocalStudio.current
     Column(modifier) {
         // the label row is as tall as an (i) tip, so fields side by side line up; none for a bare search field
         if (label.isNotEmpty() || tip != null)
             Row(Modifier.heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) { Txt(label, size = 13.sp, muted = true); if (tip != null) Tip(tip) }
         androidx.compose.foundation.text.BasicTextField(value, onChange, singleLine = lines == 1, minLines = lines,
+            keyboardOptions = if (number) androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number) else androidx.compose.foundation.text.KeyboardOptions.Default,
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = c.ink, fontSize = 15.sp),
             cursorBrush = androidx.compose.ui.graphics.SolidColor(c.crimson),
             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).border(1.dp, c.line, RoundedCornerShape(8.dp)).background(c.paper).heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 13.dp),

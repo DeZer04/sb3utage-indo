@@ -78,6 +78,7 @@ class ModelRenderer(private val view: GLSurfaceView) : GLSurfaceView.Renderer {
     private var wireframe = false
     private val preview = ArrayList<PreviewMesh>()
     private var previewSource: List<Model3d.PreviewMesh> = emptyList(); private var previewT: DoubleArray? = null
+    private var previewFor: String? = null           // the part the import replaces ("*": all), not drawn meanwhile
     @Volatile private var previewCut = 0f; @Volatile private var previewTwoSided = false
     private var previewProgram: Gl.Program? = null
     private var width = 1; private var height = 1
@@ -151,9 +152,9 @@ class ModelRenderer(private val view: GLSurfaceView) : GLSurfaceView.Renderer {
     /** the triangles as lines */
     fun setWireframe(on: Boolean) = post { if (on != wireframe) { wireframe = on; for (i in meshes.indices) rebuild(i, meshes[i]) }; view.requestRender() }
 
-    /** an import shown on the model before it is added (null: none); T = where it goes (Model3d.transform) */
-    fun setPreview(list: List<Model3d.PreviewMesh>?, T: DoubleArray?) = post {
-        freePreview(); previewSource = list ?: emptyList(); previewT = T
+    /** an import shown on the model before it is added (null: none); T = where it goes (Model3d.transform), instead = the part it replaces ("*": all) */
+    fun setPreview(list: List<Model3d.PreviewMesh>?, T: DoubleArray?, instead: String? = null) = post {
+        freePreview(); previewSource = list ?: emptyList(); previewT = T; previewFor = if (list == null) null else instead
         for (p in previewSource) buildPreview(p)
         view.requestRender()
     }
@@ -166,14 +167,38 @@ class ModelRenderer(private val view: GLSurfaceView) : GLSurfaceView.Renderer {
     fun seek(f: Double) = post { poseAt(f); view.requestRender() }
     /** replace a texture's pixels (live recolour preview) */
     fun updateTexture(name: String, t: Rgba) = post {
-        textures[name]?.let { GLES30.glDeleteTextures(1, intArrayOf(it.first), 0) }
         texData[name] = t
-        textures[name] = Gl.texture(t.rgba, t.w, t.h) to isPot(t.w, t.h)
+        textures[name] = Gl.texture(t.rgba, t.w, t.h, textures[name]?.first ?: 0) to isPot(t.w, t.h)       // the meshes keep its number
         view.requestRender()
     }
     /** highlight the draws whose material uses a texture (0.9 s in the studio; the caller clears it) */
     fun highlight(drawIndices: Set<Int>) = post { for (m in meshes) m.highlight = if (m.index in drawIndices) 1f else 0f; view.requestRender() }
     fun fit() = post { fitCamera(); view.requestRender() }
+    /** the camera further away from what it looks at (f > 1) or nearer */
+    fun back(f: Double) = post { camera.dolly(f); view.requestRender() }
+
+    /** what stands on the stage as one sees it now, h pixels high, without the ground and with nothing around it (charwiz.js mkPhoto) */
+    fun photo(h: Int, result: (Rgba?) -> Unit) = post {
+        val w = Math.round(h * camera.aspect).toInt().coerceIn(1, 2048); val ids = IntArray(3)
+        val out = try {
+            GLES30.glGenFramebuffers(1, ids, 0); GLES30.glGenRenderbuffers(2, ids, 1); GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, ids[0])
+            GLES30.glBindRenderbuffer(GLES30.GL_RENDERBUFFER, ids[1]); GLES30.glRenderbufferStorage(GLES30.GL_RENDERBUFFER, GLES30.GL_RGBA8, w, h)
+            GLES30.glFramebufferRenderbuffer(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_RENDERBUFFER, ids[1])
+            GLES30.glBindRenderbuffer(GLES30.GL_RENDERBUFFER, ids[2]); GLES30.glRenderbufferStorage(GLES30.GL_RENDERBUFFER, GLES30.GL_DEPTH_COMPONENT24, w, h)
+            GLES30.glFramebufferRenderbuffer(GLES30.GL_FRAMEBUFFER, GLES30.GL_DEPTH_ATTACHMENT, GLES30.GL_RENDERBUFFER, ids[2])
+            check(GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE) { "framebuffer" }
+            GLES30.glViewport(0, 0, w, h); GLES30.glClearColor(0f, 0f, 0f, 0f); drawScene(false)
+            val buf = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder()); GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
+            GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf)
+            val px = ByteArray(w * h * 4)
+            for (y in 0 until h) { buf.position((h - 1 - y) * w * 4); buf.get(px, y * w * 4, w * 4) }          // GL rows start at the bottom
+            for (i in px.indices step 4) { val a = px[i + 3].toInt() and 255; if (a in 1..254) for (k in 0..2) px[i + k] = minOf(255, (px[i + k].toInt() and 255) * 255 / a).toByte() }
+            Rgba(px, w, h)
+        } catch (e: Throwable) { android.util.Log.w(Gl.TAG, "photo", e); null }
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0); GLES30.glViewport(0, 0, width, height)
+        GLES30.glDeleteFramebuffers(1, ids, 0); GLES30.glDeleteRenderbuffers(2, ids, 1)
+        view.requestRender(); result(out)
+    }
 
     /** the draw and texture point under a view point (pixels); null = nothing */
     fun pick(x: Float, y: Float, result: (Hit?) -> Unit) = post {
@@ -225,23 +250,28 @@ class ModelRenderer(private val view: GLSurfaceView) : GLSurfaceView.Renderer {
         }
         // the stage colour (#1c1714): a SurfaceView sits behind the window, so the page cannot show through it
         GLES30.glClearColor(0x1c / 255f, 0x17 / 255f, 0x14 / 255f, 1f)
+        drawScene(true)
+        if (playing && motion != null) view.requestRender()
+    }
+    private fun drawScene(floor: Boolean) {
+        GLES30.glDepthMask(true)           // the last mesh may have left it off: the depth of the picture before would stay
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
         val proj = Gl.mat4(camera.projection()); val viewM = camera.view()
         val nm = ViewerCamera.normalMatrix(viewM).map { it.toFloat() }.toFloatArray()
         val vm = Gl.mat4(viewM)
-        drawFloor(proj, viewM)
+        if (floor) drawFloor(proj, viewM)
         // opaque first, then transparent, each by render order (three.js sorts the same way, then by depth)
         val all = meshes.map { it to -1 } + attachments.flatMapIndexed { ai, a -> a.meshes.map { it to ai } }
         val sorted = all.sortedWith(compareBy({ it.first.material.state.transparent }, { it.first.renderOrder() }))
         try {
             for ((dm, ai) in sorted) {
+                if (ai < 0 && previewFor != null && (previewFor == "*" || previewFor == dm.part.obj.name)) continue
                 uploadBones(if (ai < 0) skinMatrices() else attachmentMatrices(attachments[ai]))
                 drawMesh(dm, proj, vm, nm)
             }
             drawPreview(proj, vm, nm)
-            if (showBones) drawBones(proj, viewM)
+            if (showBones && floor) drawBones(proj, viewM)
         } catch (e: Throwable) { report("3D", e) }
-        if (playing && motion != null) view.requestRender()
     }
     private fun DrawMesh.renderOrder() = material.renderOrder
 
@@ -354,7 +384,7 @@ class ModelRenderer(private val view: GLSurfaceView) : GLSurfaceView.Renderer {
         textures.clear(); texData.clear(); attachTex.clear()
         model = null; poser = null; motion = null; world = null
         shapes = emptyMap(); wireframe = false
-        freePreview(); previewSource = emptyList(); previewT = null
+        freePreview(); previewSource = emptyList(); previewT = null; previewFor = null
     }
 
     private fun drawMesh(dm: DrawMesh, proj: FloatArray, vm: FloatArray, nm: FloatArray) {

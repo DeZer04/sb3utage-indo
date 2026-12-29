@@ -133,8 +133,8 @@ export class WeightPaint {
     }
   }
 
-  /** the model with everything painted so far */
-  bytes() {
+  /** the model with everything painted so far; keep: what isn't changed stays in its place (MeshEdit.finish) */
+  bytes({ keep = false } = {}) {
     const S = this.S, doc = readModel(this.rmd), E = new MeshEdit(doc), env = new Envelopes(doc, E.bones), late = [], used = new Set(), memo = new Map();
     doc.objects.forEach((_, k) => E.mesh(k));
     S.meshes.forEach((m, i) => {
@@ -169,7 +169,7 @@ export class WeightPaint {
       if (was) E.move(x, v, P, N);                        // from a bone's space to the model's
     }
     if (put.length || E.touched.size) env.save(Math.max(...E.meshes.map(x => x.mtx.reduce((a, b) => Math.max(a, b), -1))));
-    E.finish();
+    E.finish({ keep });
     return writeModel(doc);
   }
 }

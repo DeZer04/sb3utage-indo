@@ -19,11 +19,16 @@ object ArcTypes {
         ECO to "ECO", EAN to "EAN", E2D to "E2D")
 }
 
+/** a piece of the player's own disc: file, member, type (8 hex digits) */
+class DiscRef(val path: String, val member: String, val type: String)
+
 class Member(val name: String, type: Int, var flags: Int, data: ByteArray? = null, raw: ByteArray? = null, size: Int = -1) {
     val type: Int = type
     var raw: ByteArray? = raw; private set
     private var _data: ByteArray? = data
     var size: Int = data?.size ?: size; private set
+    /** the same bytes lie on the player's disc: a package names them (`copy`) and doesn't carry them */
+    var disc: DiscRef? = null
 
     val key: String get() = name + ":" + hex8(type)
     val data: ByteArray get() {
@@ -37,7 +42,7 @@ class Member(val name: String, type: Int, var flags: Int, data: ByteArray? = nul
     /** a copy sharing the stored stream / data (weapons.js and history snapshots) */
     fun copy(): Member = if (raw != null) Member(name, type, flags, raw = raw, size = size) else Member(name, type, flags, data = data)
     /** a copy sharing every field, the inflated data too (history.js cloneArc: Object.assign of the member) */
-    fun snapshot(): Member = Member(name, type, flags, data = _data, raw = raw, size = size)
+    fun snapshot(): Member = Member(name, type, flags, data = _data, raw = raw, size = size).also { it.disc = disc }
     /** what the member's content is now, by identity: its stored stream until replaced, then its data (history.js diff) */
     val ref: Any? get() = raw ?: _data
 }
@@ -81,6 +86,8 @@ class Arc(var version: Int = 7, val members: MutableList<Member> = ArrayList()) 
 
     /** a copy with its own member list (members shared until their data is replaced) */
     fun copy(): Arc = Arc(version, members.mapTo(ArrayList()) { it.copy() })
+    /** the same with the inflated data shared too: what the ARC was before a change (history.js cloneArc) */
+    fun snapshot(): Arc = Arc(version, members.mapTo(ArrayList()) { it.snapshot() })
 
     companion object {
         fun isArc(d: ByteArray) = d.size >= 8 && d[0].toInt() == 0 && d[1].toInt() == 0x43 && d[2].toInt() == 0x52 && d[3].toInt() == 0x41

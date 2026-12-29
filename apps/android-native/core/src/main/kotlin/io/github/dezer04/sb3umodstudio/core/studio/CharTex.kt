@@ -232,7 +232,7 @@ object CharTex {
         val what = if (islandIds != null) "${islandIds.size} pulau UV dari ${o.name}" else o.name
         s.record("Tekstur sendiri: $what → $newTex") {
             // into the edited ARC: the model patched, the texture added after the old one
-            val ea = s.edits.getOrPut(model.path) { s.origArc(model.path) }
+            val ea = s.edits.getOrPut(model.path) { s.origArc(model.path) }; val was = ea.snapshot()
             ea.get(model.rmd, ArcTypes.RMD)!!.setData(r.data)
             val at = ea.find(T.ref.full, ArcTypes.TEX)
             ea.members.add(if (at >= 0) at + 1 else ea.members.size, Member(dir + newTex, ArcTypes.TEX, 2, data = tex))
@@ -240,6 +240,7 @@ object CharTex {
             n[Studio.key(model.rmd, ArcTypes.RMD)] = "$what: material ${r.material}"
             n[Studio.key(dir + newTex, ArcTypes.TEX)] = "tekstur baru $newTex $size×$h" + if (fill) " (UV direntangkan)" else ""
             s.hd["${model.path}|$dir$newTex"] = HdPic(model.path, dir + newTex, img, size, h, size, h, "tekstur baru", inMember = false, added = true)
+            s.follow(model.path, was, "$what: material ${r.material}")
         }
         return SplitDone(newTex, "$what sekarang memakai $newTex ($size×$h, material ${r.material}). Tekstur baru ikut sebagai member \"add\"; " +
             "model yang punya salinan di ARC musuh/demo ikut mendapatkannya saat ekspor.", "$what → $newTex")

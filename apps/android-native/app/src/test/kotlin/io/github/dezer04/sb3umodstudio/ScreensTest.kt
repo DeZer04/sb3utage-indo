@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import io.github.dezer04.sb3umodstudio.core.Dspw
+import io.github.dezer04.sb3umodstudio.core.FxPiece
 import io.github.dezer04.sb3umodstudio.core.Pcm
 import io.github.dezer04.sb3umodstudio.core.SoundList
 import io.github.dezer04.sb3umodstudio.core.studio.ChangeFile
@@ -20,6 +21,7 @@ import io.github.dezer04.sb3umodstudio.core.studio.ChangeRow
 import io.github.dezer04.sb3umodstudio.core.studio.CharEntry
 import io.github.dezer04.sb3umodstudio.core.studio.Chars
 import io.github.dezer04.sb3umodstudio.core.studio.History
+import io.github.dezer04.sb3umodstudio.core.studio.FxForm
 import io.github.dezer04.sb3umodstudio.core.studio.ImportForm
 import io.github.dezer04.sb3umodstudio.core.studio.ImportWarning
 import io.github.dezer04.sb3umodstudio.core.studio.LightPart
@@ -29,11 +31,13 @@ import io.github.dezer04.sb3umodstudio.core.studio.ModForm
 import io.github.dezer04.sb3umodstudio.core.studio.ModelPart
 import io.github.dezer04.sb3umodstudio.core.studio.ModelEntry
 import io.github.dezer04.sb3umodstudio.core.studio.ModelGroup
+import io.github.dezer04.sb3umodstudio.core.studio.SkillModels
 import io.github.dezer04.sb3umodstudio.core.studio.Recolour
 import io.github.dezer04.sb3umodstudio.core.studio.Region
 import io.github.dezer04.sb3umodstudio.core.studio.SoundPanel
 import io.github.dezer04.sb3umodstudio.core.studio.SoundRow
 import io.github.dezer04.sb3umodstudio.core.studio.SoundWork
+import io.github.dezer04.sb3umodstudio.fx.FxCanvas
 import io.github.dezer04.sb3umodstudio.ui.AllTexDetailUi
 import io.github.dezer04.sb3umodstudio.ui.BaseContent
 import io.github.dezer04.sb3umodstudio.ui.CheckUi
@@ -42,6 +46,12 @@ import io.github.dezer04.sb3umodstudio.ui.DrawerContent
 import io.github.dezer04.sb3umodstudio.ui.HeavyUi
 import io.github.dezer04.sb3umodstudio.ui.HelpContent
 import io.github.dezer04.sb3umodstudio.ui.ImportUi
+import io.github.dezer04.sb3umodstudio.ui.ColourPicker
+import io.github.dezer04.sb3umodstudio.ui.FxCardUi
+import io.github.dezer04.sb3umodstudio.ui.FxLayerUi
+import io.github.dezer04.sb3umodstudio.ui.FxOpenUi
+import io.github.dezer04.sb3umodstudio.ui.FxPic
+import io.github.dezer04.sb3umodstudio.ui.FxSwapUi
 import io.github.dezer04.sb3umodstudio.ui.LightUi
 import io.github.dezer04.sb3umodstudio.ui.LocalStudio
 import io.github.dezer04.sb3umodstudio.ui.MotionGroupUi
@@ -129,6 +139,25 @@ abstract class Screens(sharp: Boolean = false) {
         wepReport = listOf(ReportLine("wp000_00_BM → wp000_01_BM"), ReportLine("wp000_00 → wp000_01"), ReportLine("pl000_wep00.arc punya motion sendiri yang tidak ikut.", 'w'))
     }
 
+    /** a picture like FxCanvas makes them: glows and streaks of light on the night */
+    protected fun fxPicture(w: Int, h: Int, seed: Int): ImageBitmap = FxCanvas.paint(List(9) { i ->
+        val a = (seed * 53 + i * 41) % 100 / 100.0; val b = (seed * 31 + i * 67) % 100 / 100.0; val big = h * (0.25 + 0.5 * b)
+        val rgb = listOf(doubleArrayOf(60.0, 110.0, 255.0), doubleArrayOf(255.0, 120.0, 40.0), doubleArrayOf(90.0, 230.0, 140.0))[(seed + i / 4) % 3]
+        FxPiece(null, rgb + doubleArrayOf(230.0), w * (0.2 + 0.6 * a), h * (0.25 + 0.5 * b), if (i % 3 == 0) big / 4 else big, big, a * 3, 0.7, false)
+    }, w, h).asImageBitmap()
+    protected fun efek() = chars("efek").apply {
+        sheet = "full"; fx.pl = "pl000"; fx.chars = Chars.NAMES.mapIndexed { i, n -> "pl" + i.toString().padStart(3, '0') to i.toString().padStart(3, '0') + " · " + n }
+        fx.count = "26 efek · 2 diubah"
+        fx.cards = listOf(FxCardUi(0, "Efek 000", "Kombo 1, Kombo 2, Kombo 3 +4 gerak", true, false), FxCardUi(1, "Efek 006", "Serangan #110", false, false), FxCardUi(2, "Efek 014 dari Fuma Kotaro", "Serangan udara 1, Serangan turun: mendarat", true, false),
+            FxCardUi(3, "Efek 021", "dijalankan kode game (jurus, Basara, dll.)", false, true), FxCardUi(4, "Efek 022", "dipanggil efek lain atau kode game", false, false), FxCardUi(5, "Efek 023", "Tangkis", false, false))
+        for (i in 0..4) fx.pics[i] = FxPic(fxPicture(224, 168, i), listOf(0x3c6eff, 0xff7828, 0xa0c0ff))
+    }
+    protected fun oneEffect() = efek().apply {
+        fx.open = FxOpenUi(0, "Efek 000", "Kombo 1, Kombo 2, Kombo 3, Kombo 4, Serangan #110 +2 gerak", true, false, listOf(1L to "Kelompok 1", 2L to "Kelompok 2"), 100, false, "some",
+            listOf(FxLayerUi(0, "Kepingan", "smk00 ×6", 0x7c7c7c, true), FxLayerUi(1, "Jejak senjata", "com01 ×1", 0x192ffe, true), FxLayerUi(2, "Lingkaran di tanah", "com00_ring_long_name ×2 · menggelapkan", 0x50a0ff, false)), listOf("pl000_e00_BM", "pl000_e01_BM"))
+        fx.big = fxPicture(624, 360, 7)
+    }
+
     protected fun model3d() = chars("m3d").apply {
         sheet = "half"
         m3dBudget = listOf(Meter("Segitiga", "8.214", 0.41f), Meter("Titik (unik)", "23.480", 0.78f, true), Meter("Matriks per batch", "≤ 10", 1f), Meter("Ukuran model", "512 KB", 0.5f))
@@ -178,6 +207,12 @@ abstract class Screens(sharp: Boolean = false) {
 }
 
 open class ScreensTest : Screens() {
+    @Test fun efekList() = shot("efek-list", { efek() })
+    @Test fun efekTint() = shot("efek-tint", { efek().apply { fx.form = FxForm("tint", tint = 0x8a3bff, white = true, alpha = 80) } })
+    @Test fun efekNoChar() = shot("efek-empty", { efek().apply { fx.pl = null; fx.cards = emptyList(); fx.empty = "Pilih karakter dulu, nanti semua efeknya tampil di sini." } })
+    @Test fun efekOne() = shot("efek-one", { oneEffect().apply { fx.form = FxForm(hue = 40) } })
+    @Test fun efekSwap() = shot("efek-swap", { oneEffect().apply { fx.swap = FxSwapUi("pl008", listOf(4 to "Efek 014 · Serangan #112"), 4, listOf(1L to "Hanya kelompok 1"), 0, "Efek 014 dari Fuma Kotaro") } })
+    @Test fun efekColour() = shot("efek-colour", { UiState() }, panel { ColourPicker(0x8a3bff, {}, {}) })
     @Test fun suaraVoices() = shot("suara-voices", { suara("voice") })
     @Test fun suaraMusic() = shot("suara-music", { suara("music").apply { snd.waiting = snd.playing; snd.playing = null; snd.mods = snd.rows!!.take(3).associate { it.path to SoundMod("lagu.mp3 · 4:57", 19L shl 20, 297.0) } } })
     @Test fun suaraNoChar() = shot("suara-empty", { chars("suara").apply { sheet = "full"; snd.rows = emptyList(); snd.empty = "Pilih karakter dulu, nanti suaranya tampil di sini. Musik dan cutscene bisa langsung dibuka." } })
@@ -190,6 +225,12 @@ open class ScreensTest : Screens() {
         reopenName = "Utage.iso"; startMsg = "Ini game RSBE01, bukan Sengoku BASARA 3 Utage (S3HJ08)."; startErr = true } })
     @Test fun startReading() = shot("start-reading", { UiState().apply { startProgress = "Membaca Sengoku Basara 3 - Utage (Japan).rvz…"; busy = startProgress } })
     @Test fun charsList() = shot("chars-list", { chars("chars") })
+    @Test fun charsSkill() = shot("chars-skill", { chars("chars").apply {
+        val dir = "nativeWii/rom/player/pl024/pl024"; chars = chars.filter { it.pl == "pl024" }; openChars.clear(); openChars.add("pl024")
+        groups["pl024"] = listOf(ModelGroup("Senjata bawaan", listOf(ModelEntry("${dir}_def.arc", "model\\game\\pl024\\wp024_08"))),
+            ModelGroup(SkillModels.TITLE, listOf("_zab0" to "07", "_ab" to "09", "_b" to "10", "_b" to "11", "_bb" to "12", "_bb" to "13", "_bb" to "14").map { (f, k) -> ModelEntry("$dir$f.arc", "model\\game\\pl024\\wp024_$k") }))
+        editedPaths = setOf("${dir}_ab.arc"); model = groups["pl024"]!![1].models[1]; modelLabel = "wp024_09"
+    } })
     @Test fun charsTextures() = shot("chars-textures", { chars("tex") })
     @Test fun charsWeapons() = shot("chars-weapons", { chars("wep") })
     @Test fun model3dPanel() = shot("m3d", { model3d().apply { m3dHeavy = "3,4" } })
@@ -247,6 +288,7 @@ class LongScreensTest : Screens(sharp = true) {
     @Test fun model3dPage() = shot("long-m3d", { model3d().apply { sheet = "full"; m3dHeavy = "3,4"; m3dResult = "m3d_kasa_hat: 1920 segitiga, 14 batch (maks 3 matriks), 0 envelope baru" } })
     @Test fun importPage() = shot("long-import", { importing().apply { sheet = "full"; impForm = impForm.copy(replace = true, skin = true, tex = "png"); impPng = "kain_merah.png (512×512)" } })
     @Test fun lightPage() = shot("long-light", { light(LightView(8214, 7800, "1.612", "1.540", 0.95f, "Masih berat.", "Kurangi 212 KB lagi supaya tanda \"Model berat\" hilang.", 'w', true)).apply { sheet = "full"; lightDrop = true } })
+    @Test fun efekPage() = shot("long-efek", { oneEffect().apply { fx.form = FxForm("tint", tint = 0xff8a1f); fx.swap = FxSwapUi("pl008", listOf(4 to "Efek 014 · Serangan #112"), 4, listOf(1L to "Hanya kelompok 1"), 0, "Efek 014 dari Fuma Kotaro") } })
     @Test fun suaraVoicePage() = shot("long-suara-voice", { editSound(oneSound("voice")).apply { snd.progress = 0.42f } })
     @Test fun suaraMusicPage() = shot("long-suara-music", { editSound(oneSound("music")).apply { snd.playing = "result" } })
     @Test fun checkPage() = shot("long-check", { withGame(Section.MOD).apply { step = 2; checked = true; checkedSum = "akan crash"

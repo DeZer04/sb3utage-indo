@@ -123,21 +123,25 @@ private fun MeterRow(m: Meter) {
     }
 }
 
+/** the model's parts; while a .glb waits (f = its form): what becomes of each, and only the eye to press */
 @Composable
-private fun Parts(ui: UiState, a: StudioActions) {
+private fun Parts(ui: UiState, a: StudioActions, f: ImportForm? = null) {
     val c = LocalStudio.current
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, c.line, RoundedCornerShape(12.dp)).background(c.paper)) {
         ui.m3dParts.forEachIndexed { i, p ->
             if (i > 0) HorizontalDivider(color = c.line)
-            Row(Modifier.fillMaxWidth().background(if (p.name == ui.m3dPicked) c.crimsonWash else Color.Transparent).clickable { a.flashPart(p.name) }.heightIn(min = 56.dp)
+            val goes = f != null && f.replace && (f.target == "*" || f.target == p.name)
+            Row(Modifier.fillMaxWidth().background(if (p.name == ui.m3dPicked) c.crimsonWash else Color.Transparent).clickable { a.flashPart(p.name) }.heightIn(min = if (f != null) 48.dp else 56.dp)
                 .padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Txt(p.name, size = 14.sp, bold = true, maxLines = 1, color = if (p.hidden) c.muted else c.ink)
-                    Txt("${idNum(p.tris)} segitiga · ${if (p.hidden) "disembunyikan" else p.materials.joinToString(", ")}", size = 12.sp, muted = true, maxLines = 1)
+                    Txt(p.name, size = 14.sp, bold = true, maxLines = 1, color = if (p.hidden || goes) c.muted else c.ink)
+                    Txt("${idNum(p.tris)} segitiga · ${if (goes) "akan diganti file ini" else if (p.hidden) "disembunyikan" else if (f != null) "tetap" else p.materials.joinToString(", ")}", size = 12.sp, muted = true, maxLines = 1)
                 }
-                IconBtn("eye", if (p.hidden) "Tampilkan ${p.name}" else "Sembunyikan ${p.name}", tint = if (p.hidden) c.muted else c.ink) { a.togglePart(p.name, p.hidden) }
-                IconBtn("upload", "Ganti ${p.name} dengan .glb") { a.pickGlb(p.name) }
-                IconBtn("trash-2", "Hapus ${p.name}") { a.deletePart(p.name) }
+                if (!goes) IconBtn("eye", if (p.hidden) "Tampilkan ${p.name}" else "Sembunyikan ${p.name}", tint = if (p.hidden) c.muted else c.ink) { a.togglePart(p.name, p.hidden) }
+                if (f == null) {
+                    IconBtn("upload", "Ganti ${p.name} dengan .glb") { a.pickGlb(p.name) }
+                    IconBtn("trash-2", "Hapus ${p.name}") { a.deletePart(p.name) }
+                }
             }
         }
     }
@@ -185,6 +189,9 @@ fun ImportPane(ui: UiState, a: StudioActions, i: ImportUi) {
         Report(i.warnings.map { ReportLine(it.text, if (it.kind == 'i') ' ' else it.kind) })
         Select("Jadikan", listOf(false to "Aksesori baru", true to "Ganti bagian…"), f.replace) { set(f.copy(replace = it)) }
         if (f.replace) Select("Bagian yang diganti", i.parts, f.target) { set(f.copy(target = it)) }
+        // the model's own parts stay in sight: nothing is gone before "Tambahkan ke mod"
+        Txt("Bagian model sekarang", bold = true, size = 14.sp)
+        Parts(ui, a, f)
         Select("Pasang", listOf(false to "Kaku, ikut satu tulang") + if (i.skinned) listOf(true to "Skinning (bobot dari .glb)") else emptyList(), f.skin) { set(f.copy(skin = it)) }
         if (!f.skin) Select("Tulang", i.joints, f.joint) { set(f.copy(joint = it)) }
         else Select("Pengaruh tulang per titik (maks)", (1..4).map { it to it.toString() }, f.maxInf) { set(f.copy(maxInf = it)) }
@@ -226,7 +233,7 @@ fun ImportPane(ui: UiState, a: StudioActions, i: ImportUi) {
 
 /** one of a row of choices */
 @Composable
-private fun Seg(text: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+internal fun Seg(text: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val c = LocalStudio.current
     Box(modifier.clip(RoundedCornerShape(10.dp)).background(if (on) c.crimsonWash else c.paper).border(1.dp, if (on) c.crimson else c.line, RoundedCornerShape(10.dp)).clickable { onClick() }
         .heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
@@ -236,7 +243,7 @@ private fun Seg(text: String, on: Boolean, modifier: Modifier, onClick: () -> Un
 
 /** − number + : steps with the thumbs, or a typed number */
 @Composable
-private fun Stepper(label: String, value: Double, step: Double, unit: String, min: Double = -100000.0, onChange: (Double) -> Unit) {
+internal fun Stepper(label: String, value: Double, step: Double, unit: String, min: Double = -100000.0, onChange: (Double) -> Unit) {
     val c = LocalStudio.current
     // what is being typed stays as typed ("-", "2,") until the value changes from elsewhere
     var text by remember { mutableStateOf(jsNum(value)) }

@@ -45,7 +45,7 @@ try {
   await page.screenshot({ path: path.join(shots, 'portable.png') });
   console.log('ok  folder and model opened:', await page.textContent('#charCount'), 'characters');
 } catch (e) { fail = 1; console.error('FAIL', e.message); }
-if (cdp) await cdp.send('Browser.close').catch(() => {});
+if (cdp) await Promise.race([cdp.send('Browser.close').catch(() => {}), sleep(5000)]);      // the app may be gone before it answers
 for (let i = 0; i < 60 && !gone; i++) await sleep(500);
 if (!gone) { fail = 1; console.error('FAIL the app did not close; ending it (pid ' + (pid || child.pid) + ')'); execFile('taskkill', ['/F', '/T', '/PID', String(pid || child.pid)], () => {}); await sleep(2000); }
 else if (dir) { await sleep(1000); console.log(existsSync(dir) ? 'note: ' + dir + ' is still there' : 'ok  closed, its unpacked folder is gone'); }

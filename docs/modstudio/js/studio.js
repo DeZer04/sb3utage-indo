@@ -18,6 +18,7 @@ import { splitPart, splitIslands } from './mdl0edit.js';
 import { motionLabel, motionOptions } from './motions.js';
 import { initShell, registerView, go, currentView, busy, busyText, toast, toastErr, clearToasts, status, store, kv, loadIcons, setSheet, openDialog, esc, icon, toggleDrawer } from './shell.js';
 import { createHistory, renderChangeList, renderHistory, changeRows, cloneArc } from './history.js';
+import { SKILL_TITLE, skillPaths, skillModels, skillName, skillMotions, follow } from './skillmodels.js';
 import { initModWizard } from './modwizard.js';
 import { initMenuView } from './menu.js';
 import { initCutsceneView } from './cutscene.js';
@@ -26,6 +27,9 @@ import { initAnim } from './anim.js';
 import { initEffects } from './effects.js';
 import { initSounds } from './sounds.js';
 import { initSuara } from './suara.js';
+import { initRosterView } from './rosterwiz.js';
+import { initMaker } from './charwiz.js';
+import { BASES, workDir, characterSources, aliasCharacter } from './roster.js';
 
 const $ = id => document.getElementById(id);
 const CHARS = ['Date Masamune', 'Sanada Yukimura', 'Ishida Mitsunari', 'Tokugawa Ieyasu', 'Saika Magoichi', 'Kuroda Kanbei',
@@ -41,6 +45,7 @@ const short = n => n.split('\\').pop();
 const S = {
   game: null, edits: new Map(), notes: new Map(), heads: new Map(), hd: new Map(), sounds: new Map(), char: null, view: null, tex: null,
   motions: [], basePatch: null, baseHeader: null, viewer: null,
+  charDir: null,          // the open character's player folder (an extra character's working copies: roster.js)
 };
 S.charName = pl => CHARS[+pl.slice(2)] || pl;
 // an edited texture (member name, rgba, w, h) goes to every view that shows it (Peta, Menu ...)
@@ -76,13 +81,13 @@ async function setMember(path, name, type, data, note) {
   await record(note || `${short(name)}: dikembalikan`, async () => {
     let arc = S.edits.get(path);
     if (!arc) { arc = Arc.parse(await S.game.read(path)); S.edits.set(path, arc); }
-    const m = arc.get(name, type);
+    const m = arc.get(name, type), was = cloneArc(arc);
     if (!m) throw new Error('Member tidak ditemukan: ' + name);
     m.setData(data);
     const n = S.notes.get(path) || new Map();
     n.set(name + ':' + type, note);
     S.notes.set(path, n);
-    await pruneEdits(path);
+    for (const p of [...follow(S, path, was, note), path]) await pruneEdits(p);
   });
   renderEdits();
 }
@@ -135,7 +140,7 @@ async function findMember(name, type, prefer) {
     if (m) return { path: p, member: m };
   }
   if (S.char) {
-    const dir = `nativeWii/rom/player/${S.char}/`;
+    const dir = S.charDir || `nativeWii/rom/player/${S.char}/`;
     const paths = await heads(S.game.list(dir).filter(e => !e.dir && e.name.endsWith('.arc')).map(e => dir + e.name));
     for (const p of paths) if (S.heads.get(p).some(([n, t]) => n === name && t === type)) return { path: p, member: (await getArc(p)).get(name, type) };
   }
@@ -182,12 +187,12 @@ async function revertChange(path, row) {
     S.hd.delete(path + '|' + row.name);
     const arc = S.edits.get(path);
     if (!arc) return;
-    const orig = Arc.parse(await S.game.read(path)), o = orig.get(row.name, row.type), i = arc.find(row.name, row.type);
+    const orig = Arc.parse(await S.game.read(path)), o = orig.get(row.name, row.type), i = arc.find(row.name, row.type), was = cloneArc(arc);
     if (o && i >= 0) arc.members[i].setData(o.data);
     else if (!o && i >= 0) arc.members.splice(i, 1);           // added by the studio: removed
     const n = S.notes.get(path);
     if (n) n.delete(row.key);
-    await pruneEdits(path);
+    for (const p of [...follow(S, path, was, 'dikembalikan'), path]) await pruneEdits(p);
   });
   await afterRestore(new Set([path]));
   toast(label + '.');
@@ -202,6 +207,7 @@ async function openGame(make, label, handle = null) {
     if (g.disc && g.disc.id && !/^S3HJ08/.test(g.disc.id)) throw new Error(`Ini game ${g.disc.id}, bukan Sengoku BASARA 3 Utage (S3HJ08).`);
     if (!g.has('nativeWii/rom/player/pl000/pl000_model.arc')) throw new Error('File karakter tidak ditemukan (rom/player). Pastikan ini Sengoku BASARA 3 Utage.');
     S.game = g;
+    if (S.roster) for (const ch of S.roster.chars) aliasCharacter(g, ch);     // extra characters' working copies
     clearToasts('need-game');
     if (handle) kv.set('lastHandle', { handle, name: handle.name, kind: handle.kind });
     const name = g.known || (g.kind === 'disc' ? g.disc.id : 'folder');
@@ -328,6 +334,14 @@ function renderChars() {
     list.appendChild(div);
     n++;
   });
+  // extra characters (Karakter Baru) on top: their copies of the base's model, weapon and close-up files
+  for (const ch of S.roster ? [...S.roster.chars].reverse() : []) {
+    const b = BASES[ch.base], div = document.createElement('div'), name = S.rosterView.label(ch);
+    div.className = 'char roster'; div.dataset.pl = b.pl; div.dataset.key = ch.key; div.dataset.name = (name + ' ' + ch.id + ' ' + b.name).toLowerCase();
+    div.innerHTML = `<button type="button" aria-expanded="false"><span class="id">+</span><span>${esc(name)} <span class="muted xs">· dasar ${esc(b.name)}</span></span></button><div class="models" hidden></div>`;
+    div.firstChild.onclick = () => toggleChar(b.pl, div, { key: ch.key });
+    list.prepend(div);
+  }
   $('charCount').textContent = n;
 }
 $('charFilter').addEventListener('input', () => {
@@ -335,7 +349,7 @@ $('charFilter').addEventListener('input', () => {
   document.querySelectorAll('#charList .char').forEach(d => { d.hidden = !!q && !d.dataset.name.includes(q) && !d.dataset.pl.includes(q); });
 });
 
-async function toggleChar(pl, div) {
+async function toggleChar(pl, div, { key = null } = {}) {
   const box = div.querySelector('.models'), btn = div.querySelector('button');
   if (!box.hidden) { box.hidden = true; div.classList.remove('open'); btn.setAttribute('aria-expanded', 'false'); return; }
   div.classList.add('open'); btn.setAttribute('aria-expanded', 'true');
@@ -344,21 +358,26 @@ async function toggleChar(pl, div) {
   S.char = pl;
   if (S.fx) S.fx.charChanged().catch(e => console.warn(e));
   if (S.suara) S.suara.charChanged();
-  const dir = `nativeWii/rom/player/${pl}/`, f = n => dir + pl + n;
-  const groups = [
+  const ch = key && S.roster.chars.find(c => c.key === key);
+  const dir = ch ? workDir(key) + `rom/player/${pl}/` : `nativeWii/rom/player/${pl}/`, f = n => dir + pl + n;
+  S.charDir = dir;
+  const groups = ch ? [['Model', 'model'], ['Senjata', 'weapons'], ['Close-up cutscene', 'closeup'], ['File kostum lain', 'player']].map(([t, g]) =>
+    [t, characterSources(S.game, ch.base, ch.costume).filter(s => s.group === g).map(s => workDir(key) + s.rel)]) : [
     ['Kostum 1', [f('_model.arc')]], ['Kostum 2', [f('_model_2p.arc')]],
     ['Senjata kostum 1', [0, 1, 2, 3, 4, 5, 6].map(k => f(`_wep0${k}.arc`))],
     ['Senjata kostum 2', [0, 1, 2, 3, 4, 5, 6].map(k => f(`_wep0${k}_2p.arc`))],
     ['Senjata bawaan', [f('_def.arc')]],
     ['Close-up cutscene', [f('_ev_face.arc'), f('_ev_hand.arc'), f('_ev_face_2p.arc'), f('_ev_hand_2p.arc')]],
+    [SKILL_TITLE, skillPaths(pl)],
   ];
   try {
     await heads(groups.flatMap(g => g[1]));
   } catch (e) { box.innerHTML = `<span class="msg err">${esc(e.message)}</span>`; return; }
   box.innerHTML = '';
+  const offered = new Set();
   for (const [title, paths] of groups) {
-    const items = [];
-    for (const p of paths) for (const [name, type] of S.heads.get(p) || []) if (type === TYPES.RMD) items.push([p, name]);
+    const items = title === SKILL_TITLE ? skillModels(pl, S.heads, offered) : [];
+    if (title !== SKILL_TITLE) for (const p of paths) for (const [name, type] of S.heads.get(p) || []) if (type === TYPES.RMD) { items.push([p, name]); offered.add(name); }
     if (!items.length) continue;
     const h = document.createElement('div');
     h.className = 'grp'; h.textContent = title;
@@ -367,7 +386,8 @@ async function toggleChar(pl, div) {
       const b = document.createElement('button');
       b.type = 'button'; b.dataset.path = p; b.dataset.rmd = name;
       const file = p.split('/').pop().replace(pl, '').replace('.arc', '').replace(/^_/, '');
-      b.innerHTML = `<span>${esc(short(name))}</span><span class="muted xs">${esc(file)}</span>`;
+      const plain = skillName(name);
+      b.innerHTML = `<span>${plain ? `${esc(plain)} <span class="muted xs">${esc(short(name))}</span>` : esc(short(name))}</span><span class="muted xs">${esc(file)}</span>`;
       b.onclick = () => openModel(p, name);
       box.appendChild(b);
     }
@@ -415,9 +435,21 @@ function initViewer() {
   });
 }
 
+/** the character a player file belongs to is the open one: its pictures, motions, sounds. (Another list may have been unfolded since.) */
+function charOf(path) {
+  const at = /^(.+\/rom\/player\/(pl\d{3})\/)/.exec(path);
+  if (!at) return;
+  S.charDir = at[1];
+  if (S.char === at[2]) return;
+  S.char = at[2];
+  if (S.fx) S.fx.charChanged().catch(e => console.warn(e));
+  if (S.suara) S.suara.charChanged();
+}
+
 async function openModel(path, rmdName, { keepTab = false } = {}) {
   const done = busy('Membuka ' + short(rmdName) + '…');
   try {
+    charOf(path);
     const arc = await getArc(path);
     const m = arc.get(rmdName, TYPES.RMD);
     const model = parseRmd(m.data);
@@ -491,7 +523,7 @@ async function loadWeaponChoices(path, model) {
   sel.disabled = true;
   $('wepInfo').textContent = '';
   if (!S.char || !/_model(_2p)?\.arc$/.test(path) || !model.bones.some(b => /^wep_j\d+$/i.test(b.name))) return;
-  const pl = S.char, c2 = path.endsWith('_model_2p.arc'), dir = `nativeWii/rom/player/${pl}/`;
+  const pl = S.char, c2 = path.endsWith('_model_2p.arc'), dir = S.charDir || `nativeWii/rom/player/${pl}/`;
   await heads([0, 1, 2, 3, 4, 5, 6].map(k => `${dir}${pl}_wep0${k}${c2 ? '_2p' : ''}.arc`).concat([path]));
   const hasWeapons = p => (S.heads.get(p) || []).some(([n, t]) => t === TYPES.RMD && /^wp/i.test(short(n)));
   // single-costume characters keep their weapons in the model ARC itself
@@ -565,6 +597,18 @@ async function loadMotions(model) {
       sel.appendChild(g);
     });
     if (first) { sel.value = first; selectMotion(first); }
+    return;
+  }
+  // a model of a skill (skillmodels.js): the motions beside it, never the character's
+  if (S.char && S.view && skillPaths(S.char).includes(S.view.path)) {
+    for (const m of skillMotions(await getArc(S.view.path), S.view.rmd)) S.motions.push({ path: S.view.path, name: m.name, data: m.data });
+    sel.disabled = !S.motions.length;
+    S.motions.forEach((mo, k) => {
+      const g = document.createElement('optgroup');
+      g.label = short(mo.name);
+      for (const m of listMotions(mo.data)) { const o = document.createElement('option'); o.value = k + ':' + m.index; o.textContent = `Gerakan ${m.index}`; g.appendChild(o); }
+      sel.appendChild(g);
+    });
     return;
   }
   if (!S.char || !rooted || enemy) { sel.disabled = true; return; }
@@ -938,6 +982,7 @@ $('splitBtn').onclick = async () => {
       // into the edited ARC: the model patched, the texture added after the old one
       let ea = S.edits.get(S.view.path);
       if (!ea) { ea = Arc.parse(await S.game.read(S.view.path)); S.edits.set(S.view.path, ea); }
+      const was = cloneArc(ea);
       ea.get(S.view.rmd, TYPES.RMD).setData(r.data);
       const at = ea.find(T.ref.full, TYPES.TEX);
       ea.members.splice(at >= 0 ? at + 1 : ea.members.length, 0, new Member(dir + newTex, TYPES.TEX, 2, { data: tex }));
@@ -946,6 +991,7 @@ $('splitBtn').onclick = async () => {
       n.set(dir + newTex + ':' + TYPES.TEX, `tekstur baru ${newTex} ${size}×${h}` + (fill ? ' (UV direntangkan)' : ''));
       S.notes.set(S.view.path, n);
       S.hd.set(S.view.path + '|' + dir + newTex, { path: S.view.path, member: dir + newTex, rgba: img, w: size, h, origW: size, origH: h, note: 'tekstur baru', added: true });
+      follow(S, S.view.path, was, `${what}: material ${r.material}`);
     });
     renderEdits(); markEdited();
     await openModel(S.view.path, S.view.rmd, { keepTab: true });
@@ -984,7 +1030,7 @@ $('uvGuideBtn').onclick = async () => {
 // ------------------------------------------------------------------------------------------------ weapon swap
 function refreshWeaponTab() {
   if (!S.char) return;
-  const c = +$('wepCostume').value, slots = weaponSlots(S.game, S.char).filter(s => s.costume === c);
+  const c = +$('wepCostume').value, slots = weaponSlots(S.game, S.char, S.charDir).filter(s => s.costume === c);
   for (const id of ['wepSrc', 'wepDst']) {
     const sel = $(id), keep = sel.value;
     sel.innerHTML = slots.map(s => `<option value="${s.path}">Set ${s.set} (${esc(s.path.split('/').pop())})</option>`).join('');
@@ -1057,14 +1103,14 @@ function showTab(name) {
 document.querySelectorAll('#paneRight .tab').forEach(t => { t.onclick = () => { showTab(t.dataset.tab); if (PHONE.matches && $('paneRight').dataset.size === 'peek') setSheet('half'); }; });
 function placeCharPane() {
   const pane = $('paneChars');
-  if (PHONE.matches) { $('tab-chars').appendChild(pane.querySelector('.pane-head')); $('tab-chars').appendChild($('charList')); if (!S.view) showTab('chars'); }
+  if (PHONE.matches) { const h = pane.querySelector('.pane-head'); if (h) $('tab-chars').appendChild(h); $('tab-chars').appendChild($('charList')); if (!S.view) showTab('chars'); }
   else { pane.appendChild($('tab-chars').querySelector('.pane-head') || document.createElement('span')); pane.appendChild($('charList')); if ($('tab-chars').hidden === false) showTab('tex'); }
 }
 PHONE.addEventListener('change', placeCharPane);
 const placeToolbar = () => { $('tbMore').open = !PHONE.matches; };
 PHONE.addEventListener('change', placeToolbar);
 placeToolbar();
-window.addEventListener('beforeunload', e => { if (S.edits.size || S.hd.size || S.sounds.size) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', e => { if (S.edits.size || S.hd.size || S.sounds.size || (S.roster && S.roster.chars.length)) { e.preventDefault(); e.returnValue = ''; } });
 
 // ------------------------------------------------------------------------------------------------ views
 function placeholder(id, iconName, title, text) {
@@ -1095,6 +1141,20 @@ S.fx = initEffects({ S, busy, getArc, heads, openDraft, saveDraft, toast, toastE
 S.sound = initSounds({ S, getArc, setMember, record, charName: S.charName });
 S.suara = initSuara({ S, sounds: S.sound, toast, toastErr, afterEditToast, charName: S.charName });
 S.anim = initAnim({ S, busy, getArc, heads, openDraft, saveDraft, fx: S.fx, toast, toastErr, afterEditToast, setPlaying, charName: S.charName, download });
+// Karakter Baru: extra playable characters on a base's moveset (sb3umod draft 3)
+async function openCharacterFile(ch, path, rmd) {
+  await go('chars');
+  renderChars();
+  const div = document.querySelector(`#charList .char.roster[data-key="${ch.key}"]`);
+  if (div && div.querySelector('.models').hidden) await toggleChar(BASES[ch.base].pl, div, { key: ch.key });
+  await openModel(path, rmd);
+  showTab('m3d');
+  if (PHONE.matches) setSheet('half');
+}
+S.rosterView = initRosterView({ S, busy, busyText, getArc, heads, record, renderEdits, markEdited, pruneEdits, download, registerView, go,
+  openCharacterFile, refreshChars: () => { if (S.game) { renderChars(); markEdited(); } } });
+S.fileLabel = p => S.rosterView.fileLabel(p);
+S.maker = initMaker({ S, busy, busyText, download, registerView, go });      // Buat Karakter (beta)
 S.wizard = initModWizard({ S, busy, busyText, download, record, pruneEdits, histVersion: () => hist.state.version,
   captureChar: () => (S.view && S.viewer ? S.viewer.snapshot() : null),
   captureMap: () => (S.mapView.state.viewer && S.mapView.state.stage ? S.mapView.state.viewer.snapshot() : null),
@@ -1114,4 +1174,4 @@ for (const [id, view] of [['menuView', 'menu'], ['cutView', 'cut']]) if (!$(id).
 renderEdits();
 
 // test hook (Playwright)
-window.__studio = { S, openGame, openModel, selectTex, showTab, toggleChar, go, hist, record, currentView, selectMotion };
+window.__studio = { S, openGame, openModel, selectTex, showTab, toggleChar, go, hist, record, currentView, selectMotion, renderChars };

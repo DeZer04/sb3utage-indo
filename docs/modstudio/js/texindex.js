@@ -59,10 +59,25 @@ export async function buildIndex(game, onProgress, { useCache = true } = {}) {
   return out;
 }
 
+/** the textures of the files a skin kit added to the game, behind the disc's own (never cached) */
+export async function withAdded(index, game) {
+  const paths = [...game.added.keys()].sort(), tables = await game.heads(paths);
+  if (!paths.length) return index;
+  const arcs = [...index.arcs], names = [...index.names], rows = [];
+  for (const p of paths) {
+    const ai = arcs.push(p) - 1, plts = new Set(tables[p].filter(([, ty]) => ty === PLT).map(([n]) => n));
+    for (const [n, ty, size] of tables[p]) if (ty === TEX) rows.push(ai, names.push(n) - 1, size, plts.has(n) ? 1 : 0);
+  }
+  const all = new Uint32Array(index.rows.length + rows.length);
+  all.set(index.rows); all.set(rows, index.rows.length);
+  return { ...index, arcs, names, rows: all, count: all.length / 4 };
+}
+
 /** top folder of a disc path for browsing: rom/jpn, rom/stage, ..., rom (files right in rom/) */
 export function folderOf(path) {
   const p = path.split('/');
   if (p[1] === 'rom') return p.length > 3 ? 'rom/' + p[2] : 'rom';
+  if (p[1] === 'roster') return p.slice(1, 4).join('/');               // roster/<mod>/<character>
   return p[1] || path;
 }
 
