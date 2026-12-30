@@ -25,6 +25,10 @@ public static class ModLibrary
         public bool BasesAny = true, HasTextures;
         public List<string> Tested = new(), TexturesBase = new(), Requires = new(), Conflicts = new(), Tags = new(), Characters = new(), Touches = new();
         public List<Version> Versions = new();
+        /// <summary>The package's format_version ("package_format"; 1 when the list doesn't say).</summary>
+        public int Format = 1;
+        /// <summary>The newest version, when it asks for a newer SB3Utage and this entry stands for an older one that plays here (Older); else null.</summary>
+        public Version? Newest;
         /// <summary>Only an app may fetch it (FORMAT.md, access `app`), with a short-lived link from the list at AppOnlyIndex (LoadEarly).</summary>
         public bool AppOnly;
         public string? AppOnlyIndex;
@@ -56,10 +60,11 @@ public static class ModLibrary
         public string Haystack() => string.Join(" ", new[] { Name, Id, Author, Description, Early ? "early access" : "" }.Concat(Tags).Concat(Characters)).ToLowerInvariant();
     }
 
-    public sealed class Version
+    public sealed class Version : ModVersions.One
     {
-        public string Number = "", Date = "", Notes = "", AppMin = "";
-        public long Size;
+        public string Date = "", Notes = "";
+        /// <summary>As Entry.FromApp.</summary>
+        public bool FromApp;
     }
 
     public sealed class Listing
@@ -148,9 +153,10 @@ public static class ModLibrary
 
     /// <summary>
     /// The library (network). A saved copy in `cacheDir` answers when the server can't be reached or says it is
-    /// unchanged (ETag). Never thrown: a listing with Error and no mods when there is nothing to show.
+    /// unchanged (ETag). Never thrown: a listing with Error and no mods when there is nothing to show. `app`: this SB3Utage's
+    /// version (ModStore.AppVersion); with it a mod whose newest version is for a later one stands for the newest that plays here.
     /// </summary>
-    public static async Task<Listing> Load(string cacheDir, string? catalogJson, CancellationToken cancel = default, EarlyAccess? member = null)
+    public static async Task<Listing> Load(string cacheDir, string? catalogJson, CancellationToken cancel = default, EarlyAccess? member = null, string app = "")
     {
         var url = IndexUrl(catalogJson);
         var listing = new Listing();
@@ -231,7 +237,7 @@ public static class ModLibrary
         if (text == null) return listing;
         try
         {
-            Parse(text, url, listing);
+            Parse(text, url, listing, app);
             listing.Fetched = savedAt;
         }
         catch (Exception e) when (e is JsonException or IOException)
@@ -240,7 +246,7 @@ public static class ModLibrary
             listing.Soon.Clear();
             listing.Error = e.Message;
         }
-        if (member != null) await LoadEarly(url, listing, member, cancel).ConfigureAwait(false);
+        if (member != null) await LoadEarly(url, listing, member, app, cancel).ConfigureAwait(false);
         listing.Soon.RemoveAll(x => listing.Mods.Any(e => e.Id == x.Id));  // a member has it already
         return listing;
     }
@@ -248,7 +254,7 @@ public static class ModLibrary
     // --- early access ------------------------------------------------------------------------------------
 
     /// <summary>A member's early access mods (FORMAT.md, "Membership"), on top of the public ones. Never saved: they may end.</summary>
-    private static async Task LoadEarly(string baseUrl, Listing listing, EarlyAccess member, CancellationToken cancel)
+    private static async Task LoadEarly(string baseUrl, Listing listing, EarlyAccess member, string app, CancellationToken cancel)
     {
         if (member.HasMembershipCode)  // kept before the window told the two apart
         {
@@ -258,7 +264,7 @@ public static class ModLibrary
         if (listing.Stale || listing.Error != null || member.Code == null || Resolve(baseUrl, "/kreator/early/index.json") is not { } url) return;
         try
         {
-            foreach (var e in (await EarlyIndex(url, member, cancel).ConfigureAwait(false)).Mods)
+            foreach (var e in (await EarlyIndex(url, member, app, cancel).ConfigureAwait(false)).Mods)
             {
                 e.Early = true;
                 if (e.AppOnly) e.AppOnlyIndex = url;
@@ -272,7 +278,7 @@ public static class ModLibrary
         }
     }
 
-    private static async Task<Listing> EarlyIndex(string url, EarlyAccess member, CancellationToken cancel)
+    private static async Task<Listing> EarlyIndex(string url, EarlyAccess member, string app, CancellationToken cancel)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + member.Code);
@@ -291,21 +297,21 @@ public static class ModLibrary
         var bytes = await response.Content.ReadAsByteArrayAsync(timeout.Token).ConfigureAwait(false);
         if (bytes.Length > IndexLimit) throw new IOException(Tr.T("The mod library sent too much."));
         var got = new Listing();
-        Parse(System.Text.Encoding.UTF8.GetString(bytes), url, got);
+        Parse(System.Text.Encoding.UTF8.GetString(bytes), url, got, app);
         return got;
     }
 
     /// <summary>
     /// A mod that only an app may fetch: its link is good for minutes, so it is asked for right before the download, and
-    /// the member's code goes with it. Nothing to do for any other mod.
+    /// the member's code goes with it. Nothing to do for any other mod. `app`: as for Load, so that both choose the same version.
     /// </summary>
-    public static async Task AppLink(PatchCatalog.OnlineMod m, EarlyAccess member, CancellationToken cancel)
+    public static async Task AppLink(PatchCatalog.OnlineMod m, EarlyAccess member, CancellationToken cancel, string app = "")
     {
         if (m.AppOnlyIndex == null) return;
         if (member.Code == null) throw new PatchException(Tr.T("The early access code is wrong, or the membership has ended."));
         try
         {
-            var e = (await EarlyIndex(m.AppOnlyIndex, member, cancel).ConfigureAwait(false)).Mods.FirstOrDefault(x => x.Id == m.Id && SameOrigin(m.AppOnlyIndex, x.Url));
+            var e = (await EarlyIndex(m.AppOnlyIndex, member, app, cancel).ConfigureAwait(false)).Mods.FirstOrDefault(x => x.Id == m.Id && SameOrigin(m.AppOnlyIndex, x.Url));
             if (e == null || e.Version != m.Version) throw new PatchException(Tr.T("The mod library has another version now. Refresh the list and try again."));
             m.Url = e.Url;
             m.Size = e.Size;
@@ -330,8 +336,8 @@ public static class ModLibrary
     /// <summary>The library's Membership page, or null when the library is set nowhere.</summary>
     public static string? MembershipPage(string? source) => source == null ? null : Resolve(source, "/kreator/early");
 
-    /// <summary>index.json's mods into `into`, URLs made absolute against `baseUrl`. Thrown when it isn't a library this reads.</summary>
-    public static void Parse(string json, string baseUrl, Listing into)
+    /// <summary>index.json's mods into `into`, URLs made absolute against `baseUrl`. Thrown when it isn't a library this reads. `app`: as for Load.</summary>
+    public static void Parse(string json, string baseUrl, Listing into, string app = "")
     {
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
@@ -374,6 +380,7 @@ public static class ModLibrary
             e.License = Str(o, "license");
             e.Size = Long(o, "size");
             e.AppMin = Str(o, "app_min");
+            e.Format = (int)Math.Clamp(Long(o, "package_format"), 1, int.MaxValue);
             var preview = Str(o, "preview");
             e.Preview = preview.Length == 0 ? null : Resolve(baseUrl, preview);
             if (o.TryGetProperty("bases", out var bases) && bases.ValueKind == JsonValueKind.Object)
@@ -397,12 +404,51 @@ public static class ModLibrary
                 foreach (var v in versions.EnumerateArray())
                 {
                     if (v.ValueKind != JsonValueKind.Object) continue;
-                    var ver = new Version { Number = Str(v, "version"), Date = Str(v, "date"), Notes = Str(v, "notes"), AppMin = Str(v, "app_min"), Size = Long(v, "size") };
+                    var ver = new Version
+                    {
+                        Number = Str(v, "version"), Date = Str(v, "date"), Notes = Str(v, "notes"), AppMin = Str(v, "app_min"), Size = Long(v, "size"),
+                        Sha256 = Str(v, "sha256").ToLowerInvariant(), Format = (int)Math.Clamp(Long(v, "package_format"), 0, int.MaxValue),
+                        Url = Resolve(baseUrl, Str(v, "url")),
+                    };
+                    if (ver.Url == null && Resolve(baseUrl, Str(v, "app_url")) is { } appOnly && SameOrigin(baseUrl, appOnly))
+                    {
+                        ver.Url = appOnly;
+                        ver.FromApp = true;
+                    }
                     if (ver.Number.Length > 0) e.Versions.Add(ver);
                 }
             }
+            // (a paid mod's code gives its newest version only)
+            if (app.Length > 0 && TooNew(e, app) && !(o.TryGetProperty("paid", out var paid) && paid.ValueKind == JsonValueKind.Object)) Older(e, app);
             into.Mods.Add(e);
         }
+    }
+
+    /// <summary>
+    /// The newest version asks for a newer SB3Utage: `e` becomes the newest one that plays here, for installing and updating, and
+    /// keeps the other in Newest. Without one that the list gives an address for, it stays as it is. What the list says only of the
+    /// newest (bases, requires, characters) is taken to hold; the package itself is judged as any other when it is there.
+    /// </summary>
+    private static void Older(Entry e, string app)
+    {
+        var v = ModVersions.Playable(app, ModPackage.FormatVersion, e.Format, e.Versions);
+        if (v == null || ModPackage.CompareVersions(v.Number, e.Version) >= 0) return;
+        e.Newest = new Version { Number = e.Version, AppMin = e.AppMin, Format = e.Format };
+        e.Version = v.Number;
+        e.Url = v.Url!;
+        e.Size = v.Size;
+        e.Sha256 = v.Sha256;
+        e.AppMin = v.AppMin;
+        e.FromApp = v.FromApp;
+        if (v.Format > 0) e.Format = v.Format;
+    }
+
+    /// <summary>"Version 1.0.3 needs SB3Utage 1.1.0.", or null when `e` is the newest.</summary>
+    public static string? NewestLine(Entry e, string appVersion)
+    {
+        if (e.Newest == null) return null;
+        return ModVersions.TooNew(appVersion, int.MaxValue, e.Newest.AppMin, 0)
+            ? Tr.F("Version %s needs SB3Utage %s.", e.Newest.Number, e.Newest.AppMin) : Tr.F("Version %s needs a newer SB3Utage.", e.Newest.Number);
     }
 
     private static Entry FromOnline(PatchCatalog.OnlineMod m) => new()
@@ -442,6 +488,7 @@ public static class ModLibrary
     /// </summary>
     public static string? Misfit(Entry e, string baseTag, string appVersion)
     {
+        if (e.Format > ModPackage.FormatVersion) return Tr.T("This mod needs a newer SB3Utage.");
         if (TooNew(e, appVersion)) return Tr.F("Needs SB3Utage %s or newer.", e.AppMin);
         var baseId = baseTag.Contains('@') ? baseTag[..baseTag.IndexOf('@')] : baseTag;
         if (!e.BasesAny && !e.Tested.Contains(baseTag) && !e.Tested.Contains(baseId)) return Tr.F("Made only for: %s.", string.Join(", ", e.Tested));
@@ -456,7 +503,7 @@ public static class ModLibrary
         return null;
     }
 
-    public static bool TooNew(Entry e, string appVersion) => e.AppMin.Length > 0 && ModPackage.CompareVersions(appVersion, e.AppMin) < 0;
+    public static bool TooNew(Entry e, string appVersion) => ModVersions.TooNew(appVersion, ModPackage.FormatVersion, e.AppMin, e.Format);
 
     // --- previews ---------------------------------------------------------------------------------------
 

@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <algorithm>
 #include <atomic>
@@ -443,6 +444,57 @@ bool RealWidescreen() {
     return s_on || DetClock::Enabled();
 }
 
+#if defined(_WIN32)
+// PC: the title, the main menu and the pages under it are flat planes set out for the game's own view. Their backdrop
+// ends at x = +-1.175 of it, and pieces that wait outside lie just past its side: on a 21:9 window the widened camera
+// showed a black strip of 3.5 % at both sides, and those pieces (PC 1.0.9). They keep the game's own view over the whole
+// window, picture and text alike, as with Wider View off. The character selects, whose figure would be stretched, are
+// widened as before, from the moment their page fades in until it fades out. BASARA_WIDE_TITLE=1 widens everything.
+constexpr uint32_t kAreaSystemPtr = 0x808F3FA8u, kAreaDepth = 0x3824u, kAreaList = 0x382Cu, kAreaMax = 8u;
+constexpr uint32_t kTitleAreaVtable = 0x8086D5DCu;  // aTitle
+constexpr uint32_t kUnitSystemPtr = 0x808F4020u;    // sUnit: move lines of 0x18 bytes from +0x20, head +0xC, next +0xC
+constexpr uint32_t kSelectLine = 11u;
+constexpr uint32_t kSelectVtables[] = {0x8087C4A0u, 0x8087C660u, 0x8087C7F8u};  // uCharacterSelectCommon, Story, Versus
+constexpr uint32_t kSelectRuns = 2u;  // their byte +0x1A: 1 loading, 2 shown, then 0 or 1 again while the page fades out
+
+uint32_t Guest32(uint32_t addr) {
+    uint32_t value = 0;
+    return addr != 0 && Memory::TryRead32(addr, value) ? value : 0u;
+}
+
+bool FlatPage() {
+    const uint32_t areas = Guest32(kAreaSystemPtr);
+    const uint32_t depth = areas != 0 ? Guest32(areas + kAreaDepth) : 0u;
+    if (depth == 0 || depth > kAreaMax || Guest32(Guest32(areas + kAreaList + 4u * (depth - 1u))) != kTitleAreaVtable) {
+        return false;
+    }
+    const uint32_t units = Guest32(kUnitSystemPtr);
+    uint32_t unit = units != 0 ? Guest32(units + 0x20u + 0x18u * kSelectLine + 0xCu) : 0u;
+    for (int n = 0; unit != 0 && n < 64; ++n, unit = Guest32(unit + 0xCu)) {
+        const uint32_t vtable = Guest32(unit);
+        if (std::find(std::begin(kSelectVtables), std::end(kSelectVtables), vtable) == std::end(kSelectVtables)) continue;
+        return ((Guest32(unit + 0x18u) >> 8) & 0xFFu) != kSelectRuns;
+    }
+    return true;
+}
+
+// The aspect the cameras are widened to, for a surface of this one: the surface's own, or on a flat page 0 (the game's
+// own view). Once per frame, on the game thread.
+float PageAspect(float surface) {
+    constexpr float kCamera = kRatio16x9 * 480.0f / 448.0f;  // the menus' cameras (1.905): not widened up to here
+    constexpr float kStep = 1.0f / 24.0f;  // about as long as the pages take to fade
+    static const bool s_all = [] {
+        const char* env = std::getenv("BASARA_WIDE_TITLE");
+        return env != nullptr && *env == '1';
+    }();
+    static float s_part = 1.0f;  // of the widening
+    if (s_all || surface <= kCamera) return surface;
+    s_part = FlatPage() ? std::max(0.0f, s_part - kStep) : std::min(1.0f, s_part + kStep);
+    if (s_part >= 1.0f) return surface;
+    return s_part <= 0.0f ? 0.0f : kCamera + (surface - kCamera) * s_part;
+}
+#endif
+
 // Fill: aurora's 3D projection widens to the surface (Hor+); Basara's camera aspect follows too.
 void ApplyGameCanvas(int32_t aspect) {
     // 3D: cameras set up for 16:9 follow the surface's aspect (aurora's projection), the same view
@@ -458,7 +510,11 @@ void ApplyGameCanvas(int32_t aspect) {
 #endif
     AuroraSetWidePerspectiveAspect(
         !wider ? 0.0f
+#if defined(_WIN32)
+        : fitted          ? PageAspect(static_cast<float>(g_surfaceWidth) / static_cast<float>(g_surfaceHeight))
+#else
         : fitted          ? static_cast<float>(g_surfaceWidth) / static_cast<float>(g_surfaceHeight)
+#endif
         : aspect == kAspect16x9 ? kRatio16x9 : 0.0f);
     // Proportional HUD (Config.toml fill_2d, BASARA_FILL_2D): 2D (HUD, text, menus) keeps its 16:9
     // shape in the middle instead of stretching to the edges, as Dolphin shows it. It was a test

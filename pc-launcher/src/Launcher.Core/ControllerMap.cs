@@ -19,7 +19,7 @@ public static class ControllerMap
     public static readonly Input[] Inputs =
     {
         new("a", "A", "BASARA", 4), new("b", "B", "Jump", 5), new("x", "X", "Skill", 6), new("y", "Y", "Attack", 7),
-        new("l", "L", "Guard", 8), new("r", "R", "Skill 3", 9), new("zl", "ZL", "Boost / Drive", 10), new("zr", "ZR", "固有奥義", 11),
+        new("l", "L", "Guard", 8), new("r", "R", "Skill 3", 9), new("zl", "ZL", "Boost / Drive", 10), new("zr", "ZR", "Ougi", 11),
         new("plus", "+", "START", 12), new("minus", "-", "SELECT", 13),
         new("up", "D-pad Up", "", 0), new("down", "D-pad Down", "", 1), new("left", "D-pad Left", "", 2), new("right", "D-pad Right", "", 3),
     };

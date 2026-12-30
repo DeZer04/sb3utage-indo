@@ -182,7 +182,7 @@ internal sealed class LibraryCard
         {
             // the cache is then not written: the list still shows
         }
-        var got = await Task.Run(() => ModLibrary.Load(CacheDir, json, member: setup.Early));
+        var got = await Task.Run(() => ModLibrary.Load(CacheDir, json, member: setup.Early, app: setup.Mods.AppVersion));
         loading = false;
         if (Body.IsDisposed) return;
         listing = got;
@@ -395,6 +395,7 @@ internal sealed class LibraryCard
                 Add("⚠ " + misfit + " " + (ModLibrary.TooNew(e, setup.Mods.AppVersion) ? Tr.T("Update SB3Utage to install it.")
                     : Tr.T("It installs, but may not play with the patch in use.")), 9.5f, Theme.Pending, FontStyle.Bold, 4);
             }
+            if (ModLibrary.NewestLine(e, setup.Mods.AppVersion) is { } newest) Add(newest, 9.5f, Theme.Muted, top: 4);
             if (e.Characters.Count > 0) Add(Tr.T("Characters: ") + string.Join(", ", e.Characters), 9f, Theme.Secondary, top: 6);
             // The index's kind words (model, motion, …) in the player's language when id.txt has them.
             if (e.Tags.Count > 0) Add(Tr.T("Kind: ") + string.Join(", ", e.Tags.Select(Tr.T)), 9f, Theme.Secondary);

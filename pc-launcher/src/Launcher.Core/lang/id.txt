@@ -162,8 +162,8 @@ Show FPS	Tampilkan FPS
 The frame rate in a corner of the game.	Frame rate di pojok layar game.
 VSync	VSync
 Waits for the display: no tearing, a little more delay.	Menunggu layar: gambar tidak sobek, sedikit lebih lambat merespons.
-All 固有奥義 in Battle (Experimental)	Semua 固有奥義 saat battle (Eksperimental)
-The game's own characters carry every 固有奥義 they have learned into battle, as the extra characters do. Press L1+R2 to pick the next one; the touch button and the D-pad option work too. Characters with only one 固有奥義 don't change, and Tadakatsu still switches in his own way. In co-op, player 1's choice counts on both phones. Takes effect the next time the game starts.	Karakter bawaan game membawa semua 固有奥義 yang sudah dipelajari ke battle, seperti karakter tambahan. Tekan L1+R2 untuk memilih yang berikutnya; tombol sentuh dan opsi D-pad juga bisa dipakai. Karakter yang hanya punya satu 固有奥義 tidak berubah, dan Tadakatsu tetap berganti dengan caranya sendiri. Saat Mabar, pilihan pemain 1 berlaku di kedua HP. Berlaku saat game dijalankan berikutnya.
+All Secret Arts in Battle	Semua Jurus Rahasia saat Battle
+On from the start. The game's own characters carry every Secret Art they have learned into battle, as the extra characters do. Hold L1 and press R2 for the next one; the touch button and the D-pad option work too. The battle display shows only the ones already learned. In Tag Mode, the one who is fighting switches. It works for every character with two or three Secret Arts. Tadakatsu switches once the form he is in has ended. Off: L1+R2 uses the Secret Art, as in the original game. In co-op, player 1's choice counts on both phones. Takes effect the next time the game starts.	Menyala dari awal. Karakter bawaan game membawa semua jurus rahasia yang sudah dipelajari ke battle, seperti karakter tambahan. Tahan L1 lalu tekan R2 untuk yang berikutnya; tombol sentuh dan opsi D-pad juga bisa dipakai. Tampilan battle hanya menunjukkan yang sudah dipelajari. Di Tag Mode, yang berganti adalah karakter yang sedang bertarung. Berlaku untuk semua karakter yang punya dua atau tiga jurus rahasia. Tadakatsu baru berganti setelah wujudnya yang sedang aktif selesai. Mati: L1+R2 mengeluarkan jurus rahasia, seperti di game aslinya. Saat Mabar, pilihan pemain 1 berlaku di kedua HP. Berlaku saat game dijalankan berikutnya.
 Window	Jendela
 Borderless Full Screen	Layar Penuh Tanpa Bingkai
 Exclusive Full Screen	Layar Penuh Eksklusif
@@ -443,6 +443,8 @@ Installed: 	Terpasang:
 The mod library sent too much.	Library Mod mengirim data terlalu besar.
 The mod library answered 	Library Mod menjawab 
 Not a mod library.	Bukan Library Mod.
+Version %s needs SB3Utage %s.	Versi %s perlu SB3Utage %s.
+Version %s needs a newer SB3Utage.	Versi %s perlu SB3Utage yang lebih baru.
 The mod library needs a newer SB3Utage.	Library Mod butuh SB3Utage versi yang lebih baru.
 The download is %s v%s, not the %s v%s the list names.	Unduhan ini %s v%s, bukan %s v%s seperti di daftar.
 1 mod has an update in the Mod Library below.	Ada update untuk 1 mod di Library Mod di bawah.

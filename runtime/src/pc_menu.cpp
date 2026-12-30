@@ -155,23 +155,8 @@ void ResolveLanguage() {
 #endif
 }
 
-// 固有奥義 is written as in the game (aurora's imgui.cpp takes the four characters from Windows), in letters on a PC
-// without a Japanese font.
-const char* Kanji(const char* text) {
-    static constexpr const char* kWord = "固有奥義";
-    if (std::strstr(text, kWord) == nullptr) return text;
-    static const bool s_font = ImGui::GetIO().Fonts->Fonts[0]->FindGlyphNoFallback(0x56FA) != nullptr;
-    if (s_font) return text;
-    static std::unordered_map<std::string, std::string> s_latin;
-    const auto [it, isNew] = s_latin.try_emplace(text, text);
-    if (isNew) {
-        for (size_t at; (at = it->second.find(kWord)) != std::string::npos;) it->second.replace(at, std::strlen(kWord), "Ougi");
-    }
-    return it->second.c_str();
-}
-
 const char* T(const char* en) {
-    if (!g_indonesian) return Kanji(en);
+    if (!g_indonesian) return en;
     static const std::unordered_map<std::string_view, const char*> kId = {
         {"Menu", "Menu"},
         {"Cheats", "Cheat"},
@@ -611,22 +596,28 @@ const char* T(const char* en) {
          "takes the place of the button list in F10 > Controller settings.",
          "Tombol gamepad dan keyboard diubah di bagian atas tab ini atau di tab Kontrol pada launcher. Peta gamepad "
          "yang diatur di sini menggantikan daftar tombol di F10 > Controller settings."},
-        {"All 固有奥義 in Battle (Experimental)", "Semua 固有奥義 saat battle (Eksperimental)"},
-        {"The game's own characters carry every 固有奥義 they have learned into battle, as the extra characters "
-         "do. Press L1+R2 to pick the next one; the touch button and the D-pad option work too. Characters "
-         "with only one 固有奥義 don't change, and Tadakatsu still switches in his own way. In co-op, player 1's "
+        {"All Secret Arts in Battle", "Semua Jurus Rahasia saat Battle"},
+        {"On from the start. The game's own characters carry every Secret Art they have learned into battle, as "
+         "the extra characters do. Hold L1 and press R2 for the next one; the touch button and the D-pad option "
+         "work too. The battle display shows only the ones already learned. In Tag Mode, the one who is fighting "
+         "switches. It works for every character with two or three Secret Arts. Tadakatsu switches once the form "
+         "he is in has ended. Off: L1+R2 uses the Secret Art, as in the original game. In co-op, player 1's "
          "choice counts on both phones. Takes effect the next time the game starts.",
-         "Karakter bawaan game membawa semua 固有奥義 yang sudah dipelajari ke battle, seperti karakter tambahan. "
-         "Tekan L1+R2 untuk memilih yang berikutnya; tombol sentuh dan opsi D-pad juga bisa dipakai. Karakter "
-         "yang hanya punya satu 固有奥義 tidak berubah, dan Tadakatsu tetap berganti dengan caranya sendiri. Saat "
-         "Mabar, pilihan pemain 1 berlaku di kedua HP. Berlaku saat game dijalankan berikutnya."},
-        {"Switch 固有奥義 with the D-Pad", "Ganti 固有奥義 dengan D-pad"},
-        {"For the new characters, in battle: right or up on the gamepad's D-pad picks the next 固有奥義, left or down the one "
-         "before. The D-pad does not walk then, so move with the stick. Menus keep the D-pad. Guard + 固有奥義 works either way.",
-         "Untuk karakter baru, saat bertarung: kanan atau atas di D-pad gamepad memilih 固有奥義 berikutnya, kiri atau bawah "
-         "memilih yang sebelumnya. D-pad tidak dipakai untuk berjalan selama itu, jadi bergeraklah dengan stik. Di menu, "
-         "D-pad tetap seperti biasa. Guard + 固有奥義 tetap bisa dipakai."},
-        {"Next 固有奥義 (new characters)", "固有奥義 berikutnya (karakter baru)"},
+         "Menyala dari awal. Karakter bawaan game membawa semua jurus rahasia yang sudah dipelajari ke battle, "
+         "seperti karakter tambahan. Tahan L1 lalu tekan R2 untuk yang berikutnya; tombol sentuh dan opsi D-pad "
+         "juga bisa dipakai. Tampilan battle hanya menunjukkan yang sudah dipelajari. Di Tag Mode, yang berganti "
+         "adalah karakter yang sedang bertarung. Berlaku untuk semua karakter yang punya dua atau tiga jurus "
+         "rahasia. Tadakatsu baru berganti setelah wujudnya yang sedang aktif selesai. Mati: L1+R2 mengeluarkan "
+         "jurus rahasia, seperti di game aslinya. Saat Mabar, pilihan pemain 1 berlaku di kedua HP. Berlaku saat "
+         "game dijalankan berikutnya."},
+        {"Switch Secret Arts with the D-Pad", "Ganti Jurus Rahasia dengan D-pad"},
+        {"For the new characters, in battle: right or up on the gamepad's D-pad picks the next Secret Art, left "
+         "or down the one before. The D-pad does not walk then, so move with the stick. Menus keep the D-pad. "
+         "L1+R2 works either way.",
+         "Untuk karakter baru, saat bertarung: kanan atau atas di D-pad gamepad memilih jurus rahasia "
+         "berikutnya, kiri atau bawah memilih yang sebelumnya. D-pad tidak dipakai untuk berjalan selama itu, "
+         "jadi bergeraklah dengan stik. Di menu, D-pad tetap seperti biasa. L1+R2 tetap bisa dipakai."},
+        {"Next Ougi (new characters)", "Ougi berikutnya (karakter baru)"},
         {"All Keys", "Semua Tombol"},
         {"Not on the gamepad", "Tidak di gamepad"},
         {"A (bottom)", "A (bawah)"},
@@ -713,7 +704,7 @@ const char* T(const char* en) {
         {"Menu (F9)", "Menu (F9)"},
     };
     const auto it = kId.find(en);
-    return Kanji(it != kId.end() ? it->second : en);
+    return it != kId.end() ? it->second : en;
 }
 
 std::string Format(const char* format, ...) __attribute__((format(printf, 1, 2)));
@@ -1616,7 +1607,7 @@ int g_speed = 100;
 int g_topLevel = 0;  // 0-3 the levels, 4 Custom
 int g_topPitch = 60, g_topMetres = 18;
 bool g_ownOugi = false;  // [video] own_ougi as saved: read at the next start (utage_own_ougi.inc)
-bool g_dpadSwitch = false;  // the D-pad picks the extra characters' 固有奥義 in battle (virtual_remote.cpp)
+bool g_dpadSwitch = false;  // the D-pad picks the extra characters' Secret Art in battle (virtual_remote.cpp)
 
 void ApplyFpsLimit() {
     // 60 = no limit: the player's [video] frameskip (0 off, 1 auto); a limit is frameskip 2 (30) or 10-59.
@@ -2332,7 +2323,7 @@ const ClassicInput kInputs[] = {
     {"a", "A", "BASARA", Keybinds::kA},          {"b", "B", "Jump", Keybinds::kB},
     {"x", "X", "Skill", Keybinds::kX},           {"y", "Y", "Attack", Keybinds::kY},
     {"l", "L", "Guard", Keybinds::kL},           {"r", "R", "Skill 3", Keybinds::kR},
-    {"zl", "ZL", "Boost / Drive", Keybinds::kZL}, {"zr", "ZR", "固有奥義", Keybinds::kZR},
+    {"zl", "ZL", "Boost / Drive", Keybinds::kZL}, {"zr", "ZR", "Ougi", Keybinds::kZR},
     {"plus", "+", "START", Keybinds::kPlus},     {"minus", "-", "SELECT", Keybinds::kMinus},
     {"up", "D-pad Up", "", Keybinds::kUp},       {"down", "D-pad Down", "", Keybinds::kDown},
     {"left", "D-pad Left", "", Keybinds::kLeft}, {"right", "D-pad Right", "", Keybinds::kRight},
@@ -2949,19 +2940,24 @@ void KeyRow(const char* what, const char* keys) {
 
 void DrawControlsTab() {
     DrawControlsMapping();
-    Heading(T("固有奥義"));
-    if (ImGui::Checkbox(T("All 固有奥義 in Battle (Experimental)"), &g_ownOugi)) Setting("video", "own_ougi", g_ownOugi ? "true" : "false");
-    About(T("The game's own characters carry every 固有奥義 they have learned into battle, as the extra characters "
-            "do. Press L1+R2 to pick the next one; the touch button and the D-pad option work too. Characters "
-            "with only one 固有奥義 don't change, and Tadakatsu still switches in his own way. In co-op, player 1's "
-            "choice counts on both phones. Takes effect the next time the game starts."));
-    if (ImGui::Checkbox(T("Switch 固有奥義 with the D-Pad"), &g_dpadSwitch)) {
+    Heading("Ougi");
+    if (ImGui::Checkbox(T("All Secret Arts in Battle"), &g_ownOugi)) {
+        Setting("video", "own_ougi", g_ownOugi ? "true" : "false");
+        Setting("video", "own_ougi_chosen", "true");  // the launcher leaves it alone from now on (GameSetup.cs)
+    }
+    About(T("On from the start. The game's own characters carry every Secret Art they have learned into battle, "
+            "as the extra characters do. Hold L1 and press R2 for the next one; the touch button and the D-pad "
+            "option work too. The battle display shows only the ones already learned. In Tag Mode, the one who "
+            "is fighting switches. It works for every character with two or three Secret Arts. Tadakatsu "
+            "switches once the form he is in has ended. Off: L1+R2 uses the Secret Art, as in the original game. "
+            "In co-op, player 1's choice counts on both phones. Takes effect the next time the game starts."));
+    if (ImGui::Checkbox(T("Switch Secret Arts with the D-Pad"), &g_dpadSwitch)) {
         VirtualRemote::SetDpadSwitch(g_dpadSwitch);
         Setting("pc", "dpad_switch", g_dpadSwitch ? "true" : "false");
     }
-    About(T("For the new characters, in battle: right or up on the gamepad's D-pad picks the next 固有奥義, left or down the one "
-            "before. The D-pad does not walk then, so move with the stick. Menus keep the D-pad. Guard + 固有奥義 works either "
-            "way."));
+    About(T("For the new characters, in battle: right or up on the gamepad's D-pad picks the next Secret Art, "
+            "left or down the one before. The D-pad does not walk then, so move with the stick. Menus keep the "
+            "D-pad. L1+R2 works either way."));
     Heading(T("All Keys"));
     if (ImGui::BeginTable("##keys", 2, ImGuiTableFlags_SizingStretchProp)) {
         KeyRow(T("Move"), "W A S D");
@@ -2972,8 +2968,8 @@ void DrawControlsTab() {
         KeyRow(T("Jump"), "Z / Shift");
         KeyRow(T("Guard"), "Q");
         KeyRow(T("Skill 3"), "E");
-        KeyRow(T("Boost / 固有奥義"), "1 / 3");
-        KeyRow(T("Next 固有奥義 (new characters)"), "Q + 3");
+        KeyRow("Boost / Ougi", "1 / 3");
+        KeyRow(T("Next Ougi (new characters)"), "Q + 3");
         KeyRow("START / SELECT", "Enter, Esc / Tab, -");
         KeyRow(T("D-pad"), T("Arrow keys"));
         KeyRow(T("This menu"), "F9");

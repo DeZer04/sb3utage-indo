@@ -2,6 +2,78 @@
 
 The app shows these under **What's New** (in Indonesian or English, as the app is set). Earlier versions: the [Releases](../../releases) page and What's New in the app.
 
+## PC 1.1.0 (2026-12-30)
+
+### Bahasa Indonesia
+
+#### Baru
+- Karakter dengan lebih dari satu jurus rahasia (ougi) bisa menggantinya saat battle: tahan Guard lalu tekan Jurus Rahasia (Xbox LT + RB, PlayStation L1 + R2, keyboard Q + 3). Menyala dari awal, dan bisa dimatikan di F9 > Kontrol.
+- Tag Mode: karakter pasangan juga bisa mengganti jurus rahasianya.
+- Karakter tambahan kini juga bisa menjadi pasangan di Tag Mode.
+- Karakter tambahan kini bisa dipilih di mode Duel, satu lawan satu, melawan CPU atau pemain 2. CPU sendiri hanya memakai jenderal bawaan game. Di pertarungan beregu dan di room online belum bisa.
+- Berdua di satu perangkat: Azai bisa dimainkan bersama Muneshige, dan Hanbei bersama Kanbei, dengan level dan senjata masing-masing.
+- Azai Nagamasa punya item khususnya sendiri, Riso. Belinya di toko setelah ia menamatkan Penyatuan Negeri.
+- Monitor lebar (21:9): layar judul dan menu kini memenuhi layar, tanpa garis hitam di kiri dan kanan.
+- Library Mod di launcher: kalau versi terbaru sebuah mod butuh SB3Utage yang lebih baru, versi terakhir yang cocok tetap ditawarkan.
+
+#### Diperbaiki
+- Cheat Lari Cepat: kamera kini ikut berlari, jadi karaktermu tidak lagi tertinggal di luar layar.
+- Karakter tambahan: cahaya di senjata dan tubuhnya tetap menyala selama jurus penguatnya aktif, tidak lagi padam setiap kali menyerang.
+- Toko tidak lagi menawarkan item khusus Tachibana Muneshige kepada Azai Nagamasa.
+- Cheat Semua Level MAX: menekannya lagi tidak lagi mengurangi EXP. Senjata yang didapat karakter tambahan sesudahnya kini ikut tersimpan.
+- Jarak Kamera dan Kamera Atas kini berlaku untuk kedua pemain di layar terbagi.
+- Beberapa mod karakter dengan model buatan sendiri bisa membuat game tertutup di tengah battle: model seperti itu kini dibetulkan saat dimuat.
+- Tampilan jurus rahasia hanya menunjukkan yang sudah terbuka, dan di Tag Mode tidak lagi menutupi bar HP pasangan.
+- Kojuro dan Tadakatsu kini bisa memakai semua jurus rahasia mereka lewat pergantian.
+- Tombol yang ditekan sangat singkat tidak lagi terlewat saat FPS rendah.
+- Karakter tambahan: L1 + kotak kini bisa disambung dari tengah jurus dan combo, seperti di Basara 4.
+- Karakter tambahan: suara saat pukulannya kena kini dari Basara 4.
+- Karakter buatan sendiri dengan nama panjang tidak lagi macet di loading.
+- Sesudah efek serangan karakter tambahan hilang, aplikasi kadang memakai memori yang sudah menjadi milik data lain. Biasanya tidak terasa, tapi game bisa macet atau tertutup sesekali.
+- Bar darah musuh tidak lagi hilang satu per satu saat karakter tambahan memakai jurus dengan kamera sendiri.
+- Launcher: halaman Pengaturan kini bisa digulir sampai ke setelan terakhir.
+
+#### Masalah yang diketahui
+- Mabar: pakai SB3Utage 1.1.0 di kedua perangkat. Kalau salah satunya masih 1.0.9, perbaikan 1.1.0 tidak ikut dipakai di room itu.
+- Di room online, Riso belum memberi efek dan tampil sebagai item Tachibana Muneshige. Saat bermain sendiri atau berdua di satu perangkat, Riso bekerja penuh.
+- Lapor Masalah dan Periksa File Game baru ada di Android.
+- Save state dari versi lain bisa ditolak. Tetap simpan di game seperti biasa.
+
+### English
+
+#### New
+- Characters with more than one Secret Art can switch them in battle: hold Guard and press the Secret Art button (Xbox LT + RB, PlayStation L1 + R2, keyboard Q + 3). It is on from the start and can be turned off in F9 > Controls.
+- Tag Mode: the partner can switch Secret Arts too.
+- Extra characters can now be Tag Mode partners too.
+- Extra characters can now be chosen in Versus mode, one against one, against the CPU or player 2. The CPU itself only plays the game's own generals. Not yet in team battles or in online rooms.
+- Two players on one device: Azai can be played together with Muneshige, and Hanbei with Kanbei, each with their own level and weapons.
+- Azai Nagamasa has a personal item of his own, Riso. Buy it in the shop after he has cleared Unification.
+- Wide monitors (21:9): the title screen and the menus now fill the screen, without black strips at the sides.
+- Mod Library in the launcher: when a mod's newest version needs a newer SB3Utage, the last version that plays here is still offered.
+
+#### Fixed
+- The Fast Dash cheat: the camera now keeps up, so your character no longer runs out of the picture.
+- Extra characters: the glow on weapon and body stays on while their power-up lasts, instead of going out with every attack.
+- The shop no longer offers Tachibana Muneshige's personal item to Azai Nagamasa.
+- Max All Levels: pressing it again no longer takes EXP away. Weapons an extra character wins afterwards are now saved.
+- Camera Distance and the Top-Down Camera now work for both players in split screen.
+- Some character mods with a model of their own could close the game in the middle of a battle: such models are now put right as they are loaded.
+- The Secret Art display shows only the ones you have unlocked, and in Tag Mode it no longer covers the partner's health bar.
+- Kojuro and Tadakatsu can now use all their Secret Arts by switching.
+- Very short button presses are no longer missed when the FPS are low.
+- Extra characters: L1 + square now links out of moves and combos, as in Basara 4.
+- Extra characters: their hits now use the sounds of Basara 4.
+- Characters you made with a long name no longer hang at loading.
+- After an extra character's attack effect was gone, the app sometimes used memory that already belonged to other data. Usually you wouldn't notice, but now and then the game could freeze or close.
+- Enemies' health bars no longer disappear one by one when an extra character uses a skill with its own camera.
+- Launcher: the Settings page can now be scrolled to its last setting.
+
+#### Known issues
+- Co-op: use SB3Utage 1.1.0 on both devices. If one of them still has 1.0.9, the fixes of 1.1.0 aren't used in that room.
+- In online rooms, Riso has no effect yet and is shown as Tachibana Muneshige's item. Alone, or with two players on one device, Riso works fully.
+- Report a Problem and Check Game Files are only on Android for now.
+- A save state of another version can be refused. Keep saving in the game as usual.
+
 ## 1.1.0 — Tampilan baru, dan perbaikan dari laporan pemain (2026-12-30)
 
 ### Bahasa Indonesia

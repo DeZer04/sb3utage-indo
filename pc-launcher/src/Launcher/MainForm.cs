@@ -425,9 +425,14 @@ internal sealed class MainForm : Form
     {
         var page = pages[SettingsTab];
         settingsCard.Dock = DockStyle.Fill;
+        // The grid is as tall as its rows, and a panel around it scrolls: a grid that scrolls by itself gives its last row no room.
+        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Margin = new Padding(0), BackColor = Theme.Card };
+        Theme.DarkControl(scroll);
         var grid = Stack(2);
-        grid.AutoScroll = true;
-        Theme.DarkControl(grid);
+        grid.AutoSize = true;
+        grid.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        grid.Dock = DockStyle.Top;
+        scroll.Controls.Add(grid);
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         Lbl(settingsTitle, 13f, Theme.Text, FontStyle.Bold);
@@ -458,15 +463,14 @@ internal sealed class MainForm : Form
             grid.SetColumnSpan(line, 2);
             row += 2;
         }
-        // What is left of the card stays empty below the last setting.
-        grid.RowCount = row + 2;
-        for (var i = 0; i < grid.RowCount - 1; ++i) grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        grid.RowCount = row + 1;
+        for (var i = 0; i < grid.RowCount; ++i) grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         language.SelectedIndexChanged += (_, _) => ChangeLanguage();
         foreach (var dropdown in new[] { displayMode, graphicsApi, resolution, aspect }) dropdown.SelectedIndexChanged += (_, _) => SaveOptions();
         aspect.SelectedIndexChanged += (_, _) => ShowWideRows();
-        foreach (var toggle in new[] { widerView, unstretchedHud, showFps, vsync, ownOugi }) toggle.CheckedChanged += (_, _) => SaveOptions();
-        settingsCard.Controls.Add(grid);
+        foreach (var toggle in new[] { widerView, unstretchedHud, showFps, vsync }) toggle.CheckedChanged += (_, _) => SaveOptions();
+        ownOugi.CheckedChanged += (_, _) => SaveOwnOugi();
+        settingsCard.Controls.Add(scroll);
         page.Controls.Add(settingsCard);
     }
 
@@ -549,11 +553,14 @@ internal sealed class MainForm : Form
             (Tr.T("Unstretched HUD (Experimental)"), ""),
             (Tr.T("Show FPS"), Tr.T("The frame rate in a corner of the game.")),
             (Tr.T("VSync"), Tr.T("Waits for the display: no tearing, a little more delay.")),
-            (Tr.T("All 固有奥義 in Battle (Experimental)"),
-             Tr.T("The game's own characters carry every 固有奥義 they have learned into battle, as the extra "
-                  + "characters do. Press L1+R2 to pick the next one; the touch button and the D-pad option work "
-                  + "too. Characters with only one 固有奥義 don't change, and Tadakatsu still switches in his own way. "
-                  + "In co-op, player 1's choice counts on both phones. Takes effect the next time the game starts.")),
+            (Tr.T("All Secret Arts in Battle"),
+             Tr.T("On from the start. The game's own characters carry every Secret Art they have learned into "
+                  + "battle, as the extra characters do. Hold L1 and press R2 for the next one; the touch button "
+                  + "and the D-pad option work too. The battle display shows only the ones already learned. In "
+                  + "Tag Mode, the one who is fighting switches. It works for every character with two or three "
+                  + "Secret Arts. Tadakatsu switches once the form he is in has ended. Off: L1+R2 uses the "
+                  + "Secret Art, as in the original game. In co-op, player 1's choice counts on both phones. "
+                  + "Takes effect the next time the game starts.")),
         };
         for (var i = 0; i < settingLabels.Count && i < texts.Length; ++i)
         {
@@ -570,6 +577,7 @@ internal sealed class MainForm : Form
 
         aboutTitle.Text = Header.AppName;
         var installed = UpdateCheck.InstalledVersion(setup.Layout);
+        base.Text = installed == null || ModSign.Released(installed) ? Header.AppName : Header.AppName + " " + installed;  // a test build says so
         aboutVersion.Text = Tr.T("Version") + " " + Net.Version + (installed != null ? "   ·   SB3Utage " + installed : "");
         aboutText.Text = Tr.T("SB3Utage Launcher sets up and starts SB3Utage, which plays your own Sengoku Basara 3 Utage on this PC, with the Indonesian translation if you want it. It chooses the game file, installs and switches the translation patches as the Android app does, and starts the game.")
                          + "\n\n" + Tr.T("Sengoku Basara belongs to Capcom. Nothing of the game comes with SB3Utage: it needs your own disc image.");
@@ -664,10 +672,22 @@ internal sealed class MainForm : Form
             UnstretchedHud = unstretchedHud.Checked,
             ShowFps = showFps.Checked,
             VSync = vsync.Checked,
-            OwnOugi = ownOugi.Checked,
         };
+        Save(() => setup.WriteDisplayOptions(o));
+    }
+
+    /// <summary>The Secret Arts' switch by itself: only the player's hand on it counts as a choice (GameSetup.SetOwnOugi).</summary>
+    private void SaveOwnOugi()
+    {
+        if (loadingOptions) return;
+        var on = ownOugi.Checked;
+        Save(() => setup.SetOwnOugi(on));
+    }
+
+    private void Save(Action write)
+    {
         // Off the window's thread: a first Config.toml is written by the game's program (--write-default-config).
-        Task.Run(() => setup.WriteDisplayOptions(o)).ContinueWith(t =>
+        Task.Run(write).ContinueWith(t =>
         {
             var e = t.Exception?.InnerException;
             if (e != null) Ui.Error(this, Tr.T("Couldn't save the setting"), e.Message, setup.Layout.ConfigPath);
@@ -1334,6 +1354,7 @@ internal sealed class MainForm : Form
             return;
         }
         controlsPage.Reload();  // the game's F9 menu may have changed the controls
+        LoadOptions();  // and the settings
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         header.Pause(false);
         UpdateEnabled();

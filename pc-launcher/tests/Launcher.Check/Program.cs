@@ -221,6 +221,8 @@ void Unit(string? catalogJson)
     Check(!Net.IsNewer("1.0.7-dev3", "1.0.7"), "1.0.7-dev3 < 1.0.7");
     Check(Net.IsNewer("1.10", "1.9"), "1.10 > 1.9");
     Check(Net.IsNewer("1.0.9", "1.0.9-rc6") && !Net.IsNewer("1.0.9-rc6", "1.0.9") && !Net.IsNewer("1.0.9-rc6", "1.0.9-rc6"), "1.0.9 > 1.0.9-rc6");
+    // a members' test build: the public version before it isn't newer, the finished one is
+    Check(!Net.IsNewer("1.0.9", "1.1.0-rc18") && Net.IsNewer("1.1.0", "1.1.0-rc18") && !Net.IsNewer("1.1.0-rc18", "1.1.0"), "1.0.9 < 1.1.0-rc18 < 1.1.0");
 
     ConfigChecks();
     ControllerChecks();
@@ -233,6 +235,7 @@ void Unit(string? catalogJson)
     ModChecks.DiscPieces(TempDir("pieces"));
     ModChecks.OwnStorage(TempDir("own"));
     ModChecks.LibrarySoon();
+    ModChecks.LibraryOlder();
     ModChecks.MembershipCode(TempDir("membership"));
     if (catalogJson != null) CatalogChecks(File.ReadAllText(catalogJson));
 }
@@ -378,12 +381,11 @@ void LaunchConfigChecks()
     // display options: the defaults read from the first-start file, and only changed keys written
     var options = setup.ReadDisplayOptions();
     Check(options.DisplayMode == "windowed" && options.GraphicsApi == "auto" && options.ResolutionScale == 1f && options.Aspect == 2
-          && options.WiderView && !options.UnstretchedHud && !options.ShowFps && !options.VSync && !options.OwnOugi, "display options as the first-start Config.toml has them");
+          && options.WiderView && !options.UnstretchedHud && !options.ShowFps && !options.VSync && options.OwnOugi, "display options as the first-start Config.toml has them");
     options.DisplayMode = "borderless";
     options.ResolutionScale = 1.5f;
     options.Aspect = 1;
     options.VSync = true;
-    options.OwnOugi = true;
     setup.WriteDisplayOptions(options);
     Check(ConfigToml.Load(layout.ConfigPath).GetRaw("video", "real_widescreen") == null, "Wider View left as it is: nothing written (the runtime has it on)");
     options.WiderView = false;
@@ -391,12 +393,44 @@ void LaunchConfigChecks()
     setup.WriteDisplayOptions(options);
     var written = ConfigToml.Load(layout.ConfigPath);
     Check(written.GetRaw("video", "display_mode") == "\"borderless\"" && written.GetRaw("video", "resolution_multiplier") == "1.5"
-          && written.GetRaw("video", "aspect_mode") == "1" && written.GetRaw("video", "vsync") == "true" && written.GetRaw("video", "own_ougi") == "true"
+          && written.GetRaw("video", "aspect_mode") == "1" && written.GetRaw("video", "vsync") == "true"
           && written.GetRaw("video", "real_widescreen") == "false" && written.GetRaw("video", "fill_2d") == "true"
           && written.GetRaw("video", "graphics_api") == "\"auto\"" && written.GetRaw("video", "show_fps") == "false",
         "display options written as the game writes them, the others untouched");
     var back = setup.ReadDisplayOptions();
-    Check(back.DisplayMode == "borderless" && back.ResolutionScale == 1.5f && back.Aspect == 1 && back.VSync && back.OwnOugi && !back.WiderView && back.UnstretchedHud, "display options read back");
+    Check(back.DisplayMode == "borderless" && back.ResolutionScale == 1.5f && back.Aspect == 1 && back.VSync && !back.WiderView && back.UnstretchedHud, "display options read back");
+
+    // the Secret Arts' switch: on from the start (own_ougi_chosen = false), and the player's choice stays, whoever wrote it
+    string Ougi(string? before)
+    {
+        var c = ConfigToml.Load(layout.ConfigPath);
+        foreach (var key in new[] { "own_ougi", "own_ougi_chosen" }) c.Remove("video", key);
+        foreach (var (key, value) in (before ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(x => (x.Split('=')[0], x.Split('=')[1]))) c.Set("video", key, value);
+        c.Save();
+        var shown = setup.ReadDisplayOptions().OwnOugi;
+        setup.WriteLaunchConfig();
+        c = ConfigToml.Load(layout.ConfigPath);
+        return (shown ? "on" : "off") + " " + c.GetRaw("video", "own_ougi") + " " + (c.GetRaw("video", "own_ougi_chosen") ?? "-");
+    }
+    foreach (var (before, after, what) in new[]
+             {
+                 ((string?)null, "on true false", "never touched: on"), ("own_ougi=true own_ougi_chosen=false", "on true false", "and at every later start"),
+                 ("own_ougi=false", "off false -", "switched off in 1.0.9: stays off"), ("own_ougi=true", "on true -", "switched on in 1.0.9: his choice"),
+                 ("own_ougi=false own_ougi_chosen=true", "off false true", "switched off in 1.1.0: stays off"), ("own_ougi=true own_ougi_chosen=true", "on true true", "switched on in 1.1.0"),
+                 ("own_ougi=false own_ougi_chosen=false", "off false false", "switched off in a 1.0.9 that shares the Config.toml: stays off"),
+             })
+    {
+        Check(Ougi(before) == after, $"Secret Arts' switch, {what}: " + Ougi(before));
+    }
+    Ougi(null);
+    options = setup.ReadDisplayOptions();
+    options.VSync = !options.VSync;
+    setup.WriteDisplayOptions(options);
+    Check(ConfigToml.Load(layout.ConfigPath).GetRaw("video", "own_ougi_chosen") == "false", "another option changed: the switch is still untouched");
+    setup.SetOwnOugi(false);
+    setup.WriteLaunchConfig();
+    var off = ConfigToml.Load(layout.ConfigPath);
+    Check(off.GetRaw("video", "own_ougi") == "false" && off.GetRaw("video", "own_ougi_chosen") == "true" && !setup.ReadDisplayOptions().OwnOugi, "switched off in the launcher: off at the next start too");
 
     // first start: the runtime's own Config.toml text, with a pc/release build's Discord default
     var fresh = RuntimeLayout.Find(dir, null, Path.Combine(dir, "fresh"));

@@ -459,6 +459,62 @@ internal static partial class ModChecks
         }
     }
 
+    /// <summary>An SB3Utage that is too old for a mod's newest version gets the newest it can play: the cases of tools/modlib/ModVersionsTest.java, then the list itself.</summary>
+    public static void LibraryOlder()
+    {
+        // "1.0.3 1.1.0" "1.0.2 1.0.9 f5" "1.0 1.0.9 nourl": version, app_min ("-" none), and what is special
+        static string Pick(string app, int newestFormat, params string[] versions) => ModVersions.Playable(app, 5, newestFormat, versions.Select(s =>
+        {
+            var w = s.Split(' ');
+            return new ModVersions.One
+            {
+                Number = w[0], AppMin = w[1] == "-" ? "" : w[1], Url = w.Contains("nourl") ? null : "https://x/" + w[0], Size = w.Contains("nosize") ? 0 : 100,
+                Sha256 = w.Contains("nosha") ? "" : new string('a', 64), Format = w.FirstOrDefault(x => x[0] == 'f' && x.Length > 1) is { } f ? int.Parse(f[1..]) : 0,
+            };
+        }))?.Number ?? "none";
+        void Is(string want, string got, string what) => Check(want == got, "older version: " + what + (want == got ? "" : ": " + got + ", wanted " + want));
+        Is("1.0.2", Pick("1.0.9", 5, "1.0.3 1.1.0 f5", "1.0.2 1.0.9 f5", "1.0.1 1.0.9 f5"), "1.0.9 gets the newest it can play");
+        Is("1.0.3", Pick("1.1.0", 5, "1.0.3 1.1.0 f5", "1.0.2 1.0.9 f5"), "1.1.0 gets the newest");
+        Is("1.0.3", Pick("1.1.0-rc3", 5, "1.0.3 1.1.0", "1.0.2 1.0.9"), "a candidate counts as its version");
+        Is("none", Pick("1.0.8.1", 5, "1.0.3 1.1.0", "1.0.2 1.0.9"), "nothing plays: nothing");
+        Is("none", Pick("1.0.9", 5, "1.0.3 1.1.0", "1.0.2 1.0.9 nourl"), "no address: nothing");
+        Is("1.0.1", Pick("1.0.9", 5, "1.0.3 1.1.0", "1.0.2 1.0.9 nourl", "1.0.1 1.0.9"), "the next one with an address");
+        Is("none", Pick("1.0.9", 5, "1.0.2 1.0.9 nosha"), "without a SHA-256 it isn't fetched");
+        Is("none", Pick("1.0.9", 5, "1.0.2 1.0.9 nosize"), "nor without a size");
+        Is("1.10", Pick("1.0.9", 5, "1.9 1.0.9", "1.10 1.0.9", "1.11 2.0"), "by number, whatever the order");
+        Is("1.0", Pick("1.1.0", 6, "2.0 1.1.0 f6", "1.0 1.0.9 f5"), "a package of a kind this launcher can't read is left out");
+        Is("none", Pick("1.1.0", 6, "2.0 1.1.0", "1.0 1.0.9"), "and when the list doesn't say the kind, it isn't guessed");
+        Is("1.0", Pick("1.0.9", 5, "2.0 1.1.0", "1.0 -"), "no app_min: any");
+        Is("none", Pick("1.0.9", 5), "an empty list");
+        Is("True False True", ModVersions.TooNew("1.0.9", 5, "1.1.0", 1) + " " + ModVersions.TooNew("1.1.0", 5, "1.1.0", 5) + " " + ModVersions.TooNew("9", 5, "", 6), "too new by the app, by neither, by the package");
+
+        string sha3 = new('3', 64), sha2 = new('2', 64), sha1 = new('1', 64);
+        string V(string v, string min, string sha, string address, int format = 5) =>
+            $"{{\"version\":\"{v}\",\"app_min\":\"{min}\",\"package_format\":{format},\"size\":{v.Length},\"sha256\":\"{sha}\",{address}}}";
+        string Mod(string id, string top, params string[] versions) => $"{{\"id\":\"{id}\",\"version\":\"1.0.3\",\"size\":9,\"sha256\":\"{sha3}\",{top},\"versions\":[{string.Join(",", versions)}]}}";
+        var json = "{\"format\":\"sb3umod-library\",\"format_version\":1,\"mods\":[" + string.Join(",",
+            Mod("open", "\"url\":\"files/o3\",\"app_min\":\"1.1.0\"", V("1.0.3", "1.1.0", sha3, "\"url\":\"files/o3\""), V("1.0.2", "1.0.9", sha2, "\"url\":\"files/o2\""), V("1.0", "1.0.9", sha1, "\"url\":\"files/o1\"")),
+            Mod("azai", "\"app_only\":true,\"app_url\":\"app/a3\",\"app_min\":\"1.1.0\"", V("1.0.3", "1.1.0", sha3, "\"app_url\":\"app/a3\""), V("1.0.2", "1.0.9", sha2, "\"app_url\":\"app/a2\"")),
+            Mod("away", "\"url\":\"files/w3\",\"app_min\":\"1.1.0\"", V("1.0.3", "1.1.0", sha3, "\"url\":\"files/w3\""), V("1.0.2", "1.0.9", sha2, "\"app_url\":\"https://other.example/w2\"")),
+            Mod("kind", "\"url\":\"files/k3\",\"app_min\":\"1.0.9\",\"package_format\":99", V("1.0.3", "1.0.9", sha3, "\"url\":\"files/k3\"", 99), V("1.0.2", "1.0.9", sha2, "\"url\":\"files/k2\"")),
+            Mod("paid", "\"url\":\"files/p3\",\"app_min\":\"1.1.0\",\"paid\":{\"price\":25000}", V("1.0.3", "1.1.0", sha3, "\"url\":\"files/p3\""), V("1.0.2", "1.0.9", sha2, "\"url\":\"files/p2\""))) + "]}";
+        string Of(string app, string id)
+        {
+            var listing = new ModLibrary.Listing();
+            ModLibrary.Parse(json, "https://example.org/mods/index.json", listing, app);
+            var e = listing.Mods.First(m => m.Id == id);
+            var o = e.Online();
+            return $"{o.Version} {o.Url[(o.Url.LastIndexOf('/') + 1)..]} {o.Size} {o.Sha256![..1]} {(o.Headers.ContainsKey("X-App-Only") ? "app" : "open")} {(ModLibrary.TooNew(e, app) ? "too new" : "plays")} | {ModLibrary.NewestLine(e, app)}";
+        }
+        Is("1.0.2 o2 5 2 open plays | Version 1.0.3 needs SB3Utage 1.1.0.", Of("1.0.9", "open"), "the list, 1.0.9");
+        Is("1.0.3 o3 9 3 open plays | ", Of("1.1.0-rc14", "open"), "the list, a candidate of 1.1.0: the newest, nothing said");
+        Is("1.0.2 a2 5 2 app plays | Version 1.0.3 needs SB3Utage 1.1.0.", Of("1.0.9", "azai"), "one that only the app gives out, with its header");
+        Is("1.0.3 w3 9 3 open too new | ", Of("1.0.9", "away"), "an app address of another server isn't taken: as before");
+        Is("1.0.2 k2 5 2 open plays | Version 1.0.3 needs a newer SB3Utage.", Of("1.1.0", "kind"), "a package of a later kind");
+        Is("1.0.3 p3 9 3 open too new | ", Of("1.0.9", "paid"), "a paid mod: the newest or nothing");
+        Is("1.0.3 o3 9 3 open too new | ", Of("", "open"), "a version that isn't known: the newest, as it is");
+    }
+
     /// <summary>`soon` in the library's list: early access mods with a day, and characters that are announced (server/modlib/FORMAT.md).</summary>
     public static void LibrarySoon()
     {

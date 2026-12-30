@@ -178,6 +178,12 @@ public sealed class GameSetup
             RestoreOverrides(config);
         }
 
+        if (OwnOugiUntouched(config))
+        {
+            config.Set("video", "own_ougi", ConfigToml.Bool(true));
+            config.Set("video", "own_ougi_chosen", ConfigToml.Bool(false));
+        }
+
         // Save states belong to the patch they were made with (the game's menu, F9 > Save States), "<id> <version>" or
         // "none", as the Android app names it, with "+m:<first 8 of the layer key>" after it while mods are played
         // (Mods.stateTag); the in-game menu speaks the launcher's language.
@@ -295,8 +301,8 @@ public sealed class GameSetup
         public bool UnstretchedHud;
         public bool ShowFps;
         public bool VSync;
-        /// <summary>The game's own characters carry every learned 固有奥義 into the battle (utage_own_ougi.inc; also F9 > Controls).</summary>
-        public bool OwnOugi;
+        /// <summary>The game's own characters carry every learned Secret Art into the battle (utage_own_ougi.inc; also F9 > Controls). SetOwnOugi writes it.</summary>
+        public bool OwnOugi = true;
     }
 
     /// <summary>The display settings Config.toml holds, with the runtime's defaults for what it doesn't.</summary>
@@ -319,8 +325,27 @@ public sealed class GameSetup
         o.UnstretchedHud = config.GetBool("video", "fill_2d") ?? false;
         o.ShowFps = config.GetBool("video", "show_fps") ?? false;
         o.VSync = config.GetBool("video", "vsync") ?? false;
-        o.OwnOugi = config.GetBool("video", "own_ougi") ?? false;
+        o.OwnOugi = OwnOugiUntouched(config) || config.GetBool("video", "own_ougi") == true;
         return o;
+    }
+
+    /// <summary>
+    /// The Secret Arts' switch was never touched: on from the start, as in the app (1.1.0). The runtime's own default stays off, so
+    /// the launcher writes own_ougi = true at every start, with own_ougi_chosen = false: in a room with a 1.0.9 it is then off, as
+    /// there. Until 1.0.9 only the switch itself wrote own_ougi, so one without own_ougi_chosen is the player's choice, and so is a
+    /// false one whatever stands beside it (switched off in a 1.0.9 that shares this Config.toml).
+    /// </summary>
+    private static bool OwnOugiUntouched(ConfigToml config) =>
+        config.GetBool("video", "own_ougi") is not { } on || (on && config.GetBool("video", "own_ougi_chosen") == false);
+
+    /// <summary>The player set the Secret Arts' switch.</summary>
+    public void SetOwnOugi(bool on)
+    {
+        Layout.PrepareConfig();
+        var config = ConfigToml.Load(Layout.ConfigPath);
+        config.Set("video", "own_ougi", ConfigToml.Bool(on));
+        config.Set("video", "own_ougi_chosen", ConfigToml.Bool(true));
+        config.Save();
     }
 
     /// <summary>Writes the display settings that differ from what Config.toml holds (the others stay as they are).</summary>
@@ -340,7 +365,6 @@ public sealed class GameSetup
         if (o.UnstretchedHud != current.UnstretchedHud) config.Set("video", "fill_2d", ConfigToml.Bool(o.UnstretchedHud));
         if (o.ShowFps != current.ShowFps) config.Set("video", "show_fps", ConfigToml.Bool(o.ShowFps));
         if (o.VSync != current.VSync) config.Set("video", "vsync", ConfigToml.Bool(o.VSync));
-        if (o.OwnOugi != current.OwnOugi) config.Set("video", "own_ougi", ConfigToml.Bool(o.OwnOugi));
         config.Save();
     }
 

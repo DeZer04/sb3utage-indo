@@ -1009,7 +1009,7 @@ internal sealed class ModsPage : Panel
         {
             if (online != null)
             {
-                await Task.Run(() => ModLibrary.AppLink(online, setup.Early, token));
+                await Task.Run(() => ModLibrary.AppLink(online, setup.Early, token, setup.Mods.AppVersion));
                 done = await setup.Mods.Download(online, (got, total) => host.WorkProgress(total > 0 ? (int)(got * 1000 / total) : -1,
                     Tr.F("Downloading… %d of %d MB", got >> 20, total >> 20)), token);
             }
