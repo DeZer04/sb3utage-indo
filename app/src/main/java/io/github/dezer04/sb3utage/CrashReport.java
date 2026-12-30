@@ -226,7 +226,7 @@ final class CrashReport {
             // isn't a crash to announce.
             if (newest.getReason() == ApplicationExitInfo.REASON_LOW_MEMORY
                     && newest.getImportance() > ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE) return null;
-            return reasonName(newest.getReason()) + " → " + log.getAbsolutePath();
+            return reasonName(newest.getReason()) + " → " + log.getAbsolutePath();  // for the log and the report; the player reads explain()
         } catch (Throwable e) {
             Log.w(TAG, "could not read the game's last exit", e);
             return null;
@@ -286,6 +286,13 @@ final class CrashReport {
             default:
                 return true;
         }
+    }
+
+    /** What the player reads for checkLastGameExit's line. */
+    static String explain(String exit) {
+        return exit.startsWith("ANR ") ? Tr.t("The game froze and was closed.")
+                : exit.startsWith("low memory ") ? Tr.t("The phone ran out of memory and closed the game.")
+                : Tr.t("The game stopped because of an error. What it noted has been kept.");
     }
 
     private static String reasonName(int reason) {

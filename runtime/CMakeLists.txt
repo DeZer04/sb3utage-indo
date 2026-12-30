@@ -240,6 +240,10 @@ set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/src/perf_sampler_win.cpp"
 # later batch's contents, and a file-local function's PGO name holds its unity file.
 set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/src/pgo_recorder_android.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 # (The extra characters' module, utage_roster.cpp, is out of them through the list above.)
+# The heat guard (heat_guard.cpp), for the same reason.
+set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/src/heat_guard.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+# The press latch (press_latch.cpp), for the same reason.
+set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/src/press_latch.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 # Element 7 for the extra characters (utage_element7.cpp), for the same reason.
 set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/src/hle/utage_element7.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 # The roster characters' own native slot functions (src/hle/roster_natives_<char>.cpp, roster_natives.h), likewise.

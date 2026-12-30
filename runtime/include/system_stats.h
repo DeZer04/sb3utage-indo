@@ -25,3 +25,12 @@ SystemStats SampleSystemStats();
 
 // Battery from the host (Android's BatteryManager): many phones deny the power_supply sysfs files.
 void SetHostBattery(int percent, float tempC);
+// Its charger (0 none, -1 unknown), voltage and current now, sent every few seconds; TakeHostPower gives the last charger and
+// voltage and the mean current since it was asked before (0: nothing came).
+struct HostPower {
+    int plugged = -1;
+    int milliVolt = -1;
+    int64_t current = 0;
+};
+void SetHostPower(int plugged, int milliVolt, int64_t current);
+HostPower TakeHostPower();

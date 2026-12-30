@@ -416,6 +416,17 @@ void PADSetPortForIndex(const u32 idx, const u32 port) {
   aurora::input::persist_controller_for_player(port, ctrl);
 }
 
+BOOL PADTakeControllerNews(char* name, const u32 size, s32* port, BOOL* gone) {
+  aurora::input::ControllerNews news;
+  if (name == nullptr || size == 0 || port == nullptr || gone == nullptr || !aurora::input::take_controller_news(news)) {
+    return FALSE;
+  }
+  SDL_utf8strlcpy(name, news.name.c_str(), size);
+  *port = news.port;
+  *gone = news.gone ? TRUE : FALSE;
+  return TRUE;
+}
+
 int32_t PADGetIndexForPort(const u32 port) {
   const auto* ctrl = aurora::input::get_controller_for_player(port);
   if (ctrl == nullptr) {

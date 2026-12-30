@@ -4,6 +4,7 @@
 #include "hle_stubs.h"
 #include "input_bindings.h"
 #include "memory.h"
+#include "press_latch.h"
 #include "wii_remote_input.h"
 
 #include <algorithm>
@@ -299,6 +300,7 @@ extern "C" int32_t KPAD__Read_HLE(uint32_t chan, uint32_t statusPtr, uint32_t co
     if (chan >= g_channels.size() || statusPtr == 0 || count == 0) {
         return 0;
     }
+    if (chan == 0 && FrameInput::Active()) PressLatch::GameRead();
     WiiRemoteInput::KpadSample sample;
     const bool have = ReadSample(chan, sample);
     try {

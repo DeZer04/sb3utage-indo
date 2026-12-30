@@ -257,8 +257,8 @@ final class AppFiles {
             + "2. Put one picture per control in it, named by the control's id below (a.png, stick_knob.png ...).\n"
             + "   PNG or WebP with a transparent background; JPG works too, without transparency.\n"
             + "   A control without a picture keeps its default look, so a skin can change only the stick.\n"
-            + "3. Game menu > Controls > Touch Skin: choose your skin. It shows at once.\n"
-            + "   A .zip of the pictures (at its root or in one folder inside) can be imported there too.\n"
+            + "3. Game menu > Controls > Button Skin: choose your skin. It shows at once.\n"
+            + "   A .zip of the pictures (at its root or in one folder inside) can be imported there too, and a skin shared.\n"
             + "\n"
             + "Ids (the file name without .png):\n"
             + "  a            right face button (circle, BASARA)\n"
@@ -281,7 +281,7 @@ final class AppFiles {
             + "  rstick_base, rstick_knob   right stick only (used before stick_base / stick_knob)\n"
             + "  record       the REC badge while the built-in recorder runs: a wide strip, about 3.4 : 1;\n"
             + "               the time is written over its right part, so keep that part plain\n"
-            + "  kai, ougi_switch           roster characters from mods only: 固有技・改 and Ganti 固有奥義, left of\n"
+            + "  kai, ougi_switch           roster characters from mods only: Skill Kai and Next Ougi, left of\n"
             + "                             the face buttons (shown while you play a character that has them)\n"
             + "  page_back, page_next       the character select's page buttons, top centre (only on a select with\n"
             + "                             mod characters' pages)\n"
@@ -302,8 +302,8 @@ final class AppFiles {
             + "2. Taruh satu gambar per kontrol di dalamnya, dinamai dengan id kontrol di bawah (a.png, stick_knob.png ...).\n"
             + "   PNG atau WebP dengan latar transparan; JPG juga bisa, tapi tanpa transparansi.\n"
             + "   Kontrol tanpa gambar tetap memakai tampilan bawaan, jadi skin boleh hanya mengganti stik.\n"
-            + "3. Menu game > Kontrol > Skin Kontrol Sentuh: pilih skin-mu. Langsung tampil.\n"
-            + "   File .zip berisi gambar-gambarnya (di akar .zip atau di satu folder di dalamnya) juga bisa diimpor di sana.\n"
+            + "3. Menu game > Kontrol > Skin Tombol: pilih skin-mu. Langsung tampil.\n"
+            + "   File .zip berisi gambar-gambarnya (di akar .zip atau di satu folder di dalamnya) juga bisa diimpor di sana, dan skin dibagikan.\n"
             + "\n"
             + "Id (nama file tanpa .png):\n"
             + "  a            tombol wajah kanan (lingkaran, BASARA)\n"
@@ -326,7 +326,7 @@ final class AppFiles {
             + "  rstick_base, rstick_knob   hanya stik kanan (didahulukan dari stick_base / stick_knob)\n"
             + "  record       lencana REC saat perekam bawaan berjalan: strip lebar, sekitar 3,4 : 1;\n"
             + "               durasinya ditulis di bagian kanannya, jadi biarkan bagian itu polos\n"
-            + "  kai, ougi_switch           hanya untuk karakter roster dari mod: 固有技・改 dan Ganti 固有奥義, di kiri\n"
+            + "  kai, ougi_switch           hanya untuk karakter roster dari mod: Skill Kai dan Ganti Ougi, di kiri\n"
             + "                             tombol wajah (tampil saat memainkan karakter yang punya gerakan itu)\n"
             + "  page_back, page_next       tombol halaman di layar pilih karakter, tengah atas (hanya bila ada\n"
             + "                             halaman karakter mod)\n"
@@ -787,6 +787,8 @@ final class AppFiles {
                 + "cutscene_60 = " + settings.cutscene60() + "\n"
                 + "hide_talk_2p = " + settings.hideTalk2p() + "\n"
                 + "own_ougi = " + settings.ownOugi() + "\n"
+                + "own_ougi_chosen = " + settings.ownOugiChosen() + "\n"
+                + (CoopSettings.TWO_PLAYER_60 ? "two_player_60 = " + settings.twoPlayer60() + "\n" : "")
                 + "fsr = " + settings.fsr() + "\n"
                 + "texture_filter = " + settings.textureFilter() + "\n"
                 + "resolution_multiplier = " + String.format(Locale.ROOT, "%.2f", settings.resolutionScale()) + "\n"
@@ -824,6 +826,7 @@ final class AppFiles {
                 + "camera_distance = " + String.format(java.util.Locale.ROOT, "%.2f", settings.cameraDistanceFactor()) + "\n"
                 + "\n[input]\n"
                 + "gamepad_map = \"" + settings.gamepadMapInUse() + "\"\n"
+                + KeyboardKeys.toml(settings.keyboardKeys())
                 + "\n[network]\nenabled = false\n"
                 + "\n[discord]\nenabled = false\n"
                 + "\n[paths]\n"
@@ -850,9 +853,9 @@ final class AppFiles {
         writeText(file, text);  // throws with the system's reason
     }
 
-    /** Tables of the old Config.toml the app doesn't write (the game's own: keyboard keybinds...). */
+    /** The tables the app writes; the others of the old Config.toml are the game's own and stay (keptSections). */
     private static final java.util.Set<String> APP_TABLES =
-            new java.util.HashSet<>(java.util.Arrays.asList("video", "cheats", "input", "network", "discord", "paths"));
+            new java.util.HashSet<>(java.util.Arrays.asList("video", "cheats", "input", "keyboard", "network", "discord", "paths"));
 
     /** Whether the old Config.toml has [name]: the game's Audio settings live in [audio], so an
      *  existing one is kept (keptSections) rather than reset to the defaults. */
@@ -900,6 +903,41 @@ final class AppFiles {
     }
 
     /** Copies an asset directory recursively. AssetManager.list() is empty for a file. */
+    /**
+     * Check Game Files: the app's own files, unpacked from this APK, against the APK's. When one is missing or differs, all
+     * are unpacked again at the next start of the game (prepareRuntime). Not the shader list and not what the game keeps
+     * for its console (wii_bootstrap): those only have to be there.
+     */
+    static void repairRuntime(Context context) {
+        try {
+            final File dir = runtimeDir(context), stamp = new File(dir, ".apk-stamp");
+            if (!apkStamp(context).equals(readText(stamp)) || sameAssetTree(context.getAssets(), "runtime", dir)) return;
+            android.util.Log.w("Basara", "the app's own files are unpacked again");
+            //noinspection ResultOfMethodCallIgnored
+            stamp.delete();
+        } catch (IOException | RuntimeException e) {
+            android.util.Log.w("Basara", "the app's own files", e);
+        }
+    }
+
+    private static boolean sameAssetTree(AssetManager assets, String path, File target) throws IOException {
+        final String[] children = assets.list(path);
+        if (children != null && children.length > 0) {
+            for (String child : children) if (!sameAssetTree(assets, path + "/" + child, new File(target, child))) return false;
+            return true;
+        }
+        if (!target.isFile()) return false;
+        if (path.endsWith(".db") || path.contains("/wii_bootstrap/")) return true;
+        try (InputStream want = assets.open(path); InputStream have = new FileInputStream(target)) {
+            final byte[] a = new byte[1 << 16], b = new byte[1 << 16];
+            while (true) {
+                final int n = readFully(want, a);
+                if (n != readFully(have, b) || !java.util.Arrays.equals(a, b)) return false;
+                if (n < a.length) return true;
+            }
+        }
+    }
+
     private static void copyAssetTree(AssetManager assets, String path, File target) throws IOException {
         final String[] children = assets.list(path);
         if (children == null || children.length == 0) {

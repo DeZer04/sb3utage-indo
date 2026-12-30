@@ -248,6 +248,10 @@ void InvokeIndirectFromTranslatedMiss(uint32_t target, CpuContext* ctx, bool jum
     TranslatedDispatch::InvokeMiss(target, ctx, jump);
 }
 
+void TranslatedFunctionRegistry::RuntimeRedirectsFull(uint32_t address) noexcept {
+    RT_LOGF(RT_TAG_RUNTIME, "FAULT: all %zu runtime redirects are in use, the one of 0x%08X is left out\n", kMaxRuntimeRedirects, address);
+}
+
 uint32_t TranslatedFunctionRegistry::ResolveGeneratedIndirectIndex(uint32_t address) noexcept {
     // The same plain count as FindRawByAddressPtrMiss: the dispatch line's memo misses.
     rawDispatchMisses_.store(rawDispatchMisses_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
@@ -255,10 +259,8 @@ uint32_t TranslatedFunctionRegistry::ResolveGeneratedIndirectIndex(uint32_t addr
         return kNoGeneratedIndirectIndex;
     }
     // A redirect replaces the table's entry; FindRawByAddressPtrMiss checks them first too.
-    for (size_t i = 0; i < runtimeRedirectCount_; ++i) {
-        if (runtimeRedirects_[i]->address == address) {
-            return kNoGeneratedIndirectIndex;
-        }
+    if (FindRuntimeRedirect(address) != nullptr) {
+        return kNoGeneratedIndirectIndex;
     }
     const auto* table = g_publishedStaticIndirectDispatchTable.load(std::memory_order_acquire);
     if (table == nullptr || table->entries != g_translatedIndirectEntries) {

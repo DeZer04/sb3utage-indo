@@ -16,7 +16,6 @@ import android.widget.Toast;
 
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -24,8 +23,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
 
 /**
  * Developer > Share Log: the game runs under Logs/ in a list (start time, length, crashed or not), the
@@ -283,7 +280,9 @@ final class LogShare {
                     .append(d.isExternal() ? "" : " built-in")
                     .append(", buttons A/B ").append(keys[0] ? "yes" : "no")
                     .append(", 1-16 ").append(keys[1] ? "yes" : "no")
-                    .append(", axes ").append(d.getMotionRanges().size()).append('\n');
+                    .append(", axes ").append(d.getMotionRanges().size())
+                    .append(org.libsdl.app.SDLControllerManager.isDeviceSDLJoystick(id) ? ", a gamepad to the game" : ", no gamepad to the game")
+                    .append('\n');
         }
         return out.length() > 0 ? out.toString() : "controller: none connected\n";
     }
@@ -349,7 +348,6 @@ final class LogShare {
                     share(activity, chosen);
                 })
                 .action(Tr.t("Cancel"), null, false, false, null)
-                .pinActions()
                 .show();
     }
 
@@ -413,18 +411,42 @@ final class LogShare {
     }
 
     /**
-     * An error the player sees, noted in the error log first, with Send Log to Telegram above OK. `detail` (the
-     * file's path, a version; may be null) goes only into the log and the report, `cause` (may be null) into the
-     * log with its stack trace.
+     * An error the player sees, noted in the error log first, with Report a Problem and Send Log to Telegram above OK.
+     * `detail` (the file's path, a version; may be null) goes only into the log and the report, `cause` (may be null) into
+     * the log with its stack trace.
      */
     static Sheet errorSheet(Activity activity, String title, String body, String detail, Throwable cause) {
+        return errorSheet(activity, title, body, detail, cause, null);
+    }
+
+    /** `kind`: what the report starts with, one of Reports.KINDS, or null. */
+    static Sheet errorSheet(Activity activity, String title, String body, String detail, Throwable cause, String kind) {
         final String report = detail == null ? body : body + "\n\n" + detail;
         ErrorLog.write(activity, title, report, cause);
         // The disc reader's "looks damaged" line in plain words (DamagedFile); the log keeps the reader's own.
         return new Sheet(activity, title, DamagedFile.explain(body))
+                .action(Tr.t("Report a Problem"), Tr.t("Straight to the developer, with the log."), true, false,
+                        () -> ReportSheet.open(activity, title + "\n" + report, kind))
                 .action(Tr.t("Send Log to Telegram"), Tr.t("The log and this phone's details, to the developer "
-                        + "(t.me/deoexp)"), true, false, () -> sendToTelegram(activity, title + "\n" + report))
+                        + "(t.me/deoexp)"), false, false, () -> sendToTelegram(activity, title + "\n" + report))
                 .action(Tr.t("OK"), null, false, false, null);
+    }
+
+    /** Send Log to Telegram from the first page: how it goes (toTelegram takes two trips), then it. */
+    static void askTelegram(Activity activity) {
+        if (!AppFiles.hasFileAccess(activity)) {
+            openTelegram(activity);  // no log can be read: the chat, at least
+            return;
+        }
+        final List<Run> all = runs();
+        new Sheet(activity, Tr.t("Send Log to Telegram"), all.isEmpty() ? Tr.t("No game runs in Logs yet: this phone's details and the "
+                + "app's error log are sent.") : String.format(Tr.t("The last time you played: %s."), when(all.get(0))))
+                .step("1", Tr.t("Telegram opens the chat with deoexp"), Tr.t("This phone's details are typed in already. Say what happened, then send."))
+                .step("2", Tr.t("Come back to SB3Utage"), Tr.t("Telegram's list of chats opens for the log file."))
+                .step("3", Tr.t("Choose deoexp again, then send"), null)
+                .action(Tr.t("Continue"), null, true, false, () -> sendToTelegram(activity, null))
+                .action(Tr.t("Cancel"), null, false, false, null)
+                .show();
     }
 
     /** The default runs, the launcher's log and `error` (may be null) in a zip, handed to Telegram. */
@@ -552,65 +574,54 @@ final class LogShare {
         }
         final String stamp = new java.text.SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.ROOT).format(new java.util.Date());
         final File zip = new File(dir, "basara-log-" + stamp + ".zip");
-        final StringBuilder skipped = new StringBuilder();
-        try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(zip))) {
-            put(out, "device.txt", (deviceInfo(context) + gameFiles(context)).getBytes(StandardCharsets.UTF_8));
-            if (error != null) put(out, "error.txt", error.getBytes(StandardCharsets.UTF_8));
-            final File errors = ErrorLog.file(context);
-            if (errors.isFile()) addFile(out, errors, ErrorLog.NAME, skipped);
-            final File launcherCrash = new File(errors.getParentFile(), "launcher_crash.txt");
-            if (launcherCrash.isFile()) addFile(out, launcherCrash, launcherCrash.getName(), skipped);
-            final File config = new File(AppFiles.dataDir(context), "Config.toml");
-            if (config.isFile()) addFile(out, config, "Config.toml", skipped);
-            for (Run run : runs) addTree(out, run.dir, run.dir.getName(), skipped);
-            // The player's shader list (Cache/pipeline_cache.db and its write-ahead log): merged into the
-            // list the next APK bundles (tools/u-pipeline-seed.py), so the stages anyone has played build
-            // their shaders on the Preparing shaders screen for everyone instead of mid-battle. It
-            // compresses to a small part of its size, so the per-file limit does not apply.
-            final File cache = new File(AppFiles.dataDir(context), "Cache");
-            // pipeline_cache.db-skip: the shaders that were in the GPU driver when the game last stopped
-            // (aurora gfx/pipeline_cache.cpp, open_pipeline_build_guard), left out of the prewarm.
-            for (String db : new String[] {"pipeline_cache.db", "pipeline_cache.db-wal", "pipeline_cache.db-skip"}) {
-                final File f = new File(cache, db);
-                if (f.isFile() && f.length() <= SHADER_LIST_MAX) addFile(out, f, "shaders/" + db, skipped, SHADER_LIST_MAX);
-            }
-            if (skipped.length() > 0) put(out, "skipped.txt", skipped.toString().getBytes(StandardCharsets.UTF_8));
-        }
+        write(context, runs, error, zip, 0);
         return zip;
     }
 
-    private static void addTree(ZipOutputStream out, File dir, String path, StringBuilder skipped) throws IOException {
+    /** Report a Problem: the zip of Send Log to Telegram, at most `limit` bytes and without the game's memory. Off the UI thread. */
+    static void reportZip(Context context, String error, File zip, long limit) throws IOException {
+        final List<Run> all = runs();
+        final boolean[] picked = defaultPicks(all);
+        final List<Run> chosen = new ArrayList<>();
+        for (int i = 0; i < all.size(); ++i) if (picked[i]) chosen.add(all.get(i));
+        write(context, chosen, error, zip, limit);
+    }
+
+    /** `limit` 0: as large as it gets. */
+    private static void write(Context context, List<Run> runs, String error, File zip, long limit) throws IOException {
+        final LogZip out = new LogZip(new ReportScrub(ModLibrary.secrets(context)));
+        out.add("device.txt", deviceInfo(context) + DevTools.logLine(context) + "\n"
+                + new AppSettings(context).extraCheatsLine() + "\n" + gameFiles(context) + FileCheckSheet.logLine(context) + "\n");
+        if (error != null) out.add("error.txt", error);
+        final File errors = ErrorLog.file(context);
+        out.add(ErrorLog.NAME, errors, LogZip.WHOLE, MAX_FILE);
+        out.add("launcher_crash.txt", new File(errors.getParentFile(), "launcher_crash.txt"), LogZip.WHOLE, MAX_FILE);
+        out.add("Config.toml", new File(AppFiles.dataDir(context), "Config.toml"), LogZip.WHOLE, MAX_FILE);
+        for (int i = 0; i < runs.size(); ++i) {
+            addTree(out, runs.get(i).dir, runs.get(i).dir.getName(), i == 0 ? LogZip.NEWEST : LogZip.OLDER, limit > 0);
+        }
+        // The player's shader list (Cache/pipeline_cache.db and its write-ahead log): merged into the
+        // list the next APK bundles (tools/u-pipeline-seed.py), so the stages anyone has played build
+        // their shaders on the Preparing shaders screen for everyone instead of mid-battle. It
+        // compresses to a small part of its size, so the per-file limit does not apply.
+        // pipeline_cache.db-skip: the shaders that were in the GPU driver when the game last stopped
+        // (aurora gfx/pipeline_cache.cpp, open_pipeline_build_guard), left out of the prewarm.
+        for (String db : new String[] {"pipeline_cache.db", "pipeline_cache.db-wal", "pipeline_cache.db-skip"}) {
+            final File f = new File(new File(AppFiles.dataDir(context), "Cache"), db);
+            if (f.length() <= SHADER_LIST_MAX) out.add("shaders/" + db, f, LogZip.SHADERS, SHADER_LIST_MAX);
+        }
+        out.write(zip, limit);
+    }
+
+    private static void addTree(LogZip out, File dir, String path, int kind, boolean noMemory) {
         final File[] files = dir.listFiles();
         if (files == null) return;
         java.util.Arrays.sort(files);
         for (File f : files) {
             final String name = path + "/" + f.getName();
-            if (f.isDirectory()) addTree(out, f, name, skipped);
-            else addFile(out, f, name, skipped);
+            if (f.isDirectory()) addTree(out, f, name, kind, noMemory);
+            else if (noMemory && name.endsWith(".bin")) out.leaveOut(name, f);
+            else out.add(name, f, kind, MAX_FILE);
         }
-    }
-
-    private static void addFile(ZipOutputStream out, File file, String name, StringBuilder skipped) throws IOException {
-        addFile(out, file, name, skipped, MAX_FILE);
-    }
-
-    private static void addFile(ZipOutputStream out, File file, String name, StringBuilder skipped, long limit)
-            throws IOException {
-        if (file.length() > limit) {
-            skipped.append(name).append(" (").append(file.length() >> 20).append(" MB)\n");
-            return;
-        }
-        out.putNextEntry(new ZipEntry(name));
-        try (InputStream in = new FileInputStream(file)) {
-            final byte[] buffer = new byte[64 << 10];
-            for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
-        }
-        out.closeEntry();
-    }
-
-    private static void put(ZipOutputStream out, String name, byte[] data) throws IOException {
-        out.putNextEntry(new ZipEntry(name));
-        out.write(data);
-        out.closeEntry();
     }
 }

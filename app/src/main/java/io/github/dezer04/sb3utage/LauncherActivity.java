@@ -64,9 +64,13 @@ public class LauncherActivity extends Activity {
     /** A mod's share link (ModLinkActivity): the Library opens at EXTRA_MOD, its id. No game runs then. */
     static final String ACTION_MOD = "mod";
     static final String EXTRA_MOD = "modId";
+    /** A shared touch skin opened from another app (SkinFileActivity): its file is the intent's data. */
+    static final String ACTION_SKIN = "skin";
     static final String EXTRA_FILE = "file";
     /** The start screen's Co-op (Wi-Fi): the game opens its co-op window once it runs (GameActivity.openCoop). */
     static final String EXTRA_COOP = "coop";
+    /** With EXTRA_COOP: the room chosen here, a wish (CoopRules), "" to choose in the game. */
+    static final String EXTRA_COOP_ROOM = "coopRoom";
     /**
      * "1" when RecompLauncher opened the app (its Play, docs/ANDROID.md there): it installs and updates the APK
      * itself, so no update check runs, at start or by hand. The game passes it back on each trip here.
@@ -127,6 +131,7 @@ public class LauncherActivity extends Activity {
     private boolean dataChecked; // the app's data folder was found writable (AppFiles.dataDirUsable)
     private boolean launched;    // the game was opened: this screen is on its way out
     private boolean importing;   // a game file is being unpacked
+    private FileCheckSheet fileCheck;  // Check Game Files, while it runs
     private boolean playChosen;  // Play was tapped on the first page
     private boolean directStart;  // the app icon with Start Game Directly on: Play is not waited for
     // Start Game Directly's patch update check: asked (beside the app's), answered (or the wait ran out), next() is
@@ -134,7 +139,8 @@ public class LauncherActivity extends Activity {
     private boolean patchAsked, patchAnswered, patchAwaited, patchOffered;
     private PatchCatalog.Choice patchUpdate;
     private HomePage home;
-    private LinearLayout header, setup, chips, support;  // the Play page's pieces (playPage places them)
+    private MessageCenter messages;  // the admins' messages: the bell, their card on the Play page, their part of the More page
+    private LinearLayout header, setup, updates, chips, driver, support;  // the Play page's pieces (playPage places them)
     private LinearLayout skipPatch;        // the patch step's other way: play without one
     private LinearLayout nav, more;        // the bar of the four places; the More page
     private android.widget.FrameLayout body;
@@ -151,7 +157,8 @@ public class LauncherActivity extends Activity {
     private TextView status;
     private LinearLayout primary;
     private LinearLayout coop;          // Co-op (Wi-Fi), under Play
-    private boolean coopChosen;         // the game starts with its co-op window open
+    private boolean coopChosen;         // the game starts with its co-op window open ...
+    private String coopRoom = "";       // ... and this room (CoopStart)
     private TextView primaryLabel;
     private android.widget.ImageView primaryIcon;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -224,7 +231,7 @@ public class LauncherActivity extends Activity {
         final String action = intent.getStringExtra(EXTRA_ACTION);
         if (action == null) return false;
         intent.removeExtra(EXTRA_ACTION);
-        if (ACTION_MOD.equals(action) && !AppFiles.hasFileAccess(this)) return false;  // not set up yet: the first steps come first
+        if ((ACTION_MOD.equals(action) || ACTION_SKIN.equals(action)) && !AppFiles.hasFileAccess(this)) return false;  // not set up yet: the first steps come first
         checked = notesDone = true;
         launched = false;
         if (ACTION_PATCHES.equals(action) || ACTION_MODS.equals(action)) {
@@ -242,6 +249,12 @@ public class LauncherActivity extends Activity {
             home.reload();
             showTab(TAB_MODS);
             home.openMod(intent.getStringExtra(EXTRA_MOD));
+        } else if (ACTION_SKIN.equals(action)) {
+            playChosen = false;
+            refresh();
+            home.reload();
+            showTab(TAB_MORE);
+            if (intent.getData() != null) TouchSkinSheet.received(this, intent.getData(), () -> { });
         } else if (ACTION_DISC.equals(action)) {
             warned = false;
             endGame();
@@ -321,7 +334,7 @@ public class LauncherActivity extends Activity {
             notesDone = true;
             if (ReleaseNotes.showIfNew(this, settings, this::next)) return;
         }
-        if (importing) return;
+        if (importing || fileCheck != null) return;
         if (!dataChecked) {
             if (!AppFiles.dataDirUsable(this)) {
                 warnDataFolderMissing();
@@ -382,15 +395,19 @@ public class LauncherActivity extends Activity {
     /** Player 1's patch is installed: the game with its co-op window, which goes back to their room (CoopFollow). */
     void playForRoom() {
         coopChosen = true;
+        coopRoom = "";
         play();
     }
 
     private void openGame() {
+        if (fileCheck != null) fileCheck.cancel();  // never beside the game
         // A game waiting in the background comes back; otherwise a new one starts.
         final Intent game = new Intent(this, GameActivity.class).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
         if (byRecompLauncher) game.putExtra(EXTRA_RECOMPLAUNCHER, "1");  // the game hands it back on its trips here
         if (coopChosen) game.putExtra(EXTRA_COOP, true);  // Co-op (Wi-Fi): its window opens in the game
+        if (coopChosen && !coopRoom.isEmpty()) game.putExtra(EXTRA_COOP_ROOM, coopRoom);
         coopChosen = false;
+        coopRoom = "";
         startActivity(game);
         finish();
         overridePendingTransition(0, 0);
@@ -409,7 +426,10 @@ public class LauncherActivity extends Activity {
         names.setOrientation(LinearLayout.VERTICAL);
         final TextView title = Ui.display(this, "SB3Utage", 24, Ui.GOLD2);
         title.setIncludeFontPadding(false);
-        names.addView(title);
+        // One line, smaller where the bell and a large font leave it little room.
+        title.setMaxLines(1);
+        title.setAutoSizeTextTypeUniformWithConfiguration(13, 24, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        names.addView(title, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Math.round(title.getPaint().getFontSpacing())));
         final TextView author = Ui.text(this, Tr.t("Android port & Indonesian translation by DeZer04"), 11.5f, Ui.SECONDARY);
         names.addView(author, matchWidth(dp(1)));
         names.addView(Ui.text(this, "v" + versionText(), 11, FAINT));
@@ -418,6 +438,12 @@ public class LauncherActivity extends Activity {
         namesParams.leftMargin = dp(12);
         namesParams.rightMargin = dp(10);
         header.addView(names, namesParams);
+        if (messages == null) messages = new MessageCenter(this);
+        messages.draw();
+        detach(messages.bell());
+        final LinearLayout.LayoutParams bellParams = new LinearLayout.LayoutParams(dp(44), dp(44));
+        bellParams.rightMargin = dp(4);
+        header.addView(messages.bell(), bellParams);
         final int shown = Tr.resolve(settings.language());
         header.addView(segments(new String[] {"ID", "EN"}, shown == Tr.INDONESIAN ? 0 : 1,
                 which -> changeLanguage(which == 0 ? Tr.INDONESIAN : Tr.ENGLISH)), new LinearLayout.LayoutParams(
@@ -443,10 +469,16 @@ public class LauncherActivity extends Activity {
         // which holds the save and the game files the two phones must share).
         coop = Ui.button(this, R.drawable.ic_coop, Tr.t("Co-op (Beta)"), Ui.PLAIN, v -> {
             if (!AppFiles.gameReady(this)) return;
-            coopChosen = true;
-            play();
+            CoopStart.show(this, room -> {
+                coopChosen = true;
+                coopRoom = room;
+                play();
+            });
         });
+        updates = new LinearLayout(this);
+        updates.setOrientation(LinearLayout.VERTICAL);
         chips = new LinearLayout(this);
+        driver = Ui.button(this, R.drawable.ic_graphics, Tr.t("Custom Driver"), Ui.PLAIN, v -> SettingsMenu.driverSheet(this));
         support = saweriaButton(this);  // on the first screen (the user, 2026-11-28)
         primary.setVisibility(View.GONE);
         skipPatch.setVisibility(View.GONE);
@@ -456,7 +488,14 @@ public class LauncherActivity extends Activity {
         home = new HomePage(this, settings, this::refresh);
         more = new LinearLayout(this);
         more.setOrientation(LinearLayout.VERTICAL);
-        more.addView(home.gameView(), matchWidth(0));
+        more.addView(helpCard(), matchWidth(0));
+        detach(messages.settings());
+        more.addView(messages.settings(), matchWidth(dp(12)));
+        more.addView(home.gameView(), matchWidth(dp(12)));
+        final LinearLayout buttons = moreCard(Tr.t("Touch Controls"));
+        buttons.addView(Ui.listRow(this, Tr.t("Button Skin"), Tr.t("Choose, import or share pictures for the touch buttons."),
+                v -> TouchSkinSheet.show(this, () -> { }, null)), matchWidth(dp(8)));
+        more.addView(buttons, matchWidth(dp(12)));
         more.addView(aboutPage(), matchWidth(dp(12)));
         nav = new LinearLayout(this);
         body = new android.widget.FrameLayout(this);
@@ -539,11 +578,11 @@ public class LauncherActivity extends Activity {
 
     /** The Play page: one column, or in landscape what to do on the left and what is set up on the right. */
     private View playPage() {
-        if (!landscapeLayout) return scrolled(520, header, status, setup, primary, skipPatch, coop, chips, support);
+        if (!landscapeLayout) return scrolled(520, header, status, messages.card(), setup, primary, skipPatch, coop, updates, chips, driver, support);
         final LinearLayout row = new LinearLayout(this);
-        row.addView(scrolled(460, header, status, primary, skipPatch, coop),
+        row.addView(scrolled(460, header, status, messages.card(), primary, skipPatch, coop),
                 new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
-        row.addView(scrolled(460, setup, chips, support),
+        row.addView(scrolled(460, setup, updates, chips, driver, support),
                 new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
         return row;
     }
@@ -707,9 +746,16 @@ public class LauncherActivity extends Activity {
     /** A gamepad: L1 and R1 change the page, Start plays. A, B and the D-pad are Android's own (press, back, move). */
     @Override
     public boolean dispatchKeyEvent(android.view.KeyEvent event) {
-        final int code = event.getKeyCode();
+        final int raw = event.getKeyCode();  // Page Up and Page Down of a keyboard change the page as well
+        final int code = raw == android.view.KeyEvent.KEYCODE_PAGE_UP ? android.view.KeyEvent.KEYCODE_BUTTON_L1
+                : raw == android.view.KeyEvent.KEYCODE_PAGE_DOWN ? android.view.KeyEvent.KEYCODE_BUTTON_R1
+                : GamepadButtons.standardKey(raw);
         final boolean step = code == android.view.KeyEvent.KEYCODE_BUTTON_L1 || code == android.view.KeyEvent.KEYCODE_BUTTON_R1;
-        if (nav == null || !step && code != android.view.KeyEvent.KEYCODE_BUTTON_START) return super.dispatchKeyEvent(event);
+        if (nav == null || !step && code != android.view.KeyEvent.KEYCODE_BUTTON_START) {
+            if (super.dispatchKeyEvent(event)) return true;
+            final android.view.KeyEvent key = GamepadButtons.menuKey(event);
+            return key != null && super.dispatchKeyEvent(key);
+        }
         if (event.getAction() == android.view.KeyEvent.ACTION_UP) {
             if (step) {
                 showTab((tab + (code == android.view.KeyEvent.KEYCODE_BUTTON_R1 ? 1 : TAB_COUNT - 1)) % TAB_COUNT);
@@ -722,17 +768,46 @@ public class LauncherActivity extends Activity {
         return true;
     }
 
-    /** The About tab: who made it, Telegram, what each version brought and the source (Saweria: the hero). */
+    /** The More page: help first (a game that closes at every start never reaches the game's own menu), the game file, the app. */
+    private View helpCard() {
+        final LinearLayout card = moreCard(Tr.t("Help"));
+        final LinearLayout report = Ui.listRow(this, Tr.t("Report a Problem"), ReportSheet.about(this), v -> ReportSheet.open(this, null, null));
+        final TextView about = (TextView) ((LinearLayout) report.getChildAt(0)).getChildAt(1);
+        // One that waits is told here, and no longer once it is sent: looked at whenever a sheet over the page has closed.
+        report.getViewTreeObserver().addOnWindowFocusChangeListener(focus -> { if (focus) about.setText(ReportSheet.about(this)); });
+        card.addView(report, matchWidth(dp(8)));
+        card.addView(Ui.listRow(this, Tr.t("Send Log to Telegram"), Tr.t("The game closed, froze or shows an error: what it noted "
+                + "goes to the developer."), v -> LogShare.askTelegram(this)), matchWidth(dp(8)));
+        card.addView(Ui.listRow(this, Tr.t("Share Log"), Tr.t("Pick when you played, then send it with Discord or any other app."),
+                v -> {
+                    if (AppFiles.hasFileAccess(this)) LogShare.show(this);
+                    else requireAccess();
+                }), matchWidth(dp(8)));
+        card.addView(Ui.listRow(this, Tr.t("Support on Telegram"), "t.me/deoexp", v -> LogShare.openTelegram(this)), matchWidth(dp(8)));
+        card.addView(Ui.listRow(this, Tr.t("Reset and Clear"), Tr.t("When the game doesn't start or the picture is broken."),
+                v -> DevTools.showReset(this, gameProcess() != 0, this::refresh)), matchWidth(dp(8)));
+        return card;
+    }
+
+    private LinearLayout moreCard(String title) {
+        final LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(Ui.box(this, Ui.CARD, Ui.BORDER, Ui.RADIUS_WINDOW));
+        card.setPadding(dp(16), dp(14), dp(16), dp(16));
+        card.addView(Ui.caption(this, title));
+        return card;
+    }
+
     /**
      * About > Testing Options: env.txt in the SB3Utage folder (DevTools: paste the developer's code, one card an
      * option, the plain editor), read when the game starts and off again by itself after DevTools.RUNS starts.
      */
     private LinearLayout testingButton() {
         final int on = AppFiles.hasFileAccess(this) ? DevTools.activeEnvCount() : 0;
-        final String label = Tr.t("Testing Options") + "  ·  env.txt"
-                + (on > 0 ? "  ·  " + String.format(java.util.Locale.ROOT, Tr.t("%d on"), on) : "");
         final LinearLayout[] button = new LinearLayout[1];
-        button[0] = Ui.button(this, 0, label, Ui.PLAIN, v -> {
+        button[0] = Ui.listRow(this, Tr.t("Testing Options")
+                + (on > 0 ? "  ·  " + String.format(java.util.Locale.ROOT, Tr.t("%d on"), on) : ""),
+                Tr.t("env.txt, for a code the developer gave you."), v -> {
             if (!AppFiles.hasFileAccess(this)) {
                 new Sheet(this, Tr.t("Testing Options"), Tr.t("Needs \"All files access\" for this app: env.txt "
                         + "is in the SB3Utage folder."))
@@ -751,29 +826,23 @@ public class LauncherActivity extends Activity {
         return button[0];
     }
 
+    /** The app: what each version brought, who made it, the source. */
     private View aboutPage() {
-        final LinearLayout page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
-        page.setBackground(Ui.box(this, Ui.CARD, Ui.BORDER, Ui.RADIUS_WINDOW));
-        page.setPadding(dp(18), dp(16), dp(18), dp(16));
-        page.addView(credit(Tr.t("Android port & Indonesian translation"), Credits.AUTHOR), matchWidth(0));
-        page.addView(credit(Tr.t("Full Indo + Sin-Nohara Textures"), "Sin-Nohara · " + Credits.AUTHOR), matchWidth(dp(10)));
-        page.addView(credit(Tr.t("Menu and touch button design"), "hikki@datfooldive"), matchWidth(dp(10)));
-        page.addView(Ui.button(this, 0, Tr.t("Full Credits"), Ui.PLAIN, v -> Credits.show(this)), matchWidth(dp(14)));
-        page.addView(Ui.button(this, 0, "✈  " + Tr.t("Support on Telegram") + "  ·  t.me/deoexp", Ui.PLAIN,
-                v -> LogShare.openTelegram(this)), matchWidth(dp(8)));
-        page.addView(Ui.button(this, 0, Tr.t("What's New"), Ui.PLAIN, v -> ReleaseNotes.showAll(this)), matchWidth(dp(8)));
+        final LinearLayout page = moreCard(Tr.t("About"));
+        page.addView(Ui.listRow(this, Tr.t("What's New"), APP + " " + versionText(), v -> ReleaseNotes.showAll(this)),
+                matchWidth(dp(8)));
         page.addView(testingButton(), matchWidth(dp(8)));
-        // Also here, not only in the game's menu: a game that closes at every start never reaches that menu.
-        page.addView(Ui.button(this, 0, Tr.t("Reset and Clear"), Ui.PLAIN,
-                v -> DevTools.showReset(this, gameProcess() != 0, this::refresh)), matchWidth(dp(8)));
-        page.addView(Ui.button(this, 0, Tr.t("Project Page") + "  ·  GPLv3", Ui.PLAIN, v -> {
+        page.addView(Ui.listRow(this, Tr.t("Project Page"), PROJECT_URL.replace("https://", "") + "  ·  GPLv3", v -> {
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(PROJECT_URL)));
             } catch (ActivityNotFoundException e) {
                 Toast.makeText(this, PROJECT_URL, Toast.LENGTH_LONG).show();  // no browser
             }
         }), matchWidth(dp(8)));
+        page.addView(credit(Tr.t("Android port & Indonesian translation"), Credits.AUTHOR), matchWidth(dp(16)));
+        page.addView(credit(Tr.t("Full Indo + Sin-Nohara Textures"), "Sin-Nohara · " + Credits.AUTHOR), matchWidth(dp(10)));
+        page.addView(credit(Tr.t("Menu and touch button design"), "hikki@datfooldive"), matchWidth(dp(10)));
+        page.addView(Ui.button(this, 0, Tr.t("Full Credits"), Ui.PLAIN, v -> Credits.show(this)), matchWidth(dp(14)));
         return page;
     }
 
@@ -807,11 +876,12 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (home != null) home.stopWatchingNetwork();
+        if (fileCheck != null) fileCheck.cancel();
         super.onDestroy();
     }
 
     private void changeLanguage(int language) {
-        if (importing || updating || launched || home.busy() || Tr.resolve(settings.language()) == language) return;
+        if (importing || fileCheck != null || updating || launched || home.busy() || Tr.resolve(settings.language()) == language) return;
         settings.setLanguage(language);
         Tr.init(this);
         home.stopWatchingNetwork();  // the page is made again, with a HomePage of its own
@@ -829,14 +899,14 @@ public class LauncherActivity extends Activity {
 
     /** The button under the state line: choose the game file, or play once one is there. */
     private void onPrimary() {
-        if (importing || home.busy()) return;
+        if (importing || fileCheck != null || home.busy()) return;
         if (!AppFiles.gameReady(this)) pickDisc();
         else if (patchStep) showTab(TAB_PATCH);
         else play();
     }
 
     private void play() {
-        if (importing || home.busy() || !AppFiles.gameReady(this)) return;
+        if (importing || fileCheck != null || home.busy() || !AppFiles.gameReady(this)) return;
         settings.setSetupDone();
         playChosen = true;
         launched = false;
@@ -869,7 +939,7 @@ public class LauncherActivity extends Activity {
         status.setVisibility(status.length() == 0 ? View.GONE : View.VISIBLE);
         status.setTextColor(problem != null ? Ui.WARNING : ready && !importing && !updating ? Ui.SUCCESS : MUTED);
         // Hidden while something runs: the game file loads, an update, a patch installs, the game starts.
-        final boolean act = !importing && !updating && !launched && (home == null || !home.busy());
+        final boolean act = !importing && fileCheck == null && !updating && !launched && (home == null || !home.busy());
         primary.setVisibility(act ? View.VISIBLE : View.GONE);
         skipPatch.setVisibility(act && patchStep ? View.VISIBLE : View.GONE);
         coop.setVisibility(act && ready && !patchStep ? View.VISIBLE : View.GONE);
@@ -877,6 +947,11 @@ public class LauncherActivity extends Activity {
         primaryIcon.setImageResource(!ready ? R.drawable.ic_folder : patchStep ? R.drawable.ic_patch : R.drawable.ic_play);
         drawSetup(ready, patchStep);
         drawChips(present, problem);
+        // What has a newer version, installed from here: before, only somebody who knew the Library found it.
+        updates.removeAllViews();
+        final View newer = act && ready && !patchStep ? home.updatesCard(2, () -> showTab(TAB_MODS)) : null;
+        if (newer != null) updates.addView(newer, matchWidth(0));
+        updates.setVisibility(newer != null ? View.VISIBLE : View.GONE);
         // The game file just loaded, chosen on the More page: back to Play, which has the next step.
         final boolean loaded = present && !hadGame;
         hadGame = present;
@@ -895,8 +970,15 @@ public class LauncherActivity extends Activity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        if (fileCheck != null) fileCheck.pause(false);
+    }
+
+    @Override
     protected void onStop() {
         super.onStop();
+        if (fileCheck != null) fileCheck.pause(true);  // no reading, and no heat, behind another app
         LauncherTimes.save(this);
     }
 
@@ -912,6 +994,8 @@ public class LauncherActivity extends Activity {
         final DamagedFile.Damage damage = DamagedFile.take(this);
         // The game died (maybe before its own log opened): say why and where the report is.
         final String crash = CrashReport.checkLastGameExit(this);
+        // The phone's graphics driver runs neither Vulkan nor OpenGL ES: the game closed without a word.
+        final boolean noGpu = GpuDrivers.takeNoGpu(this);
         if (damage != null) {
             directStart = false;
             final Sheet sheet = LogShare.errorSheet(this, Tr.t("A game file is damaged"), DamagedFile.body(damage),
@@ -922,13 +1006,20 @@ public class LauncherActivity extends Activity {
                 sheet.action(Tr.t("Manage Mods"), null, false, false, () -> showTab(TAB_MODS));
             } else {
                 sheet.action(Tr.t("Choose Game File"), null, false, false, this::pickDisc);
+                sheet.action(Tr.t("Check Game Files"), null, false, false, this::checkFiles);
             }
             sheet.show();
+        } else if (noGpu) {
+            directStart = false;
+            LogShare.errorSheet(this, Tr.t("The game can't start on this phone"),
+                    Tr.t("This phone's graphics driver can't run the game. Vulkan and OpenGL ES were both tried and "
+                            + "both failed. If there is a system update for this phone, install it and try again."),
+                    null, null).show();
         } else if (crash != null) {
             // Start Game Directly waits this once: straight back in, a game that closes at every start never lets
             // the player read this or reach Reset and Clear (About).
             directStart = false;
-            final Sheet sheet = LogShare.errorSheet(this, Tr.t("The game closed unexpectedly"), crash, null, null);
+            final Sheet sheet = LogShare.errorSheet(this, Tr.t("The game closed unexpectedly"), CrashReport.explain(crash), crash, null, "closed");
             if (CrashReport.lastCrashInGpuDriver()) {
                 sheet.action(Tr.t("Clear shader cache"), Tr.t("The game closed inside the phone's graphics driver, "
                         + "often because of a damaged shader cache. Clearing it is safe: the first battles stutter a "
@@ -987,6 +1078,16 @@ public class LauncherActivity extends Activity {
             }
         }
         return 0;
+    }
+
+    /** The game runs or waits in the background: asked by the activities other apps open (a link, a file). */
+    static boolean gameRuns(Activity activity) {
+        final ActivityManager am = activity.getSystemService(ActivityManager.class);
+        if (am == null || am.getRunningAppProcesses() == null) return false;
+        for (ActivityManager.RunningAppProcessInfo info : am.getRunningAppProcesses()) {
+            if ((activity.getPackageName() + ":game").equals(info.processName)) return gameTaskAlive(am);
+        }
+        return false;
     }
 
     /** A task of this app still holds the game (paused behind this screen, or in a task of its own). */
@@ -1086,11 +1187,10 @@ public class LauncherActivity extends Activity {
      */
     private void requireAccess() {
         if (accessSheet != null) accessSheet.dismiss();
-        final Sheet sheet = new Sheet(this, Tr.t("Allow file access first"), Tr.t("The game writes its log to the ")
-                + AppFiles.HOME
-                + Tr.t(" folder on your phone's storage, so problems can be reported."))
+        final Sheet sheet = new Sheet(this, Tr.t("Allow file access first"), Tr.t("To open your game file, and to keep patches, "
+                + "mods and save backups in the SB3Utage folder."))
                 .step("1", Tr.t("Open Settings"), AppFiles.fileAccessStep())
-                .step("2", Tr.t("Come back"), Tr.t("The game starts by itself."))
+                .step("2", Tr.t("Come back"), Tr.t("The next step opens by itself."))
                 .cancelable(false);
         accessSheet = sheet;
         sheet.action(Tr.t("Open Settings"), null, true, false, () -> {
@@ -1364,7 +1464,7 @@ public class LauncherActivity extends Activity {
                 else sheet.paragraph(line);
             }
         }
-        return notes.isEmpty() ? sheet : sheet.pinActions();
+        return sheet;
     }
 
     private void startUpdate(Updater.Release release) {
@@ -1403,7 +1503,7 @@ public class LauncherActivity extends Activity {
                         label.setText(String.format(Locale.US, Tr.t("Downloading… %d of %d MB"),
                                 done >> 20, total >> 20));
                     }
-                }));
+                }), DownloadSheet.line(getApplicationContext(), main, label, () -> false, release.apkUrl));
             } catch (Exception e) {
                 failure = e.getMessage() != null ? e.getMessage() : e.toString();
                 cause = e;
@@ -1413,9 +1513,18 @@ public class LauncherActivity extends Activity {
             main.post(() -> {
                 if (error != null) {
                     sheet.dismiss();
-                    LogShare.errorSheet(this, Tr.t("The update failed"), error, release.version, why)
-                            .onDismiss(requiredUpdate != null ? () -> requireUpdate(requiredUpdate) : this::finishCheck)
-                            .show();
+                    final Runnable otherwise = requiredUpdate != null ? () -> requireUpdate(requiredUpdate) : this::finishCheck;
+                    if (why instanceof Download.Broken) {
+                        final boolean[] retried = new boolean[1];
+                        DownloadSheet.broken(this, (Download.Broken) why, false, release.apkUrl, () -> {
+                            retried[0] = true;
+                            startUpdate(release);
+                        }).action(Tr.t("Close"), null, false, false, null).onDismiss(() -> {
+                            if (!retried[0]) otherwise.run();
+                        }).show();
+                        return;
+                    }
+                    LogShare.errorSheet(this, Tr.t("The update failed"), error, release.version, why).onDismiss(otherwise).show();
                     return;
                 }
                 // The sheet stays up while Android installs: on success it ends this app; if the
@@ -1537,6 +1646,7 @@ public class LauncherActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (TouchSkins.onResult(this, requestCode, resultCode, data, () -> { })) return;
         if (TextureImport.onResult(this, requestCode, resultCode, data)) return;
+        if (ReportSheet.onResult(this, requestCode, resultCode, data)) return;
         if (requestCode == REQUEST_DISC && resultCode == RESULT_OK && data != null && data.getData() != null) {
             chooseHow(data.getData());
         }
@@ -1680,6 +1790,24 @@ public class LauncherActivity extends Activity {
             });
         }, "game-import").start();
     }
+
+    /** Check Game Files: the More page, and the message about a damaged file. Not beside a game, also one that waits. */
+    void checkFiles() {
+        if (importing || fileCheck != null || home.busy() || !AppFiles.hasGameData(this)) return;
+        if (gameProcess() != 0) {
+            Toast.makeText(this, Tr.t("The game is running. Leave the game first, then check again."), Toast.LENGTH_LONG).show();
+            return;
+        }
+        final ProgressBar bar = progressBar();
+        final TextView label = text("", 14);
+        fileCheck = FileCheckSheet.start(this, bar, label, progressBox(bar, label), () -> {
+            fileCheck = null;
+            refresh();
+        });
+        refresh();
+    }
+
+    void managePatches() { showTab(TAB_PATCH); }
 
     private File stagingDir() { return new File(AppFiles.dataDir(this), "game.importing"); }
 

@@ -1,5 +1,6 @@
 #include "pipeline.hpp"
 
+#include "../gfx/pipeline_cache.hpp"
 #include "../webgpu/gpu.hpp"
 #include "gx_fmt.hpp"
 #include "shader_info.hpp"
@@ -24,6 +25,7 @@ struct CachedShaderModule {
   std::condition_variable ready;
   wgpu::ShaderModule module;
   bool compiling = true;
+  bool failed = false;  // its text has an error: no pipeline can be made of it
 };
 
 std::mutex sShaderModuleCacheMutex;
@@ -40,6 +42,9 @@ wgpu::ShaderModule cached_shader_module(const ShaderConfig& config) {
     } else {
       entry = it->second;
       entry->ready.wait(lock, [&] { return !entry->compiling; });
+      if (entry->failed) {
+        gfx::note_pipeline_build_error("its shader failed for another pipeline already");
+      }
       return entry->module;
     }
   }
@@ -49,6 +54,7 @@ wgpu::ShaderModule cached_shader_module(const ShaderConfig& config) {
     std::lock_guard lock{sShaderModuleCacheMutex};
     entry->module = module;
     entry->compiling = false;
+    entry->failed = gfx::pipeline_build_failed();
   }
   entry->ready.notify_all();
   return module;
@@ -58,6 +64,11 @@ wgpu::ShaderModule cached_shader_module(const ShaderConfig& config) {
 wgpu::RenderPipeline create_pipeline(const PipelineConfig& config) {
   ZoneScoped;
   const auto shader = cached_shader_module(config.shaderConfig);
+  if (gfx::pipeline_build_failed()) {
+    // Not on to CreateRenderPipeline with a module that is an error: on a PC (Dawn) a build that got such a shader never came
+    // back, and only the 60 s of give_up_stuck_pipelines ended the wait (2026-12-26).
+    return {};
+  }
   if (!config.shaderConfig.vtxInput) {
     return build_pipeline(config, {}, shader, "GX Pipeline");
   }

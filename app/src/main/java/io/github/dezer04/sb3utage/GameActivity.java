@@ -76,11 +76,15 @@ public final class GameActivity extends SDLActivity
 
     /** Settings > Controls > Gamepad Buttons (GamepadButtons): "a=b,b=a,...", "" = the default layout. */
     static native void nativeSetGamepadMap(String map);
+    /** A real keyboard's keys, as KeyboardKeys.live writes them. */
+    static native void nativeSetKeyboardKeys(String keys);
 
     /** The in-game settings: upscaler (0 off, 1 FSR Light, 2 FSR Full, 3 SGSR), frameskip (0 off, 1 auto, 2 30 FPS lock). */
     static native void nativeApplyLiveSettings(int upscaler, int frameskip);
     /** Frameskip as Dolphin's (Config.toml render_frameskip): one frame in skip + 1 drawn, from the next frame. */
     static native void nativeSetRenderFrameskip(int skip);
+    /** 60 FPS with 2 Players on one device, from the next frame; in a co-op session player 1's choice at its start counts. */
+    static native void nativeSetTwoPlayer60(boolean on);
     /** Sustained Performance while playing: the CPU boost lets go (true) or comes back (cpu_boost.cpp). */
     static native void nativeSetSustained(boolean on);
     /** VSync while playing, from the next present. */
@@ -123,6 +127,8 @@ public final class GameActivity extends SDLActivity
     static native int nativeRosterTouch();
     /** What to tell about the extra characters' data, once: bit 0 it was damaged and put right, bit 1 a save was refused. */
     static native int nativeRosterNotice();
+    /** Gamepads that came or went since the last call, as PadNews.text reads them (UTF-8), else null. */
+    static native byte[] nativePadNews();
     /** {render scale, show FPS, aspect} after the game's own settings window changed them, else null. */
     static native float[] nativeTakeSettings();
     /**
@@ -134,6 +140,9 @@ public final class GameActivity extends SDLActivity
     static native boolean nativeGamePaused();
     /** The overlay's battery: many phones deny the power_supply files to apps, so it comes from here. */
     static native void nativeSetBattery(int percent, float tempC);
+    /** What the heat guard does now (runtime/src/heat_guard.cpp): 0 nothing, 1 to 3 its stages; 0 in a room. */
+    static native int nativeHeatStage();
+    static native void nativeSetPower(int plugged, int milliVolt, int current);
     /** The Back menu: pause the game while it is open (true), carry on (false). */
     static native void nativeSetMenuPause(boolean paused);
     /** Save states (experimental): op 1 save, 2 load, slot 1-5; false while another one runs. */
@@ -251,6 +260,8 @@ public final class GameActivity extends SDLActivity
         // Player 1's patch and mods for a co-op session, or the player's own again after it.
         CoopFollow.gameStarts(this, getIntent().getBooleanExtra(LauncherActivity.EXTRA_COOP, false));
         Tr.init(this);  // the in-game menu speaks the launcher's language
+        if (quick == null) quick = new QuickState(stateDir());
+        quick.recover();  // a Quick Save the last run didn't finish
         // Each step on its own: one failing (a full disk while the runtime files are copied after an
         // update) used to skip Config.toml and the env below, and the game then stopped at once with
         // "No DVD root is configured". The failures go to the run's log folder for tester reports.
@@ -296,6 +307,7 @@ public final class GameActivity extends SDLActivity
         }
         try {
             AppFiles.writeConfig(this, settings);
+            CoopSettings.gameStarted(settings);
         } catch (Exception e) {
             notePrepareError(prepareErrors, "writeConfig", e);
         }
@@ -333,6 +345,8 @@ public final class GameActivity extends SDLActivity
             // Read by runtime/src/platform/host_platform.cpp before anything else starts.
             Os.setenv("WIICOMPILED_RUNTIME_DIR", AppFiles.runtimeDir(this).getAbsolutePath(), true);
             Os.setenv("WIICOMPILED_DATA_DIR", AppFiles.dataDir(this).getAbsolutePath(), true);
+            // The launcher's language, for the few texts the game side draws itself (the PC launcher sets the same name).
+            Os.setenv("SB3UTAGE_LANG", Tr.resolve(new AppSettings(this).language()) == Tr.INDONESIAN ? "id" : "en", true);
             // The driver's Vulkan pipeline cache outside the runtime folder, which prepareRuntime wipes
             // on every APK update: kept there, each update recompiled ~1300 pipelines in the driver on
             // its first start (about a minute of stutter on an Adreno 710).
@@ -354,6 +368,10 @@ public final class GameActivity extends SDLActivity
             Os.setenv("AURORA_GPU_LOST_FILE", GpuDrivers.gpuLostFile(this).getAbsolutePath(), true);
             // ...and when it runs out of memory with nothing left to free (GpuDrivers.checkGpuOom).
             Os.setenv("AURORA_GPU_OOM_FILE", GpuDrivers.gpuOomFile(this).getAbsolutePath(), true);
+            // ...and when neither Vulkan nor OpenGL ES starts at all (LauncherActivity.onResume says so).
+            Os.setenv("AURORA_NO_GPU_FILE", GpuDrivers.noGpuFile(this).getAbsolutePath(), true);
+            // Written by the heat guard once this phone has taken its fast cores away while hot (runtime heat_guard.h).
+            Os.setenv("BASARA_HEAT_FILE", new java.io.File(getFilesDir(), "heat_guard").getAbsolutePath(), true);
             // Written by the runtime when the game's files can't be read (DamagedFile). One from an earlier run was
             // the launcher's to show before this start.
             //noinspection ResultOfMethodCallIgnored
@@ -490,10 +508,13 @@ public final class GameActivity extends SDLActivity
         });
         touch = new TouchControlsView(this);
         touch.setListener(this);
+        lookForPads();
         applyControlSettings();
         addContentView(touch, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         coopOverlay = new CoopWindow.Overlay(this);
+        coopWish = CoopRules.wish(getIntent().getStringExtra(LauncherActivity.EXTRA_COOP_ROOM));
+        getIntent().removeExtra(LauncherActivity.EXTRA_COOP_ROOM);
         if (getIntent().getBooleanExtra(LauncherActivity.EXTRA_COOP, false)) coopHandler.postDelayed(this::openCoop, 4000);
         // The credits over a fresh start (not when Android brings the activity back).
         if (savedInstanceState == null) Credits.showSplash(this, settings.activePatch());
@@ -516,13 +537,15 @@ public final class GameActivity extends SDLActivity
             return;
         }
         if (TouchSkins.onResult(this, requestCode, resultCode, data, this::touchSkinChanged)) return;
+        if (ReportSheet.onResult(this, requestCode, resultCode, data)) return;
         TextureImport.onResult(this, requestCode, resultCode, data);
     }
 
     /** A skin imported or chosen, or a picture changed: the controls draw it and an open menu shows it. */
     private void touchSkinChanged() {
         settings = new AppSettings(this);
-        touch.setSkin(TouchSkins.dir(settings.touchSkin()), true);
+        applyControlSettings();  // a shared skin can bring its layout
+        touch.setSkin(TouchSkins.dir(settings.touchSkin()), true);  // read again, though its name may be the same
         if (pauseMenu != null) pauseMenu.refresh();
     }
 
@@ -611,6 +634,12 @@ public final class GameActivity extends SDLActivity
         final int temp = battery.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, -10);
         try {
             nativeSetBattery(level >= 0 && scale > 0 ? level * 100 / scale : -1, temp / 10f);
+            final android.os.BatteryManager manager = getSystemService(android.os.BatteryManager.class);
+            final int current = manager == null ? Integer.MIN_VALUE
+                    : manager.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
+            nativeSetPower(battery.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, -1),
+                    battery.getIntExtra(android.os.BatteryManager.EXTRA_VOLTAGE, -1),
+                    current == Integer.MIN_VALUE ? 0 : current);
         } catch (UnsatisfiedLinkError e) {
             Log.e(TAG, "battery bridge missing from libmain.so", e);
         }
@@ -680,6 +709,7 @@ public final class GameActivity extends SDLActivity
                 lastBattery = now;
                 pushBattery();
                 holdWifi();
+                lookAtHeat();
             }
             if (nativeReady && nativeTapScreen()) {
                 lastTapScreen = now;
@@ -695,9 +725,51 @@ public final class GameActivity extends SDLActivity
                     rosterTouch = false;  // a libmain without roster characters: their buttons never show
                 }
             }
+            lookAtPads();
             menuPoll.postDelayed(this, 100);
         }
     };
+
+    private boolean padNews = true;  // false: a libmain without nativePadNews
+
+    /** A gamepad came or went: its name and whose it is. While a menu or another sentence is there it waits in the runtime. */
+    private void lookAtPads() {
+        if (!nativeReady || menuOpen || !hasWindowFocus() || notice.shown()) return;
+        if (keyboardToName != null) {
+            notice.show(Tr.t("Keyboard: {name}").replace("{name}", keyboardToName), false);
+            keyboardToName = null;
+            return;
+        }
+        if (!padNews) return;
+        try {
+            final byte[] news = nativePadNews();
+            final String text = news == null ? "" : PadNews.text(new String(news, java.nio.charset.StandardCharsets.UTF_8));
+            if (!text.isEmpty()) notice.show(text, false);
+        } catch (UnsatisfiedLinkError e) {
+            padNews = false;
+        }
+    }
+
+    private final HeatNotice heatNotice = new HeatNotice();
+    private boolean heatGuard = true;  // false: a libmain without nativeHeatStage
+
+    /** The heat guard has begun to lower the picture: says so (HeatNotice), never over a menu or another sentence. */
+    private void lookAtHeat() {
+        if (!heatGuard) return;
+        try {
+            final int stage = nativeSessionActive() ? 0 : nativeHeatStage();
+            final float scale = settings.resolutionScale();  // 0: as many lines as the surface has
+            final android.util.DisplayMetrics screen = SettingsMenu.screenMetrics(this);
+            final float lines = scale > 0 ? 480 * scale : settings.displayLines() > 0 ? settings.displayLines()
+                    : Math.min(screen.widthPixels, screen.heightPixels);
+            final int lowered = HeatNotice.lowersBoth(stage, settings.fpsLimit(), lines) ? stage : 0;
+            if (heatNotice.look(lowered, !menuOpen && hasWindowFocus() && !notice.shown(), android.os.SystemClock.elapsedRealtime())) {
+                notice.show(Tr.t("The phone is getting hot: resolution and FPS are lowered for a while."), false);
+            }
+        } catch (UnsatisfiedLinkError e) {
+            heatGuard = false;
+        }
+    }
 
     /** What nativeRosterNotice told: said once each time it happens. */
     private void showRosterNotice(int notice) {
@@ -770,6 +842,7 @@ public final class GameActivity extends SDLActivity
             settings = new AppSettings(this);
             applyNativeSettings();
         }
+        lookForPads();
         applyControlSettings();
         getWindow().setSustainedPerformanceMode(sustainedMode());
         menuPoll.removeCallbacks(pollMenu);
@@ -836,6 +909,12 @@ public final class GameActivity extends SDLActivity
         super.onPause();
     }
 
+    @Override
+    protected void onStop() {
+        super.onStop();
+        MessageJob.gameLeft(this);  // a look for messages that was due during the game
+    }
+
     /** Sustained Performance as the CPU boost has it now (set at start by BASARA_CPU_BOOST). */
     private boolean appliedSustained;
     /** Read mode's game file, open for as long as this process (the game) lives. */
@@ -850,8 +929,10 @@ public final class GameActivity extends SDLActivity
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
             hideSystemBars();
-        } else if (touch != null) {
-            touch.release();  // a dialog or the shade took the screen: let go of every button
+        } else {
+            releaseKeys();
+            padQuick.reset();
+            if (touch != null) touch.release();  // a dialog or the shade took the screen: let go of every button
         }
     }
 
@@ -863,23 +944,31 @@ public final class GameActivity extends SDLActivity
     /** SDL takes the Back key as keyboard input before onBackPressed: the Back menu gets it first. */
     @Override
     public boolean dispatchKeyEvent(android.view.KeyEvent event) {
-        if (event.getKeyCode() == android.view.KeyEvent.KEYCODE_BACK) {
+        if (keyboardKey(event)) return true;
+        if (event.getKeyCode() == android.view.KeyEvent.KEYCODE_BACK && selectOfPad(event)) holdForMenu(event);
+        return padKey(event) || keyOn(event);
+    }
+
+    /** A key that Quick Save and Quick Load leave alone: the menu's, one of our own on L3 and R3, or the game's. */
+    private boolean keyOn(android.view.KeyEvent event) {
+        if (event.getKeyCode() == android.view.KeyEvent.KEYCODE_BACK && !selectOfPad(event)) {
             if (event.getAction() == android.view.KeyEvent.ACTION_UP && !event.isCanceled()) {
                 onMenu();
             }
             return true;
         }
+        final int button = GamepadButtons.standardKey(event.getKeyCode());  // L3 and R3 of a pad with numbered buttons too
         // R3 (the right stick's click): lock target while Lock Target (Experimental) is on, unless
         // the player gave it to a Classic button.
-        if (event.getKeyCode() == android.view.KeyEvent.KEYCODE_BUTTON_THUMBR && settings.lockTarget()
-                && !settings.gamepadMapInUse().contains("=rightstick")) {
+        if (button == android.view.KeyEvent.KEYCODE_BUTTON_THUMBR && settings.lockTarget()
+                && !settings.gamepadMapInUse().contains("=rightstick") && !settings.gamepadMapInUse().contains("=joy31")) {
             if (event.getAction() == android.view.KeyEvent.ACTION_UP && !event.isCanceled()) onLock();
             return true;
         }
         // L3 (the left stick's click; a Classic Controller has none): the camera zoom, unless the
         // player gave it to a Classic button in Gamepad Buttons.
-        if (event.getKeyCode() == android.view.KeyEvent.KEYCODE_BUTTON_THUMBL
-                && !settings.gamepadMapInUse().contains("=leftstick")) {
+        if (button == android.view.KeyEvent.KEYCODE_BUTTON_THUMBL
+                && !settings.gamepadMapInUse().contains("=leftstick") && !settings.gamepadMapInUse().contains("=joy30")) {
             if (event.getAction() == android.view.KeyEvent.ACTION_UP && !event.isCanceled()) onZoom();
             return true;
         }
@@ -898,6 +987,227 @@ public final class GameActivity extends SDLActivity
             return true;
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    private java.util.Map<String, java.util.List<String>> keyboardKeys = KeyboardKeys.parse("");  // applyControlSettings
+    private final java.util.Set<Integer> keysDown = new java.util.HashSet<>();  // what the game has of them
+    private final java.util.Set<String> keyboardsNamed = new java.util.HashSet<>();
+    private String keyboardToName;  // its first key was pressed, and nothing was said yet (lookAtPads)
+
+    /**
+     * The key of a real keyboard (USB, a 2.4G receiver, Bluetooth, a tablet's cover): the game's when it plays a button
+     * (KeyboardKeys), Esc our menu, and no other does anything: the runtime does things of the PC version's for F7 to F11. A
+     * remote's arrows and OK stay the D-pad and START. False: not a keyboard's, or one Android wants (volume, brightness).
+     */
+    private boolean keyboardKey(android.view.KeyEvent event) {
+        final android.view.InputDevice device = event.getDevice();
+        final int code = event.getKeyCode();
+        final boolean letters = device != null && device.getKeyboardType() == android.view.InputDevice.KEYBOARD_TYPE_ALPHABETIC;
+        // First what the game holds: a keyboard that is gone lets go of its keys without a device.
+        if (event.getAction() == android.view.KeyEvent.ACTION_UP
+                && (letGo(code) || !letters && letGo(KeyboardKeys.remoteKey(code)))) return true;
+        if (!nativeReady || menuOpen || device == null || device.isVirtual()
+                || !device.supportsSource(android.view.InputDevice.SOURCE_KEYBOARD)
+                || SDLControllerManager.isDeviceSDLJoystick(device.getId())) return false;
+        if (!letters && !device.isExternal()) return false;  // the phone's own keys
+        final boolean down = event.getAction() == android.view.KeyEvent.ACTION_DOWN;
+        if (letters && code == android.view.KeyEvent.KEYCODE_ESCAPE) {
+            if (!down && !event.isCanceled()) onMenu();
+            return true;
+        }
+        final int key = letters ? code : KeyboardKeys.remoteKey(code);
+        if (key == code && !KeyboardKeys.bound(keyboardKeys, key)) return letters && !event.isSystem();
+        if (down && event.getRepeatCount() == 0 && keysDown.add(key)) {
+            onNativeKeyDown(key);
+            if (letters && keyboardsNamed.add(device.getName())) keyboardToName = device.getName();
+        }
+        return true;
+    }
+
+    private boolean letGo(int key) {
+        if (!keysDown.remove(key)) return false;
+        onNativeKeyUp(key);
+        return true;
+    }
+
+    /** Another window has the keys now: what is held would never be let go in the game. */
+    private void releaseKeys() {
+        for (int key : keysDown) onNativeKeyUp(key);
+        keysDown.clear();
+    }
+
+    private static final long HOLD_FOR_MENU_MS = 1000;
+    private int heldBackPad = -1;  // the pad whose Back is down, -1 none
+    private final Runnable menuByHold = () -> {
+        if (heldBackPad < 0 || menuOpen || !hasWindowFocus()) return;
+        dropPadKeys();
+        // Let go for the game: the real release goes to the menu's window.
+        SDLControllerManager.onNativePadUp(heldBackPad, android.view.KeyEvent.KEYCODE_BACK);
+        heldBackPad = -1;
+        onMenu();
+    };
+
+    /**
+     * Such a pad's Back held for a second opens the menu as well: nothing else on it does. The game has no use for a held
+     * Select (the taunt is a press: 0x804B267C looks at the new presses alone), unless the player gave Back to another button.
+     */
+    private void holdForMenu(android.view.KeyEvent event) {
+        if (event.getAction() == android.view.KeyEvent.ACTION_DOWN && event.getRepeatCount() > 0) return;
+        menuPoll.removeCallbacks(menuByHold);
+        final boolean down = event.getAction() == android.view.KeyEvent.ACTION_DOWN
+                && GamepadButtons.onlySelect(settings.gamepadMapInUse(), "back");
+        heldBackPad = down ? event.getDeviceId() : -1;
+        if (down) menuPoll.postDelayed(menuByHold, HOLD_FOR_MENU_MS);
+    }
+
+    /**
+     * The Back key of a gamepad that has no other Select (cheap pads send it for that): the game's, as Select is. The phone's
+     * own Back, a remote's (no face button), and a pad's beside its Select open the menu.
+     */
+    private static boolean selectOfPad(android.view.KeyEvent event) {
+        if (!backOfPad(event)) return false;
+        final boolean[] has = event.getDevice().hasKeys(android.view.KeyEvent.KEYCODE_BUTTON_SELECT,
+                android.view.KeyEvent.KEYCODE_BUTTON_9);
+        return !has[0] && !has[1];
+    }
+
+    /** Back on a gamepad with face buttons: the button itself, not what Android makes of another one the game left. */
+    private static boolean backOfPad(android.view.KeyEvent event) {
+        final android.view.InputDevice device = event.getDevice();
+        if (device == null || device.isVirtual() || (event.getFlags() & android.view.KeyEvent.FLAG_FALLBACK) != 0
+                || !SDLControllerManager.isDeviceSDLJoystick(device.getId())) return false;
+        final boolean[] has = device.hasKeys(android.view.KeyEvent.KEYCODE_BUTTON_A, android.view.KeyEvent.KEYCODE_BUTTON_1);
+        return has[0] || has[1];
+    }
+
+    // --- gamepads: the touch controls out of the way, Quick Save and Quick Load ------------------------
+
+    private final TouchHide touchHide = new TouchHide();
+    private boolean controlsShown = true;  // what the touch controls were told last
+
+    private boolean controlsShown() {
+        return touchHide.shows(settings.touchControls(), settings.touchHide(), settings.touchPlusPad(),
+                nativeReady && nativeSessionActive());
+    }
+
+    private void showTouchControls() {
+        if (touch == null || controlsShown == controlsShown()) return;
+        if (layoutEditor != null && layoutEditor.isOpen()) return;  // its fingers go on; resumeFromMenu looks again
+        controlsShown = !controlsShown;
+        touch.setControlsVisible(controlsShown);
+    }
+
+    /** The gamepads that are there: at the start, and back on the screen. */
+    private void lookForPads() {
+        final java.util.Map<Integer, Boolean> now = new java.util.HashMap<>();
+        for (int id : android.view.InputDevice.getDeviceIds()) {
+            if (!SDLControllerManager.isDeviceSDLJoystick(id)) continue;
+            final android.view.InputDevice device = android.view.InputDevice.getDevice(id);
+            now.put(id, device != null && !device.isVirtual() && SDLControllerManager.isSurePad(device));
+        }
+        touchHide.sync(now);
+        showTouchControls();
+    }
+
+    private void padCame(int id) {
+        if (!SDLControllerManager.isDeviceSDLJoystick(id)) return;
+        final android.view.InputDevice device = android.view.InputDevice.getDevice(id);
+        touchHide.added(id, device != null && !device.isVirtual() && SDLControllerManager.isSurePad(device));
+        showTouchControls();
+    }
+
+    private void padWent(int id) {
+        touchHide.removed(id);
+        showTouchControls();
+        padQuick.removed(id);
+        if (id != heldBackPad) return;
+        menuPoll.removeCallbacks(menuByHold);  // gone with its Back held: that opens no menu
+        heldBackPad = -1;
+    }
+
+    /** A gamepad's key: the touch controls go, and Quick Save or Quick Load may keep it (true). */
+    private boolean padKey(android.view.KeyEvent event) {
+        final int code = event.getKeyCode();
+        final boolean back = code == android.view.KeyEvent.KEYCODE_BACK, button = android.view.KeyEvent.isGamepadButton(code);
+        if (!button && !(back && backOfPad(event))
+                && (code < android.view.KeyEvent.KEYCODE_DPAD_UP || code > android.view.KeyEvent.KEYCODE_DPAD_RIGHT)) return false;
+        final int id = event.getDeviceId();
+        if (!SDLControllerManager.isDeviceSDLJoystick(id) && !fromLoosePad(event)) return false;
+        final boolean down = event.getAction() == android.view.KeyEvent.ACTION_DOWN, again = event.getRepeatCount() > 0;
+        if (down && !again && (button || event.getDevice() == null || SDLControllerManager.isUsablePad(event.getDevice()))) {
+            touchHide.button(id);
+            showTouchControls();
+        }
+        if (menuOpen || !nativeReady) return false;  // the layout editor is in this window too
+        return padQuick.key(id, GamepadButtons.keySource(code), GamepadButtons.keySource(GamepadButtons.standardKey(code)),
+                down, again, event.isCanceled(), event);
+    }
+
+    private final float[] padAxes = new float[TouchHide.AXES.length];
+
+    /** The sticks, triggers and hat of a gamepad: likewise. The game gets them in any case. */
+    private void padMoved(android.view.MotionEvent event) {
+        for (int i = 0; i < padAxes.length; ++i) padAxes[i] = event.getAxisValue(TouchHide.AXES[i]);
+        final int id = event.getDeviceId();
+        if (touchHide.axes(id, padAxes)) showTouchControls();
+        if (menuOpen || !nativeReady) return;
+        for (String button : PadQuick.AXES) {
+            if (padQuick.wants(button)) padQuick.axis(id, button, axisOf(event, button));
+        }
+    }
+
+    private static float axisOf(android.view.MotionEvent event, String button) {
+        switch (button) {
+            case "lefttrigger": return Math.max(event.getAxisValue(android.view.MotionEvent.AXIS_LTRIGGER),
+                    event.getAxisValue(android.view.MotionEvent.AXIS_BRAKE));
+            case "righttrigger": return Math.max(event.getAxisValue(android.view.MotionEvent.AXIS_RTRIGGER),
+                    event.getAxisValue(android.view.MotionEvent.AXIS_GAS));
+            case "dpup": return -event.getAxisValue(android.view.MotionEvent.AXIS_HAT_Y);
+            case "dpdown": return event.getAxisValue(android.view.MotionEvent.AXIS_HAT_Y);
+            case "dpleft": return -event.getAxisValue(android.view.MotionEvent.AXIS_HAT_X);
+            default: return event.getAxisValue(android.view.MotionEvent.AXIS_HAT_X);
+        }
+    }
+
+    /** SELECT let go alone goes to the game this long: it reads the buttons once a frame, in a slow scene every 50 ms. */
+    private static final long SELECT_MS = 60;
+    private final PadQuick padQuick = new PadQuick(new PadQuick.Host() {
+        @Override public void save() { quickSave(); }
+
+        @Override public boolean canLoad() { return quickCanLoad(); }
+
+        @Override public void startHold() {
+            notice.show(Tr.t("Keep holding to load the quick save…"), false, GameNotice.SHORT_MS);
+            menuPoll.postDelayed(quickHeld, PadQuick.HOLD_MS);
+        }
+
+        // The sentence stays its two seconds: whoever only tapped the buttons has to read it.
+        @Override public void stopHold() { menuPoll.removeCallbacks(quickHeld); }
+
+        @Override public void load() {
+            notice.hide();
+            quickLoad();
+        }
+
+        @Override public void select(Object press) {
+            final android.view.KeyEvent down = (android.view.KeyEvent) press;
+            keyOn(down);
+            menuPoll.postDelayed(() -> keyOn(android.view.KeyEvent.changeAction(down, android.view.KeyEvent.ACTION_UP)), SELECT_MS);
+        }
+
+        @Override public void combined(int device) {
+            if (device != heldBackPad) return;
+            menuPoll.removeCallbacks(menuByHold);
+            heldBackPad = -1;
+        }
+    });
+
+    private final Runnable quickHeld = padQuick::timeUp;
+
+    private void dropPadKeys() { padQuick.reset(); }
+
+    private void applyPadSettings() {
+        padQuick.set(settings.quickSave(), settings.quickLoad(), GamepadButtons.parse(settings.gamepadMapInUse()));
     }
 
     // A PlayStation pad's touchpad (DualShock 4, DualSense): Android reports its click as a mouse click at the
@@ -931,6 +1241,8 @@ public final class GameActivity extends SDLActivity
                 && event.getActionMasked() != android.view.MotionEvent.ACTION_CANCEL;
         if (pressed && touchpadStartPad < 0) {
             touchpadStartPad = pad;
+            touchHide.button(pad);
+            showTouchControls();
             SDLControllerManager.onNativePadDown(pad, android.view.KeyEvent.KEYCODE_BUTTON_START);
         } else if (!pressed && touchpadStartPad >= 0) {
             SDLControllerManager.onNativePadUp(touchpadStartPad, android.view.KeyEvent.KEYCODE_BUTTON_START);
@@ -942,16 +1254,28 @@ public final class GameActivity extends SDLActivity
     @Override
     public boolean dispatchTouchEvent(android.view.MotionEvent event) {
         if (padTouchpad(event)) return true;
-        return super.dispatchTouchEvent(event);
+        final boolean taken = super.dispatchTouchEvent(event);
+        final int action = event.getActionMasked();
+        if (action == android.view.MotionEvent.ACTION_DOWN || action == android.view.MotionEvent.ACTION_POINTER_DOWN) {
+            // After the touch itself, which found no buttons there and presses none.
+            touchHide.touched();
+            if (touch != null && !controlsShown && controlsShown()) {
+                controlsShown = true;
+                touch.showAgain();
+            }
+        }
+        return taken;
     }
 
     /** The sticks, triggers and hat of a pad SDL never made a joystick: to the stand-in gamepad (toLoosePad). */
     @Override
     public boolean dispatchGenericMotionEvent(android.view.MotionEvent event) {
         if (padTouchpad(event)) return true;
-        if (event.isFromSource(android.view.InputDevice.SOURCE_JOYSTICK)
+        final boolean moved = event.isFromSource(android.view.InputDevice.SOURCE_JOYSTICK)
                 && event.getActionMasked() == android.view.MotionEvent.ACTION_MOVE
-                && !SDLControllerManager.isDeviceSDLJoystick(event.getDeviceId())) {
+                && !SDLControllerManager.isPretender(event.getDevice());
+        if (moved) padMoved(event);
+        if (moved && !SDLControllerManager.isDeviceSDLJoystick(event.getDeviceId())) {
             if (toLoosePad(event)) {
                 SDLControllerManager.looseAxes(
                         event.getAxisValue(android.view.MotionEvent.AXIS_X),
@@ -979,7 +1303,8 @@ public final class GameActivity extends SDLActivity
         final int source = event.getSource();
         return ((source & android.view.InputDevice.SOURCE_GAMEPAD) == android.view.InputDevice.SOURCE_GAMEPAD
                 || (source & android.view.InputDevice.SOURCE_JOYSTICK) == android.view.InputDevice.SOURCE_JOYSTICK)
-                && !SDLControllerManager.isDeviceSDLJoystick(event.getDeviceId());
+                && !SDLControllerManager.isDeviceSDLJoystick(event.getDeviceId())
+                && !SDLControllerManager.isPretender(event.getDevice());  // a mouse's receiver is no pad at all
     }
 
     /**
@@ -1005,17 +1330,16 @@ public final class GameActivity extends SDLActivity
     private final android.hardware.input.InputManager.InputDeviceListener loosePadListener =
             new android.hardware.input.InputManager.InputDeviceListener() {
                 @Override
-                public void onInputDeviceAdded(int deviceId) {
-                }
+                public void onInputDeviceAdded(int deviceId) { padCame(deviceId); }
 
                 @Override
                 public void onInputDeviceRemoved(int deviceId) {
                     SDLControllerManager.looseDeviceRemoved(deviceId);
+                    padWent(deviceId);
                 }
 
                 @Override
-                public void onInputDeviceChanged(int deviceId) {
-                }
+                public void onInputDeviceChanged(int deviceId) { padCame(deviceId); }
             };
 
     /**
@@ -1042,6 +1366,7 @@ public final class GameActivity extends SDLActivity
         super.onNewIntent(intent);
         if (LauncherActivity.fromRecompLauncher(intent)) recompLauncher = true;
         // The start screen's Co-op (Wi-Fi) with a game already running: its window over that game.
+        if (intent.getBooleanExtra(LauncherActivity.EXTRA_COOP, false)) coopWish = CoopRules.wish(intent.getStringExtra(LauncherActivity.EXTRA_COOP_ROOM));
         if (intent.getBooleanExtra(LauncherActivity.EXTRA_COOP, false)) coopHandler.postDelayed(this::openCoop, 800);
     }
 
@@ -1070,7 +1395,7 @@ public final class GameActivity extends SDLActivity
             }
         }
         new Sheet(this, Tr.t("Restart"), text.toString())
-                .action(Tr.t("Restart"), null, true, false, this::restartGame)
+                .action(Tr.t("Restart"), null, true, true, this::restartGame)
                 .action(Tr.t("Cancel"), null, false, false, cancelled)
                 .onCancel(cancelled)
                 .show();
@@ -1079,7 +1404,7 @@ public final class GameActivity extends SDLActivity
     /** "Quit": asked first, like Restart, since progress since the last save goes. */
     private void confirmQuit() {
         new Sheet(this, Tr.t("Quit"), Tr.t("Quit the game? Progress since your last save is lost."))
-                .action(Tr.t("Quit"), null, true, false, this::quitApp)
+                .action(Tr.t("Quit"), null, true, true, this::quitApp)
                 .action(Tr.t("Cancel"), null, false, false, null)
                 .show();
     }
@@ -1139,9 +1464,8 @@ public final class GameActivity extends SDLActivity
 
     /** A filled slot's time, scene (and a note when another patch made it), or null when it is empty. */
     private String stateSlotInfo(int slot) {
-        final java.io.File dir = stateDir();
-        final java.io.File json = new java.io.File(dir, "slot" + slot + ".json");
-        if (!json.isFile() || !new java.io.File(dir, "slot" + slot + ".sbs").isFile()) return null;
+        final java.io.File json = quick.file(slot, ".json");
+        if (!json.isFile() || !quick.file(slot, ".sbs").isFile()) return null;
         try {
             final byte[] bytes = java.nio.file.Files.readAllBytes(json.toPath());
             final org.json.JSONObject o = new org.json.JSONObject(new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
@@ -1227,6 +1551,10 @@ public final class GameActivity extends SDLActivity
                     new Runnable[] {() -> saveStateSlot(slot, info, rows), () -> loadStateSlot(slot, info, rows),
                             () -> renameStateSlot(slot, rows)});
         }
+        final String info = stateSlotInfo(QuickState.QUICK);
+        if (info == null && !touchHide.any()) return;  // nobody here has a gamepad
+        rows.actionRow(Tr.t("Quick Save"), info != null ? info : Tr.t("Empty"), info != null ? Tr.t("Load") : null,
+                () -> loadStateSlot(QuickState.QUICK, info, rows));
     }
 
     /** No name asked (✎ gives one): an empty slot saves at once, a used one asks first. The name stays. */
@@ -1242,7 +1570,7 @@ public final class GameActivity extends SDLActivity
     }
 
     private void loadStateSlot(int slot, String info, SettingsMenu rows) {
-        new Sheet(this, Tr.t("Load slot") + " " + slot + "?", info)
+        new Sheet(this, slot == QuickState.QUICK ? Tr.t("Load the quick save?") : Tr.t("Load slot") + " " + slot + "?", info)
                 .paragraph(Tr.t("The game goes back to that moment. Progress since then is lost unless "
                         + "you save in the game first."))
                 .action(Tr.t("Load"), null, true, false, () -> startStateOp(2, slot, rows))
@@ -1274,50 +1602,92 @@ public final class GameActivity extends SDLActivity
     /** Asks the game for it, closes the menu (it is done at the game's next frame) and waits for the answer. */
     private void startStateOp(int op, int slot, SettingsMenu rows) {
         if (!nativeReady) return;
-        boolean accepted;
-        try {
-            accepted = nativeStateRequest(op, slot);
-        } catch (UnsatisfiedLinkError e) {
-            Log.e(TAG, "save state bridge missing from libmain.so", e);
-            return;
-        }
-        if (!accepted) {
-            Toast.makeText(this, Tr.t("Another save or load is still running."), Toast.LENGTH_SHORT).show();
+        final String problem = requestState(op, slot);
+        if (problem != null) {
+            Toast.makeText(this, problem, Toast.LENGTH_SHORT).show();
             return;
         }
         if (rows.resumeGame != null) rows.resumeGame.run();
         // A load shows itself (the game is there at once): only a save, and a load that could not run, say so.
         if (op == 1) Toast.makeText(this, Tr.t("Saving state to slot") + " " + slot + "…", Toast.LENGTH_SHORT).show();
-        pollState(op, 0);
+        pollState(op, slot, 0);
+    }
+
+    /** The slots' files, and Quick Save's among them (one for the process: the game reads and writes them on its own). */
+    private static QuickState quick;
+    private static boolean stateRunning;  // asked for, and not answered yet
+
+    /** Asks the game to save (1) or load (2) a slot, or QuickState.QUICK. Null: it does, pollState has the answer; else why not. */
+    private String requestState(int op, int slot) {
+        if (stateRunning) return Tr.t("Another save or load is still running.");
+        final boolean viaSlot = slot == QuickState.QUICK;
+        if (viaSlot ? !quick.begin(op) : !quick.free(slot)) return op == 1 ? Tr.t("Save state failed:") + " SB3Utage/States" : Tr.t("The state can't be loaded.");
+        boolean accepted = false;
+        try {
+            accepted = nativeStateRequest(op, viaSlot ? QuickState.SLOT : slot);
+        } catch (UnsatisfiedLinkError e) {
+            Log.e(TAG, "save state bridge missing from libmain.so", e);
+        }
+        stateRunning = accepted;
+        if (accepted) return null;
+        if (viaSlot) quick.end(false);
+        return Tr.t("Another save or load is still running.");
+    }
+
+    /** SELECT + R1. Its answers are short and leave the game in sight. */
+    private void quickSave() {
+        final String problem = nativeSessionActive() ? Tr.t("Quick save and quick load are off in co-op.") : requestState(1, QuickState.QUICK);
+        if (problem == null) pollState(1, QuickState.QUICK, 0);
+        else notice.show(problem, false, GameNotice.SHORT_MS);
+    }
+
+    private boolean quickCanLoad() {
+        final String problem = nativeSessionActive() ? Tr.t("Quick save and quick load are off in co-op.")
+                : stateRunning ? Tr.t("Another save or load is still running.")
+                : !quick.filled() ? Tr.t("No quick save yet.") : null;
+        if (problem != null) notice.show(problem, false, GameNotice.SHORT_MS);
+        return problem == null;
+    }
+
+    private void quickLoad() {
+        final String problem = requestState(2, QuickState.QUICK);
+        if (problem == null) pollState(2, QuickState.QUICK, 0);
+        else notice.show(problem, false, GameNotice.SHORT_MS);
     }
 
     /** Why a state was not loaded: too long for a toast. */
     private final GameNotice notice = new GameNotice(this);
 
-    private void pollState(int op, int tries) {
+    private void pollState(int op, int slot, int tries) {
         menuPoll.postDelayed(() -> {
             String result = "";
             try {
                 result = nativeStateResult();
             } catch (UnsatisfiedLinkError ignored) {
             }
-            if (result == null || result.isEmpty()) {
-                if (tries < 200) pollState(op, tries + 1);  // 40 s
+            // As long as it takes: the game may stand still (a menu, the app away). "busy" was another request's answer.
+            if (result == null || result.isEmpty() || result.startsWith("busy|")) {
+                pollState(op, slot, tries + 1);
                 return;
             }
+            stateRunning = false;
             final String[] part = result.split("\\|", 4);
             final String kind = part[0];
-            final String slot = part.length > 1 ? part[1] : "";
             final String detail = part.length > 2 ? part[2] : "";
+            final boolean viaSlot = slot == QuickState.QUICK, kept = !viaSlot || quick.end(kind.equals("saved"));
             String text;
             switch (kind) {
                 case "saved":
+                    if (viaSlot) {
+                        notice.show(kept ? Tr.t("Quick save done.") : Tr.t("Save state failed:") + " SB3Utage/States", false,
+                                GameNotice.SHORT_MS);
+                        return;
+                    }
                     text = Tr.t("State saved to slot") + " " + slot + " (" + detail + ")";
                     break;
                 case "loaded": return;
                 case "nosave": text = Tr.t("Can't save right now (loading, a movie or the game is saving). Try again in a moment."); break;
                 case "noload": text = Tr.t("Can't load here right now. Try again in a battle, a menu or the title screen."); break;
-                case "busy": text = Tr.t("Another save or load is still running."); break;
                 default:
                     if (op != 1) {
                         notice.show(StateMessage.loadRefused(detail, part.length > 3 ? part[3] : "", this::modName));
@@ -1326,8 +1696,9 @@ public final class GameActivity extends SDLActivity
                     text = Tr.t("Save state failed:") + " " + detail;
                     break;
             }
-            Toast.makeText(this, text, Toast.LENGTH_LONG).show();
-        }, 200);
+            if (viaSlot) notice.show(text, false);
+            else Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+        }, tries < 200 ? 200 : 1000);
     }
 
     /** A mod's shown name: the installed one's, else the Mod Library's as last read, else its id. */
@@ -1377,9 +1748,9 @@ public final class GameActivity extends SDLActivity
         for (int i = 0; i < qualities.length; ++i) {
             qualities[i] = GameRecorder.QUALITIES[i][0] + "p · " + GameRecorder.QUALITIES[i][1] + " FPS";
         }
-        rows.choiceRow(Tr.t("Recording Quality"), Tr.t("Record (at the bottom of this menu) saves the game's own "
-                        + "picture and sound to Movies/SB3Utage, without the touch buttons. 60 FPS and 1080p "
-                        + "make bigger files."),
+        rows.choiceRow(Tr.t("Recording Quality"), Tr.t("Record saves the game's picture and sound, without the touch "
+                + "buttons. It is at the bottom of this menu; the files go to Movies/SB3Utage. 60 FPS and 1080p make "
+                + "bigger files."),
                 qualities, settings.recordQuality(), true, which -> settings.setRecordQuality(which));
         rows.recordingAudioRow();
         rows.heading(Tr.t("Updates"));
@@ -1520,6 +1891,7 @@ public final class GameActivity extends SDLActivity
     }
 
     private boolean coopOpening;
+    private String coopWish = "";  // the room chosen on the start screen (LauncherActivity.EXTRA_COOP_ROOM), for the window once it opens
 
     /**
      * The window pauses the game, and both phones are compared by the files the game has loaded: opened while the
@@ -1537,10 +1909,14 @@ public final class GameActivity extends SDLActivity
             return;
         }
         coopOpening = false;
-        if (menuOpen && waited >= 400) return;  // the player opened the menu meanwhile
+        if (menuOpen && waited >= 400) {  // the player opened the menu meanwhile
+            coopWish = "";
+            return;
+        }
         menuOpen = true;
         setMenuPause(true);
-        CoopWindow.show(this, this::resumeFromMenu);
+        CoopWindow.show(this, this::resumeFromMenu, coopWish);
+        coopWish = "";
     }
 
     /** "Leave Co-op": the other phone is told, the host keeps the co-op progress, then the game starts again on its own. */
@@ -1631,13 +2007,21 @@ public final class GameActivity extends SDLActivity
     }
 
     private void applyControlSettings() {
-        touch.setControlsVisible(settings.touchControls());
+        keyboardKeys = KeyboardKeys.parse(settings.keyboardKeys());
+        applyPadSettings();
+        controlsShown = controlsShown();
+        touch.setControlsVisible(controlsShown);
         touch.setHaptics(settings.haptics());
         touch.setTouchCamera(settings.touchCamera());
         touch.setSymbols(settings.touchSymbols());  // Default draws the Modern look (PR #3)
         touch.setInvertCamera(settings.invertCamera());
         touch.setCameraSensitivity(settings.touchCameraSensitivity());
         touch.setSwapCircleCross(settings.touchSwapCircleCross());
+        touch.setNames(settings.touchNames());
+        touch.setNamesHint(settings.touchNameHints() < 3 ? () -> {
+            settings.addTouchNameHint();
+            if (settings.touchNameHints() >= 3) touch.setNamesHint(null);
+        } : null);
         touch.setLockShown(settings.lockTarget());
         if (!settings.lockTarget() && lockOn) onLock();  // turned off in the settings while locked
         // Live: a new skin, or pictures changed in its folder meanwhile, are decoded off the UI thread.
@@ -1725,8 +2109,14 @@ public final class GameActivity extends SDLActivity
             Log.e(TAG, "gamepad map bridge missing from libmain.so", e);
         }
         try {
+            nativeSetKeyboardKeys(KeyboardKeys.live(settings.keyboardKeys()));
+        } catch (UnsatisfiedLinkError e) {
+            Log.e(TAG, "keyboard bridge missing from libmain.so", e);
+        }
+        try {
             nativeApplyLiveSettings(settings.fsr(), settings.frameskipCode());
             nativeSetRenderFrameskip(settings.renderFrameskip());
+            if (CoopSettings.TWO_PLAYER_60) nativeSetTwoPlayer60(settings.twoPlayer60());
             // Only a change: the start's own choice (or env.txt's BASARA_CPU_BOOST) stays otherwise.
             if (sustainedMode() != appliedSustained) {
                 appliedSustained = sustainedMode();
@@ -1739,7 +2129,7 @@ public final class GameActivity extends SDLActivity
     }
 
     /** A change in the in-game settings: everything that applies while playing, at once. */
-    private void applyLiveSettings() {
+    void applyLiveSettings() {
         settings = new AppSettings(this);
         applyNativeSettings();
         applyOrientation();
@@ -1790,6 +2180,7 @@ public final class GameActivity extends SDLActivity
             layoutEditor.save();  // Back while editing: keep what was arranged
             return;
         }
+        padQuick.reset();
         touch.release();
         final boolean inSession = nativeReady && nativeSessionActive();
         // The game stands still while the menu is open (no backup save: it isn't leaving the screen).
@@ -1826,7 +2217,7 @@ public final class GameActivity extends SDLActivity
     public void onZoom() {
         if (nativeReady && nativeSessionActive()) {
             // The view is part of what both phones compute: it is the host's from the start of the session.
-            Toast.makeText(this, Tr.t("Co-op: the camera distance is the host's, set before the session starts."),
+            Toast.makeText(this, Tr.t("Co-op: the camera distance is player 1's, set before the session starts."),
                     Toast.LENGTH_SHORT).show();
             return;
         }
@@ -1862,6 +2253,7 @@ public final class GameActivity extends SDLActivity
         private final boolean iconTabs = getResources().getConfiguration().orientation
                 == android.content.res.Configuration.ORIENTATION_PORTRAIT;
         private final boolean inSession;
+        private android.widget.TextView title;  // null: there is no title bar
         private android.widget.TextView note;
         private android.widget.TextView restartButton;
         private android.graphics.drawable.Drawable restartLook;
@@ -1872,7 +2264,7 @@ public final class GameActivity extends SDLActivity
             if (note == null || restartButton == null) return;
             final java.util.Map<String, String> pending = SettingsMenu.pendingRestarts();
             if (pending.isEmpty()) {
-                note.setText(Tr.t("Changes are saved as you make them. ⟳ Restart = applies after Restart."));
+                note.setText(Tr.t("Saved automatically"));  // the cards that need Restart say so themselves
                 note.setTextColor(Ui.MUTED);
                 note.setBackground(null);
                 note.setPadding(0, 0, 0, 0);
@@ -1897,12 +2289,20 @@ public final class GameActivity extends SDLActivity
             window.setBackground(Ui.box(a, Ui.WINDOW, Ui.BORDER, Ui.RADIUS_WINDOW));
             window.setClipToOutline(true);
             window.setElevation(dp(12));
-            window.addView(Ui.titleBar(a, Tr.t("Settings"), "SB3Utage"), Ui.matchWidth(0));
+            // A phone held sideways is short: no title there, so that every section is in sight and more settings are.
+            // Upright, where the sections are icons only, the title names the open one (select).
+            final android.util.DisplayMetrics screen = getResources().getDisplayMetrics();
+            final boolean low = screen.heightPixels < dp(480);
+            if (!low) {
+                final android.widget.LinearLayout bar = Ui.titleBar(a, Tr.t("Settings"), "SB3Utage");
+                title = (android.widget.TextView) bar.getChildAt(1);
+                window.addView(bar, Ui.matchWidth(0));
+            }
 
             // The sections down the left (icon and name), their settings as cards on the right.
             final android.widget.LinearLayout body = new android.widget.LinearLayout(a);
             body.setOrientation(android.widget.LinearLayout.HORIZONTAL);
-            body.setPadding(dp(12), 0, dp(12), 0);
+            body.setPadding(dp(12), low ? dp(10) : 0, dp(12), 0);
             window.addView(body, new android.widget.LinearLayout.LayoutParams(
                     android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -1936,11 +2336,11 @@ public final class GameActivity extends SDLActivity
             root.addView(rowsScroll, new android.widget.LinearLayout.LayoutParams(
                     android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-            // The footer: what the "⟳ Restart" tag means, or (once one changed) the settings that wait
-            // for Restart in amber; then the actions with Resume last (the bright one).
+            // The footer: that nothing needs saving, or (once one changed) the settings that wait for
+            // Restart in amber; then the actions with Resume last (the bright one).
             final android.widget.LinearLayout footer = new android.widget.LinearLayout(a);
             footer.setGravity(android.view.Gravity.CENTER_VERTICAL);
-            footer.setPadding(dp(18), dp(10), dp(14), dp(12));
+            footer.setPadding(dp(18), dp(low ? 7 : 10), dp(14), dp(low ? 8 : 12));
             note = Ui.text(a, "", 11, Ui.MUTED);
             note.setMaxLines(2);
             note.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -1960,7 +2360,7 @@ public final class GameActivity extends SDLActivity
                 // Co-op: Restart would drop the other player without a word; Leave Co-op tells them first.
                 actions.add(action(Tr.t("Leave Co-op"), false, v -> new Sheet(GameActivity.this, Tr.t("Leave co-op?"),
                         Tr.t("The other player's session ends too. The progress is kept in player 1's save."))
-                        .action(Tr.t("Leave Co-op"), null, true, false, () -> {
+                        .action(Tr.t("Leave Co-op"), null, true, true, () -> {
                             close();
                             leaveSession();
                         })
@@ -2007,7 +2407,7 @@ public final class GameActivity extends SDLActivity
             menu.resumeGame = this::close;  // Settings > Textures: Save On-Screen Textures, Reload Textures
             // A new language: the window is made again around the same tab (the game stays paused).
             menu.languageChanged = () -> tabs.post(this::remake);
-            // Touch Skin > Make or edit your own: straight into the layout editor.
+            // Button Skin > Make or edit your own: straight into the layout editor.
             menu.layoutEditor = () -> {
                 close();
                 startLayoutEdit();
@@ -2022,15 +2422,14 @@ public final class GameActivity extends SDLActivity
             // The game shows dimmed around the window, as DefJam's panel (most of the screen's height).
             final android.widget.FrameLayout backdrop = new android.widget.FrameLayout(a);
             backdrop.setBackgroundColor(android.graphics.Color.argb(166, 0, 0, 0));
-            final android.util.DisplayMetrics screen = getResources().getDisplayMetrics();
             final int width = Math.min(dp(920), Math.round(screen.widthPixels * 0.9f));  // the section list and the cards side by side
-            final int height = Math.round(screen.heightPixels * 0.92f);
+            final int height = Math.round(screen.heightPixels * (low ? 0.95f : 0.92f));
             backdrop.addView(window, new android.widget.FrameLayout.LayoutParams(width, height,
                     android.view.Gravity.CENTER));
             backdrop.setOnClickListener(v -> close());  // a tap beside the window resumes, as DefJam's
             window.setClickable(true);
 
-            dialog = new android.app.Dialog(a, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen);
+            dialog = new PadDialog(a, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen);
             dialog.setContentView(backdrop);
             final android.view.Window w = dialog.getWindow();
             if (w != null) {
@@ -2093,6 +2492,7 @@ public final class GameActivity extends SDLActivity
         private void select(int section) {
             menu.show(section);
             rowsScroll.scrollTo(0, 0);
+            if (title != null) title.setText(iconTabs ? SettingsMenu.name(section) : Tr.t("Settings"));
             tabs.removeAllViews();
             for (int id : sections) {
                 final boolean open = id == section, enabled = !SettingsMenu.disabled(id);
@@ -2147,6 +2547,7 @@ public final class GameActivity extends SDLActivity
     private void resumeFromMenu() {
         menuOpen = false;
         setMenuPause(false);
+        showTouchControls();
     }
 
     private android.view.View line() {

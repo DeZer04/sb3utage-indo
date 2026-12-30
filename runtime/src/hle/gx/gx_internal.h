@@ -235,6 +235,13 @@ struct HleGxState {
     // this state (gx_dl.cpp's applied-state mirror) use it to detect that a
     // republish would be a no-op.
     uint32_t vtxStateGeneration = 0;
+    // The same news in detail, a bit for each vtxAttrFmt row and one for the descriptors: which parts of
+    // the layout hash are old, and in which parts gx_dl.cpp's applied-state mirror may differ from this
+    // state. A clear bit means equal. Whoever overwrites the state wholesale marks what was written.
+    static constexpr uint32_t kVtxRowDesc = 1u << 8;
+    static constexpr uint32_t kVtxRowsAll = 0x1FFu;
+    uint32_t vtxRowsHashOld = kVtxRowsAll;
+    uint32_t vtxRowsMirrorOld = kVtxRowsAll;
     struct VtxArray {
         uint32_t base = 0;
         uint32_t stride = 0;
@@ -264,9 +271,14 @@ struct HleGxState {
     uint32_t rawPacketGeneration = 0;
 
     void ResetVertex();
-    void InvalidateVtxLayoutHash() noexcept {
+    void MarkVtxRows(uint32_t rows) noexcept {
+        vtxRowsHashOld |= rows;
+        vtxRowsMirrorOld |= rows;
+    }
+    void InvalidateVtxLayoutHash(uint32_t rows = kVtxRowsAll) noexcept {
         vtxLayoutHashDirty = true;
         ++vtxStateGeneration;
+        MarkVtxRows(rows);
     }
     GXAttr NextEnabledAttr(int startAttr);
     int GetExpectedCompCount(GXAttr attr, const VtxAttrFmt& fmt);

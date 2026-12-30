@@ -76,17 +76,19 @@ void GameFunction(CpuContext* c) {
     g_reads += 20;
     c->gpr[3] = MadeUp(0x90000000u + 4u * g_calls);
 }
+void (*(*g_functionAt)(uint32_t))(CpuContext*) = nullptr;  // item.cpp: the function that stands for an address of the game
 const RawDispatchRecord* TranslatedFunctionRegistry::FindRawByAddressPtrSlow(uint32_t address) {
     static std::map<uint32_t, RawDispatchRecord> s_all;
     const auto [it, fresh] = s_all.try_emplace(address);
-    if (fresh) it->second = {address, &GameFunction, 0, true};
+    if (fresh) it->second = {address, g_functionAt != nullptr ? g_functionAt(address) : &GameFunction, 0, true};
     return &it->second;
 }
 const TranslatedFunctionInfo* TranslatedFunctionRegistry::FindByAddressPtrSlow(uint32_t) { return nullptr; }
 void TranslatedFunctionRegistry::Finalize() { lookupPublished_.store(true); }  // every address answers from here on
+void Copier(CpuContext* c, uint32_t address) { (g_functionAt != nullptr ? g_functionAt(address) : &GameFunction)(c); }
 extern "C" { void func_800D0ED8(CpuContext* c) { GameFunction(c); } void func_80728A00(CpuContext* c) { GameFunction(c); }
-void func_80108A20(CpuContext* c) { GameFunction(c); } void func_80108AEC(CpuContext* c) { GameFunction(c); }
-void func_80108C94(CpuContext* c) { GameFunction(c); } void func_80108F9C(CpuContext* c) { GameFunction(c); } }
+void func_80108A20(CpuContext* c) { Copier(c, 0x80108A20u); } void func_80108AEC(CpuContext* c) { Copier(c, 0x80108AECu); }
+void func_80108C94(CpuContext* c) { Copier(c, 0x80108C94u); } void func_80108F9C(CpuContext* c) { Copier(c, 0x80108F9Cu); } }
 CpuContext g_cpu;
 CpuContext& GetPersistentCpuContext() { return g_cpu; }
 
@@ -171,6 +173,16 @@ void Enter(const Scene& s) {
     g_ownUiOn = g_statusOn = g_ownNamesActive = s.pick[0] >= 0 || s.pick[1] >= 0;
     g_nameHooks = s.chars > 0; g_inStatus = false; g_rosterObjects[0] = {}; g_rosterObjects[1] = {};
     PutLow(kMediatorPtr, kMed); PutLow(kSavePtr, kSaveAt); PutLow(0x808F34B8u, 0x90280000u); PutLow(0x808F34A0u, 0x90290000u);
+}
+bool g_mayDiffer = true, g_session = false;  // no session; a session of 1.1.0s: both true; one with a 1.0.9: false, true
+bool NetplayCompat::CourseMayDiffer() { return g_mayDiffer; }
+bool NetplaySession::Active() { return g_session; }
+// World with every kind of session and of character: with an own item and without
+void World(const Scene& s, uint32_t mode);
+void AnyWorld(const Scene& s, uint32_t mode) {
+    g_mayDiffer = g_seed % 5u != 0; g_session = g_seed % 5u < 2u;
+    for (auto& c : g_chars) c.moves.hasItem = g_seed % 3u != 0;
+    World(s, mode);
 }
 void World(const Scene& s, uint32_t mode) {  // the words the source asks for first are as the game has them
     if (s.chars == 0 && (g_seed & 1u)) return;  // also with a mediator that says anything
@@ -272,7 +284,8 @@ int main(int argc, char** argv) {
 #define F(name) {#name, &name}
     const std::vector<std::pair<const char*, Fn>> natives = {F(UtageRosterBeforeSave_HLE), F(UtageRosterCellToId_HLE), F(UtageRosterDefaultAlly_HLE), F(UtageRosterDramaRequest_HLE), F(UtageRosterEffectBudget_HLE),
         F(UtageRosterFlagClear_HLE), F(UtageRosterFlagGet_HLE), F(UtageRosterFlagSet_HLE), F(UtageRosterGetEquipment_HLE), F(UtageRosterGetPlayer_HLE), F(UtageRosterGetResource_HLE), F(UtageRosterGetTenka_HLE),
-        F(UtageRosterGetVersus_HLE), F(UtageRosterMessageSet_HLE), F(UtageRosterPl016PreviewWeapon_HLE), F(UtageRosterPlaySe_HLE), F(UtageRosterResourceKey_HLE), F(UtageRosterSelectable_HLE), F(UtageRosterSetEquipment_HLE),
+        F(UtageRosterGetVersus_HLE), F(UtageRosterItemAdd_HLE), F(UtageRosterItemCount_HLE), F(UtageRosterItemLeft_HLE), F(UtageRosterItemPicture_HLE), F(UtageRosterItemStatus_HLE), F(UtageRosterItemWear_HLE),
+        F(UtageRosterMessageSet_HLE), F(UtageRosterPl016PreviewWeapon_HLE), F(UtageRosterPlaySe_HLE), F(UtageRosterResourceKey_HLE), F(UtageRosterSelectable_HLE), F(UtageRosterSetEquipment_HLE),
         F(UtageRosterSetPlayer_HLE), F(UtageRosterSetTenka_HLE), F(UtageRosterSetVersus_HLE), F(UtageRosterSkillTable_HLE), F(UtageRosterTalkFirstPage_HLE), F(GetResourceVirtualHook), {"NewInstanceHook", &NewInstanceHook<16>}};
 #undef F
     // the names the game makes from a number; %1 = as three digits, and what the source does with them
@@ -298,13 +311,13 @@ int main(int argc, char** argv) {
             g_number = v; g_seed = v * 7u + 1u;
             const int i = static_cast<int>(v);
             const std::string in = s.name;
-            const auto one = [&](const char* name, auto&& call) { for (uint32_t mode = 0; mode < 5; ++mode) { ++g_seed; Try(name, in + ", mode " + std::to_string(mode), [&] { World(s, mode); Registers(33, 0x800D0F00u); call(); }); } };
+            const auto one = [&](const char* name, auto&& call) { for (uint32_t mode = 0; mode < 5; ++mode) { ++g_seed; Try(name, in + ", mode " + std::to_string(mode), [&] { AnyWorld(s, mode); Registers(33, 0x800D0F00u); call(); }); } };
             // the ones that take a number
             one("VanillaAlive", [&] { if (VanillaAlive(i) && (i < 0 || i >= kBaseCount)) Fail("VanillaAlive says yes to a number that is no general"); });
             one("MissionHas", [&] { if (MissionHas(i) && (i < 0 || i >= kBaseCount)) Fail("MissionHas says yes to a number that is no general"); });
             one("IsVanillaActor", [&] { IsVanillaActor(i, 0x90400000u); });
             one("DiscArmy", [&] { DiscArmy(i); });
-            one("RetainerOf", [&] { RetainerOf(i); });
+            one("HisVoice", [&] { for (int s = -1; s < 256; ++s) HisVoice(i, s); });
             one("SlotPlays", [&] { const int n = SlotPlays(v); if (v > 1u && n != kPlaysBase) Fail("SlotPlays: a slot that is no player's"); });
             one("PlayedAs", [&] { const int n = PlayedAs(i, kMed); if (n >= 0 && g_chars[static_cast<size_t>(n)].base != i) Fail("PlayedAs: another's number"); });
             one("PlacedAs", [&] { PlacedAs(&g_cpu, v); });
@@ -328,9 +341,9 @@ int main(int argc, char** argv) {
             for (int pages : {0, 1, 3, 8, i}) one("CarrierTalk", [&] { CarrierTalk(&g_cpu, 0x90600000u, 0x90610000u, v, pages, v); });
             one("LogTalk", [&] { LogTalk(&g_cpu, 0x90600000u, 0x90610000u, v, 3, v); });
             // the game's calls that come to us, the number in each register and in all, then registers full of made-up words
-            for (const auto& [name, fn] : natives) for (uint32_t kind = 3; kind < 34; ++kind) { ++g_seed; Try(name, in + ", register " + std::to_string(kind), [&] { World(s, kind % 5u); Registers(kind, 0x800D0F00u + 4u * kind); fn(&g_cpu); }); }
+            for (const auto& [name, fn] : natives) for (uint32_t kind = 3; kind < 34; ++kind) { ++g_seed; Try(name, in + ", register " + std::to_string(kind), [&] { AnyWorld(s, kind % 5u); Registers(kind, 0x800D0F00u + 4u * kind); fn(&g_cpu); }); }
             // from every place the source knows, a few for each number
-            for (size_t k = v % 97u; k < std::size(kPlaces); k += 97u) for (const auto& [name, fn] : natives) { ++g_seed; Try(name, in, [&] { World(s, k % 5u); Registers(33, kPlaces[k]); fn(&g_cpu); }); }
+            for (size_t k = v % 97u; k < std::size(kPlaces); k += 97u) for (const auto& [name, fn] : natives) { ++g_seed; Try(name, in, [&] { AnyWorld(s, k % 5u); Registers(33, kPlaces[k]); fn(&g_cpu); }); }
             // the names made from the number: from every place, what is given is the name asked for unless it is his number (or army)
             for (const char* pattern : names) {
                 char asked[128]; std::snprintf(asked, sizeof asked, pattern, i, i);

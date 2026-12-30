@@ -315,6 +315,10 @@ public static class ModLayer
             {
                 refused.Put(m.Id, Tr.F("Needs SB3Utage %s or newer.", mf.AppMin));
             }
+            else if (mf.LaterMoves)
+            {
+                refused.Put(m.Id, Tr.T("This mod needs a newer SB3Utage."));
+            }
             else if (!mf.BasesAny && !mf.Tested.Contains(baseTag) && !mf.Tested.Contains(baseId))
             {
                 refused.Put(m.Id, Tr.F("Made only for: %s.", string.Join(", ", mf.Tested)));
@@ -589,7 +593,7 @@ public static class ModLayer
                 try
                 {
                     packages[m.Id] = ModPackage.Open(m.PackageFile);
-                    ModSign.Check(m.PackageFile, m.Manifest!, appVersion ?? "");
+                    ModSign.Check(m.PackageFile, m.Manifest!, appVersion ?? "", m.Manifest!.IsReserved109);  // (a player's own from before an id was reserved stays)
                 }
                 catch (IOException e)
                 {
@@ -1134,6 +1138,7 @@ public static class ModLayer
         {
             if (ReadInfo(dir) is not { } made) return "its " + Marker + " can't be read";
             if (made.Extra.GetValueOrDefault("game") != now.GetValueOrDefault("game")) return "the game file changed (another one, or its size or date)";
+            if (LeftOut(made, now.GetValueOrDefault("version"))) return "SB3Utage changed (" + made.Extra.GetValueOrDefault("version") + " -> " + now.GetValueOrDefault("version") + "), and it left something out before";
             return made.Extra.GetValueOrDefault("signed") != now.GetValueOrDefault("signed") ? "the rule of signed mods changed" : "nothing changed (?)";
         }
         var last = !Directory.Exists(layers) ? null : new DirectoryInfo(layers).GetDirectories().Where(d => File.Exists(Path.Combine(d.FullName, Marker)))
@@ -1150,6 +1155,13 @@ public static class ModLayer
         }
         return why.Count > 0 ? string.Join("; ", why) : "this launcher merges in another way";
     }
+
+    /// <summary>
+    /// Whether another version than `version` made this layer and left a mod out, or didn't know what one asks for ("later"):
+    /// this version may take it (a mod for 1.1.0, installed with 1.0.9, stayed off after the update).
+    /// </summary>
+    public static bool LeftOut(Result made, string? version) =>
+        made.Extra.GetValueOrDefault("version") != version && (made.Refused.Count > 0 || made.Extra.ContainsKey("later"));
 
     /// <summary>layer.json of the layer at `dir`, or null.</summary>
     public static Result? ReadInfo(string? dir)

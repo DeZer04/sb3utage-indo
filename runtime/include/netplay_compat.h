@@ -40,6 +40,46 @@ struct Info {
 // same value play together under cross-play; the replay check (netplay_replay.h) is what proves a value.
 inline constexpr const char* kSimVersion = "utage-sim-7";  // 7: an extra character and his general in one battle; 6: the host's own-general 固有奥義 switch in the session, an extra character's records in for the 天下統一 question and his own outfit in the battle; 5: the Level MAX mod is level 200; 4: the host's roster_h.bin in the session (netplay_files.h)
 
+// What an app knows beyond 1.0.9, a bit each. In a room without PC + Android both apps are the same one; under cross-play a
+// 1.0.9 may be on the other side (it is utage-sim-7 too), or later a newer one. So each player's app sends its bits with its join
+// request, and the session goes by those that every player has (NetplaySession::AllKnow), the same on every device. An app of
+// 1.0.9 sends none. A bit keeps its meaning for ever: what a later version adds takes a bit of its own, so that one and this
+// one still play with everything this one knows.
+// Test builds are different: each may know more of 1.1.0 than the one before, and nothing else keeps them apart (PCs compare
+// kSimVersion only, and "1.1.0-rc11" meets an app_min of 1.1.0). rc11 says 1 << 1 and doesn't know what came after it (hit_sounds, a
+// made character's own names, the companions' voices): beside rc12 the two would drift apart. So bit 3 took its place, and it
+// counts only between apps with the same kCourse110: every other pair plays the course of 1.0.9.
+enum Knows : uint8_t {
+    // 1 << 0 is spoken for: 60 FPS with 2 Players (feature/coop-60).
+    // 1 << 1 is used up: the test builds of 1.1.0 up to rc11 say it for a part of kKnowsCourse110. Never give it away again.
+    kKnowsNativeReverb = 1 << 2,  // runs the native reverb in a room whose players' apps all say so (axfx_reverb_native.cpp)
+    kKnowsCourse110 = 1 << 3,     // exactly the changes of 1.1.0 in what the game computes (CourseMayDiffer), as kCourse110 counts them
+    // (a recording keeps four bits, netplay_replay.cpp: the next one needs more room there)
+};
+// Which state of the course of 1.1.0 this app has: sent behind the bits in the join request, where 1.0.9 and rc11 stop reading.
+// RULE: one more whenever a program given to anybody computes otherwise than the last one given out (12 = rc12, 13 = rc13 and rc14, 14 = rc15, 15 = rc16, 16 = rc17, 17 = the line after it). The released
+// 1.1.0 keeps the number of the candidate it is made from, for ever: what a later version adds takes a bit of its own.
+inline constexpr uint16_t kCourse110 = 17;
+// What the two have in common to go by, of an app that says `knows` and `course` (0: it said none).
+constexpr uint8_t KnownWith(uint8_t knows, uint16_t course) {
+    return course == kCourse110 ? knows : static_cast<uint8_t>(knows & ~kKnowsCourse110);
+}
+// What this device says in the next room: everything above, but the native reverb only from an arm64 app that has it on.
+// So a room with a PC keeps the game's own, and a tester's BASARA_REVERB_NATIVE=0 or _COMPARE=1 (env.txt) counts for both
+// devices. BASARA_KNOW_REVERB=1 lets a PC say it too (tests of two PCs).
+uint8_t KnownHere();
+
+// The disc's file table has just been written, and nothing has touched it yet: the number of it that a room compares (Info::files)
+// is made now and stays for the run. Later an extra character who is played has his files laid over the general's (sizes change
+// places) and long folder names are shortened: a room opened in the middle of his battle was refused with the very same files.
+void NoteFileTable();
+
+// May the game run otherwise than in 1.0.9 here? Always outside a session, alone or with two players on one device. In a
+// session when every player's app has the repairs of 1.1.0: all must compute every frame alike. The answer stays the same from
+// the session's start to its end; it is not to be kept from before that. The one question for every repair of 1.1.0 that
+// changes what the game computes or how many random numbers it takes.
+bool CourseMayDiffer();
+
 // Experimental: PC + Android, for this device's next room (the Android app's co-op window; BASARA_NET_CROSSPLAY=1
 // on a PC).
 void SetCrossPlay(bool on);

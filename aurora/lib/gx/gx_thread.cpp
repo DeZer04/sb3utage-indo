@@ -58,6 +58,7 @@ struct State {
   std::condition_variable idleCv; // GX thread -> producer: queue ran empty
   std::deque<Item> queue;
   std::vector<Chunk> freeChunks;
+  std::vector<Chunk> largeChunks; // grown past fifo::kInitialCapacity, kLargeChunksKept at most
   std::thread thread;
   std::thread::id threadId{};
   bool started = false;
@@ -81,6 +82,37 @@ thread_local bool t_runningForwarded = false;
 // display-list array packing used to queue an empty fenced closure (mutex, closure, chunk hand-over)
 // after every list that packed an array, and check slots under the mutex (~2.5% of the game thread
 // in a battle, Poco X6).
+// A chunk grows when one display list is larger than it, and it never shrank. The free chunks take turns, so with
+// one large list a picture each of them became large in the end: 281 chunks of 2 MB within a minute in one mission
+// (2026-12-27), all of it touched. Now the large ones are kept apart, the few largest, and taken only when a
+// list needs one; the rest goes back to the system. BASARA_GX_LARGE_CHUNKS=0: as before.
+constexpr size_t kLargeChunksKept = 8;
+
+bool large_chunks_apart() noexcept {
+  static const bool on = [] {
+    const char* value = std::getenv("BASARA_GX_LARGE_CHUNKS");
+    return value == nullptr || value[0] != '0';
+  }();
+  return on;
+}
+
+void give_back_locked(Chunk chunk) {
+  chunk.size = 0;
+  if (chunk.capacity <= fifo::kInitialCapacity || !large_chunks_apart()) {
+    g_state.freeChunks.push_back(chunk);
+    return;
+  }
+  auto& large = g_state.largeChunks;
+  if (large.size() >= kLargeChunksKept) {
+    const auto smallest = std::min_element(
+        large.begin(), large.end(), [](const Chunk& a, const Chunk& b) { return a.capacity < b.capacity; });
+    if (smallest->capacity < chunk.capacity) std::swap(*smallest, chunk);
+    std::free(chunk.data);
+    return;
+  }
+  large.push_back(chunk);
+}
+
 std::atomic<uint64_t> g_itemsQueued{0}; // written by the producer under the mutex
 std::atomic<uint64_t> g_itemsDone{0};
 
@@ -207,9 +239,8 @@ void thread_main() {
     }
     if (item.seq != 0) g_itemsDone.store(item.seq, std::memory_order_release);
     if (item.chunk.data != nullptr) {
-      item.chunk.size = 0;
       std::lock_guard lock(g_state.mutex);
-      g_state.freeChunks.push_back(item.chunk);
+      give_back_locked(item.chunk);
     }
     if (item.fence != 0) {
       bool wake = false;
@@ -267,8 +298,7 @@ void run_deferred(uint64_t ticket) {
     if (item.seq != 0) g_itemsDone.store(item.seq, std::memory_order_release);
     std::lock_guard lock(g_state.mutex);
     if (item.chunk.data != nullptr) {
-      item.chunk.size = 0;
-      g_state.freeChunks.push_back(item.chunk);
+      give_back_locked(item.chunk);
     }
     if (item.fence != 0) g_state.fenceDone = item.fence;
   }
@@ -313,7 +343,7 @@ void enqueue_pending_bytes_locked() {
     next = g_state.freeChunks.back();
     g_state.freeChunks.pop_back();
   } else {
-    next.capacity = full.capacity;
+    next.capacity = large_chunks_apart() ? fifo::kInitialCapacity : full.capacity;
     next.data = static_cast<uint8_t*>(std::malloc(next.capacity));
   }
   fifo::detail::sBufferData = next.data;
@@ -660,7 +690,43 @@ void shutdown() {
     std::free(chunk.data);
   }
   g_state.freeChunks.clear();
+  for (auto& chunk : g_state.largeChunks) {
+    std::free(chunk.data);
+  }
+  g_state.largeChunks.clear();
   g_state.started = false;
+}
+
+bool swap_for_larger_chunk(uint32_t needed) {
+  if (!offload() || !large_chunks_apart()) {
+    return false;
+  }
+  std::lock_guard lock(g_state.mutex);
+  auto& large = g_state.largeChunks;
+  const auto it = std::find_if(large.begin(), large.end(), [&](const Chunk& c) { return c.capacity >= needed; });
+  if (it == large.end()) {
+    return false;
+  }
+  const Chunk next = *it;
+  large.erase(it);
+  std::memcpy(next.data, fifo::detail::sBufferData, fifo::detail::sBufferSize);
+  give_back_locked(Chunk{fifo::detail::sBufferData, 0, fifo::detail::sBufferCapacity});
+  fifo::detail::sBufferData = next.data;
+  fifo::detail::sBufferCapacity = next.capacity;
+  return true;
+}
+
+ChunkMemory chunk_memory() noexcept {
+  std::lock_guard lock(g_state.mutex);
+  ChunkMemory m;
+  for (const auto* pool : {&g_state.freeChunks, &g_state.largeChunks}) {
+    for (const auto& chunk : *pool) {
+      ++m.chunks;
+      m.large += chunk.capacity > fifo::kInitialCapacity ? 1 : 0;
+      m.bytes += chunk.capacity;
+    }
+  }
+  return m;
 }
 
 } // namespace aurora::gx::thread

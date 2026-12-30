@@ -3,6 +3,8 @@
 #include "det_clock.h"
 #include "wii_remote_input.h"
 
+#include "input_bindings.h"
+#include "press_latch.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
 #include "virtual_remote.h"
@@ -772,8 +774,12 @@ bool ReadKpadSample(uint32_t chan, KpadSample& sample) {
     EnsureSensors(gamepad, chan);
 
     sample = {};
+    // A press too short for the game's read is kept (press_latch.h).
+    const SDL_JoystickID id = SDL_GetJoystickID(joystick);
+    PressLatch::TakePad(id, InputBindings::InputBlocked());
+    const auto button = [&](int index) { return PressLatch::JoyButton(id, index, SDL_GetJoystickButton(joystick, index)); };
     const auto raw = [&](int index, uint32_t bit) {
-        if (SDL_GetJoystickButton(joystick, index)) sample.hold |= bit;
+        if (button(index)) sample.hold |= bit;
     };
     raw(kRawA, kWpadA);
     raw(kRawB, kWpadB);
@@ -812,7 +818,7 @@ bool ReadKpadSample(uint32_t chan, KpadSample& sample) {
         // through SDL's gamepad mapping, which expects a hat), ZL/ZR as the
         // trigger axes.
         const auto cl = [&](int index, uint32_t bit) {
-            if (SDL_GetJoystickButton(joystick, index)) sample.clHold |= bit;
+            if (button(index)) sample.clHold |= bit;
         };
         cl(SDL_GAMEPAD_BUTTON_EAST, kClA);
         cl(SDL_GAMEPAD_BUTTON_SOUTH, kClB);

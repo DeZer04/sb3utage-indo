@@ -36,6 +36,7 @@ struct Config {
     uint8_t cameraPercent = 100;
     bool ownOugi = false;   // the host's: the game's own generals switch their 固有奥義 (utage_own_ougi.inc)
     bool hideTalk = false;  // the host's Talk Box with 2 Players (utage_talk_box.h)
+    uint8_t knows = 0;  // what every player's app knows beyond 1.0.9 (NetplayCompat::Knows)
     // Relay mode (net_relay.h): every datagram goes through the relay at `relay` ("host:port") as the room
     // member with `relayToken` (from the lobby, kept over the restart); `host` is not used then.
     std::string relay;
@@ -55,10 +56,11 @@ inline constexpr int kMaxSlots = 4;
 float SessionCameraDistance();
 bool SessionHideTalk();
 bool SessionOwnOugi();
+bool AllKnow(uint8_t bits);  // in a session whose players' apps all know this (NetplayCompat::Knows)
 // This device's player slot in the running session (0 hosts), -1 without one.
 int LocalSlot();
 
-// BASARA_NETPLAY="id=<n>;slot=<n>;players=<n>;delay=<n>;port=<n>;host=<ip:port>[;fs=<mode>;c60=0|1;talk=0|1]
+// BASARA_NETPLAY="id=<n>;slot=<n>;players=<n>;delay=<n>;port=<n>;host=<ip:port>[;fs=<mode>;c60=0|1;talk=0|1;knows=<bits>]
 // [;relay=<ip:port>;token=<n>;rslot=<n>]" (testing), or debug.basara.net on Android. False when no session is
 // configured.
 bool LoadConfigFromEnvironment(Config& out);

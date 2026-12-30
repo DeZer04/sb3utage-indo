@@ -208,6 +208,7 @@ struct Params {
 };
 
 std::atomic<int> g_mode{ModeOff};
+std::atomic<bool> g_forceLight{false};
 bool g_failed = false;
 wgpu::BindGroupLayout g_paramsLayout;
 wgpu::RenderPipeline g_easuPipeline;
@@ -346,10 +347,15 @@ void ensure_upscaled_texture(uint32_t width, uint32_t height) {
 
 void set_mode(int mode) noexcept { g_mode.store(mode, std::memory_order_relaxed); }
 int mode() noexcept { return g_mode.load(std::memory_order_relaxed); }
+void set_light(bool light) noexcept { g_forceLight.store(light, std::memory_order_relaxed); }
+int drawn_mode() noexcept {
+  const int chosen = mode();
+  return chosen > ModeLite && g_forceLight.load(std::memory_order_relaxed) ? static_cast<int>(ModeLite) : chosen;
+}
 
 bool encode_upscale(const wgpu::CommandEncoder& encoder, const wgpu::BindGroup& source,
                     const wgpu::Extent3D& sourceSize, const Viewport& viewport) {
-  const int current = mode();
+  const int current = drawn_mode();
   if ((current != ModeLite && current != ModeFull) || !source) return false;
   const auto width = static_cast<uint32_t>(std::lround(viewport.width));
   const auto height = static_cast<uint32_t>(std::lround(viewport.height));

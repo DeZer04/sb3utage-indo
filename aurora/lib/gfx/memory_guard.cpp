@@ -3,6 +3,7 @@
 #include "pipeline_cache.hpp"
 #include "texture.hpp"
 #include "../gx/gx.hpp"
+#include "../gx/gx_thread.hpp"
 #include <aurora/gfx.h>
 #include "../internal.hpp"
 #include "../webgpu/gpu.hpp"
@@ -236,15 +237,16 @@ void write_lines(const char* reason) {
   }
   const gfx::PipelineResidency pipes = gfx::pipeline_residency();
   const auto& s = g_snapshot;
+  const gx::thread::ChunkMemory chunks = gx::thread::chunk_memory();
   Log.info("memory caches: pipelines {} held, {} let go of ({} this session, {} built again), {} queued; textures {} "
            "alive (~{} MiB), content cache {} MiB ({}), palette {} MiB ({}), sources {}, texture objects {}; {} "
-           "trims ({} MiB, {} pipelines)",
+           "trims ({} MiB, {} pipelines); GX stream {} chunks ({} large, {} MiB)",
            pipes.live, pipes.evicted, pipes.evictedTotal, pipes.rebuiltTotal, pipes.pending,
            gfx::TextureRef::s_liveCount.load(std::memory_order_relaxed),
            gfx::TextureRef::s_liveBytes.load(std::memory_order_relaxed) >> 20, s.contentBytes.load() >> 20,
            s.contentEntries.load(), s.paletteBytes.load() >> 20, s.paletteEntries.load(), s.sourceEntries.load(),
            s.textureObjects.load(), s.trims.load(), s.trimFreedBytes.load() >> 20,
-           s.trimPipelines.load());
+           s.trimPipelines.load(), chunks.chunks, chunks.large, chunks.bytes >> 20);
 }
 
 // AURORA_MEM_LOG_S: seconds between the memory lines (60; 0 turns the periodic ones off).

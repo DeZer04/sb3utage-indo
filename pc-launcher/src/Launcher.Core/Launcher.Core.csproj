@@ -17,6 +17,8 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="lang\id.txt" LogicalName="lang.id.txt" />
+    <!-- The words of a character's move file that the game knows (tools/roster_words.py), one copy for both: MoveWords.Known. -->
+    <EmbeddedResource Include="..\..\..\app\src\main\assets\roster_words.txt" LogicalName="roster_words.txt" Condition="Exists('..\..\..\app\src\main\assets\roster_words.txt')" />
     <!-- The Android app's texture base maps (tools/u_texture_basemap.py), one copy for both: TextureBase.Load. -->
     <EmbeddedResource Include="..\..\..\app\src\main\assets\texture_bases\*.bin" LogicalName="texture_bases.%(Filename)%(Extension)" />
   </ItemGroup>

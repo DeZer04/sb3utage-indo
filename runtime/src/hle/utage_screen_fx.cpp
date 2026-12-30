@@ -297,7 +297,7 @@ struct HudUnit {
 };
 constexpr HudUnit kUnits[] = {
     {0x802E70F4u, "uIdGameMap", true},      {0x802CA1C8u, "uIdGameCockpit", true}, {0x80324E30u, "uIdVersusCockpit", true},
-    {0x802EDA44u, "uIdLifeGauge", false},   {0x802F1344u, "uIdLockOn", false},     {0x802E9D0Cu, "uIdGuide", false},
+    {0x802F1344u, "uIdLockOn", false},      {0x802E9D0Cu, "uIdGuide", false},  // (uIdLifeGauge 0x802EDA44: the roster's own hook)
     {0x802F2168u, "uIdMissionPanel", false}, {0x80153658u, "uBasaraEffect2D", false}, {0x807B9680u, "uEffect2D", false},
     {0x807CF390u, "uBasaraColorCorrectFilter", false}, {0x802DD408u, "uIdGameMapElement", false}, {0x802FC5CCu, "uIdPlLabel", false},
 };

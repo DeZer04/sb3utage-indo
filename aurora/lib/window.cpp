@@ -37,6 +37,7 @@ extern "C" void Android_UnlockActivityMutex(void);
 #include <cmath>
 #include <optional>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -64,6 +65,7 @@ std::atomic_bool g_frameBufferResizePending = false;
 std::atomic<AuroraDisplayMode> g_displayMode{AURORA_DISPLAY_MODE_WINDOWED};
 #if defined(SDL_PLATFORM_ANDROID)
 std::atomic_bool g_surfaceReady = false;
+std::unordered_map<SDL_JoystickID, SDL_Joystick*> g_openJoysticks;  // each one, from its connection to its end
 #else
 std::atomic_bool g_surfaceReady = true;
 #endif
@@ -318,13 +320,36 @@ void process_event(SDL_Event& event) {
       buttons = SDL_GetNumJoystickButtons(joystick);
       axes = SDL_GetNumJoystickAxes(joystick);
       hats = SDL_GetNumJoystickHats(joystick);
+#if defined(SDL_PLATFORM_ANDROID)
+      // Kept open while it is connected: SDL turns the keys of a joystick nobody has opened into keyboard keys (A into Return, B
+      // and Back into Escape, the D-pad into the arrows), and those are the game's buttons too.
+      if (SDL_Joystick*& kept = g_openJoysticks[id]; kept == nullptr) {
+        kept = joystick;
+      } else {
+        SDL_CloseJoystick(joystick);
+      }
+#else
       SDL_CloseJoystick(joystick);
+#endif
     }
     char guid[33] = {};
     SDL_GUIDToString(SDL_GetJoystickGUIDForID(id), guid, sizeof(guid));
     Log.info("joystick added: {} (vendor {:04x}, product {:04x}), {} buttons, {} axes, {} hats, {}; guid {}",
              name != nullptr ? name : "?", SDL_GetJoystickVendorForID(id), SDL_GetJoystickProductForID(id), buttons,
              axes, hats, SDL_IsGamepad(id) ? "a gamepad" : "no gamepad mapping yet", guid);
+    break;
+  }
+#if defined(SDL_PLATFORM_ANDROID)
+  case SDL_EVENT_JOYSTICK_REMOVED: {
+    if (const auto it = g_openJoysticks.find(event.jdevice.which); it != g_openJoysticks.end()) {
+      SDL_CloseJoystick(it->second);
+      g_openJoysticks.erase(it);
+    }
+    break;
+  }
+#endif
+  case SDL_EVENT_GAMEPAD_BUTTON_DOWN: {
+    input::note_press(event.gbutton.which);
     break;
   }
   case SDL_EVENT_GAMEPAD_ADDED: {

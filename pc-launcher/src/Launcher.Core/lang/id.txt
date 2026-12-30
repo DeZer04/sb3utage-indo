@@ -304,6 +304,9 @@ The mod package is damaged.	Paket mod rusak.
 %s was changed or damaged after it was signed. Install it again from the Mod Library.	%s berubah atau rusak setelah ditandatangani. Pasang lagi dari Mod Library.
 %s is signed with a key this SB3Utage doesn't know. Update SB3Utage.	%s ditandatangani dengan kunci yang tidak dikenal SB3Utage ini. Perbarui SB3Utage.
 This mod needs a newer SB3Utage.	Mod ini butuh SB3Utage versi yang lebih baru.
+Its page on the select screen needs a newer SB3Utage. For now it is on the page Mods.	Halamannya di layar pilih karakter butuh SB3Utage yang lebih baru. Untuk sekarang, ia ada di halaman Mods.
+Its element needs a newer SB3Utage.	Elemennya butuh SB3Utage yang lebih baru.
+Some of its moves need a newer SB3Utage.	Sebagian jurusnya butuh SB3Utage yang lebih baru.
 This mod is for another game, not Sengoku Basara 3 Utage (S3HJ08).	Mod ini untuk game lain, bukan Sengoku Basara 3 Utage (S3HJ08).
 Needs SB3Utage %s or newer.	Butuh SB3Utage %s atau yang lebih baru.
 Made only for: %s.	Hanya dibuat untuk: %s.

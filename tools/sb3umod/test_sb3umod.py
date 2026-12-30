@@ -158,6 +158,29 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(files[self.p_enemy]['members'][0]['payload'], pm['payload'])
         self.assertEqual(len(copies), 2)
 
+    def test_effects_along(self):
+        """An effect the opponent's file holds too, exchanged: what was added for it goes there as well, before the list."""
+        efl, eco = modpkg.EFL, modpkg.ECO
+        mine, foe, one, two, lst = ('nativeWii/rom/player/pl901/pl901_def.arc', 'nativeWii/rom/enemy/m901.arc', 'effect\\efl\\one',
+                                    'effect\\efl\\two', 'effect\\xls\\efl_PL901')
+        old, table = rnd(600, 30), rnd(300, 31)
+        write(self.orig, mine, arc_bytes([('a\\first', LMT, 2, self.other), (one, efl, 2, old), (lst, eco, 2, table)]))
+        write(self.orig, foe, arc_bytes([('a\\foe', LMT, 2, self.lmt), (one, efl, 2, old), (lst, eco, 2, table)]))
+        model = ('effect\\model\\wing', RMD, 2, b'\0DMR' + rnd(90, 32) + b'\0effect\\model\\wing_BM\0')
+        skin, spark = ('effect\\model\\wing_BM', TEX, 2, rnd(80, 33)), ('effect\\tex\\spark', TEX, 2, rnd(80, 34))
+        stray = ('effect\\tex\\stray', TEX, 2, rnd(80, 35))      # nothing in the opponent's file asks for this one
+        swapped, second = b'\0effect\\model\\wing\0' + old, b'\0effect\\tex\\spark\0' + rnd(200, 36)
+        first = [('a\\first', LMT, 2, self.other), model, skin, spark, stray, (one, efl, 2, swapped)]
+        for changed, there in ((table, [model, skin]), (table + b'two', [model, skin, spark, stray])):
+            new = [(two, efl, 2, second)] if changed != table else []
+            f = write(self.modd, 'fx.arc', arc_bytes(first + new + [(lst, eco, 2, changed)]))
+            pkg, man, _ = self.make(files={mine: f})
+            self.assertEqual(pkg.check(), [])
+            res = modpkg.merge(self.orig, [pkg])
+            got = [(m.name, m.type, m.data) for m in mtarc.Arc.parse(res.files[foe]).members]
+            self.assertEqual(got, [(n, t, d) for n, t, _, d in
+                                   [('a\\foe', LMT, 2, self.lmt)] + there + [(one, efl, 2, swapped)] + new + [(lst, eco, 2, changed)]])
+
     def test_merge_jp_and_base(self):
         pkg, _, _ = self.make()
         for base, label, name in ((None, 'jp', self.name_jp), (self.base, 'test@1.0', self.name_id)):

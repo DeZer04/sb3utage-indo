@@ -250,10 +250,10 @@ final class Updater {
 
     /**
      * Downloads `release` straight into an install session and commits it. Returns when the
-     * system has it; UpdateReceiver hears the result (or asks the player to confirm). Off the UI
-     * thread.
+     * system has it; UpdateReceiver hears the result (or asks the player to confirm). A broken connection is gone on from by
+     * itself (Download); `again` hears of it. Off the UI thread.
      */
-    static void downloadAndInstall(Context context, Release release, Progress progress) throws IOException {
+    static void downloadAndInstall(Context context, Release release, Progress progress, Download.Again again) throws IOException {
         final PackageInstaller installer = context.getPackageManager().getPackageInstaller();
         final PackageInstaller.SessionParams params =
                 new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
@@ -275,26 +275,23 @@ final class Updater {
             } catch (NoSuchAlgorithmException e) {
                 throw new IOException("SHA-256 unavailable");
             }
-            final HttpURLConnection connection = open(release.apkUrl);
-            try {
-                if (connection.getResponseCode() != HttpURLConnection.HTTP_OK) {
-                    throw new IOException("the download answered " + connection.getResponseCode());
-                }
-                final long total = release.size > 0 ? release.size : connection.getContentLengthLong();
-                try (InputStream in = connection.getInputStream();
-                     OutputStream out = session.openWrite("base.apk", 0, total > 0 ? total : -1)) {
-                    final byte[] buffer = new byte[1 << 16];
-                    long done = 0;
-                    for (int n; (n = in.read(buffer)) > 0; ) {
-                        out.write(buffer, 0, n);
-                        sha256.update(buffer, 0, n);
-                        done += n;
-                        progress.update(done, total);
+            try (OutputStream out = session.openWrite("base.apk", 0, release.size > 0 ? release.size : -1)) {
+                Download.run(() -> open(release.apkUrl), new Download.Target() {
+                    private long have;
+
+                    @Override public long have() { return have; }
+
+                    /** The installer's stream can't go back: what it has already is stepped over instead. */
+                    @Override public boolean restart() { return false; }
+
+                    @Override
+                    public void write(byte[] bytes, int count) throws IOException {
+                        out.write(bytes, 0, count);
+                        sha256.update(bytes, 0, count);
+                        have += count;
                     }
-                    session.fsync(out);
-                }
-            } finally {
-                connection.disconnect();
+                }, release.size, release.size > 0 ? release.size : Long.MAX_VALUE, () -> false, progress::update, again);
+                session.fsync(out);
             }
             if (release.sha256 != null && !release.sha256.equals(hex(sha256.digest()))) {
                 throw new IOException(Tr.t("the download doesn't match the release's checksum"));

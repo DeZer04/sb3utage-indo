@@ -28,6 +28,7 @@
 #include <webgpu/webgpu_cpp.h>
 
 #include "../gfx/common.hpp"
+#include "../gfx/pipeline_cache.hpp"
 #include "../internal.hpp"
 #include "../window.hpp"
 #include "../dolphin/vi/vi_internal.hpp"
@@ -69,6 +70,7 @@ extern "C" void aurora_vk_clear_attachments(WGPURenderPassEncoder pass, bool cle
                                             uint32_t height);
 extern "C" bool aurora_vk_tier0();
 extern "C" bool aurora_vk_has_store_op_none();
+extern "C" void aurora_vk_forget_instance();
 static bool vulkan_backend_has_store_op_none() { return aurora_vk_has_store_op_none(); }
 extern "C" bool aurora_vk_memory_stats(AuroraVkMemoryStats* out);
 extern "C" uint64_t aurora_vk_trim_memory(int level);
@@ -181,8 +183,9 @@ static std::array<char, 256> g_deviceLostMessage{};
 
 // AURORA_GPU_LOST_FILE (set by the Android launcher): written when the GPU stops responding, so the
 // next start can lower the Render Resolution (GpuDrivers.checkGpuLost).
-static void note_gpu_lost(std::string_view what) {
-  const char* path = std::getenv("AURORA_GPU_LOST_FILE");
+// AURORA_NO_GPU_FILE: neither Vulkan nor OpenGL ES starts on this phone (GpuDrivers.takeNoGpu).
+static void leave_note(const char* pathEnv, std::string_view what) {
+  const char* path = std::getenv(pathEnv);
   if (path == nullptr || *path == '\0') {
     return;
   }
@@ -1421,6 +1424,10 @@ static bool initialize_once(AuroraBackend auroraBackend) {
     deviceDescriptor.requiredLimits = &requiredLimits;
     deviceDescriptor.SetUncapturedErrorCallback(
         [](const wgpu::Device& device, wgpu::ErrorType type, wgpu::StringView message) {
+          // A shader that can't be built, while a pipeline is made: that pipeline is lost, not the program.
+          if (type == wgpu::ErrorType::Validation && gfx::note_pipeline_build_error(std::string_view{message})) {
+            return;
+          }
           if (g_logValidationErrors.load(std::memory_order_relaxed)) {
             static std::atomic<uint32_t> s_logged{0};
             if (s_logged.fetch_add(1, std::memory_order_relaxed) < 200) {
@@ -1456,7 +1463,7 @@ static bool initialize_once(AuroraBackend auroraBackend) {
                                              // falls back to the next backend): leave the launcher a
                                              // note, as the Vulkan backend does (vk_webgpu.cpp Fatal).
                                              if (reason == wgpu::DeviceLostReason::Unknown) {
-                                               note_gpu_lost(text);
+                                               leave_note("AURORA_GPU_LOST_FILE", text);
                                              }
                                            });
     const auto future =
@@ -1577,6 +1584,7 @@ static void reset_instance() {
 //   default (Auto / Vulkan): aurora's Vulkan backend first, then Dawn as fallback;
 //   BASARA_RENDERER=dawn (Renderer Dawn, or debug flag `dawn`): Dawn first, then aurora's Vulkan backend;
 //   BASARA_RENDERER=gles (Adreno 5xx on Android 10): Dawn's OpenGL ES backend first, then Vulkan;
+//   BASARA_GLES_FALLBACK=1 (Renderer Auto on the system driver): OpenGL ES last, when Vulkan gave no adapter at all;
 //   a player driver that neither starts is dropped, and the order runs again on the system driver.
 bool initialize(AuroraBackend auroraBackend) {
   const bool custom = custom_driver::begin();
@@ -1600,9 +1608,11 @@ bool initialize(AuroraBackend auroraBackend) {
   // loses the device): Dawn's OpenGL ES backend first, then the usual Vulkan order if it cannot start.
   // Debug flag `gles` forces it on any phone, `nogles` turns it off.
   const char* rendererEnv = std::getenv("BASARA_RENDERER");
-  const bool glesFirst = !custom && !gfx_flag("nogles") &&
-                         (gfx_flag("gles") || (rendererEnv != nullptr && std::strcmp(rendererEnv, "gles") == 0));
-  if (glesFirst && (auroraBackend == BACKEND_VULKAN || auroraBackend == BACKEND_AUTO)) {
+  const bool glesAllowed =
+      !custom && !gfx_flag("nogles") && (auroraBackend == BACKEND_VULKAN || auroraBackend == BACKEND_AUTO);
+  const bool glesFirst =
+      glesAllowed && (gfx_flag("gles") || (rendererEnv != nullptr && std::strcmp(rendererEnv, "gles") == 0));
+  if (glesFirst) {
     set_vulkan_backend(false);
     Log.info("Renderer: Dawn OpenGLES");
     if (initialize_once(BACKEND_OPENGLES)) {
@@ -1612,6 +1622,7 @@ bool initialize(AuroraBackend auroraBackend) {
     reset_instance();
   }
 #endif
+  [[maybe_unused]] bool adapterSeen = false;
   for (const bool vk : order) {
     set_vulkan_backend(vk);
     Log.info("Renderer: {}{}", vk ? "aurora Vulkan" : "Dawn", custom_driver::active() ? " (custom driver)" : "");
@@ -1623,14 +1634,44 @@ bool initialize(AuroraBackend auroraBackend) {
       return true;
     }
     custom_driver::outcome(vk, false);
+    adapterSeen = adapterSeen || g_adapter;
     reset_instance();
   }
   set_vulkan_backend(false);
   if (!custom_driver::active()) {
+#if defined(__ANDROID__)
+    // A phone without a working Vulkan driver (Z2601, Unisoc SC9863A, Android 16: vkCreateInstance failed and Dawn found
+    // no adapter, 1.0.9) closed here at every start. A GPU that Vulkan did name keeps the error: that start may go well
+    // the next time, on the renderer it always has.
+    const char* glesLast = std::getenv("BASARA_GLES_FALLBACK");
+    if (glesAllowed && !glesFirst && !adapterSeen && glesLast != nullptr && std::strcmp(glesLast, "1") == 0) {
+      Log.warn("This phone has no working Vulkan driver ({}); trying OpenGL ES", SDL_GetError());
+      Log.info("Renderer: Dawn OpenGLES");
+      if (initialize_once(BACKEND_OPENGLES)) {
+        return true;
+      }
+      reset_instance();
+      leave_note("AURORA_NO_GPU_FILE", SDL_GetError());
+    }
+#endif
     return false;
   }
   custom_driver::fail(std::string{"no renderer could start on it ("} + SDL_GetError() + ")");
-  return initialize_once(auroraBackend);
+  // The order again, as at a start without such a driver. Up to 1.0.9 this went to Dawn alone, which a phone never runs on
+  // otherwise: an OPPO A16 (GE8320, 3.8 GB) with a driver for Adreno chosen ran out of graphics memory there on both starts.
+#if defined(__ANDROID__) && defined(AURORA_VULKAN_BACKEND)
+  aurora_vk_forget_instance();
+#endif
+  for (const bool vk : order) {
+    set_vulkan_backend(vk);
+    Log.info("Renderer: {}", vk ? "aurora Vulkan" : "Dawn");
+    if (initialize_once(auroraBackend)) {
+      return true;
+    }
+    reset_instance();
+  }
+  set_vulkan_backend(false);
+  return false;
 }
 
 void fail_if_device_lost() noexcept {
@@ -1905,6 +1946,8 @@ extern "C" const char* AuroraAdapterSummary() {
 extern "C" bool aurora_vk_pipeline_cache_uuid(uint8_t out[16]);
 extern "C" bool aurora_vk_no_background_pipeline_builds();
 extern "C" void aurora_vk_stop_background_pipeline_builds();
+extern "C" bool aurora_vk_render_passes_free();
+extern "C" bool aurora_vk_lock_render_passes();
 #endif
 
 extern "C" void aurora_set_color_adjust(int brightness, int contrast, int saturation, int gamma, bool fxaa) {
@@ -1940,6 +1983,22 @@ extern "C" void aurora_stop_background_pipeline_builds() {
   if (aurora::webgpu::vulkan_backend_active()) {
     aurora_vk_stop_background_pipeline_builds();
   }
+#endif
+}
+
+extern "C" bool aurora_render_passes_free() {
+#if defined(__ANDROID__) && defined(AURORA_VULKAN_BACKEND)
+  return aurora::webgpu::vulkan_backend_active() && aurora_vk_render_passes_free();
+#else
+  return false;
+#endif
+}
+
+extern "C" bool aurora_lock_render_passes() {
+#if defined(__ANDROID__) && defined(AURORA_VULKAN_BACKEND)
+  return aurora::webgpu::vulkan_backend_active() && aurora_vk_lock_render_passes();
+#else
+  return false;
 #endif
 }
 

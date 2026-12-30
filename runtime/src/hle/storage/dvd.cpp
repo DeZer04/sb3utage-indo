@@ -1,6 +1,7 @@
 ﻿#include "hle_stubs.h"
 #include "isa/big_endian.h"
 #include "hle/dvd_contract.h"
+#include "utage_roster.h"
 #include "hle/runtime_parse_helpers.h"
 #include "det_clock.h"
 #include "memory.h"
@@ -369,6 +370,37 @@ static bool ReadEntryBytes(const DVDFileEntry& entry, uint64_t offset, uint32_t 
 // Bytes the preload has read so far, and -1 once it is off; the stall watchdog prints them.
 std::atomic<int64_t> g_preloadBytes{0};
 
+// The system's memory still to be had, 0 when it doesn't say.
+uint64_t AvailableRam() {
+#if defined(_WIN32)
+    MEMORYSTATUSEX status{};
+    status.dwLength = sizeof(status);
+    return ::GlobalMemoryStatusEx(&status) ? status.ullAvailPhys : 0;
+#else
+    uint64_t kib = 0;
+    if (FILE* file = std::fopen("/proc/meminfo", "r")) {
+        char line[128];
+        unsigned long long value = 0;
+        while (kib == 0 && std::fgets(line, sizeof(line), file) != nullptr) {
+            if (std::sscanf(line, "MemAvailable: %llu", &value) == 1) kib = value;
+        }
+        std::fclose(file);
+    }
+    return kib << 10;
+#endif
+}
+
+// The preload is a luxury: below this it doesn't start, and it stops where it falls below. A phone with 7.7 GB had 107 MB left when
+// the game started (27 Dec 2026), read 1 GiB ahead all the same, and the system closed the game. Phones with 3.8 GB have 600-850 MB
+// at that time and keep their preload. BASARA_PRELOAD_KEEP_MB: another limit, 0 = none, as before.
+uint64_t PreloadKeepsFree() {
+    static const uint64_t bytes = [] {
+        const char* v = std::getenv("BASARA_PRELOAD_KEEP_MB");
+        return (v != nullptr && v[0] != '\0' ? std::strtoull(v, nullptr, 10) : 512ull) << 20;
+    }();
+    return bytes;
+}
+
 void StartReadCachePreload() {
     if (g_discImage) {
         // Nothing to map: the image is compressed or encrypted. Its decoded pieces are cached instead.
@@ -388,6 +420,12 @@ void StartReadCachePreload() {
     }
 #endif
 #if defined(_WIN32) || defined(__ANDROID__)
+    if (const uint64_t free = AvailableRam(); free != 0 && free < PreloadKeepsFree()) {
+        RT_LOGF(RT_TAG_DVD, "read cache: off (only %llu MiB of memory available, %llu wanted)\n",
+                static_cast<unsigned long long>(free >> 20), static_cast<unsigned long long>(PreloadKeepsFree() >> 20));
+        g_preloadBytes.store(-1, std::memory_order_relaxed);
+        return;
+    }
     constexpr uint64_t kCacheLimitBytes = 1ull << 30;  // mods can be larger than the disc; stop at 1 GiB
     std::vector<fs::path> paths;
     for (const DVDFileEntry& entry : g_fileEntries) {
@@ -402,9 +440,16 @@ void StartReadCachePreload() {
         setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), 19);  // the lowest: never ahead of the game
 #endif
         const auto start = std::chrono::steady_clock::now();
-        uint64_t total = 0;
+        uint64_t total = 0, asked = 0, stoppedAt = 0;
         size_t files = 0;
         for (const fs::path& path : paths) {
+            if (total - asked >= (32ull << 20)) {
+                asked = total;
+                if (const uint64_t free = AvailableRam(); free != 0 && free < PreloadKeepsFree()) {
+                    stoppedAt = free;
+                    break;
+                }
+            }
             std::error_code ec;
             const uint64_t size = fs::file_size(path, ec);
             if (ec || size == 0 || total + size > kCacheLimitBytes || CachedFile(path)) {
@@ -455,7 +500,10 @@ void StartReadCachePreload() {
                            << std::chrono::duration_cast<std::chrono::milliseconds>(
                                   std::chrono::steady_clock::now() - start)
                                   .count()
-                           << " ms" << std::endl;
+                           << " ms"
+                           << (stoppedAt != 0 ? ", stopped: " + std::to_string(stoppedAt >> 20) + " MiB of memory available"
+                                              : std::string())
+                           << std::endl;
     }).detach();
 #endif
 }
@@ -1277,6 +1325,7 @@ static void BuildAndPublishRuntimeFst() {
 
     Memory::Write32(0x80000038u, fstAddress);
     Memory::Write32(0x8000003Cu, static_cast<uint32_t>(image.bytes.size()));
+    UtageRoster::FileTablePublished();
 
     RT_LOG(RT_TAG_DVD) << "published " << image.entries.size() << " FST entries ("
               << image.bytes.size() << " bytes) at 0x" << std::hex << fstAddress

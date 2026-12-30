@@ -327,6 +327,8 @@ final class ModLayer {
                 refused.put(m.id, t("The mod package is damaged."));
             } else if (!mf.appMin.isEmpty() && appVersion != null && ModPackage.compareVersions(appVersion, mf.appMin) < 0) {
                 refused.put(m.id, String.format(t("Needs SB3Utage %s or newer."), mf.appMin));
+            } else if (mf.laterMoves) {
+                refused.put(m.id, t("This mod needs a newer SB3Utage."));
             } else if (!mf.basesAny && !mf.tested.contains(baseTag) && !mf.tested.contains(baseId)) {
                 refused.put(m.id, String.format(t("Made only for: %s."), String.join(", ", mf.tested)));
             }
@@ -463,6 +465,9 @@ final class ModLayer {
         return out;
     }
 
+    /** Noted with a layer (Result.extra) in which a character plays without something that only a later app knows. */
+    static final String LATER = "later";
+
     /** The finished layer for `key` under `layers` (its marker written last), or null. */
     static File ready(File layers, String key) {
         if (layers == null || key == null) return null;
@@ -483,7 +488,9 @@ final class ModLayer {
     /**
      * What a finished layer was made from (its notes, Result.extra) that isn't so any more, in words for the log; null: it can
      * be played. `now`: "game" the game file's address, "disc" its size and date, "signed" the rule of signed mods, each only
-     * when it counts. A "disc" that can't be told now ("") or wasn't noted (a layer from before) is no reason.
+     * when it counts. A "disc" that can't be told now ("") or wasn't noted (a layer from before) is no reason. "app": another
+     * version of the app counts when the one that made the layer left a mod out or didn't know what one asks for (LATER): this
+     * one may (a mod for 1.1.0, installed with 1.0.9, stayed off after the update).
      */
     static String changed(Result made, Map<String, String> now) {
         for (Map.Entry<String, String> e : now.entrySet()) {
@@ -493,6 +500,9 @@ final class ModLayer {
                 case "disc":
                     if (is.isEmpty() || was == null || was.isEmpty()) continue;
                     return "the game file changed (size and date " + was + " -> " + is + ")";
+                case "app":
+                    if (made.refused.isEmpty() && !made.extra.containsKey(LATER)) continue;
+                    return "the app changed (" + was + " -> " + is + "), and it left something out before";
                 case "signed": return "the rule of signed mods changed (" + was + " -> " + is + ")";
                 case "game": return "the game file was chosen anew";  // not its name: the log is sent around
                 default: return e.getKey() + " changed";
@@ -627,7 +637,7 @@ final class ModLayer {
             for (Mod m : active) {
                 try {
                     packages.put(m.id, ModPackage.open(m.packageFile));
-                    ModSign.check(m.packageFile, m.manifest, appVersion);
+                    ModSign.check(m.packageFile, m.manifest, appVersion, m.manifest.reserved109());  // (a player's own from before an id was reserved stays)
                 } catch (IOException e) {
                     throw new Refusal(m.id, e.getMessage());
                 }

@@ -21,7 +21,7 @@ final class DamagedFile {
     private DamagedFile() {}
 
     /** The disc reader's message for a damaged ISO or RVZ (runtime/disc/disc_extract.cpp kDamaged). */
-    private static final String READER_DAMAGED =
+    static final String READER_DAMAGED =
             "That disc image looks damaged. Make the ISO or RVZ again from your disc.";
     /** The reader's trace code: its line, then the offset in the image it was reading (" [D555 @0x4D72F724]"). */
     private static final Pattern AT = Pattern.compile("@0x([0-9A-Fa-f]+)\\]");
@@ -141,6 +141,9 @@ final class DamagedFile {
     static String detail(Damage damage) {
         return damage.host + "\n" + damage.error;
     }
+
+    /** Whether the disc reader wrote `message`, of whatever kind: its trace code is at the end. */
+    static boolean fromReader(String message) { return message != null && AT.matcher(message).find(); }
 
     /** Whether `message` is the disc reader's: the ISO or RVZ itself is damaged. */
     static boolean imageDamaged(String message) {

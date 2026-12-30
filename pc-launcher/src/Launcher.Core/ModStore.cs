@@ -12,8 +12,8 @@ namespace SB3Utage.Launcher;
 /// &lt;data&gt;\Mods\.layer\&lt;key&gt;, made again only when the key (patch, mods, order, packages) or the game file changes;
 /// Config.toml then lays it over the patch (overlay_roots = [layer, patch]). A mod that fails its checks stays off and
 /// its row says why.
-/// The project's own characters (ModPackage.Reserved) are only to be had by download, so they aren't kept among the player's
-/// files: they and every layer with one of them are in OwnHome, laid out alike.
+/// The project's own characters (ModPackage.Reserved, and whatever the project signed: ModSign.Marked) are only to be had by
+/// download, so they aren't kept among the player's files: they and every layer with one of them are in OwnHome, laid out alike.
 /// </summary>
 public sealed class ModStore
 {
@@ -29,7 +29,7 @@ public sealed class ModStore
 
     /// <summary>Where the layer of `plan` is or will be: merged files, one folder per key.</summary>
     public string LayerDir(Plan plan) =>
-        Path.Combine(plan.ApplyOrder.Any(m => ModPackage.Reserved.Contains(m.Id) || IsOwn(Path.GetDirectoryName(m.PackageFile)!)) ? OwnHome : Home, ".layer");
+        Path.Combine(plan.ApplyOrder.Any(m => ModPackage.Reserved109.Contains(m.Id) || IsOwn(Path.GetDirectoryName(m.PackageFile)!)) ? OwnHome : Home, ".layer");
 
     /// <summary>Both places a layer may be.</summary>
     public IEnumerable<string> LayerDirs => new[] { Home, OwnHome }.Select(home => Path.Combine(home, ".layer"));
@@ -76,7 +76,7 @@ public sealed class ModStore
     private bool Listed(string id) => setup.Settings.Mods.Any(m => m?.Id == id);
 
     /// <summary>Whether this launcher itself installed character `id` in Mods and hasn't moved it yet: it plays from there until then.</summary>
-    private bool ToMove(string id) => !setup.Settings.OwnModsMoved && Listed(id) && !Directory.Exists(Path.Combine(OwnHome, id));
+    private bool ToMove(string id) => ModPackage.Reserved109.Contains(id) && !setup.Settings.OwnModsMoved && Listed(id) && !Directory.Exists(Path.Combine(OwnHome, id));
 
     private readonly object moving = new();
 
@@ -91,7 +91,7 @@ public sealed class ModStore
         {
             if (setup.Settings.OwnModsMoved || setup.GameRunning()) return;
             var all = true;
-            foreach (var id in ModPackage.Reserved)
+            foreach (var id in ModPackage.Reserved109)
             {
                 var from = Path.Combine(Home, id);
                 var file = Path.Combine(from, PackageName);
@@ -132,7 +132,7 @@ public sealed class ModStore
                 {
                     foreach (var file in Directory.GetFiles(downloads))
                     {
-                        if (ModPackage.Reserved.Any(id => Path.GetFileName(file).StartsWith(id + "-", StringComparison.Ordinal))) File.Delete(file);
+                        if (ModPackage.Reserved109.Any(id => Path.GetFileName(file).StartsWith(id + "-", StringComparison.Ordinal))) File.Delete(file);
                     }
                 }
                 setup.Settings.OwnModsMoved = true;
@@ -217,6 +217,7 @@ public sealed class ModStore
     {
         var all = new List<Installed>();
         var refused = new List<string>();
+        ModPackage.App = AppVersion;
         foreach (var dir in Folders().Values)
         {
             var mod = Read(dir, refused);
@@ -248,11 +249,20 @@ public sealed class ModStore
             var manifest = ModPackage.Parse(ReadText(Path.Combine(dir, ManifestName)));
             if (manifest.Id != Path.GetFileName(dir) || sha == null) return null;
             var mod = new Installed(manifest.Id, manifest, sha, size, dir);
-            if (manifest.IsReserved && !IsOwn(dir))
+            var package = Path.Combine(dir, PackageName);
+            if (!IsOwn(dir) && (manifest.IsReserved109 || ModSign.Marked(package)))  // (not a player's own from before an id was reserved)
             {
                 if (ToMove(manifest.Id)) return mod;  // it moves soon: not kept in the cache
                 refused?.Add(Tr.F("%s only comes from the Mod Library. Install it there.", manifest.Name));
                 return null;  // put there by hand
+            }
+            try
+            {
+                foreach (var line in ModPackage.Look(manifest, package, MoveWords.Known)) Log("mod " + manifest.Id + ": words this version doesn't know: " + line);
+            }
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                Log("mod " + manifest.Id + ": its move file: " + e.Message);
             }
             lock (cache) cache[stamp] = mod;
             return mod;
@@ -349,7 +359,8 @@ public sealed class ModStore
         if (dir == null) return null;
         var info = ModLayer.ReadInfo(dir);
         if (info == null || !info.Extra.TryGetValue("game", out var game) || game != GameStamp()) return null;
-        return plan.ApplyOrder.Any(m => m.Manifest!.IsReserved) && info.Extra.GetValueOrDefault("signed") != ModSign.Rule(AppVersion) ? null : dir;
+        if (ModLayer.LeftOut(info, AppVersion)) return null;
+        return plan.ApplyOrder.Any(m => m.Manifest!.IsReserved109 || IsOwn(Path.GetDirectoryName(m.PackageFile)!)) && info.Extra.GetValueOrDefault("signed") != ModSign.Rule(AppVersion) ? null : dir;
     }
 
     /// <summary>What the last build for the ticked mods found (refusals, overrides), or null when not built yet.</summary>
@@ -448,10 +459,11 @@ public sealed class ModStore
         var problem = setup.GameProblem();
         if (problem != null) throw new PatchException(problem);
         var (root, _) = setup.EffectiveGame();
-        var extra = new Dictionary<string, string> { ["game"] = GameStamp(), ["app"] = "pc-launcher " + Net.Version, ["signed"] = ModSign.Rule(AppVersion) };
+        var extra = new Dictionary<string, string> { ["game"] = GameStamp(), ["app"] = "pc-launcher " + Net.Version, ["version"] = AppVersion, ["signed"] = ModSign.Rule(AppVersion) };
         // One line in the log each time, with the reason: a player on Android said the mods are prepared again and again (2026-12-25).
         var why = "because " + ModLayer.WhyAnew(layers, plan.Key, plan.BaseTag, plan.ApplyOrder, extra) + " [" + plan.Key[..8] + "]";
         extra["mods"] = ModLayer.Names(plan.ApplyOrder);
+        if (plan.ApplyOrder.Any(m => m.Manifest!.AsksForLater)) extra["later"] = "yes";
         EnsureHome();
         using var originals = GameData.OpenFiles(root!);
         ModLayer.Files disc = path => originals.Read("files/" + path);
@@ -579,7 +591,10 @@ public sealed class ModStore
     }
 
     /// <summary>Whether a package the player has as a file may be installed: the project's own characters only in a test build.</summary>
-    public bool TakesFile(ModPackage.Manifest manifest) => !manifest.IsReserved || !ModSign.Released(AppVersion);
+    public bool TakesFile(ModPackage.Manifest manifest, string file) => !ModSign.Released(AppVersion) || !ModSign.Ours(manifest, file);
+
+    /// <summary>Whether it is one of the project's own characters, installed from the Mod Library.</summary>
+    public bool IsOurs(Installed mod) => IsOwn(mod.Dir);
 
     /// <summary>Installs a package that the player has as a file.</summary>
     public Installed Install(string file) => Install(file, false);
@@ -592,11 +607,11 @@ public sealed class ModStore
     {
         EnsureHome();
         var manifest = ReadPackage(file);
-        if (!fromLibrary && !TakesFile(manifest))
+        if (!fromLibrary && !TakesFile(manifest, file))
         {
             throw new PatchException(Tr.F("%s only comes from the Mod Library. Install it there.", manifest.Name));
         }
-        var home = manifest.IsReserved ? OwnHome : Home;
+        var home = ModSign.Ours(manifest, file) ? OwnHome : Home;
         var dir = Path.Combine(home, manifest.Id);
         var part = Path.Combine(home, "." + manifest.Id + ".installing");
         ModLayer.TryDelete(part);
@@ -689,7 +704,8 @@ public sealed class ModStore
     public async Task<Installed?> Download(PatchCatalog.OnlineMod online, Action<long, long> progress, CancellationToken cancel)
     {
         EnsureHome();
-        var downloads = Path.Combine(ModPackage.Reserved.Contains(online.Id) ? OwnHome : Home, ".download");
+        // (one that only the launcher may fetch is one of ours, or a member's: not among the player's files)
+        var downloads = Path.Combine(ModPackage.Reserved.Contains(online.Id) || online.Headers.Count > 0 ? OwnHome : Home, ".download");
         Directory.CreateDirectory(downloads);
         var safe = new string(online.Version.Select(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' ? c : '_').ToArray());
         var file = Path.Combine(downloads, online.Id + "-" + safe + Extension);
@@ -807,6 +823,7 @@ public sealed class ModStore
             {
                 lines.Add(Tr.T("Off: ") + why);
             }
+            lines.AddRange(ModPackage.Later(mf));
             // Its texture pack made for the other base (the Japanese game, or a patch: TextureBase).
             var pack = e.On ? e.Mod.Textures() : null;
             if (pack != null && textures?.ModBaseWarning(mf.TexturesBase, pack) is { } baseWarning) lines.Add(baseWarning);
@@ -836,7 +853,7 @@ public sealed class ModStore
             var file = new FileInfo(mod.PackageFile);
             return _signProblems.GetOrAdd($"{file.FullName}|{file.Length}|{file.LastWriteTimeUtc.Ticks}|{ModSign.Rule(AppVersion)}", _ =>
             {
-                try { ModSign.Check(mod.PackageFile, mod.Manifest!, AppVersion); return null; }
+                try { ModSign.Check(mod.PackageFile, mod.Manifest!, AppVersion, mod.Manifest!.IsReserved109); return null; }
                 catch (PatchException e) { return e.Message; }
             });
         }

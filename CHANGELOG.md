@@ -2,6 +2,106 @@
 
 The app shows these under **What's New** (in Indonesian or English, as the app is set). Earlier versions: the [Releases](../../releases) page and What's New in the app.
 
+## 1.1.0 — Tampilan baru, dan perbaikan dari laporan pemain (2026-12-30)
+
+### Bahasa Indonesia
+
+#### Baru
+- Azai Nagamasa punya item khususnya sendiri, Riso. Belinya di toko setelah ia menamatkan Penyatuan Negeri.
+- Karakter tambahan kini bisa dipilih di mode Duel, satu lawan satu, melawan CPU atau pemain 2. CPU sendiri hanya memakai jenderal bawaan game. Di pertarungan beregu dan di room online belum bisa.
+- Nama tiap tombol sentuh tampil sebentar di battle pertama, dan huruf L1, L2, R1, dan R2 lebih besar. Mau namanya selalu tampil? Kontrol > Nama di Tombol.
+- Tombol sentuh bisa dimatikan satu per satu: Kontrol > Tombol yang Tampil, atau di Edit Tata Letak.
+- Skin tombol bisa dibagikan dan diimpor, bersama tata letaknya kalau mau: Kontrol > Skin Tombol.
+- Pengaturan Mabar: semua yang berlaku untuk dua pemain di satu tempat. Sebelum mulai, room memberi tahu kalau ada yang bikin HP-mu patah-patah.
+- Mabar lebih cepat dimulai: pilih room di Beranda sebelum game dibuka. Room terakhir cukup satu ketuk.
+- Versi baru karakter, mod, dan patch bisa dipasang langsung dari Beranda, Kirim Log ada di Lainnya > Bantuan, dan tombol di semua jendela lebih besar.
+- Pesan dari admin sekarang masuk ke aplikasi: ada lonceng di halaman awal, dan notifikasi kalau kamu mengizinkannya. Sakelarnya di Lainnya > Pesan.
+- Library Mod sekarang per halaman, dan urutannya bisa dipilih.
+- Komentar mod bisa dibuka dari halaman mod-nya.
+- Karakter yang punya lebih dari satu jurus rahasia (ougi) kini bisa menggantinya saat battle: tahan L1 lalu tekan R2. Menyala dari awal, dan bisa dimatikan di Pengaturan > Kontrol.
+- Tag Mode: karakter pasangan juga bisa mengganti jurus rahasianya.
+- Driver GPU tambahan bisa dipasang langsung dari Beranda: tombol Driver Custom.
+- Preset Ringan dan Paling Ringan kini memakai kamera bawaan. Kalau kameramu dijauhkan, pilih presetnya sekali lagi.
+- Gamepad: stik yang ditekan lebih dulu kini menjadi pemain 1.
+- Periksa File Game, di halaman Lainnya: memastikan game, patch, dan mod lengkap, dan memberi tahu kalau ada yang rusak.
+- Berdua di satu perangkat: Azai bisa dimainkan bersama Muneshige, dan Hanbei bersama Kanbei, dengan level dan senjata masing-masing.
+- Karakter tambahan kini juga bisa menjadi pasangan di Tag Mode.
+- Gamepad: kontrol sentuh kini hilang sendiri selama gamepad dipakai, dan muncul lagi begitu layar disentuh.
+- Quick save untuk gamepad (Eksperimental): tahan SELECT lalu tekan R1 untuk menyimpan, tahan SELECT dan L1 untuk memuat. Tombolnya bisa diganti di Kontrol > Tombol Gamepad.
+- Lapor Masalah, di Lainnya > Bantuan dan di menu game: ceritamu, log, dan screenshot langsung terkirim ke kami, dan kamu mendapat nomor laporan.
+
+#### Diperbaiki
+- Kalau penyimpanan HP penuh, game tidak lagi berhenti di halaman menyimpan. Save lama tetap aman, dan kamu bisa menyimpan lagi setelah ada ruang.
+- Cheat Lari Cepat: kamera kini ikut berlari, jadi karaktermu tidak lagi tertinggal di luar layar.
+- Karakter tambahan: cahaya di senjata dan tubuhnya tetap menyala selama jurus penguatnya aktif, tidak lagi padam setiap kali menyerang.
+- Toko tidak lagi menawarkan item khusus Tachibana Muneshige kepada Azai Nagamasa.
+- Cheat Semua Level MAX: menekannya lagi tidak lagi mengurangi EXP. Senjata yang didapat karakter tambahan sesudahnya kini ikut tersimpan.
+- Jarak Kamera dan Kamera Atas kini berlaku untuk kedua pemain di layar terbagi.
+- Beberapa mod karakter dengan model buatan sendiri bisa membuat game tertutup di tengah battle: model seperti itu kini dibetulkan saat dimuat.
+- Unduhan mod, patch, dan update yang putus di tengah jalan sekarang diteruskan sendiri.
+- Tampilan jurus rahasia hanya menunjukkan yang sudah terbuka, dan di Tag Mode tidak lagi menutupi bar HP pasangan.
+- Kojuro dan Tadakatsu kini bisa memakai semua jurus rahasia mereka lewat pergantian.
+- Tombol yang ditekan sangat singkat tidak lagi terlewat saat FPS rendah.
+- Karakter tambahan: L1 + kotak kini bisa disambung dari tengah jurus dan combo, seperti di Basara 4.
+- Karakter tambahan: suara saat pukulannya kena kini dari Basara 4.
+- Karakter buatan sendiri dengan nama panjang tidak lagi macet di loading.
+- Sesudah efek serangan karakter tambahan hilang, aplikasi kadang memakai memori yang sudah menjadi milik data lain. Biasanya tidak terasa, tapi game bisa macet atau tertutup sesekali.
+- Bar darah musuh tidak lagi hilang satu per satu saat karakter tambahan memakai jurus dengan kamera sendiri.
+
+#### Masalah yang diketahui
+- Mabar: di HP yang lebih lambat, suara kadang masih tersendat saat battle ramai.
+- Mabar: kedua HP perlu memasang SB3Utage 1.1.0. HP dengan versi lain tidak bisa masuk ke room.
+- Di room online, Riso belum memberi efek dan tampil sebagai item Tachibana Muneshige. Saat bermain sendiri atau berdua di satu perangkat, Riso bekerja penuh.
+
+### English — A new look, and fixes from players' reports
+
+#### New
+- Azai Nagamasa has a personal item of his own, Riso. Buy it in the shop after he has cleared Unification.
+- Extra characters can now be chosen in Versus mode, one against one, against the CPU or player 2. The CPU itself only plays the game's own generals. Not yet in team battles or in online rooms.
+- Each touch button's name shows for a moment in the first battles, and the letters L1, L2, R1 and R2 are larger. To keep the names there: Controls > Button Names.
+- Touch buttons can be switched off one by one: Controls > Controls Shown, or in the layout editor.
+- Button skins can be shared and imported, with your layout if you like: Controls > Button Skin.
+- Co-op Settings: everything that counts for two players in one place. Before you start, the room says what will make your phone stutter.
+- Co-op starts faster: choose the room on the Play page before the game opens. The last room is one tap away.
+- New versions of characters, mods and patches can be installed right from the Play page, Send Log is in More > Help, and the buttons in every window are larger.
+- Messages from the admins now reach the app: a bell on the first page, and a notification if you allow it. The switch is in More > Messages.
+- The Mod Library has pages now, and you can choose the order.
+- A mod's comments open from its page.
+- Characters with more than one Secret Art can now switch them in battle: hold L1 and press R2. It is on from the start and can be turned off in Settings > Controls.
+- Tag Mode: the partner can switch Secret Arts too.
+- Extra GPU drivers can be installed right from the Play page: the Custom Driver button.
+- The Light and Lightest presets now use the default camera. If your camera is set farther away, choose the preset once more.
+- Gamepads: the gamepad pressed first now becomes player 1.
+- Check Game Files, on the More page: makes sure the game, the patch and the mods are complete, and says what is damaged.
+- Two players on one device: Azai can be played together with Muneshige, and Hanbei with Kanbei, each with their own level and weapons.
+- Extra characters can now be Tag Mode partners too.
+- Gamepads: the touch controls now hide by themselves while a gamepad is in use, and come back when you touch the screen.
+- Quick save for gamepads (Experimental): hold SELECT and press R1 to save, hold SELECT and L1 to load. The buttons can be changed in Controls > Gamepad Buttons.
+- Report a Problem, in More > Help and in the game's menu: your words, the log and screenshots go straight to us, and you get a report number.
+
+#### Fixed
+- When the phone's storage is full, the game no longer stops on the saving page. The old save stays safe, and you can save again once there is room.
+- The Fast Dash cheat: the camera now keeps up, so your character no longer runs out of the picture.
+- Extra characters: the glow on weapon and body stays on while their power-up lasts, instead of going out with every attack.
+- The shop no longer offers Tachibana Muneshige's personal item to Azai Nagamasa.
+- Max All Levels: pressing it again no longer takes EXP away. Weapons an extra character wins afterwards are now saved.
+- Camera Distance and the Top-Down Camera now work for both players in split screen.
+- Some character mods with a model of their own could close the game in the middle of a battle: such models are now put right as they are loaded.
+- Downloads of mods, patches and updates that break off now go on by themselves.
+- The Secret Art display shows only the ones you have unlocked, and in Tag Mode it no longer covers the partner's health bar.
+- Kojuro and Tadakatsu can now use all their Secret Arts by switching.
+- Very short button presses are no longer missed when the FPS are low.
+- Extra characters: L1 + square now links out of moves and combos, as in Basara 4.
+- Extra characters: their hits now use the sounds of Basara 4.
+- Characters you made with a long name no longer hang at loading.
+- After an extra character's attack effect was gone, the app sometimes used memory that already belonged to other data. Usually you wouldn't notice, but now and then the game could freeze or close.
+- Enemies' health bars no longer disappear one by one when an extra character uses a skill with its own camera.
+
+#### Known issues
+- Co-op: on slower phones the sound can still break up now and then in a busy battle.
+- Co-op: both phones need SB3Utage 1.1.0. A phone with another version can't join the room.
+- In online rooms, Riso has no effect yet and is shown as Tachibana Muneshige's item. Alone, or with two players on one device, Riso works fully.
+
 ## PC 1.0.9 (2026-12-25)
 
 ### Bahasa Indonesia
@@ -10,10 +110,10 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 - **Mabar (Beta):** main berdua lewat internet, masing-masing di PC sendiri dengan layar penuh. F9 > Mabar: buat Room Privat dan kirim kodenya, atau Room Publik yang tampil di daftar. Pemain 1 bisa mengeluarkan pemain. Yang dimainkan adalah save pemain 1; save pemain 2 tidak berubah.
 - **Tab Mod di launcher:** cari dan pasang mod dari Library Mod, atau pasang file `.sb3umod` sendiri. Centang mod yang mau dimainkan dan atur urutannya. File game-mu tidak diubah.
 - **Azai Nagamasa (Basara 4 Sumeragi)** dari Library Mod: karakter tambahan dengan tempat sendiri di halaman kedua layar pilih karakter, bisa dipakai kedua pemain.
-- **Ganti 固有奥義 saat bertarung** untuk karakter tambahan: tahan Guard, lalu tekan 固有奥義. Gamepad Xbox: LT + RB. Tata letak PlayStation: L1 + R2. Keyboard: Q + 3. Bisa juga dengan D-pad (F9 > Kontrol).
+- **Ganti Jurus Rahasia saat bertarung** untuk karakter tambahan: tahan Guard, lalu tekan Ougi. Gamepad Xbox: LT + RB. Tata letak PlayStation: L1 + R2. Keyboard: Q + 3. Bisa juga dengan D-pad (F9 > Kontrol).
 - Karakter tambahan bisa dipakai di Tag Mode, dan juga jalan di ISO yang sudah dipatch dengan patch kami (Indonesia 1.3.2 dan 1.4.1, Deskripsi 1.0, Inggris 1.0 dan 1.0.1).
 - Karakter yang akan datang tampil di Library Mod dengan hitung mundur sampai terbuka untuk semua orang. Member bisa memasangnya lebih awal.
-- **Semua 固有奥義 saat battle** (Eksperimental, mati dari awal): karakter bawaan game membawa semua 固有奥義 yang sudah dipelajari. Tekan Guard + 固有奥義 untuk memilih yang berikutnya. Ada di F9 > Kontrol dan di launcher > Pengaturan.
+- **Semua Jurus Rahasia saat Battle** (Eksperimental, mati dari awal): karakter bawaan game membawa semua jurus rahasia yang sudah dipelajari. Tekan Guard + Ougi untuk memilih yang berikutnya. Ada di F9 > Kontrol dan di launcher > Pengaturan.
 - **Tab Kontrol** di launcher dan di F9: atur setiap tombol gamepad dan keyboard, preset Xbox / PlayStation / Nintendo, stik, dan gamepad pemain 1 dan 2.
 - **Tes di game** untuk pembuat mod: Mod Studio di Windows bisa menjalankan mod yang sedang dibuat, dan memuat ulang karakter saat bertarung.
 - **Battle lebih mulus:** grafis diproses di thread sendiri.
@@ -45,10 +145,10 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 - **Co-op (Beta):** two players over the internet, each on their own PC and full screen. F9 > Co-op: make a Private Room and send its code, or a Public Room that shows in the list. Player 1 can remove a player. Player 1's save is played; player 2's save is not changed.
 - **Mods tab in the launcher:** find and install mods from the Mod Library, or install a `.sb3umod` file of your own. Tick the mods to play and set their order. Your game file isn't changed.
 - **Azai Nagamasa (Basara 4 Sumeragi)** from the Mod Library: an extra character with a place of his own on the second page of the character select, for both players.
-- **Switch 固有奥義 in battle** for extra characters: hold Guard, then press 固有奥義. Xbox gamepad: LT + RB. PlayStation layout: L1 + R2. Keyboard: Q + 3. The D-pad can do it too (F9 > Controls).
+- **Switch Secret Arts in battle** for extra characters: hold Guard, then press Ougi. Xbox gamepad: LT + RB. PlayStation layout: L1 + R2. Keyboard: Q + 3. The D-pad can do it too (F9 > Controls).
 - Extra characters can be used in Tag Mode, and they also run on an ISO patched with one of our patches (Indonesian 1.3.2 and 1.4.1, Deskripsi 1.0, English 1.0 and 1.0.1).
 - Characters that are coming show in the Mod Library with the days left until they open to everybody. Members can install them earlier.
-- **All 固有奥義 in Battle** (Experimental, off at first): the game's own characters carry every 固有奥義 they have learned. Press Guard + 固有奥義 to pick the next one. It is in F9 > Controls and in the launcher > Settings.
+- **All Secret Arts in Battle** (Experimental, off at first): the game's own characters carry every Secret Art they have learned. Press Guard + Ougi to pick the next one. It is in F9 > Controls and in the launcher > Settings.
 - **Controls tab** in the launcher and in F9: every gamepad button and key, Xbox / PlayStation / Nintendo presets, the sticks, and the gamepads of player 1 and 2.
 - **Test in game** for mod makers: Mod Studio on Windows can run the mod you are making and reload a character during a battle.
 - **Smoother battles:** graphics run on a thread of their own.
@@ -89,7 +189,7 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 - Kotak dialog disembunyikan di battle 2 pemain supaya layar lebih lega. Suara dan pengumuman misi tetap ada. Mau menampilkannya lagi: Pengaturan > Tampilan > Kotak dialog saat 2 pemain.
 - Azai Nagamasa, karakter tambahan pertama: gratis untuk semua orang di Library Mod.
 - Karakter tambahan bisa dipakai di Tag Mode, dan juga jalan di ISO yang sudah dipatch dengan patch kami (Indonesia 1.3.2 dan 1.4.1, Deskripsi 1.0, Inggris 1.0 dan 1.0.1).
-- Semua 固有奥義 saat battle (Eksperimental, mati dari awal): karakter bawaan game membawa semua 固有奥義 yang sudah dipelajari. Tekan L1+R2 untuk memilih yang berikutnya. Ada di Pengaturan > Kontrol.
+- Semua Jurus Rahasia saat Battle (Eksperimental, mati dari awal): karakter bawaan game membawa semua jurus rahasia yang sudah dipelajari. Tekan L1+R2 untuk memilih yang berikutnya. Ada di Pengaturan > Kontrol.
 - Karakter yang akan datang tampil di Library Mod dengan hitung mundur sampai terbuka untuk semua orang. Member bisa memasangnya lebih awal.
 
 #### Diperbaiki
@@ -130,7 +230,7 @@ The app shows these under **What's New** (in Indonesian or English, as the app i
 - The talk box is hidden in 2-player battles for a clearer view. Voices and mission announcements stay. To show it again: Settings > Display > Talk Box with 2 Players.
 - Azai Nagamasa, the first extra character: free for everybody in the Mod Library.
 - Extra characters can be used in Tag Mode, and they also run on an ISO patched with one of our patches (Indonesian 1.3.2 and 1.4.1, Deskripsi 1.0, English 1.0 and 1.0.1).
-- All 固有奥義 in Battle (Experimental, off at first): the game's own characters carry every 固有奥義 they have learned. Press L1+R2 to pick the next one. It is in Settings > Controls.
+- All Secret Arts in Battle (Experimental, off at first): the game's own characters carry every Secret Art they have learned. Press L1+R2 to pick the next one. It is in Settings > Controls.
 - Characters that are coming show in the Mod Library with the days left until they open to everybody. Members can install them earlier.
 
 #### Fixed

@@ -3,6 +3,7 @@
 #include "det_clock.h"
 #include "input_bindings.h"
 #include "netplay_ui.h"
+#include "press_latch.h"
 
 namespace FrameInput {
 namespace {
@@ -49,6 +50,7 @@ Frame SampleLocal() {
 }
 
 void Latch(uint32_t retraceCount) {
+    PressLatch::Latched();
     if (g_source != nullptr) {
         g_source(retraceCount, g_frame);
     } else {

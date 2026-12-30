@@ -106,6 +106,18 @@ inline void sync_after(unsigned bit) {
   if ((detail::g_syncAfterMask.load(std::memory_order_relaxed) & bit) != 0) detail::sync_after_slow(bit);
 }
 
+// Producer only (fifo::write_data_grow): moves the pending bytes into a kept chunk of at least `needed`
+// bytes; false when there is none and the buffer has to grow by itself.
+bool swap_for_larger_chunk(uint32_t needed);
+
+// The memory of the free chunks, for the memory log.
+struct ChunkMemory {
+  uint32_t chunks = 0;
+  uint32_t large = 0; // of them, grown past fifo::kInitialCapacity
+  uint64_t bytes = 0;
+};
+ChunkMemory chunk_memory() noexcept;
+
 struct Stats {
   uint64_t chunks = 0;
   uint64_t closures = 0;

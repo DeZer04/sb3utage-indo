@@ -11,7 +11,15 @@
 // (4) without extra characters no section is written: such a state stays byte-equal, and older apps skip an unknown section.
 // Version 2 = 1 with the own records of two characters of one general (g_own), written only while they play together: an older
 // app refuses such a state instead of losing their progress.
-constexpr uint32_t kCarryVersion = 1u, kCarryVersionOwn = 2u;
+// Version 3 = 1 and 4 = 2 with a made character's pieces in memory under names of his own (GivenInMemory): the same bytes in the
+// section, but an older app would ask for those pieces by the general's name and find nothing, so it has to refuse the state.
+constexpr uint32_t kCarryVersion = 1u, kCarryVersionOwn = 2u, kCarryGiven = 2u;
+constexpr uint32_t kCarryNewest = kCarryVersionOwn + kCarryGiven;
+constexpr bool CarriesOwn(uint32_t version) { return version == kCarryVersionOwn || version == kCarryVersionOwn + kCarryGiven; }
+// Behind everything else, only when something is in it: what running shells left (utage_roster_shell.inc) and PhaseMore. An older
+// app doesn't look there: it has no such words either.
+constexpr uint32_t kCarryLeft = 0x4C656674u;  // "Left"
+constexpr uint32_t kCarryYd = 0x59644C76u;    // "YdLv": g_yd (utage_yd_live.inc), behind that one
 
 struct CarryOut {
     std::vector<uint8_t>& d;
@@ -105,6 +113,13 @@ Specs SpecsOf(const Moveset& m) {
     s.fx.push_back(&m.speedLevel.downFx);
     sh(m.speedLevel.bursts);
     s.fx.push_back(&m.phantom.look);
+    if (m.worn != nullptr) {  // with his own item worn he runs on those; behind the others, so a state from before still fits
+        const Specs w = SpecsOf(*m.worn);
+        s.fx.insert(s.fx.end(), w.fx.begin(), w.fx.end());
+        s.sh.insert(s.sh.end(), w.sh.begin(), w.sh.end());
+        s.fl.insert(s.fl.end(), w.fl.begin(), w.fl.end());
+        s.st.insert(s.st.end(), w.st.begin(), w.st.end());
+    }
     return s;
 }
 int g_specsLost = 0;
@@ -138,7 +153,7 @@ void Spec(A& a, const std::vector<const T*>& all, const T*& p) {
                  m203, m204, m205, m206, m207, m208, m209, m210, m211, m212, m213, m214, m215, m216, m217,
                  m218, m219, m220, m221, m222, m223, m224, m225, m226, m227, m228, m229, m230, m231, m232,
                  m233, m234, m235, m236, m237, m238, m239, m240, m241, m242, m243, m244, m245, m246, m247,
-                 m248, m249, m250, m251, m252, m253, m254, m255, m256, m257, m258] = o;
+                 m248, m249, m250, m251, m252, m253, m254, m255, m256, m257, m258, m259] = o;
     static_cast<void>(m0);
 }
 
@@ -184,7 +199,7 @@ void CarryObject(A& a, RosterObject& o, const Moveset& m) {
           o.artHitLogs, o.carrierKills, o.gatedEffects, o.zabArc, o.zabList, o.zabCam, o.zabOwned, o.phaseFired,
           o.heldRun, o.chargeL0, o.shieldLeft, o.shieldFull, o.speedClock, o.shieldHp, o.shieldFrameNo, o.shieldHit,
           o.shieldHitDmg, o.marks, o.markSelf, o.markSelfWait, o.pendingMark, o.pendingHero, o.detonated,
-          o.gaugeFired, o.struckFrame, o.bitEffect, o.weaponLook, o.weaponLookWait, o.timed, o.clocked, o.warmed,
+          o.gaugeFired, o.struckFrame, o.bitEffect.first, o.weaponLook, o.weaponLookWait, o.timed, o.clocked, o.warmed,
           o.warmFrame, o.updatedAt, o.spinOff, o.fieldAction, o.fieldEff, o.fieldScale, o.fieldGrown, o.roll,
           o.phaseEntered, o.filterEntry, o.lightAction, o.lightEndFade, o.envOn, o.envEndFade, o.lightTail,
           o.fieldEntry, o.lightEntry, o.anchorSet, o.anchorPos, o.anchorQuat, o.cameraMark, o.cameraFrames,
@@ -199,7 +214,7 @@ void CarryObject(A& a, RosterObject& o, const Moveset& m) {
           o.jumpState, o.introStill, o.introFrame, o.weaponLogged, o.weaponMissLogged, o.weaponTraced,
           o.weaponTraceLeft, o.wepPacks, o.wepBodyPack, o.showWeaponMask, o.showWeaponWas, o.showWeaponNow,
           o.artWeaponsIdle, o.artWeaponsOn, o.artWeaponsStep, o.artWeaponsPhase, o.artWeaponsFired, o.artWeaponsBit,
-          o.formsStarted, o.modes, o.modeFiredAt, o.oppHp, o.oppHpLogged, o.oppInfo, o.oppHpSet, o.oppHit,
+          o.formsStarted, o.modes.first, o.modeFiredAt, o.oppHp, o.oppHpLogged, o.oppInfo, o.oppHpSet, o.oppHit,
           o.oppHitMax, o.dealt, o.dealtUnits, o.dealtKills, o.dealtState, o.dealtLogs, o.lastG2, o.evPrev, o.target,
           o.targetInfo, o.targetState, o.targetSpeed, o.warpDoneAt, o.releaseDoneAt, o.relActor, o.relInfo, o.relHp,
           o.relWatchUntil, o.zones, o.seekDoneAt, o.healDoneAt, o.selfDamageAt, o.qte, o.screenFired, o.rng,
@@ -241,6 +256,9 @@ void CarryObject(A& a, RosterObject& o, const Moveset& m) {
     if constexpr (A::kIn) hp.assign(n, {});
     for (auto& [enemy, value] : hp) Pods(a, enemy, value);
     if constexpr (A::kIn) o.enemyHp = {hp.begin(), hp.end()};
+    if (m.bitEffects.size() > std::size(o.bitEffect.first)) Pods(a, o.bitEffect.more);  // Grown
+    if (m.modes.size() > std::size(o.modes.first)) Pods(a, o.modes.more);
+    if (!m.weaponHide.empty()) Pods(a, o.hiddenParts);  // only with weapon_hide, so nobody else's state changes
 }
 
 // A character's references and blocks in guest memory.
@@ -291,7 +309,7 @@ struct CarryKeys {
 template <class A>
 void CarryHead(A& a, uint32_t& version, CarryKeys& k, uint64_t shape[2]) {
     Pods(a, version);
-    if (version != kCarryVersion && version != kCarryVersionOwn) a.ok = false;
+    if (version < kCarryVersion || version > kCarryNewest) a.ok = false;
     const uint32_t n = Count32(a, k.key.size(), 1024u);
     if constexpr (A::kIn) {
         k.key.assign(n, {});
@@ -330,7 +348,7 @@ void CarryPick(A& a, CarryPicks& p, uint32_t version) {
         one(s);
         if (s.base < 0 || s.base >= kBaseCount) a.ok = false;
     }
-    if (version != kCarryVersionOwn) return;
+    if (!CarriesOwn(version)) return;
     Pods(a, p.own.base, p.own.working);
     for (Stash* s : {&p.own.of[0], &p.own.of[1], &p.own.still}) one(*s);
     if (p.own.base < 0 || p.own.base >= kBaseCount) a.ok = false;
@@ -354,7 +372,7 @@ void CarryWrite(std::vector<uint8_t>& d) {
         k.key.push_back(c.key);
         k.print.push_back(c.print);
     }
-    uint32_t version = g_own.base >= 0 ? kCarryVersionOwn : kCarryVersion;
+    uint32_t version = (g_own.base >= 0 ? kCarryVersionOwn : kCarryVersion) + (GivenInMemory() ? kCarryGiven : 0u);
     uint64_t shape[2] = {CarryShape(false), CarryShape(true)};
     CarryHead(a, version, k, shape);
     CarryPicks p;
@@ -391,6 +409,14 @@ void CarryWrite(std::vector<uint8_t>& d) {
         Pods(a, v.vtable);
         List(a, v.objects);
     }
+    if (g_shellLeft[0].Any() || g_shellLeft[1].Any() || std::any_of(std::begin(g_phaseMore), std::end(g_phaseMore), [](const PhaseMore& p) { return p.lingers || p.ougiFor > 0.0f; })) {
+        uint32_t mark = kCarryLeft, bytes = sizeof(g_shellLeft) + sizeof(g_phaseMore);
+        Pods(a, mark, bytes, g_shellLeft, g_phaseMore);
+    }
+    if (g_yd.Any()) {
+        uint32_t mark = kCarryYd, bytes = sizeof(g_yd);
+        Pods(a, mark, bytes, g_yd);
+    }
     RT_LOGF(RT_TAG_MOD, "roster: the state keeps the roster's side: %zu bytes; picks %s / %s, in battle %s / %s, %zu records laid in%s\n",
             d.size(), PickName(g_pick[0]), PickName(g_pick[1]), PickName(p.fighter[0]), PickName(p.fighter[1]), g_stash.size(),
             g_specsLost != 0 ? "; some running pieces have no place in the moveset" : "");
@@ -420,7 +446,7 @@ bool CarryCheck(const uint8_t* bytes, size_t size, const std::function<uint32_t(
     CarryHead(a, version, k, shape);
     if (a.ok) CarryPick(a, p, version);
     if (!a.ok) {
-        why = version > kCarryVersionOwn ? "the state was saved by a newer app version|roster-newer"
+        why = version > kCarryNewest ? "the state was saved by a newer app version|roster-newer"
                                       : "the state is damaged (extra characters)";
         return false;
     }
@@ -454,6 +480,7 @@ bool g_stateLoaded = false;  // the memory was replaced since the last frame hea
 // The host side as if nothing had been taken yet: no address, no pick, no records. Nothing is released or freed.
 void CarryForget() {
     g_armyIcon = {};
+    YdForget();
     for (Character& c : g_chars) {
         c.uiArchive = c.face = c.portraitArchive = c.cg = c.name = c.army = c.kamon = c.param = 0;
         c.cpName = c.cpFaceMsg = c.cpFace = c.name128 = c.cpNameArmy = c.evp = c.wep = 0;
@@ -462,6 +489,7 @@ void CarryForget() {
         c.weaponName.clear();
     }
     g_sel = {};
+    g_vs = {};
     g_selectGate = false;
     g_pageBitsRead = false;
     for (int s = 0; s < 2; ++s) {
@@ -470,13 +498,25 @@ void CarryForget() {
         g_resultText[s] = 0;
         g_briefs[s] = {};
         g_rosterObjects[s] = {};
+        g_kaiAsked[s] = false;
+        g_shellLeft[s] = {};
+        g_phaseMore[s] = {};
+        g_heldViews[s] = {};
         g_turns[s] = {};
         g_tint[s] = {};
         g_pick[s] = g_heldPick[s] = g_costumeSynced[s] = -1;
     }
+    g_tag = g_tagRefused = false;
+    g_extras = {};  // a page of the companions in another run's memory is not the one we turned
+    g_assistAdded = 0;
+    g_menuContent.clear();  // (what was loaded beside another there is found by its name: g_apart)
+    g_apart = true;
+    g_assistTitle = {};
+    g_tagNotice = {};
     g_ownUiOn = false;
     g_effect2d.clear();
     g_joinPick = -1;
+    g_lastChoice[0] = g_lastChoice[1] = -1;
     g_satOut = g_missionSeen = false;
     g_topWasTitle = true;
     g_stash.clear();
@@ -505,6 +545,8 @@ void CarryForget() {
     for (ShellShapeCheck& t : g_shapeChecks) t = {};
     for (VanillaActors& v : g_vanilla) v = {};
     g_heapLows = {};
+    g_farLow = 0xFFFFFFFFu;
+    g_cpuFighter = 0;
     g_heapBlocks.clear();
     g_archiveLoads.clear();
 }
@@ -533,6 +575,7 @@ void TablesAgain(CpuContext* ctx, uint32_t* found) {
         auto entry = [&](int& index, const std::string& eco) {
             auto is = [&](uint32_t i) { return GuestCString(Guest32(kCollectionNames + 4u * i)) == eco; };
             if (index >= 0 && index < static_cast<int>(kCollectionCount) && is(static_cast<uint32_t>(index))) return;
+            if (index < 0 && c.givesNames) return;  // his files had the general's names then (GivenCollection asks again in the next battle)
             index = -1;
             for (uint32_t i = 40u; i < kCollectionCount && index < 0; ++i) {
                 if (is(i)) index = static_cast<int>(i);
@@ -550,6 +593,25 @@ void TablesAgain(CpuContext* ctx, uint32_t* found) {
     }
     if (names) AssignCollections(ctx);
     InstallSkillTables(ctx);
+}
+
+// Whose talk file the loaded battle has (g_ownTalk) is told when the file is asked for, which was before the state was saved. It is still
+// loaded, under his own name or the game's. Without this his lines count as the general's until the next battle and are skipped.
+void TalkFilesAgain(CpuContext* ctx) {
+    std::fill(std::begin(g_ownTalk), std::end(g_ownTalk), false);
+    const uint32_t resource = Guest32(kResourcePtr);
+    for (const int n : g_pick) {
+        if (n < 0 || resource == 0) continue;
+        const Character& c = g_chars[static_cast<size_t>(n)];
+        for (const auto& [asked, own] : c.ownArchives) {
+            if (asked.find("\\jpn\\msg\\") == std::string::npos || TalkFileBase(asked) != c.base) continue;
+            const uint32_t found = CallWithString(ctx, kFindLoaded, own, {resource, kDtiArchive}, {});
+            if (found == 0) continue;
+            Call(ctx, kReleaseLoaded, {found});
+            NoteTalkFile(asked, true);
+            break;
+        }
+    }
 }
 
 void AfterLoad(CpuContext* ctx) {
@@ -586,6 +648,10 @@ void AfterLoad(CpuContext* ctx) {
         }
         g_own = std::move(p.own);
         for (Stash& s : g_own.of) s.n = k.Of(s.n);  // (-1 = the general himself; CarryCheck has seen that the others are here)
+        // a Tag Mode partner who needs our second slot: with one player, and not in 決戦, nobody else has it
+        const uint32_t med = Guest32(kMediatorPtr);
+        g_tag = med != 0 && !TwoPlayers(med) && Guest32(med + kMode) != 3u && (g_own.base >= 0 || g_pick[1] >= 0);
+        g_tagNumber = med != 0 ? Guest32(med + kPlayerId + 4u) : 0u;
         GuardAfterState();
         const size_t n = k.key.size();
         for (size_t i = 0; i < n; ++i) {
@@ -644,12 +710,27 @@ void AfterLoad(CpuContext* ctx) {
                     Pods(a, v.vtable);
                     List(a, v.objects);
                 }
+                while (a.ok && a.n - a.at >= 8u) {
+                    uint32_t mark = 0, size = 0;
+                    Pods(a, mark, size);
+                    if (mark == kCarryLeft && size == sizeof(g_shellLeft) + sizeof(g_phaseMore) && size <= a.n - a.at) {
+                        Pods(a, g_shellLeft, g_phaseMore);
+                    } else if (mark == kCarryYd && size == sizeof(g_yd) && size <= a.n - a.at) {
+                        Pods(a, g_yd);
+                        aurora_gx_soft_edge_cm(g_yd.softCm != 0u);
+                    } else if (a.ok && size <= a.n - a.at) {
+                        a.at += size;  // another app's, or another size of one of these: they only live for moments
+                    } else {
+                        break;
+                    }
+                }
                 g_frameNo = p.frame;  // the fighters' times are counted in frames (and on g_gameClock)
             }
         }
         if (!a.ok) {  // half a battle is worse than none: only what names records and picks stays
             parts = "picks (the rest did not fit)";
             for (RosterObject& ro : g_rosterObjects) ro = {};
+            g_kaiAsked[0] = g_kaiAsked[1] = false;
         }
     }
     uint32_t tables = 0;
@@ -664,6 +745,7 @@ void AfterLoad(CpuContext* ctx) {
         BattleHooks(ro);
         ++fighters;
     }
+    TalkFilesAgain(ctx);
     UtageElement7::StateLoaded();
     RT_LOGF(RT_TAG_MOD, "roster: a state was loaded: the roster's side from it: %s; %u files put to their places, %u of %zu skill "
             "tables in place, picks %s / %s, %zu records laid in, %d fighters%s\n", parts, moved, tables, g_chars.size(),

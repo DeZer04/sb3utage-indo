@@ -25,10 +25,17 @@ import java.util.regex.Pattern;
  * <p>Tiers come from tester logs: Mali-G52 MC2 / G57 MP1 hold 60 fps only at 0.5-0.75x, G57 MC2 /
  * G615 MC2 hold 1-1.5x (then the CPU limits), Mali-G720 MC7 at 4x was GPU-bound but has room for 2x.
  * Frameskip goes on unless the fastest core reaches 3 GHz: every phone below that was CPU-bound in
- * crowded battles. GX Thread stays off (1.0's default).
+ * crowded battles. GX Thread goes on (GX_THREAD).
  */
 final class DeviceProfile {
     private static final String TAG = "Basara";
+
+    /**
+     * GX Thread on every phone, and where nothing is stored (AppSettings.gxThread): the game's own CPU work limits battles,
+     * and GX Thread takes the graphics work off its thread (tester report, Infinix X6882, 2026-11-22). Recommended.java
+     * names it when the player turned it off.
+     */
+    static final boolean GX_THREAD = true;
 
     private DeviceProfile() {}
 
@@ -46,12 +53,9 @@ final class DeviceProfile {
         if (ramMb > 0 && ramMb < 4608) scale = Math.min(scale, 0.75f);
         final boolean frameskip = cpuBound;
         if (first) {
-            // GX Thread on: the game's own CPU work limits battles, and GX Thread takes the graphics
-            // work off its thread (tester report, Infinix X6882, 2026-11-22).
-            final boolean gxThread = true;
-            settings.applyDeviceProfile(scale, frameskip, gxThread);
+            settings.applyDeviceProfile(scale, frameskip, GX_THREAD);
             Log.i(TAG, "device profile: gpu '" + gpu + "', cpu max " + maxMhz + " MHz, ram " + ramMb
-                    + " MB -> resolution " + scale + "x, frameskip " + frameskip + ", gx thread " + gxThread);
+                    + " MB -> resolution " + scale + "x, frameskip " + frameskip + ", gx thread " + GX_THREAD);
         }
         settings.markLowEndProfile();
         if (!lowEnd(context, gpu, ramMb)) return false;
@@ -194,8 +198,8 @@ final class DeviceProfile {
      * pacing (30 FPS Lock) and lighten the GPU for menus, cutscenes and the heaviest effects, and the high
      * ones spend the GPU headroom on sharpness. Frameskip Auto in every one keeps the game at full speed,
      * and GX Thread is on in every one.
-     * Extreme Low: 360p display, 0.5x render, fewer effects, 30 FPS Lock, dynamic resolution.
-     * Low: 480p, 0.75x (0.5x on the weakest GPUs), 30 FPS Lock, dynamic resolution.
+     * Extreme Low: 360p display, 0.5x render, fewer effects, 30 FPS Lock, dynamic resolution, default camera.
+     * Low: 480p, 0.75x (0.5x on the weakest GPUs), 30 FPS Lock, dynamic resolution, default camera.
      * Default: 720p, 1x (0.75x on the weakest GPUs), FSR Light, sharp textures.
      * Medium: the screen's own resolution, 1.5x, FSR Light, sharp textures.
      * High: the screen's own resolution, 2x, FSR Full, sharpest textures, HD Textures.
@@ -247,8 +251,11 @@ final class DeviceProfile {
         v.put("disable_fog", false);
         // GX Thread in every preset: the game's CPU work is the limit in battle and GX Thread takes the
         // graphics work (5-10 ms a frame) off the game's thread (Infinix X6882: 25-36 fps against 19-29).
-        v.put("gx_thread", true);
+        v.put("gx_thread", GX_THREAD);
         if (low) {
+            // The camera where the game has it: a farther one brings more soldiers and scenery into every frame, and
+            // the players of such phones had it at 2x. The other presets leave it alone.
+            v.put("camera_distance", 0);
             // The overlay on with only the FPS counter, so a slow phone's player sees what the preset
             // gives; not held, it can be turned off or changed by hand.
             v.put("show_fps", true);

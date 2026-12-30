@@ -25,12 +25,11 @@ uint32_t sDlWritePos = 0;
 } // namespace detail
 
 void init() {
-  constexpr uint32_t initialCapacity = 64 * 1024;
   reset_cp_register_cache();
   free(detail::sBufferData);
-  detail::sBufferData = static_cast<uint8_t*>(malloc(initialCapacity));
+  detail::sBufferData = static_cast<uint8_t*>(malloc(kInitialCapacity));
   detail::sBufferSize = 0;
-  detail::sBufferCapacity = initialCapacity;
+  detail::sBufferCapacity = kInitialCapacity;
   detail::sInDisplayList = false;
   detail::sDlBuffer = nullptr;
   detail::sDlSize = 0;
@@ -39,11 +38,13 @@ void init() {
 
 void write_data_grow(const void* data, uint32_t length) {
   uint32_t needed = detail::sBufferSize + length;
-  uint32_t newCap = std::max(detail::sBufferCapacity * 2, needed);
-  detail::sBufferData = static_cast<uint8_t*>(realloc(detail::sBufferData, newCap));
+  if (!thread::swap_for_larger_chunk(needed)) {
+    uint32_t newCap = std::max(detail::sBufferCapacity * 2, needed);
+    detail::sBufferData = static_cast<uint8_t*>(realloc(detail::sBufferData, newCap));
+    detail::sBufferCapacity = newCap;
+  }
   std::memcpy(detail::sBufferData + detail::sBufferSize, data, length);
   detail::sBufferSize = needed;
-  detail::sBufferCapacity = newCap;
 }
 
 void begin_display_list(uint8_t* buf, uint32_t size) {

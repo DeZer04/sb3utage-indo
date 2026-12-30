@@ -9,6 +9,7 @@ namespace Thermal {
 void Start();          // idempotent; BASARA_THERMAL=0 keeps it off
 float Headroom();      // < 0: unknown
 int Status();          // AThermal status 0 (none) .. 6 (shutdown), -1 unknown
+float BatteryC();      // the battery's temperature, looked at every ten seconds; < 0: unknown
 
 // Hysteresis on the headroom: hot from kHotHeadroom, cool again below kCoolHeadroom.
 constexpr float kHotHeadroom = 0.85f;

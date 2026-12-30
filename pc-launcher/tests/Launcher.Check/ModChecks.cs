@@ -116,10 +116,9 @@ internal static partial class ModChecks
         foreach (var (character, file, what) in new[]
                  {
                      (azai.Replace("azai", "Azai"), "", "character id"), (azai.Replace(":7", ":30"), "", "character azai"),
-                     (azai.Replace("\"en\"", "\"xx\""), "", "character name azai"), (azai + ",\"group\":\"other\"", "", "character group azai"),
-                     (azai + ",\"unlock\":\"never\"", "", "character unlock azai"), (azai + ",\"own_names\":1", "", "character own_names azai"),
+                     (azai.Replace("\"en\"", "\"xx\""), "", "character name azai"), (azai + ",\"own_names\":1", "", "character own_names azai"),
                      (azai + ",\"hide_weapon_slots\":[12]", "", "character hide_weapon_slots azai"), (azai + ",\"weapon_attack\":[1,2,3,4,5,6,7,8]", "", "character weapon_attack azai"),
-                     (azai + ",\"element\":\"water\"", "", "character element azai"), (azai + ",\"stats\":{\"hp\":999,\"attack\":1,\"defense\":1}", "", "character stats azai"),
+                     (azai + ",\"element\":7", "", "character element azai"), (azai + ",\"stats\":{\"hp\":999,\"attack\":1,\"defense\":1}", "", "character stats azai"),
                      (azai, ",{\"path\":\"nativeWii/roster/extra/other/ui.arc\"," + added + "}", "no character owns nativeWii/roster/extra/other/ui.arc"),
                      (azai, ",{\"path\":\"nativeWii/rom/x.arc\",\"from\":\"nativeWii/rom/y.arc\"," + added + "}", "from: nativeWii/rom/x.arc"),
                      (azai, ",{\"path\":\"nativeWii/roster/extra/azai/x.arc\",\"from\":\"../y.arc\"," + added + "}", "from: nativeWii/roster/extra/azai/x.arc"),
@@ -129,6 +128,61 @@ internal static partial class ModChecks
             Check(error.Contains("(mod.json: " + what + ")"), "refused: " + what + (error.Contains(what) ? "" : " (said: " + error + ")"));
         }
         Check(ParseError(WithCharacter("{" + azai + "}").Replace("\"format_version\":2", "\"format_version\":1")).Contains("format_version"), "characters need format_version 2");
+
+        // What only a later version knows is no damage: he plays without it, and the player is told (the app's ModPackageTest.java).
+        string Got(string more)
+        {
+            var x = ModPackage.Parse(WithCharacter("{" + azai + more + "}"));
+            var c = x.Characters[0];
+            return $"{c.Group} {c.Element ?? "-"} {c.Unlock} {ModPackage.Later(x).Count}";
+        }
+        Check(Got("") == "mod - always 0" && Got(",\"group\":\"b4s\",\"element\":\"wind\",\"unlock\":\"with_base\"") == "b4s wind with_base 0", "later: a page, an element and a rule of this version");
+        Check(Got(",\"group\":\"kessen\"") == "mod - always 1" && Got(",\"element\":\"water\"") == "mod - always 1" && Got(",\"unlock\":\"story\"") == "mod - always 0"
+              && Got(",\"group\":\"kessen\",\"element\":\"water\"") == "mod - always 2", "later: an unknown page, element, rule");
+        var app = ModPackage.App;
+        try
+        {
+            ModPackage.App = "1.1.0";
+            string For(string min) => ParseError(WithCharacter("{" + azai.Replace(":7", ":44") + "}").Replace("\"format_version\":2", "\"app_min\":\"" + min + "\",\"format_version\":2"));
+            Check(For("1.2.0") == "Needs SB3Utage 1.2.0 or newer." && For("1.1.0").Contains("character azai"), "later: app_min is asked before \"damaged\": " + For("1.2.0"));
+            ModPackage.App = "";
+            Check(For("1.2.0").Contains("character azai"), "later: this version not known: as before");
+        }
+        finally
+        {
+            ModPackage.App = app;
+        }
+
+        // The move file's words (MoveWords), as in the app.
+        var words = new MoveWords("# a list\nformat\nname\nrow\nrow/entries\nentries/lv\tsince 1.0.9\nstate\nstate/id\nstate/phase\nphase/fx\nfx/row\nmodes\nmodes/*\nmodes/speed\nmodes/look\nlook/spin\n");
+        const string moves = "format = 1\nname = \"x = 1\" # y = 2\n[[row]]\nentries = [{lv = 1}, {lv = 2}]\n[[state]]\nid = 'a'\n[[state.phase]]\nfx = [{row = 1}]\n[modes.rage]\nspeed = 1.4\nlook = {spin = 3}\n[modes.\"Dark Rage\"]\nspeed = 2";
+        string Strange(string text) => string.Join(", ", words.Unknown(text));
+        Check(Strange(moves) == "", "words: all known, names of the author's own among them");
+        Check(Strange(moves.Replace("fx = [{row = 1}]", "fx = [{row = 1}]\ndrag = 2")) == "phase/drag", "words: one in a table where it isn't known");
+        Check(Strange("[[state]]\n[[state.phase]]\nfx = [{lv = 1}]\n[[row]]\nlv = 2\n[[lock]]\nid = 3\nwhat = {a = 1}\n[[lock]]\nid = 4") == "fx/lv, row/lv, lock, lock/id, lock/what, what/a", "words: each once, and those below an unknown one, as the game names them");
+        var item = new MoveWords("*_item\nitem\nitem/name\nstate\nstate/rate\nstate/on\non/window\n");
+        Check(item.Unknown("[item]\nname = 'x'\n[[state]]\nrate = 1\nrate_item = 2\non = {window = 1, window_item = 2}\non_item = {window = 3, window_item = 4}").Count == 0
+              && string.Join(", ", item.Unknown("[[state]]\nlock_item = 1\nwindow_item = 2")) == "state/lock_item, state/window_item", "words: a word's value for his own item (_item)");
+        Check(MoveWords.Known is { } built && built.Unknown("format = 1\n[[state]]\nno_such_word = 1").Count == 1, "words: the launcher has its list");
+        Check(Strange("[modes.rage]\nheat = 1\nspeed = 2\nlook = {turn = 1, spin = 2}") == "modes/heat, look/turn", "words: below a name of the author's own");
+        Check(new MoveWords("").Unknown("lock = 1").Count == 0, "words: without a list nothing is said");
+        Check(MoveWords.Format("") == 1 && MoveWords.Format("format = 1") == 1 && MoveWords.Format("# format = 9\nformat = 2 # c\n[a]\nformat = 7") == 2 && MoveWords.Format("format=1_2") == 12, "words: the format at the top");
+        var random = new Random(3);
+        var crashed = 0;
+        for (var i = 0; i < 30000; ++i)
+        {
+            var broken = new StringBuilder(moves);
+            for (var k = random.Next(4); k >= 0; --k) broken[random.Next(broken.Length)] = "[]{}\"'=.,#\n\\ a1"[random.Next(15)];
+            try
+            {
+                words.Unknown(i % 2 == 0 ? broken.ToString() : broken.ToString()[..random.Next(broken.Length)]);
+            }
+            catch (Exception)
+            {
+                ++crashed;
+            }
+        }
+        Check(crashed == 0, $"words: 30,000 broken move files, {crashed} crash");
 
         // `lang`: a file entry's own ops for the language the game talks on the base
         string InLang(string ui, string arc = "") => WithCharacter("{" + azai + "}").Replace("azai/ui.arc\"," + added, "azai/ui.arc\"," + added + ",\"lang\":" + ui)

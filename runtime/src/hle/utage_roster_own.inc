@@ -23,7 +23,7 @@ struct OwnFaults {
     uint32_t dropped = 0, unknown = 0;
     std::vector<uint32_t> places;
 } g_ownFaults;
-std::array<bool, std::size(kRecordRows)> g_ownRowSeen{};
+std::array<uint8_t, std::size(kRecordRows)> g_ownRowSeen{};  // a bit for each it was found to be
 
 const char* OwnName(int who) {
     if (who == kOwnGeneral) return "the general in the save";
@@ -80,8 +80,21 @@ bool OwnOldAddress(uint32_t place, uint32_t asked) {
 
 // The row of the place a request comes from. Inside a function the number only goes through it is the row of that function's
 // caller, whose registers are read back from the stack frames in between (kRecordFrames says where each function keeps them).
-const RecordRow* OwnRow(const CpuContext* ctx, uint32_t& place, uint32_t (&reg)[32]) {
-    uint32_t sp = static_cast<uint32_t>(ctx->gpr[1]);
+// A translated function holds the guest's registers in its own variables and writes back, before a call, only those the called
+// one can read. So a register that no function in between keeps may be anybody's leftover here (2026-12-26: 34 rows named such
+// a one; the interpreter of the offline proofs has them all). For those kRecordCures says where the player is instead: on the
+// stack of the place (kFrame), or in the argument the function in between was given and keeps in a register of its own (kArg,
+// RecordInner::arg). tools/roster_registers.py checks every row against the translated code. What a fighter wears counts in
+// the battle, so a co-op session goes on as before until the next kSimVersion. BASARA_ROSTER_CURES=0: off.
+struct OwnAsk {
+    uint32_t reg[32] = {};
+    uint32_t sp = 0;            // at the place
+    uint32_t arg = 0xFFFFFFFFu;  // the player the function in between was asked for
+};
+const RecordRow* OwnRow(const CpuContext* ctx, uint32_t& place, OwnAsk& ask) {
+    uint32_t(&reg)[32] = ask.reg;
+    uint32_t& sp = ask.sp;
+    sp = static_cast<uint32_t>(ctx->gpr[1]);
     for (int i = 0; i < 32; ++i) reg[i] = static_cast<uint32_t>(ctx->gpr[i]);
     place = static_cast<uint32_t>(ctx->lr) - 4u;
     for (int depth = 0; depth < 8; ++depth) {
@@ -90,20 +103,51 @@ const RecordRow* OwnRow(const CpuContext* ctx, uint32_t& place, uint32_t (&reg)[
         const RecordInner* inner = OwnFind(kRecordInner, place, [](const RecordInner& i) { return i.place; });
         const RecordFrame* frame = inner == nullptr ? nullptr : OwnFind(kRecordFrames, inner->function, [](const RecordFrame& f) { return f.function; });
         if (frame == nullptr || !Memory::Contains(sp, frame->size + 8u) || Guest32(sp) != sp + frame->size) return nullptr;
+        if (inner->arg != 0) ask.arg = reg[inner->arg];
         for (uint32_t i = frame->first; i < 32u; ++i) reg[i] = Guest32(sp + frame->at + 4u * (i - frame->first));
         place = Guest32(sp + frame->size + 4u) - 4u;
         sp += frame->size;
     }
     return nullptr;
 }
+const RecordCure* OwnCure(const RecordRow& row) {
+    static const bool s_off = [] {
+        const char* v = std::getenv("BASARA_ROSTER_CURES");
+        return v != nullptr && std::strcmp(v, "0") == 0;
+    }();
+    return s_off || !NetplayCompat::CourseMayDiffer() ? nullptr : OwnFind(kRecordCures, row.place, [](const RecordCure& c) { return c.place; });
+}
+// BASARA_ROSTER_FILELOG=1 (tests): how often the register was somebody else's than the player it is, by place.
+bool OwnSlotOf(const RecordRow& row, const OwnAsk& ask, uint32_t& slot, bool cured);
+void OwnCureLog(const RecordRow& row, const OwnAsk& ask, uint32_t slot) {
+    static std::map<uint32_t, std::array<uint32_t, 2>> s_seen;  // place -> asked, wrong
+    uint32_t old = 0;
+    OwnSlotOf(row, ask, old, false);
+    auto& [asked, wrong] = s_seen[row.place];
+    ++asked;
+    if (std::min(old, 2u) == std::min(slot, 2u)) return;
+    if (++wrong <= 3 || (wrong & (wrong - 1)) == 0) {
+        RT_LOGF(RT_TAG_MOD, "roster: record row %08X: its register said %s, it is %s (%u of %u times wrong)\n", row.place,
+                old == 0 ? "player 1" : old == 1 ? "player 2" : "nobody", slot == 0 ? "player 1" : slot == 1 ? "player 2" : "nobody", wrong, asked);
+    }
+}
 // The player slot such a row names (above 1: a fighter no player plays); false: the row names none.
-bool OwnSlotOf(const RecordRow& row, const uint32_t (&reg)[32], uint32_t& slot) {
-    if (row.who == kSlot) {
+bool OwnSlotOf(const RecordRow& row, const OwnAsk& ask, uint32_t& slot, bool cured = true) {
+    if (const RecordCure* cure = cured ? OwnCure(row) : nullptr; cure != nullptr) {
+        slot = cure->who == kArg ? ask.arg : 0xFFFFFFFFu;
+        if (cure->who == kFrame) {
+            const uint32_t frame = ask.sp + static_cast<uint32_t>(cure->frame);
+            const uint32_t at = Memory::Contains(frame, 4u) ? Guest32(frame) + static_cast<uint32_t>(cure->field) : 0u;
+            if (Memory::Contains(at, 4u)) slot = Guest32(at);
+        }
+        static const bool s_told = EnvOn("BASARA_ROSTER_FILELOG");
+        if (s_told) OwnCureLog(row, ask, slot);
+    } else if (row.who == kSlot) {
         slot = row.reg;
     } else if (row.who == kReg) {
-        slot = reg[row.reg];
+        slot = ask.reg[row.reg];
     } else if (row.who == kField) {
-        const uint32_t at = reg[row.reg];
+        const uint32_t at = ask.reg[row.reg];
         slot = 0xFFFFFFFFu;
         if (Memory::Contains(at + static_cast<uint32_t>(row.offset), 4u)) {
             slot = Guest32(at + static_cast<uint32_t>(row.offset));
@@ -112,6 +156,8 @@ bool OwnSlotOf(const RecordRow& row, const uint32_t (&reg)[32], uint32_t& slot) 
     } else {
         return false;
     }
+    // the header of the equipment page (0x802A285C, r4 = whose page) says 2 for the partner of Tag Mode
+    if (slot == 2u && g_tag && row.place >= 0x802A2A34u && row.place <= 0x802A2AE8u) slot = 1u;
     return true;
 }
 
@@ -126,8 +172,8 @@ int OwnWho(const CpuContext* ctx, uint32_t id, bool write, uint32_t& place, bool
         OwnFault(place, write, "an old return address: this program needs a full translate");
         return write ? kOwnNobody : OwnOfGeneral();
     }
-    uint32_t reg[32];
-    const RecordRow* row = OwnRow(ctx, place, reg);
+    OwnAsk ask;
+    const RecordRow* row = OwnRow(ctx, place, ask);
     if (row == nullptr) {
         if (quiet) return kOwnNobody;
         char text[96];
@@ -141,7 +187,7 @@ int OwnWho(const CpuContext* ctx, uint32_t id, bool write, uint32_t& place, bool
         case kRun: break;  // a run's record is player 1's, in the game too
         case kBase: case kPick: who = OwnOfGeneral(); break;
         case kOpen: who = write ? kOwnNobody : kOwnGeneral; break;
-        default: OwnSlotOf(*row, reg, slot); break;
+        default: OwnSlotOf(*row, ask, slot); break;
     }
     if (row->who == kRun || row->who == kSlot || row->who == kReg || row->who == kField) {
         const uint32_t mediator = Guest32(kMediatorPtr);
@@ -162,9 +208,9 @@ int OwnWho(const CpuContext* ctx, uint32_t id, bool write, uint32_t& place, bool
     if (who == kOwnGeneral) who = OwnOfGeneral();
     if (quiet) return who;
     if (row->who == kOpen && write) OwnFault(place, true, "a write from a place whose player isn't known");
-    bool& seen = g_ownRowSeen[static_cast<size_t>(row - kRecordRows)];
-    if (!seen) {
-        seen = true;
+    uint8_t& seen = g_ownRowSeen[static_cast<size_t>(row - kRecordRows)];
+    if (const uint8_t bit = static_cast<uint8_t>(1u << who); (seen & bit) == 0) {
+        seen |= bit;
         RT_LOGF(RT_TAG_MOD, "roster: record row %08X: %s, %s\n", place, OwnName(who), write ? "written" : "read");
     }
     return who;
@@ -214,11 +260,25 @@ void OwnWearsFrame() {
 // The eight record functions: get(save r3, number r4, where to r5) and set(save, number, from where) work out the place of the
 // record and go on in the copier of its kind (to r3, from r4), which leaves out the class word at +0.
 void OwnRecordCall(CpuContext* ctx, uint32_t kind, bool set, void (*copier)(CpuContext*)) {
+    if (!set && VersusRecord(ctx, kind, copier)) return;  // 決戦's select asks about an extra character
     const uint32_t save = static_cast<uint32_t>(ctx->gpr[3]), id = static_cast<uint32_t>(ctx->gpr[4]);
     const uint32_t other = static_cast<uint32_t>(ctx->gpr[5]), size = kRecords[kind].size;
     const uint32_t record = save + kRecords[kind].offset + id * size;
     int who = kOwnGeneral;
     uint32_t place = 0;
+    const bool alone = kind == 1u && !set && TagDoor(ctx, save, id);
+    struct NoTag {  // refused at the door: what the game reads of the outfit now says no Tag Mode
+        const uint32_t at;
+        ~NoTag() {
+            if (at != 0) Memory::Write32(at, 0u);
+        }
+    } noTag{alone ? other + 0x1D4u : 0u};
+    struct NoNumber {  // a row of the companions with the partner's number, but another person: what the game reads now is nobody's number
+        const uint32_t at;
+        ~NoNumber() {
+            if (at != 0) Memory::Write32(at, 0xFFFFFFFEu);
+        }
+    } noNumber{kind == 1u && !set && AnotherRow(ctx, save, id) ? other + 0x1D8u : 0u};
     const bool pair = g_own.base >= 0 && id == static_cast<uint32_t>(g_own.base) && save == Guest32(kSavePtr);
     const bool working = pair && other == record + kWorkingDelta;
     static constexpr uint32_t kFunction[4][2] = {{0x8010D978u, 0x8010D990u}, {0x8010D9A8u, 0x8010D9C0u},
@@ -235,9 +295,9 @@ void OwnRecordCall(CpuContext* ctx, uint32_t kind, bool set, void (*copier)(CpuC
     if (who == kOwnGeneral) {
         uint32_t slot = 2u;  // an extra character's records in the general's place: who earns something there
         if (set && !pair && !g_stash.empty() && save == Guest32(kSavePtr) && !OwnOldAddress(static_cast<uint32_t>(ctx->lr) - 4u, kFunction[kind][1])) {
-            uint32_t reg[32];
-            const RecordRow* row = OwnRow(ctx, place, reg);
-            if (row == nullptr || !OwnSlotOf(*row, reg, slot)) slot = 2u;
+            OwnAsk ask;
+            const RecordRow* row = OwnRow(ctx, place, ask);
+            if (row == nullptr || !OwnSlotOf(*row, ask, slot)) slot = 2u;
         }
         ctx->gpr[3] = set ? record : other;
         ctx->gpr[4] = set ? other : record;
@@ -289,6 +349,16 @@ void OwnFlagCall(CpuContext* ctx, OwnFlag op) {
     if (group >= kGroups) {
         if (op == OwnFlag::kGet) ctx->gpr[3] = 0;
         return;
+    }
+    if (op == OwnFlag::kGet && data == 0 && save == Guest32(kSavePtr)) {  // 決戦's select asks about an extra character
+        if (const int answer = VersusFlag(ctx, group, bit); answer >= 0) {
+            ctx->gpr[3] = static_cast<uint32_t>(answer);
+            return;
+        }
+        if (const int answer = SelectFlag(ctx, group, bit); answer >= 0) {  // the common select draws an extra character
+            ctx->gpr[3] = static_cast<uint32_t>(answer);
+            return;
+        }
     }
     bool generals = false;  // a change of the general's own bit in the save, between two extra characters
     if (g_own.base >= 0 && data == 0 && save == Guest32(kSavePtr)) {
@@ -621,12 +691,14 @@ int PairAsks(const CpuContext* ctx, uint32_t id, uint32_t* where = nullptr) {
 
 // The same without a pair, for the number of a picked character: the fighter a request is for may be a general no player plays
 // (the enemy 宗茂 against an extra character with his number).
-int AloneAsks(const CpuContext* ctx, uint32_t id) {
+int AloneAsks(const CpuContext* ctx, uint32_t id, uint32_t* where = nullptr) {
     const bool his = ctx != nullptr && g_own.base < 0 &&
                      std::any_of(std::begin(g_pick), std::end(g_pick), [&](int n) { return n >= 0 && static_cast<uint32_t>(g_chars[static_cast<size_t>(n)].base) == id; });
-    uint32_t reg[32], place = 0, slot = 0;
-    const RecordRow* row = his ? OwnRow(ctx, place, reg) : nullptr;
-    if (row == nullptr || !OwnSlotOf(*row, reg, slot)) return -1;
+    OwnAsk ask;
+    uint32_t local = 0, slot = 0;
+    uint32_t& place = where != nullptr ? *where : local;
+    const RecordRow* row = his ? OwnRow(ctx, place, ask) : nullptr;
+    if (row == nullptr || !OwnSlotOf(*row, ask, slot)) return -1;
     return slot > 1u ? kPlaysBase : g_pick[slot] >= 0 ? g_pick[slot] : -1;
 }
 

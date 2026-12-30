@@ -41,6 +41,12 @@ o+=[block('bool g_sideCopyDue = false;','\n'),block('void KeepSideCopy('),block(
     block('bool UtageRosterSaveFileReady('),block('void UtageRosterSaveFileDone('),block('int UtageRosterRepairSave(const std::filesystem::path& share) {'),
     block('void UtageRosterMendSave('),block('bool UtageRosterMayReplace(')]
 open('pieces_side.inc','w',encoding='utf8').write('\n'.join(o))
+# limits.cpp: the save states' look at the file table
+s=open(W+'/runtime/src/hle/savestate.cpp',encoding='utf8').read().replace('\r\n','\n')
+open('pieces_state.inc','w',encoding='utf8').write(block('bool OtherGameFiles(const State& s) {'))
+# and the number of it that a room compares
+s=open(W+'/runtime/src/netplay/netplay_compat.cpp',encoding='utf8').read().replace('\r\n','\n')
+open('pieces_files.inc','w',encoding='utf8').write(block('uint64_t CompatFileTable() {'))
 # bounds.cpp: every address the source names (return addresses, functions, tables)
 import glob
 names=set()

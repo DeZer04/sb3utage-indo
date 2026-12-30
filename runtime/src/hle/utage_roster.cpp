@@ -30,7 +30,8 @@
 //   page n/N) is drawn into a canvas texture of nativeWii/roster/select.arc (the appliers write it beside roster.toml)
 //   and shown in the layout's quest-name pane (403, under the mode's title). The choice is latched per player slot
 //   when it is decided (logic +0x208+s*0x1F4 == 1) and published when the logic writes the ids (state 2).
-//   Only the Common logic (天下統一, 日本遊戯, 自由合戦; vtable 0x8087C4A0) has pages; Story and 決戦 stay vanilla.
+//   The Common logic (天下統一, 日本遊戯, 自由合戦; vtable 0x8087C4A0) has pages, and 決戦's 個人戦 (utage_roster_versus.inc); Story and
+//   the other forms of 決戦 stay vanilla.
 // - Progress. While a mod character is picked, its records (PlayerData_H, EquipmentData_H,
 //   TenkaData_H, VersusData_H and its base's bits in flag groups 0, 1, 2, 3, 20, 28) sit in its base's places of the
 //   canonical save object (*0x808F34C0 + 0x24); the base's own are kept aside. Every save serializes the working
@@ -46,6 +47,7 @@
 // with a character's records in place (blocks the game: diagnostics only); BASARA_ROSTER_TEST_KILL=<frames> sets every
 // enemy general's HP to 0 that many frame heads into a mission (a battle's end and its autosave without steering);
 // BASARA_ROSTER_TEST_WIN=<frames> wins the battle outright; BASARA_ROSTER_TEST_WIN_FILE=<file> wins it when that file turns up.
+#include "utage_model_counts.h"
 #include "utage_roster.h"
 #include "display_settings.h"
 #include "roster_natives.h"
@@ -98,6 +100,7 @@
 #include <fstream>
 #include <map>
 #include <set>
+#include <string_view>
 #include <utility>
 #include <sstream>
 #include <string>
@@ -212,6 +215,8 @@ struct Gate {
     // the running action 0x185950 and asks the one before 0x185990: Katsuie's △ after 切層 reached 3)
     std::vector<int> prevStates;
     int prevLevel = -1;
+    std::string notModeName;       // not_mode = "<name>": only while that [[mode]] does NOT run (a stance kept as a mode)
+    int notModeIdx = -1;           // as modeIdx; an unknown name = always open
 };
 struct MoveOn {
     std::string when;         // held | release | press | cmd | nocmd | frame | hit | nohit (a hit landed since the phase began) | hook-defined
@@ -255,6 +260,15 @@ struct MoveOn {
     // been held for at least N frames without a break, counted in every state (B4S hold-□ 輝斬: the input reader's hold
     // timer +0x186C against the motion's c0b08 threshold 15 / 10 / 1, else 30 f; uPlayer 0x1b6360 / vt+0x470)
     float hold = 0.0f;
+    // Four words of the Yukimura-den characters; in a session they wait for the next kSimVersion, as
+    // MoveShell::More, and a [[state_link]] knows only `stick`:
+    // after = N: on a phase with a time: not before N frames of it (a spin that runs at least so long, then until the button is let go)
+    // linger = N: on a phase with a time: it isn't taken; the phase has N frames more from now on (once), then goes on as at its end
+    // pad_for = N: 固有奥義 has been held for N frames without a break (held_for knows the actor's three words only)
+    // on_ground = true: only while he stands; stick = true: only with the stick pushed
+    // keep_input = true: into another state: a press that still waits is there in its first phase too (MovePhase::keepInput)
+    float after = 0.0f, linger = 0.0f, padFor = 0.0f;
+    bool onGround = false, stick = false, keepInput = false;
     // when = "random" (B4S random outcomes, e.g. Ashikaga 旋盤之極's 罰 32 % / beasts 17 %): the open random transitions of
     // the phase are weighed against each other once (weight, default 1) and one is taken (RosterRand: deterministic)
     float weight = 1.0f;
@@ -264,6 +278,9 @@ struct MoveOn {
 // own frame (0x800C88C0). Phase effects fire at a frame of the phase's motion; bit effects live while a group-2 event bit
 // of the playing motion is on (the converters carry B4S's class-read motion states there, e.g. Azai's weapon trails).
 constexpr size_t kWarmMax = 4;  // effects with `warm = 1` a character can have
+constexpr size_t kMaxModes = 8;       // [[mode]] tables of a moveset (4 until 1.0.9)
+constexpr size_t kMaxBitEffects = 16;  // [[bit_effect]] tables (8 until 1.0.9)
+constexpr size_t kPhaseLooks = 32, kPhaseShells = 32;  // effects / shells of one phase (one bit each; shells: 16 until 1.0.9)
 struct MoveEffect {
     int row = -1;
     uint32_t mask = 1;
@@ -339,6 +356,8 @@ struct MoveEffect {
     std::vector<std::pair<int, float>> spinStop;
     bool hasRotate = false;
     float rotate[3] = {0.0f, 0.0f, 0.0f};
+    bool hasTurn = false;            // not a word of the moveset: a rotation the engine has worked out itself (x, y, z, w), in place
+    float turn[4] = {0.0f, 0.0f, 0.0f, 1.0f};  // of `rotate` (world effects)
     float scale = 0.0f;
     int life = 0;                    // phase effects: frames until it is killed (0 = the EFL's own life). A B4S shell's
                                      // look spawned on its own loops forever (the BASARA shell/explosion stayed);
@@ -393,6 +412,14 @@ struct MoveShell {
     // Katsuie 苦悶の螺旋: the glass sphere's pole points along the flight). effect_scale / explode_effect_scale = the size
     // of the attached looks (the B4S MEF record's scale, e.g. 1.8 for the charged spheres); 0 = as the EFL
     float pitch = 0.0f, effectScale = 0.0f, explodeEffectScale = 0.0f;
+    // wall_stop = R: walls stop it. In every frame in which one that stops the player himself stands within R cm before it, it stays at its
+    // place; its life, slow-down, turn and hits go on, and it ends where it stands (B4S uPl030's BASARA cross, sphere 90: 0x73af00 goes back
+    // to the last place, +0x1340, while its collision object tells of a contact). 0 = it flies through them
+    float wallStop = 0.0f;
+    // on_towers = true: its hits (and its explosion's) count on an enemy on a camp tower from every side. Those enemies ask 0x801DA710
+    // (vt+0x1AC) first: the shell has to stand within 110 degrees of the tower's front, or the hit is dropped, so an area laid under or
+    // behind the tower did nothing (Hanbei's third art). The game's own area shells carry a bit that skips the question.
+    bool onTowers = false;
     // hero = { speed, life, row, row2, explode_row, explode_life }: in hero time (NH-A1) these replace the plain values
     // (B4S cPl030Param 輝斬・十文字(ヒーロー): speed 40, life 39, idx147; its explosion life 20, idx148); < 0 = the plain one
     bool heroSet = false;
@@ -460,6 +487,43 @@ struct MoveShell {
         bool outlive = false;
         bool lookOnly = false;  // rain: the look alone at each drop point (look_only)
     } pattern;
+    // What a shell may do beyond that (utage_roster_shell.inc), each word on its own, off by default; `any` = one of them is there.
+    // Lengths in cm, times in frames of its own step.
+    //   ground = [up, down] or [up, down, fall]: it keeps to the ground: each step a ray from `up` over it to `down` under it puts it on
+    //     the floor (slopes, stairs), with `fall` by that much a frame at most; a wall in its way ends it there
+    //   stop_on_hit = true: its first hit ends it where it is
+    //   drop = N: it falls straight down N a frame until the ground and stands there until its life ends or its place is used up;
+    //     end_effect starts at the landing; not fired through a wall. N < 0: it rises
+    //   end_effect.rotate = [x, y, z] degrees on his rotation, end_effect.up = its height over the place
+    //   mark_end = N (1..99): where it ends (or lands) is remembered in set N, with its end_effect and, for `drop`, the shell itself;
+    //     mark_clear = true: firing it first forgets set N (their looks end, their standing shells go)
+    //   from_mark = N: fired once at every remembered place of set N instead of beside him (`offset` is added: its default is 120
+    //     up; not with a rain or volley pattern), and the places are used up; mark_index = K: only the K-th, 0 = the oldest
+    //   end_link = { row, mask, eco = 1, life = 20, up, length = 1000 }: with drop and mark_end, a look from the last place of the same set
+    //     to this one, turned that way and stretched (`length` = its own)
+    //   weapon = N: while it lives his weapon model in slot N (0..11) stands in the world where it is; weapon_up, weapon_rotate
+    //   path = [[frame, x, y, z, qx, qy, qz, qw], ..]: it flies along these points from where it was fired, in the heading he had then;
+    //     path_delay = N: N frames behind (a tail of shells on one path)
+    //   rehit = N: every N frames its attack starts anew, so it may hit the same man again; rows = [[frame, row, row2], ..]: another
+    //     attack from that frame on (row < 0 = none)
+    //   drag = [state, ..]: whom it strikes goes its way along while he is in one of these reaction states
+    //   se_every = N: its `se` again every N frames
+    //   turn_look = true: the shell itself, its explosion and its end_effect are turned by its `yaw` / its place in the fan, not only its flight
+    struct More {
+        bool any = false, ground = false, stopOnHit = false, markClear = false, turnLook = false;
+        float groundUp = 0.0f, groundDown = 0.0f, groundFall = 0.0f, drop = 0.0f;
+        int markEnd = 0, fromMark = 0, markIndex = -1;
+        float endRotate[3] = {0.0f, 0.0f, 0.0f}, endUp = 0.0f;
+        int linkRow = -1, linkEco = 1, linkLife = 20;
+        uint32_t linkMask = 0xFFFFFFFFu;
+        float linkUp = 0.0f, linkLength = 1000.0f;
+        int weapon = -1;
+        float weaponUp = 0.0f, weaponRotate[3] = {0.0f, 0.0f, 0.0f};
+        std::vector<std::array<float, 8>> path;
+        std::vector<std::array<float, 3>> rows;
+        float pathDelay = 0.0f, rehit = 0.0f, seEvery = 0.0f;
+        std::vector<int> drag;
+    } more;
 };
 // Camera cues (camera = [{ from, to, preset = N } | { from, to, params = [d1, d2, d3, h1, h2, look1, look2] }], per phase;
 // B4S skill / BASARA cameras, e.g. uPl038's rCamerawork group 12): every frame the phase's motion is inside [from, to],
@@ -519,6 +583,12 @@ struct MovePhase {
     // cancel_special = [from, to]: an extra window in which only a 固有技 (△) press opens that check (B4S c0 b09 where it
     // is on apart from the other cancels: 輝斬's finish #111 f10-23 -> 刮目・突撃進 catches the standing cross)
     float specialFrom = 1.0e9f, specialTo = -1.0f;
+    // cancel_air = [from, to] (or true): in this window, while he is in the air, the phase offers what his fall offers (AirWays):
+    // the skills his [[skill_link]] / [[state_link]] rows start out of the fall, air □ (as many as he has left in this jump),
+    // air △, the second jump of those who have one. `cancel` is for the ground: up there it would start the ground's moves
+    float airFrom = 1.0e9f, airTo = -1.0f;
+    // cancel_air_bar = [actions]: his own skills that window does not offer (B4S c0 b17: a skill that bars itself, or the class)
+    std::vector<int> airBar;
     bool attack = true;              // a new attack: the per-attack counters reset at its start
     int mask = -1;                   // the attack object's group-0 hit mask (atk+0x13C, 0x801A1A48) for it, -1 kept
     std::vector<uint32_t> flags = {1u};  // uActor setFlag calls each frame (0x8012EC90)
@@ -571,9 +641,25 @@ struct MovePhase {
     int heroBank = -1, heroIndex = -1;  // hero_motion = [bank, index]: played instead while hero time runs (NH-A1);
                                         // for a [hero] technique action: while its technique runs
     float heroSpeed = -1.0f;         // hero_speed: the hero motion's speed instead of `speed` (B4S 無言・即殺 x1.4)
+    // mode_op = "end" | "toggle" (with `mode`): the phase ends that mode, or turns it over (B4S Sakon 丁 / 半: the stance
+    // flips before every □ hit after the first and in 固有技2); absent = "start"
+    int modeOp = 0;  // 0 start, 1 end, 2 toggle
     int modeStart = -1;              // B9: mode = "<name>" starts that timed mode when the motion passes mode_frame
     float modeFrame = 0.0f;
     std::string modeName;
+    // lock = [[from, to, skills], ..]: in these frames these skills may not cancel, though the window is open: 2 = the special, 4 = guard
+    // + special, 8 = stick + special, 16 = both, 32 | 64 | 128 = 固有奥義; the press goes on waiting (YD group 0 bits 17 and 18 with masks)
+    std::vector<std::array<float, 3>> locks;
+    // keep_input = true: a press of the phase before is still there in this one (+0x1128, which setMotion empties); one with the stick
+    //     only while the stick is pushed (KeptPress)
+    // mask_held = M: the hit sets armed while the normal attack is held, instead of `mask` (other blows for a hold than for a tap)
+    // hold_view = true: the follow camera keeps its heading while he darts from side to side; the player's stick still moves it
+    // mode_in_art = N: `mode` / `mode_frame` count in the BASARA art too, and the mode then lasts N frames (it needs end_basara = false);
+    //     one that still runs from the last art ends as this art begins, and starts anew at mode_frame
+    // (Yukimura-den, as `after` above: they wait for the next kSimVersion in a session)
+    bool keepInput = false, holdView = false;
+    int maskHeld = -1;
+    float modeInArt = 0.0f;
     bool hidden = false;             // hidden = 1: he and his weapons are not drawn in this phase (B4S Ashikaga 0x7c7d62)
     float modesEnd = -1.0f;          // modes_end = F: every running mode ends when the motion reaches F (B4S: a big roulette appears)
     // B2 part 2 (press counters, held speed):
@@ -739,7 +825,8 @@ struct ScreenFilter {
     float startFrame = 0.0f, fade = 0.0f, endFade = 0.0f;
     std::vector<int> phases;
     int untilPhase = -1;  // until = [phase, frame]: off from there on
-    float untilFrame = 0.0f;
+    float untilFrame = 0.0f, tail = 0.0f;
+    bool flat = false;
 };
 struct MoveState {
     int action = -1, row = -1;
@@ -893,6 +980,11 @@ struct MotionRim {
 
 struct Moveset {
     bool loaded = false;
+    // The character's own 専用装具 (utage_roster_item.inc): [item] stands in the file, `item` its name for the log. Every value of
+    // the file may have a second one, "<key>_item", for the time he wears it: `worn` is the whole moveset with those.
+    bool hasItem = false;
+    std::string item;
+    std::shared_ptr<const Moveset> worn;
     std::vector<MotionRim> motionRims;
     std::vector<MoveRow> rows;
     std::map<int, MoveState> states;    // by action
@@ -906,6 +998,10 @@ struct Moveset {
     std::set<uint32_t> baseList, carrierAllow;
     std::map<uint32_t, std::string> slotNatives;  // [[slot_native]] slot -> a registered C++ native (roster_natives.h)
     int kaiAction = -1, kaiLevel = 0;   // 固有技・改: guard + 通常技 -> this action from this character level
+    int kaiAgain = -1;                  // kai_again: it may come out of itself (1), or not (0); without the key see KaiAgain
+    // hit_sounds = [[kind, request, ..], ..]: what a landed blow of his sounds like, by the kind of the blow (seType of its attack
+    // row): requests of his own table, taken in turn. A kind that isn't named sounds as the game has it (OwnHitSound)
+    std::map<uint32_t, std::vector<uint32_t>> hitSounds;
     float guardLate = 0.0f;             // [guard_late] frames: guard + button counts as pressed together (GuardLate)
     std::vector<std::pair<int, int>> guardLatePairs;  // [plain action, guard action]
     bool zabCycle = false;              // 固有奥義 in-battle cycle (B4S 壱⇒弐⇒参): a switch input makes the next learned one current
@@ -972,6 +1068,7 @@ struct Moveset {
         // [[skill_link]] = the same table under a name older launchers do not know, for `needs_row = N`: only once the skill
         // of command row N is learnt (its level, as on the ground); `pack` then takes that row's skill pack
         int needsRow = -1;
+        bool needsKai = false;  // needs_kai = 1: only from kai_level on (his guard + light attack skill as a form in the air)
         bool hasSpeed = false;
         uint32_t heldBits = 0;
         int heldPad = -1;
@@ -1016,12 +1113,20 @@ struct Moveset {
     // Azai's scabbard on his left hip (slot 2, joint 52).
     std::vector<std::array<int, 2>> extraWeapons;
     std::map<int, uint32_t> extraWeaponParts;  // a third value: the parts mask it starts with (0 = hidden until a skill shows it)
+    bool extraWeaponsPreview = false;  // extra_weapons_preview = true: the 装備 preview shows them too (uPl016's shows them always)
     bool extraWeaponsHostName = false;  // extra_weapons_name = "host": the model name the host asked for slot 0 (+ "~slot")
+    // Cloth files (cloth_free = [NN, ..] of plNNN_cl_NN) that swing by their own weight all the time, whatever the motion says: Basara 4's
+    // mFixBlendRate, which this game's files don't have. Else a motion's own share holds them (its event bits: a standing one says
+    // "the motion alone"), and joints no motion has tracks for freeze in their bind pose: the ends of Azai's headband in 衣装 弐.
+    std::vector<uint32_t> clothFree;
     // B4 weapon-motion mirror (weapon_mirror = [sub-model slots]): every layered setMotion of the body (vt+0x58: layer
     // r4, motion r5, flags r6, f1-f3) is also set on those weapon sub-models while the layer is one the weapon has
     // (+0x740 = its layer count), exactly as uPl005's vt+0x58 override 0x80392FA4 does for Kanbei's ball; the weapon's
     // motion rate (+0x788) follows the body's every frame. Carriers like uPl000 give their weapons no motion at all.
     std::vector<int> weaponMirror;
+    // weapon_hide = [[slot, group-2 bit], ..]: that weapon sub-model is not drawn while the bit is on in the body's motion
+    // (B4S uPl034 slot 63: c2 b30 / b31 = the blades sheathed)
+    std::vector<std::array<int, 2>> weaponHide;
     // Its weapon sub-models' own motion lists (B4S wpNNN_00*, [[weapon_list]] slot / list / basara + weapon_archive):
     // loaded at init in its name context through the weapon's own loader uPlWep vt+0x88 (wep, list, +0x133C) as uPl005
     // (0x8038C45C) and uPl016 (0x80412DC8) do for theirs: bank 0 = the list, the pack lists <list>_lb/_b/_bb/_ab/
@@ -1049,6 +1154,10 @@ struct Moveset {
         bool endBasara = true;
         std::vector<float> time;
         std::vector<std::array<int, 5>> swap;  // [action or -1, bank, index] -> [bank, index] (4 numbers: any action)
+        // generic_swap = [[bank, index, bank2, index2], ..]: the same for the motions the game's own states (< 150, not the
+        // art) play while the mode runs (dash attack, air chain, taunt ...: Sakon's 半 = kick versions)
+        std::vector<std::array<int, 4>> genericSwap;
+        std::vector<std::string> ends;  // ends = ["name", ..]: starting this mode ends those (the levels of one buff: B4S Sakon こいこい)
         MoveEffect cue;
         bool hasCue = false;
         std::vector<MoveEffect> moreCues;  // cue = [ {..}, {..} ]: the first is `cue`, up to four more kept on with it
@@ -1084,6 +1193,12 @@ struct Moveset {
         std::vector<float> critical;
         float criticalBoss = -1.0f;
         int koban = 0;  // koban = n: added to the koban factor the hit counter gives (B4S 金 加算小判レート 1, 0x7c4e83)
+        // from_start = true: on from the fighter's first frame. The BASARA art and an end_on action only stop it for as long as they
+        // run; any other end (end_action, the time) is one for good, until a phase starts it again (B4S Hanbei's 専用銘【賢人】:
+        // 0x7530c2, 0x754529, 0x757bde). Not in a network room: an app that does not know the word may sit there.
+        // end_hurt = true: a hit he takes ends it, whatever the reaction's number; not one he blocks or shrugs off (B4S 0x75394d: status
+        // 0x2000000, as for reset_hurt). Not in a network room either.
+        bool fromStart = false, endHurt = false;
     };
     std::vector<Mode> modes;
     // [[mode_roll]] (B4S Ashikaga, the per-frame roulette 0x7c43d0 / 0x7cc2a0): while one of `modes` runs, a motion shows a
@@ -1126,6 +1241,12 @@ struct Moveset {
         std::vector<int> hits;
         std::vector<std::array<int, 5>> hitWindows;
         bool fxVariant = false;  // fx_variant = true: level N shows look N - 1 of the motion effects (EffectVariantFrame)
+        // up_full = [frames per level]: these in the place of `up`, and every rise (gain, step) goes to the top level at once (B4S
+        // 専用銘【四層】, 0x7612d8 / 0x761411). A word of its own, so that `up` can say what an app does that does not know it.
+        // reset_hurt = true: a hit he takes puts the level to 0, whatever the reaction's number (B4S 0x7611ef: status 0x2000000, which
+        // every handler of its hurt mode sets). Both not in a network room, as from_start.
+        std::vector<float> upFull;
+        bool resetHurt = false;
     } speedLevel;
     // start: the parts mask put on once, the first frame the actor plays (the model comes with EVERY part drawn, 0xFF,
     // and "no form bits = keep" kept that until the first motion with a form bit: bow + trident at once in a 固有奥義 that
@@ -1193,6 +1314,14 @@ struct Moveset {
     // 1 at 0x80412EE8; pl000 3, pl008 5); written after the init and kept every frame (pl004 switches it at run time).
     // B4S uPl030 slot 6 0x72d349: 3. -1 = the host's value stays.
     int airHits = -1;
+    // ground_look = true: his looks show only the elements for the ground under him (dust, water, snow ..: the second mask of an
+    // element, as the game's own spawns ask 0x8006C4AC with the actor's ground +0x838); else every element with its first mask.
+    // In a session it waits for the next kSimVersion, as MoveShell::More.
+    bool groundLook = false;
+    bool rankHits = false;  // rank_hits = 1: what a blow does to people as in YD (utage_yd_hits.inc)
+    bool oneArt = false;    // one_art = 1: his only special art is equipped from the start
+    int slideParts = 4;     // slide_parts = N: so many pieces of an effect model slide their picture (wind00 of YD has seven)
+    bool padFor = false;  // a transition of his asks MoveOn::padFor: how long 固有奥義 is held is counted
     // default_ally = N or [N, M, ..]: the ally (お供) that comes along when the player chose none, as the game's own table
     // 0x808744E8 gives 小十郎 (23) to Date: an ally index 0..108 (below 30 a general). Of a list the first who is not in
     // that battle already. Without the key, or when nobody is left, no ally (UtageRosterDefaultAlly_HLE).
@@ -1200,7 +1329,9 @@ struct Moveset {
     // battle_army = N, battle_flag = N: whose soldiers stand on player 1's side in a battle while it plays (an army of the
     // disc: 0..17, 22, 26, 27, as rom\enemy\armyNNN_*), and whose flags fly over its camps (rom\stage\flag\flagNNN, 0..30).
     // -1 = the base's, as before (HoldBattleArmy).
-    int battleArmy = -1, battleFlag = -1;
+    // own_army = N: the same as battle_army for this program and later ones; 1.0.9 doesn't know the word and keeps the
+    // base's. For an army that has no soldiers for every battle (kArmyLacks): 1.0.9 would load such a battle for ever.
+    int battleArmy = -1, battleFlag = -1, ownArmy = -1;
     // U1: the HUD gauge crest (0x802CB588 loads '<lang>\\kamon\\kamon_<base id>_ID_HQ'; the base's copy is resident from
     // the menus, so a laid-over one never wins): this texture of its own set instead (e.g. its cut-in crest
     // 'effect\\tex\\kamon_a30'), only for the gauge of the player slot it plays in
@@ -1315,6 +1446,7 @@ struct Character {
     std::vector<std::string> ownFiles;                             // below its folder, as the base's paths
     std::unordered_map<std::string, std::string> ownArchives;      // "rom\player\pl016\pl016_def" -> its own path
     std::unordered_set<std::string> ownNames;                      // every member name of those files (lower case)
+    bool givesNames = false;  // those names are the general's: his pieces get his own while they are read (utage_roster_given.inc)
     // Files of the menus with his base's number in their name (MenuFile): laid over the disc's while he plays alone, and
     // loaded by his own path beside the general or another character of that number (MenuRequest).
     std::unordered_map<std::string, std::string> menuArchives;     // "rom\\jpn\\tenka\\tenka_pl016" -> its own path
@@ -1372,6 +1504,7 @@ bool g_makingExtraWeapons = false;  // MakeExtraWeapons runs: its own slots are 
 bool g_forcedOnce = false, g_forcedUsed = false;  // BASARA_ROSTER_FORCE=<n>:<slot>:once
 bool g_satOut = false;  // this battle's picks were let go; a select screen or the title menus clear it
 int g_joinPick = -1;  // player 1's pick while player 2's join opens the select page again (KeepFirstPick), else -1
+int g_lastChoice[2] = {-1, -1};  // the extra character each player chose last; -1: one of the game's own, or not known (OpenOnLast)
 int g_heldPick[2] = {-1, -1};  // picks let go by the same-battle guard, back for the next battle that allows them
 bool g_nameHooks = false;      // InstallNameHooks ran: characters with a name_tag are mapped to their own names
 
@@ -1515,11 +1648,16 @@ bool PairMayMeet(int a, int b) {
     return PairOn() && (a < 0 || b < 0 || s_two);
 }
 bool TwoPlayers(uint32_t mediator);  // below
+// Tag Mode with a partner who needs the second slot of ours (utage_roster_tag.inc): from the departure until the preparation is back.
+bool g_tag = false;
+bool TagPlays(uint32_t mediator) { return g_tag && !TwoPlayers(mediator) && Guest32(mediator + kMode) != 3u; }
+// The second player slot is somebody's: another player's, 決戦's CPU's, or such a partner's.
+bool SecondPlays(uint32_t mediator) { return TwoPlayers(mediator) || Guest32(mediator + kMode) == 3u || TagPlays(mediator); }
 // The number both players have while they play different characters of it, else -1.
 int PairBase() {
     if (!PairOn() || g_pick[0] == g_pick[1]) return -1;
     const uint32_t mediator = Guest32(kMediatorPtr);
-    if (mediator == 0 || !(TwoPlayers(mediator) || Guest32(mediator + kMode) == 3u)) return -1;
+    if (mediator == 0 || !SecondPlays(mediator)) return -1;
     const uint32_t id = Guest32(mediator + kPlayerId);
     if (id >= static_cast<uint32_t>(kBaseCount) || id != Guest32(mediator + kPlayerId + 4u)) return -1;
     for (const int n : g_pick) {
@@ -1623,12 +1761,130 @@ std::string FstName(uint32_t strings, uint32_t entry) {
     return name;
 }
 
+// ---- a character's folder whose names are too long for the game ----
+// sResource keeps a name in 64 bytes, with the use count right behind. A character's own files are loaded by their path below
+// nativeWii without ".arc", roster\<mod id>\<character id>\rom\...: from 65 letters on the count is written into the name, the file
+// is never let go, and from 67 on it is never found again: loading waits for ever. So the two folders of such a character get
+// short names (~ and four letters made from the name) in the game's file table: when the table is written, before anything reads
+// it, and again in the memory of a loaded state. Only there: roster.toml, the mod layer and the files on the device keep theirs
+// (Character::dir), GamePath turns a path into the game's. Nothing else in the table changes, so without such a character it is
+// the one 1.0.9 has. For rooms with a 1.0.9: the number they compare is made before (NetplayCompat::NoteFileTable), with the long
+// names, and in a session that not everybody plays with 1.1.0's course the table keeps them, as the partner's memory has them (such a
+// character is then as good or bad as in 1.0.9). A session is known before the table is written (main.cpp) and lasts until the
+// game starts anew. BASARA_ROSTER_SHORT_DIRS=0: off.
+constexpr size_t kResourceName = 64u;
+std::vector<std::pair<std::string, std::string>> g_shortDirs;  // "nativewii/roster/<mod>/<character>/" -> the same in the game's table
+std::string ShortName(const std::string& name) {
+    if (name.size() <= 5u) return name;
+    uint64_t h = Fnv(0xCBF29CE484222325ull, name);
+    std::string s = "~";  // (no id has it)
+    for (int i = 0; i < 4; ++i, h /= 36u) s.push_back("0123456789abcdefghijklmnopqrstuvwxyz"[h % 36u]);
+    return s;
+}
+struct GuestTable {  // the file table in the game's memory
+    uint32_t base;
+    uint32_t Word(uint32_t at) const { return Guest32(base + at); }
+    uint8_t Byte(uint32_t at) const { return Guest8(base + at); }
+    void Put(uint32_t at, uint8_t v) { Memory::Write8(base + at, v); }
+};
+struct TableCopy {  // and one that was copied out of a saved state
+    std::vector<uint8_t>& b;
+    uint8_t Byte(uint32_t at) const { return at < b.size() ? b[at] : uint8_t{0}; }
+    uint32_t Word(uint32_t at) const { return uint32_t(Byte(at)) << 24 | uint32_t(Byte(at + 1u)) << 16 | uint32_t(Byte(at + 2u)) << 8 | Byte(at + 3u); }
+    void Put(uint32_t at, uint8_t v) { if (at < b.size()) b[at] = v; }
+};
+template <class Table>
+void ShortDirs(Table table, uint32_t count, bool ours) {  // ours: the game's own table, whose names GamePath has to know
+    const char* off = std::getenv("BASARA_ROSTER_SHORT_DIRS");
+    if ((off != nullptr && std::strcmp(off, "0") == 0) || !NetplayCompat::CourseMayDiffer()) return;
+    const uint32_t strings = count * 12u;
+    const auto isDir = [&](uint32_t i) { return (table.Word(i * 12u) >> 24) != 0; };
+    const auto next = [&](uint32_t i) { return isDir(i) ? std::max(table.Word(i * 12u + 8u), i + 1u) : i + 1u; };
+    const auto end = [&](uint32_t dir) { return std::min(table.Word(dir * 12u + 8u), count); };
+    const auto name = [&](uint32_t i) {
+        std::string s;
+        for (uint32_t at = strings + (table.Word(i * 12u) & 0x00FFFFFFu); s.size() < 255u; ++at) {
+            const uint8_t c = table.Byte(at);
+            if (c == 0) break;
+            s.push_back(static_cast<char>(c));
+        }
+        return Lower(s);
+    };
+    const auto child = [&](uint32_t dir, const std::string& want) {
+        for (uint32_t i = dir + 1u; i < end(dir); i = next(i)) {
+            if (name(i) == want) return i;
+        }
+        return 0u;
+    };
+    const uint32_t disc = child(0u, "nativewii"), roster = disc != 0 ? child(disc, "roster") : 0u;
+    if (roster == 0 || !isDir(roster)) return;
+    const auto shorten = [&](uint32_t parent, uint32_t dir) {
+        const std::string was = name(dir), now = ShortName(was);
+        if (now == was || child(parent, now) != 0) return;
+        const uint32_t to = strings + (table.Word(dir * 12u) & 0x00FFFFFFu);
+        for (size_t i = 0; i <= now.size(); ++i) table.Put(to + static_cast<uint32_t>(i), static_cast<uint8_t>(now.c_str()[i]));
+    };
+    for (uint32_t mod = roster + 1u; mod < end(roster); mod = next(mod)) {
+        if (!isDir(mod)) continue;
+        const std::string modName = name(mod);
+        std::vector<std::pair<uint32_t, std::string>> chars;
+        std::vector<uint32_t> tooLong;
+        for (uint32_t c = mod + 1u; c < end(mod); c = next(c)) {
+            if (!isDir(c)) continue;
+            chars.push_back({c, name(c)});
+            const size_t folder = 7u + modName.size() + 1u + chars.back().second.size() + 1u;  // roster\ mod \ character \ .
+            size_t longest = 0;
+            std::vector<std::pair<uint32_t, size_t>> dirs{{end(c), folder}};  // (its end, the letters up to it)
+            for (uint32_t i = c + 1u; i < end(c); ++i) {
+                while (dirs.size() > 1 && i >= dirs.back().first) dirs.pop_back();
+                const std::string part = name(i);
+                const size_t letters = dirs.back().second + part.size();
+                if (isDir(i)) {
+                    dirs.push_back({end(i), letters + 1u});
+                } else if (part.size() > 4u && part.compare(part.size() - 4u, 4u, ".arc") == 0) {
+                    longest = std::max(longest, letters - 4u);
+                }
+            }
+            if (longest <= kResourceName) continue;
+            tooLong.push_back(c);
+            if (!ours) continue;
+            RT_LOGF(RT_TAG_MOD, "roster: %s/%s: a path of %zu letters (the game holds %zu): short folder names in its file table\n",
+                    modName.c_str(), chars.back().second.c_str(), longest, kResourceName);
+        }
+        if (tooLong.empty()) continue;
+        shorten(roster, mod);
+        for (const uint32_t c : tooLong) shorten(mod, c);
+        if (!ours) continue;
+        for (const auto& [c, was] : chars) {
+            const std::string from = "nativewii/roster/" + modName + "/" + was + "/", to = "nativewii/roster/" + name(mod) + "/" + name(c) + "/";
+            const auto it = std::find_if(g_shortDirs.begin(), g_shortDirs.end(), [&](const auto& d) { return d.first == from; });
+            if (it != g_shortDirs.end()) {
+                it->second = to;
+            } else {
+                g_shortDirs.push_back({from, to});
+            }
+        }
+    }
+}
+// The game's name of a path (as Normal makes it).
+std::string GamePath(std::string path) {
+    for (const auto& [from, to] : g_shortDirs) {
+        if (path.compare(0, from.size(), from) == 0) return to + path.substr(from.size());
+    }
+    return path;
+}
+
+bool FstPlace(uint32_t& base, uint32_t& count) {
+    base = Guest32(kFstPointer);
+    if (base == 0 || !Memory::Contains(base, 12)) return false;
+    count = Guest32(base + 8u);
+    return count != 0 && count <= 200000u && Memory::Contains(base, count * 12u);
+}
 bool ReadFst() {
     g_fst = {};
-    const uint32_t base = Guest32(kFstPointer);
-    if (base == 0 || !Memory::Contains(base, 12)) return false;
-    const uint32_t count = Guest32(base + 8u);
-    if (count == 0 || count > 200000u || !Memory::Contains(base, count * 12u)) return false;
+    uint32_t base = 0, count = 0;
+    if (!FstPlace(base, count)) return false;
+    ShortDirs(GuestTable{base}, count, true);
     const uint32_t strings = base + count * 12u;
     g_fst.base = base;
     g_fst.count = count;
@@ -1654,8 +1910,16 @@ bool ReadFst() {
 uint64_t PackagePrint(const Character& c);
 
 int FstEntry(const std::string& path) {
-    const auto it = g_fst.index.find(Normal(path));
+    const auto it = g_fst.index.find(GamePath(Normal(path)));
     return it == g_fst.index.end() ? -1 : static_cast<int>(it->second);
+}
+
+// A file of a character's folder as the game loads it: below nativeWii, '\\', without ".arc" where `file` has none.
+std::string OwnPath(const Character& c, const std::string& file) {
+    std::string path = GamePath(Normal(c.dir + "/" + file));
+    if (path.compare(0, 10, "nativewii/") == 0) path = path.substr(10);
+    std::replace(path.begin(), path.end(), '/', '\\');
+    return path;
 }
 
 void SwapEntries(uint32_t a, uint32_t b) {
@@ -1736,6 +2000,8 @@ bool MenuNameOf(const std::string& low, int base) {
 // What such a member is called while its file is loaded by the character's own path.
 std::string MenuPrefix(const Character& c) { return (c.nameTag.empty() ? c.tag : c.nameTag) + "\\"; }
 
+#include "utage_roster_given.inc"
+
 // The archive's member names (the 80-byte entries of an MT ARC: name[64], type, sizes, offset) into c.ownNames, and its
 // archive name (the base's, as the game asks for it) -> its own path below the character's folder.
 bool ReadOwnArchive(Character& c, const std::string& file) {
@@ -1754,10 +2020,9 @@ bool ReadOwnArchive(Character& c, const std::string& file) {
     }
     std::string asked = Normal(file);
     asked = asked.substr(0, asked.size() - 4);  // the archive name: path without ".arc"
-    std::string own = c.dir.substr(c.dir.rfind("/nativeWii/", 0) == 0 ? 11 : 0) + "/" + asked;
+    const std::string own = OwnPath(c, asked);
     std::replace(asked.begin(), asked.end(), '/', '\\');
-    std::replace(own.begin(), own.end(), '/', '\\');
-    c.ownArchives[asked] = Lower(own);
+    c.ownArchives[asked] = own;
     return true;
 }
 void ReadMenuArchive(Character& c, const std::string& file) {
@@ -1801,6 +2066,11 @@ double Num(const toml::value& v) {
 }
 double NumAt(const toml::value& t, const char* k, double def) { return t.contains(k) ? Num(t.at(k)) : def; }
 
+float Frames(const toml::value& t, const char* k) {  // a number of frames; none or nonsense = 0
+    const double v = NumAt(t, k, 0);
+    return std::isfinite(v) ? static_cast<float>(std::clamp(v, 0.0, 36000.0)) : 0.0f;
+}
+
 ScreenFilter ParseFilter(const toml::value& t) {
     ScreenFilter f;
     f.on = true;
@@ -1811,6 +2081,8 @@ ScreenFilter ParseFilter(const toml::value& t) {
     f.format = std::clamp(static_cast<int>(NumAt(t, "format", 0)), 0, 5);  // the frame copy's texture format (+0x3C, table 0x80862C58; 5 = FilterStart)
     f.fade = static_cast<float>(NumAt(t, "fade", 0));
     f.endFade = static_cast<float>(NumAt(t, "end_fade", 0));
+    f.tail = static_cast<float>(NumAt(t, "tail", 0));
+    f.flat = NumAt(t, "flat", 0) != 0;
     const auto color = [&](const char* k, uint32_t def) {
         return t.contains(k) && t.at(k).is_string() ? static_cast<uint32_t>(std::strtoul(t.at(k).as_string().c_str(), nullptr, 16)) : def;
     };
@@ -1944,6 +2216,10 @@ void ParseGate(const toml::value& t, Gate& g) {
         if (g.modeNot) g.modeName.erase(0, 1);
         g.modeIdx = g.modeName.empty() ? -1 : -2;
     }
+    if (t.contains("not_mode") && t.at("not_mode").is_string()) {
+        g.notModeName = t.at("not_mode").as_string();
+        g.notModeIdx = g.notModeName.empty() ? -1 : -2;
+    }
 }
 MoveCamera ParseCamera(const toml::value& t) {
     MoveCamera c;
@@ -2058,6 +2334,93 @@ MoveEffect ParseEffect(const toml::value& t) {
     ParseGate(t, e.gate);
     return e;
 }
+// The words of MoveShell::More. A number out of its range is taken to its edge; a list that makes no sense is left out as a whole.
+void ParseShellMore(const toml::value& e, MoveShell& sh) {
+    MoveShell::More& m = sh.more;
+    const auto limit = [](double v, float low, float high) { return std::isfinite(v) ? std::clamp(static_cast<float>(v), low, high) : std::clamp(0.0f, low, high); };
+    const auto number = [&](const toml::value& t, const char* k, float def, float low, float high) {
+        if (t.contains(k)) m.any = true;
+        return limit(NumAt(t, k, def), low, high);
+    };
+    const auto whole = [&](const toml::value& t, const char* k, int def, int low, int high) {
+        return static_cast<int>(number(t, k, static_cast<float>(def), static_cast<float>(low), static_cast<float>(high)));
+    };
+    const auto list = [&](const toml::value& t, const char* k) -> const toml::array* {
+        if (!t.contains(k)) return nullptr;
+        m.any = true;
+        return t.at(k).is_array() ? &t.at(k).as_array() : nullptr;
+    };
+    const auto degrees = [&](const toml::value& t, const char* k, float (&out)[3]) {
+        if (const auto* a = list(t, k)) {
+            for (size_t i = 0; i < 3 && i < a->size(); ++i) out[i] = limit(Num((*a)[i]), -3600.0f, 3600.0f);
+        }
+    };
+    if (const auto* a = list(e, "ground"); a != nullptr && a->size() >= 2) {
+        m.ground = true;
+        m.groundUp = limit(Num((*a)[0]), 0.0f, 5000.0f);
+        m.groundDown = limit(Num((*a)[1]), 0.0f, 5000.0f);
+        if (a->size() > 2) m.groundFall = limit(Num((*a)[2]), 0.0f, 5000.0f);
+    }
+    // the helpers below, for the list of words:
+    // roster-words: shell/mark_end, shell/from_mark, shell/mark_index, shell/weapon, shell/weapon_rotate, shell/path, shell/rows
+    // roster-words: burst/mark_end, burst/from_mark, burst/mark_index, burst/weapon, burst/weapon_rotate, burst/path, burst/rows
+    // roster-words: end_link/life, end_effect/rotate
+    m.stopOnHit = number(e, "stop_on_hit", 0, 0, 1) != 0;
+    m.drop = number(e, "drop", 0, -5000, 5000);
+    m.markEnd = whole(e, "mark_end", 0, 0, 99);
+    m.markClear = number(e, "mark_clear", 0, 0, 1) != 0;
+    m.fromMark = whole(e, "from_mark", 0, 0, 99);
+    m.markIndex = whole(e, "mark_index", -1, -1, 23);
+    m.turnLook = number(e, "turn_look", 0, 0, 1) != 0;
+    m.weapon = whole(e, "weapon", -1, -1, 11);
+    m.weaponUp = number(e, "weapon_up", 0, -5000, 5000);
+    degrees(e, "weapon_rotate", m.weaponRotate);
+    if (e.contains("end_effect") && e.at("end_effect").is_table()) {
+        degrees(e.at("end_effect"), "rotate", m.endRotate);
+        m.endUp = number(e.at("end_effect"), "up", 0, -5000, 5000);
+    }
+    if (e.contains("end_link") && e.at("end_link").is_table()) {
+        const toml::value& t = e.at("end_link");
+        m.any = true;
+        m.linkRow = static_cast<int>(NumAt(t, "row", -1));
+        m.linkMask = static_cast<uint32_t>(NumAt(t, "mask", 0xFFFFFFFF));
+        m.linkEco = static_cast<int>(NumAt(t, "eco", 1));
+        m.linkLife = whole(t, "life", 20, 1, 36000);
+        m.linkUp = number(t, "up", 0, -5000, 5000);
+        m.linkLength = number(t, "length", 1000, 1, 100000);
+    }
+    m.pathDelay = number(e, "path_delay", 0, 0, 3600);
+    m.rehit = number(e, "rehit", 0, 0, 36000);
+    m.seEvery = number(e, "se_every", 0, 0, 36000);
+    // rows of numbers whose first one, the frame, rises
+    const auto rows = [&](const char* k, size_t most, size_t least, auto& to) {
+        const auto* a = list(e, k);
+        if (a == nullptr) return;
+        bool good = a->size() <= most;
+        for (size_t r = 0; good && r < a->size(); ++r) {
+            const toml::value& row = (*a)[r];
+            typename std::remove_reference_t<decltype(to)>::value_type v{};
+            good = row.is_array() && row.as_array().size() >= least;
+            for (size_t i = 0; good && i < v.size() && i < row.as_array().size(); ++i) v[i] = limit(Num(row.as_array()[i]), -1.0e6f, 1.0e6f);
+            good = good && (to.empty() || v[0] > to.back()[0]);
+            if (good) to.push_back(v);
+        }
+        if (good) return;
+        to.clear();
+        RT_LOGF(RT_TAG_MOD, "roster: shell row %d: its `%s` is no list of at most %zu rows with %zu numbers and rising frames: left out\n", sh.row, k, most, least);
+    };
+    rows("path", 2048, 8, m.path);
+    rows("rows", 64, 2, m.rows);
+    if (m.path.size() < 2) m.path.clear();
+    if (!m.path.empty()) {  // the path alone says where it is
+        m.ground = false;
+        m.drop = 0.0f;
+    }
+    if (m.any && (!m.path.empty() || m.drop != 0.0f)) sh.carry.action = -1;  // nor is it picked up
+    if (const auto* a = list(e, "drag")) {
+        for (size_t i = 0; i < a->size() && m.drag.size() < 32; ++i) m.drag.push_back(static_cast<int>(limit(Num((*a)[i]), 0.0f, 255.0f)));
+    }
+}
 // One shell table (phase shells, [speed_level] bursts, ...): every shell key is read the same everywhere.
 MoveShell ParseShell(const toml::value& e, float defaultLife = 30.0f) {
     MoveShell sh;
@@ -2089,6 +2452,8 @@ MoveShell ParseShell(const toml::value& e, float defaultLife = 30.0f) {
     if (e.contains("mark") && e.at("mark").is_string() && e.at("mark").as_string() == "any") sh.mark = sh.markAny = true;
     sh.roll = static_cast<float>(NumAt(e, "roll", 0));
     sh.pitch = static_cast<float>(NumAt(e, "pitch", 0));
+    sh.wallStop = std::clamp(static_cast<float>(NumAt(e, "wall_stop", 0)), 0.0f, 1000.0f);
+    sh.onTowers = e.contains("on_towers") && e.at("on_towers").is_boolean() && e.at("on_towers").as_boolean();
     sh.effectScale = static_cast<float>(NumAt(e, "effect_scale", 0));
     sh.explodeEffectScale = static_cast<float>(NumAt(e, "explode_effect_scale", 0));
     if (e.contains("spin") && e.at("spin").is_array()) {
@@ -2172,7 +2537,69 @@ MoveShell ParseShell(const toml::value& e, float defaultLife = 30.0f) {
         }
     }
     ParseGate(e, sh.gate);
+    ParseShellMore(e, sh);
     return sh;
+}
+
+bool ParseMoveset(const Character& c, const toml::value& doc, Moveset& to);
+bool ItemValues(toml::value& v);                      // utage_roster_item.inc
+bool SameShape(const Moveset& a, const Moveset& b);  // the same states, phases, effects and shells: only values differ
+
+// What a move file made for a later program says to this one. Its `format` is the number of its rules: a higher one is not to be
+// guessed at, and the character is left out (the app says why, before the game starts). A word this program does not know has
+// been passed over in silence; now it is told once for each. The list is made from ParseMoveset by tools/roster_words.py, and the
+// app and the package tools have the same one.
+constexpr int kMovesetFormat = 1;
+constexpr std::string_view kMovesetWords[] = {  // sorted
+#include "roster_words.inc"
+};
+constexpr std::string_view kWordEnding = "_item";  // "<word>_item" beside any word (ItemValues)
+
+// The `format` of its move file, read from the head of the file (before the first table): 1 without one.
+int MovesetFormat(const Character& c) {
+    const char* host = DVDResolveHostPathForTest((c.dir + "/moveset.toml").c_str());
+    if (host == nullptr) return 1;
+    std::ifstream in(fs::u8path(host));
+    for (std::string line; std::getline(in, line);) {
+        const size_t at = line.find_first_not_of(" \t");
+        if (at == std::string::npos || line[at] == '#') continue;
+        if (line[at] == '[') break;
+        int n = 0;
+        if (std::sscanf(line.c_str() + at, "format = %d", &n) == 1) return n;
+    }
+    return 1;
+}
+
+// `ownName`: the table is one of the author's own names below `parent`; the words in it have to be `parent`'s
+void UnknownWords(const toml::value& v, const std::string& parent, std::set<std::string>& out, bool ownName = false) {
+    if (v.is_array()) {
+        for (const auto& x : v.as_array()) UnknownWords(x, parent, out, ownName);
+        return;
+    }
+    if (!v.is_table()) return;
+    const auto known = [](const std::string& w) { return std::binary_search(std::begin(kMovesetWords), std::end(kMovesetWords), std::string_view(w)); };
+    const bool named = !ownName && known(parent.empty() ? std::string("*") : parent + "/*");  // the names below are the author's own
+    for (const auto& [key, x] : v.as_table()) {
+        std::string word = parent.empty() ? key : parent + "/" + key, below = key;
+        if (word.size() > kWordEnding.size() && word.ends_with(kWordEnding) && known(word.substr(0, word.size() - kWordEnding.size()))) {
+            below.resize(below.size() - kWordEnding.size());
+        } else if (!known(word)) {
+            if (named) {
+                UnknownWords(x, parent, out, true);
+                continue;
+            }
+            out.insert(word);
+        }
+        UnknownWords(x, below, out);
+    }
+}
+
+void TellUnknownWords(const Character& c, const toml::value& doc) {
+    std::set<std::string> words;
+    UnknownWords(doc, "", words);
+    for (const std::string& w : words) {
+        RT_LOGF(RT_TAG_MOD, "roster: %s: moveset.toml: this program does not know the word %s, passed over\n", c.key.c_str(), w.c_str());
+    }
 }
 
 void LoadMoveset(Character& c) {
@@ -2186,8 +2613,31 @@ void LoadMoveset(Character& c) {
         RT_LOGF(RT_TAG_MOD, "roster: %s: moveset.toml is not valid TOML (%s); host class only\n", c.key.c_str(), ex.what());
         return;
     }
+    TellUnknownWords(c, doc);
+    if (!ParseMoveset(c, doc, c.moves) || !c.moves.hasItem) return;
+    auto worn = std::make_shared<Moveset>();
+    if (!ItemValues(doc)) {
+        RT_LOGF(RT_TAG_MOD, "roster: %s: own item %s: no value of the moveset has a second one: it does nothing\n", c.key.c_str(), c.moves.item.c_str());
+    } else if (!ParseMoveset(c, doc, *worn) || !SameShape(c.moves, *worn)) {
+        RT_LOGF(RT_TAG_MOD, "roster: %s: own item %s: the moveset with its values has another shape: it does nothing\n", c.key.c_str(), c.moves.item.c_str());
+    } else {
+        c.moves.worn = std::move(worn);
+    }
+}
+// Whether a list of the move file has room for one more; what comes after a full one is left out, and the log says so.
+template <class T>
+bool Room(const Character& c, const std::vector<T>& list, size_t most, const char* word) {
+    if (list.size() < most) return true;
+    RT_LOGF(RT_TAG_MOD, "roster: %s: moveset.toml: more than %zu %s: one more is left out\n", c.key.c_str(), most, word);
+    return false;
+}
+bool ParseMoveset(const Character& c, const toml::value& doc, Moveset& to) {
     Moveset m;
     try {
+        if (doc.contains("item") && doc.at("item").is_table()) {
+            m.hasItem = true;
+            m.item = StrAt(doc.at("item"), "name");
+        }
         if (doc.contains("row")) {
             for (const auto& r : doc.at("row").as_array()) {
                 MoveRow row;
@@ -2427,6 +2877,14 @@ void LoadMoveset(Character& c) {
                             ph.cancelTo = static_cast<float>(Num(p.at("cancel").as_array()[1]));
                         }
                         pair("cancel_special", ph.specialFrom, ph.specialTo);
+                        if (p.contains("cancel_air") && p.at("cancel_air").is_boolean()) {
+                            if (p.at("cancel_air").as_boolean()) ph.airFrom = -1.0f, ph.airTo = 1.0e9f;
+                        } else {
+                            pair("cancel_air", ph.airFrom, ph.airTo);
+                        }
+                        if (p.contains("cancel_air_bar") && p.at("cancel_air_bar").is_array()) {
+                            for (const auto& x : p.at("cancel_air_bar").as_array()) ph.airBar.push_back(static_cast<int>(Num(x)));
+                        }
                         ph.attack = !(p.contains("attack") && p.at("attack").is_boolean() && !p.at("attack").as_boolean());
                         if (p.contains("flags")) {
                             ph.flags.clear();
@@ -2588,10 +3046,23 @@ void LoadMoveset(Character& c) {
                         }
                         ph.modesEnd = static_cast<float>(NumAt(p, "modes_end", -1));
                         ph.hidden = NumAt(p, "hidden", 0) != 0;
+                        ph.keepInput = NumAt(p, "keep_input", 0) != 0;
+                        if (p.contains("lock") && p.at("lock").is_array()) {
+                            for (const auto& x : p.at("lock").as_array()) {
+                                std::array<float, 3> v{};
+                                for (size_t i = 0; x.is_array() && i < 3 && i < x.as_array().size(); ++i) v[i] = static_cast<float>(Num(x.as_array()[i]));
+                                ph.locks.push_back(v);
+                            }
+                        }
+                        ph.holdView = NumAt(p, "hold_view", 0) != 0;
+                        ph.maskHeld = static_cast<int>(NumAt(p, "mask_held", -1));
                         if (p.contains("mode")) {
                             ph.modeName = StrAt(p, "mode");
                             ph.modeFrame = static_cast<float>(NumAt(p, "mode_frame", 0.0));
                             ph.modeStart = -2;  // resolved by name after [[mode]] is read
+                            ph.modeInArt = Frames(p, "mode_in_art");
+                            const std::string op = StrAt(p, "mode_op");
+                            ph.modeOp = op == "end" ? 1 : op == "toggle" ? 2 : 0;
                         }
                         if (p.contains("hero_motion") && p.at("hero_motion").is_array() && p.at("hero_motion").as_array().size() >= 2) {
                             ph.heroBank = static_cast<int>(Num(p.at("hero_motion").as_array()[0]));
@@ -2601,13 +3072,14 @@ void LoadMoveset(Character& c) {
                         if (p.contains("effect")) {
                             for (const auto& e : p.at("effect").as_array()) {
                                 const MoveEffect fx = ParseEffect(e);
-                                if (fx.row >= 0) ph.effects.push_back(fx);
-                                if (fx.row >= 0 && fx.warm && m.warmEffects.size() < kWarmMax) m.warmEffects.push_back(fx);
+                                if (fx.row >= 0 && Room(c, ph.effects, kPhaseLooks, "effects in one phase")) ph.effects.push_back(fx);
+                                if (fx.row >= 0 && fx.warm && Room(c, m.warmEffects, kWarmMax, "effects with warm")) m.warmEffects.push_back(fx);
                             }
                         }
                         if (p.contains("screen") && p.at("screen").is_array()) {
+                            const Character& who = c;
                             for (const auto& c : p.at("screen").as_array()) {
-                                if (!c.is_table() || ph.screens.size() >= 8) continue;
+                                if (!c.is_table() || !Room(who, ph.screens, 8, "screen clips in one phase")) continue;
                                 MoveScreen sc;
                                 sc.clip = StrAt(c, "clip");
                                 sc.frame = static_cast<float>(NumAt(c, "frame", 0.0));
@@ -2634,7 +3106,7 @@ void LoadMoveset(Character& c) {
                         if (p.contains("shell")) {
                             for (const auto& e : p.at("shell").as_array()) {
                                 const MoveShell sh = ParseShell(e);
-                                if (sh.row >= 0 && ph.shells.size() < 16) ph.shells.push_back(sh);
+                                if (sh.row >= 0 && Room(c, ph.shells, kPhaseShells, "shells in one phase")) ph.shells.push_back(sh);
                             }
                         }
                         if (p.contains("mash") && p.at("mash").is_table()) {
@@ -2728,6 +3200,12 @@ void LoadMoveset(Character& c) {
                                 on.pack = NumAt(o, "pack", 0) != 0;
                                 on.chain = static_cast<int>(NumAt(o, "chain", -1));
                                 on.holdFirst = NumAt(o, "hold_first", 0) != 0;
+                                on.after = Frames(o, "after");
+                                on.linger = Frames(o, "linger");
+                                on.padFor = Frames(o, "pad_for");
+                                on.onGround = NumAt(o, "on_ground", 0) != 0;
+                                on.keepInput = NumAt(o, "keep_input", 0) != 0;
+                                m.padFor = m.padFor || on.padFor > 0.0f;
                                 ph.on.push_back(on);
                             }
                         }
@@ -2775,6 +3253,15 @@ void LoadMoveset(Character& c) {
                 }
             }
         }
+        m.kaiAgain = static_cast<int>(NumAt(doc, "kai_again", -1));
+        if (doc.contains("hit_sounds") && doc.at("hit_sounds").is_array()) {
+            for (const auto& r : doc.at("hit_sounds").as_array()) {
+                if (!r.is_array() || r.as_array().size() < 2) continue;
+                std::vector<uint32_t> requests;
+                for (size_t i = 1; i < r.as_array().size(); ++i) requests.push_back(static_cast<uint32_t>(Num(r.as_array()[i])));
+                m.hitSounds[static_cast<uint32_t>(Num(r.as_array()[0]))] = std::move(requests);
+            }
+        }
         m.kaiAction = static_cast<int>(NumAt(doc, "kai_action", -1));
         m.kaiLevel = static_cast<int>(NumAt(doc, "kai_level", 0));
         if (doc.contains("guard_late") && doc.at("guard_late").is_table()) {
@@ -2799,7 +3286,7 @@ void LoadMoveset(Character& c) {
         if (doc.contains("bit_effect")) {
             for (const auto& e : doc.at("bit_effect").as_array()) {
                 const MoveEffect fx = ParseEffect(e);
-                if (fx.row >= 0 && fx.bit < 32 && (fx.bit >= 0 || fx.index >= 0) && m.bitEffects.size() < 8) m.bitEffects.push_back(fx);
+                if (fx.row >= 0 && fx.bit < 32 && (fx.bit >= 0 || fx.index >= 0) && Room(c, m.bitEffects, kMaxBitEffects, "[[bit_effect]]")) m.bitEffects.push_back(fx);
             }
         }
         if (doc.contains("weapon_look")) {  // Moveset::WeaponLook
@@ -2862,6 +3349,8 @@ void LoadMoveset(Character& c) {
                 on.gotoPhase = static_cast<int>(NumAt(e, "phase", -1));
                 on.pack = NumAt(e, "pack", 0) != 0;
                 sl.needsRow = static_cast<int>(NumAt(e, "needs_row", -1));
+                on.stick = NumAt(e, "stick", 0) != 0;
+                sl.needsKai = NumAt(e, "needs_kai", 0) != 0;
                 if (e.contains("speed_while_held") && e.at("speed_while_held").is_table()) {
                     const auto& t = e.at("speed_while_held");
                     HeldInput(t, sl.heldBits, sl.heldPad);
@@ -2872,8 +3361,8 @@ void LoadMoveset(Character& c) {
                 }
                 bool generic = !sl.states.empty();
                 for (int st : sl.states) generic = generic && st >= 0 && st < 150;
-                if (generic && (on.gotoAction >= 0 || sl.hasSpeed) && m.stateLinks.size() < 32) {
-                    m.stateLinks.push_back(sl);
+                if (generic && (on.gotoAction >= 0 || sl.hasSpeed)) {
+                    if (Room(c, m.stateLinks, 32, "[[state_link]]")) m.stateLinks.push_back(sl);
                 } else {
                     RT_LOGF(RT_TAG_MOD, "roster: %s: [[state_link]] needs generic states (< 150) and an action or "
                             "speed_while_held: ignored\n", c.key.c_str());
@@ -2905,7 +3394,7 @@ void LoadMoveset(Character& c) {
                     ev.gotoAction = static_cast<int>(NumAt(e.at("goto"), "action", -1));
                     ev.gotoPhase = static_cast<int>(NumAt(e.at("goto"), "phase", -1));
                 }
-                if ((ev.group == 0 || ev.group == 2) && ev.bit >= 0 && ev.bit < 32 && m.bitEvents.size() < 32) m.bitEvents.push_back(ev);
+                if ((ev.group == 0 || ev.group == 2) && ev.bit >= 0 && ev.bit < 32 && Room(c, m.bitEvents, 32, "[[bit_event]]")) m.bitEvents.push_back(ev);
             }
         }
         if (doc.contains("weapon_mirror") && doc.at("weapon_mirror").is_array()) {
@@ -2914,13 +3403,20 @@ void LoadMoveset(Character& c) {
                 if (slot >= 0 && slot < 12) m.weaponMirror.push_back(slot);
             }
         }
+        if (doc.contains("weapon_hide") && doc.at("weapon_hide").is_array()) {
+            for (const auto& v : doc.at("weapon_hide").as_array()) {
+                if (!v.is_array() || v.as_array().size() < 2) continue;
+                const int slot = static_cast<int>(Num(v.as_array()[0])), bit = static_cast<int>(Num(v.as_array()[1]));
+                if (slot >= 0 && slot < 8 && bit >= 0 && bit < 32) m.weaponHide.push_back({slot, bit});
+            }
+        }
         if (doc.contains("weapon_list") && doc.at("weapon_list").is_array()) {
             for (const auto& v : doc.at("weapon_list").as_array()) {
                 Moveset::WeaponList w;
                 w.slot = static_cast<int>(NumAt(v, "slot", -1));
                 w.list = StrAt(v, "list");
                 w.basara = StrAt(v, "basara");
-                if (w.slot >= 0 && w.slot < 12 && !w.list.empty() && m.weaponLists.size() < 8) m.weaponLists.push_back(w);
+                if (w.slot >= 0 && w.slot < 12 && !w.list.empty() && Room(c, m.weaponLists, 8, "[[weapon_list]]")) m.weaponLists.push_back(w);
             }
         }
         m.weaponArchive = StrAt(doc, "weapon_archive");
@@ -2946,6 +3442,19 @@ void LoadMoveset(Character& c) {
                             md.swap.push_back({-1, static_cast<int>(Num(a[0])), static_cast<int>(Num(a[1])), static_cast<int>(Num(a[2])),
                                                static_cast<int>(Num(a[3]))});
                         }
+                    }
+                }
+                if (e.contains("ends") && e.at("ends").is_array()) {
+                    for (const auto& v : e.at("ends").as_array()) {
+                        if (v.is_string()) md.ends.push_back(v.as_string());
+                    }
+                }
+                if (e.contains("generic_swap") && e.at("generic_swap").is_array()) {
+                    for (const auto& v : e.at("generic_swap").as_array()) {
+                        if (!v.is_array() || v.as_array().size() < 4) continue;
+                        const auto& a = v.as_array();
+                        md.genericSwap.push_back({static_cast<int>(Num(a[0])), static_cast<int>(Num(a[1])), static_cast<int>(Num(a[2])),
+                                                  static_cast<int>(Num(a[3]))});
                     }
                 }
                 if (e.contains("cue") && (e.at("cue").is_table() || e.at("cue").is_array())) {
@@ -2988,10 +3497,12 @@ void LoadMoveset(Character& c) {
                     }
                 }
                 md.fxVariant = static_cast<int>(NumAt(e, "fx_variant", -1));
+                md.fromStart = NumAt(e, "from_start", 0) != 0;
+                md.endHurt = NumAt(e, "end_hurt", 0) != 0;
                 if (e.contains("end_on") && e.at("end_on").is_array()) {
                     for (const auto& v : e.at("end_on").as_array()) md.endOn.push_back(static_cast<int>(Num(v)));
                 }
-                if (!md.name.empty() && !md.time.empty() && m.modes.size() < 4) m.modes.push_back(md);
+                if (!md.name.empty() && !md.time.empty() && Room(c, m.modes, kMaxModes, "[[mode]]")) m.modes.push_back(md);
             }
             if (doc.contains("mode_roll") && doc.at("mode_roll").is_array()) {  // Moveset::ModeRoll
                 for (const auto& e : doc.at("mode_roll").as_array()) {
@@ -3135,6 +3646,12 @@ void LoadMoveset(Character& c) {
             }
         }
         m.extraWeaponsHostName = StrAt(doc, "extra_weapons_name") == "host";
+        m.extraWeaponsPreview = doc.contains("extra_weapons_preview") && doc.at("extra_weapons_preview").is_boolean() && doc.at("extra_weapons_preview").as_boolean();
+        if (doc.contains("cloth_free") && doc.at("cloth_free").is_array()) {
+            for (const auto& v : doc.at("cloth_free").as_array()) {
+                if (const double k = Num(v); k >= 0.0 && k < 7.0) m.clothFree.push_back(static_cast<uint32_t>(k));
+            }
+        }
         if (doc.contains("extra_weapons")) {
             for (const auto& v : doc.at("extra_weapons").as_array()) {
                 const auto& a = v.as_array();
@@ -3149,6 +3666,10 @@ void LoadMoveset(Character& c) {
         }
         if (doc.contains("hit_mask")) m.hitMask = static_cast<int>(NumAt(doc, "hit_mask", -1));
         m.airHits = static_cast<int>(NumAt(doc, "air_hits", -1));
+        m.groundLook = NumAt(doc, "ground_look", 0) != 0;
+        m.rankHits = NumAt(doc, "rank_hits", 0) != 0;
+        m.oneArt = NumAt(doc, "one_art", 0) != 0;
+        m.slideParts = std::clamp(static_cast<int>(NumAt(doc, "slide_parts", 4)), 4, 16);
         m.defaultAllies.clear();
         if (doc.contains("default_ally")) {
             const auto& v = doc.at("default_ally");
@@ -3162,6 +3683,11 @@ void LoadMoveset(Character& c) {
             }
         }
         m.battleArmy = static_cast<int>(NumAt(doc, "battle_army", -1));
+        m.ownArmy = static_cast<int>(NumAt(doc, "own_army", -1));
+        if (!(m.ownArmy <= 17 || m.ownArmy == 22 || m.ownArmy == 26 || m.ownArmy == 27)) {
+            RT_LOGF(RT_TAG_MOD, "roster: %s: own_army %d is no army of the disc, left out\n", c.key.c_str(), m.ownArmy);
+            m.ownArmy = -1;
+        }
         if (!(m.battleArmy <= 17 || m.battleArmy == 22 || m.battleArmy == 26 || m.battleArmy == 27)) {
             RT_LOGF(RT_TAG_MOD, "roster: %s: battle_army %d is no army of the disc, left out\n", c.key.c_str(), m.battleArmy);
             m.battleArmy = -1;
@@ -3179,6 +3705,8 @@ void LoadMoveset(Character& c) {
             L.gainActions = IntsAt(t, "gain_actions");
             L.hits = IntsAt(t, "hits");
             L.fxVariant = NumAt(t, "fx_variant", 0) != 0;
+            if (t.contains("up_full")) L.upFull = FloatsAt(t, "up_full");
+            L.resetHurt = NumAt(t, "reset_hurt", 0) != 0;
             if (t.contains("hit_windows") && t.at("hit_windows").is_array()) {
                 for (const auto& w : t.at("hit_windows").as_array()) {
                     if (!w.is_array() || w.as_array().size() < 5) continue;
@@ -3295,7 +3823,7 @@ void LoadMoveset(Character& c) {
                 cue.level = static_cast<int>(NumAt(e, "level", 1));
                 cue.fx = ParseEffect(e);
                 cue.fx.gate = Gate{};  // the cue's own `level` (HeroCue::level above), not the effect gate
-                if (cue.fx.row >= 0 && m.hero.cues.size() < 6) m.hero.cues.push_back(cue);
+                if (cue.fx.row >= 0 && Room(c, m.hero.cues, 6, "[[hero_cue]]")) m.hero.cues.push_back(cue);
             }
         }
         if (doc.contains("time_stop")) {
@@ -3321,7 +3849,7 @@ void LoadMoveset(Character& c) {
                 }
                 if (e.contains("effect") && e.at("effect").is_table()) ts.fx = ParseEffect(e.at("effect"));
                 ParseGate(e, ts.gate);
-                if (ts.bank >= 0 && ts.index >= 0 && m.timeStops.size() < 32) m.timeStops.push_back(ts);
+                if (ts.bank >= 0 && ts.index >= 0 && Room(c, m.timeStops, 32, "[[time_stop]]")) m.timeStops.push_back(ts);
             }
         }
         if (doc.contains("stage_env") && doc.at("stage_env").is_array()) {  // Moveset::StageEnv
@@ -3339,7 +3867,7 @@ void LoadMoveset(Character& c) {
                 v.fade = static_cast<float>(NumAt(e, "fade", 30));
                 v.endFade = static_cast<float>(NumAt(e, "end_fade", 30));
                 v.strength = static_cast<float>(NumAt(e, "strength", 0));
-                if (v.bank >= 0 && v.index >= 0 && v.strength > 0.0f && m.stageEnvs.size() < 128) m.stageEnvs.push_back(v);
+                if (v.bank >= 0 && v.index >= 0 && v.strength > 0.0f && Room(c, m.stageEnvs, 128, "[[stage_env]]")) m.stageEnvs.push_back(v);
             }
         }
         m.hudCrest = StrAt(doc, "hud_crest");
@@ -3373,11 +3901,17 @@ void LoadMoveset(Character& c) {
         }
     } catch (const std::exception& ex) {
         RT_LOGF(RT_TAG_MOD, "roster: %s: moveset.toml: %s; host class only\n", c.key.c_str(), ex.what());
-        return;
+        return false;
     }
     m.loaded = true;
     {  // gates naming a [[mode]] (struct Gate): its index, or 99 = an unknown name that never opens
         auto resolve = [&](Gate& g) {
+            if (g.notModeIdx == -2) {
+                g.notModeIdx = -1;
+                for (size_t i = 0; i < m.modes.size(); ++i) {
+                    if (m.modes[i].name == g.notModeName) g.notModeIdx = static_cast<int>(i);
+                }
+            }
             if (g.modeIdx != -2) return;
             g.modeIdx = 99;
             for (size_t i = 0; i < m.modes.size(); ++i) {
@@ -3415,7 +3949,8 @@ void LoadMoveset(Character& c) {
             m.states.count(m.basaraAction) == 0 ? ""
                 : m.states.at(m.basaraAction).stops.empty() ? ", BASARA art" : ", BASARA art with its own stops",
             m.driveBank >= 0 ? ", Drive pose" : "");
-    c.moves = std::move(m);
+    to = std::move(m);
+    return true;
 }
 
 // ---- select page groups ----
@@ -3586,6 +4121,11 @@ void Load() {
             RT_LOGF(RT_TAG_MOD, "roster: %s has base %d costume %d; skipped\n", c.key.c_str(), c.base, c.costume);
             continue;
         }
+        if (const int format = MovesetFormat(c); format > kMovesetFormat) {
+            RT_LOGF(RT_TAG_MOD, "roster: %s: moveset.toml has format %d, this program knows up to %d: made for a newer one, left out\n",
+                    c.key.c_str(), format, kMovesetFormat);
+            continue;
+        }
         {
             char token[8];
             std::snprintf(token, sizeof(token), "pl%03d", c.base);
@@ -3627,9 +4167,7 @@ void Load() {
                         RT_LOGF(RT_TAG_MOD, "roster: %s: %s left out (%s)\n", c.key.c_str(), f.c_str(),
                                 id != c.base ? "not its base's demo" : own <= 0 ? "not in its folder" : "not on the disc");
                     } else if (std::strcmp(ext, "arc") == 0) {
-                        std::string a = c.dir.substr(c.dir.rfind("/nativeWii/", 0) == 0 ? 11 : 0) + "/" + nf.substr(0, nf.size() - 4);
-                        std::replace(a.begin(), a.end(), '/', '\\');
-                        c.demos[no].archive = Lower(a);
+                        c.demos[no].archive = OwnPath(c, nf.substr(0, nf.size() - 4));
                         // its stream as a package extra file at a disc path of its own (character files must be rom/...):
                         // sound/stream/event/data/evp<base>_<no>_<name_tag>.dspw
                         if (!c.nameTag.empty() && c.demos[no].stream <= 0) {
@@ -3669,6 +4207,7 @@ void Load() {
             }
         }
         c.files = std::move(usable);
+        NoteGivesNames(c);
         {
             char model[64];
             std::snprintf(model, sizeof(model), "rom\\player\\pl%03d\\pl%03d_model", c.base, c.base);
@@ -3694,10 +4233,12 @@ void Load() {
         if (c.moves.loaded) h = Fnv(h, "moveset");
         // The small armies' men have no message plate or faces of their own on the disc (a17.arc): the package has to bring
         // both. Decided here once, from the files: the same for the whole battle, and on both devices of a session.
-        if (c.moves.battleArmy == 17 && !(PackageHasPicture(c, "cp_name_army") && PackageHasPicture(c, "cp_face_army"))) {
+        if ((c.moves.battleArmy == 17 || c.moves.ownArmy == 17) &&
+            !(PackageHasPicture(c, "cp_name_army") && PackageHasPicture(c, "cp_face_army"))) {
             RT_LOGF(RT_TAG_MOD, "roster: %s: battle_army 17 left out: portrait.arc needs cp_name_army and cp_face_army for it\n",
                     c.key.c_str());
-            c.moves.battleArmy = -1;
+            if (c.moves.battleArmy == 17) c.moves.battleArmy = -1;
+            if (c.moves.ownArmy == 17) c.moves.ownArmy = -1;
         }
         c.print = PackagePrint(c);
         RT_LOGF(RT_TAG_MOD, "roster: extra character %zu %s (%s) on pl%03d costume %d, %zu files%s%s\n",
@@ -3706,6 +4247,7 @@ void Load() {
         if (!c.ownFiles.empty()) {
             RT_LOGF(RT_TAG_MOD, "roster: %s: own names %s for %zu battle files (%zu member names)\n", c.key.c_str(),
                     c.nameTag.c_str(), c.ownFiles.size(), c.ownNames.size());
+            if (c.givesNames) RT_LOGF(RT_TAG_MOD, "roster: %s: the names inside are the general's: his looks get his own while they are read\n", c.key.c_str());
         }
         g_chars.push_back(std::move(c));
     }
@@ -3738,7 +4280,7 @@ const char* PickName(int n) { return n >= 0 && n < static_cast<int>(g_chars.size
 uint64_t PackagePrint(const Character& c) {
     uint64_t h = Fnv(Fnv(0xCBF29CE484222325ull, c.key), std::to_string(c.base) + ":" + std::to_string(c.costume));
     for (const std::string& f : c.files) {
-        const auto it = g_fstPristine.find(Normal(c.dir + "/" + f));
+        const auto it = g_fstPristine.find(GamePath(Normal(c.dir + "/" + f)));
         h = Fnv(Fnv(h, f), std::to_string(it != g_fstPristine.end() ? it->second.second : 0u));
     }
     if (const char* host = DVDResolveHostPathForTest((c.dir + "/moveset.toml").c_str()); host != nullptr) {
@@ -3874,8 +4416,14 @@ struct Units {
     bool backToTitle = false;
 };
 bool g_topWasTitle = true;
+constexpr uint32_t kVersusSelectVtable = 0x8087C7F8u;  // uCharacterSelectVersus
+bool VersusPageOn(uint32_t logic);                     // utage_roster_versus.inc
+// The equipment page (uBrfEquipMain: +0x34 player, +0x3C 1 = the Tag Mode partner's side of it) shows the partner of our second slot.
+constexpr uint32_t kEquipMainVtable = 0x8087B628u;
+bool g_partnerPage = false;
 Units FindUnits() {
     Units u;
+    g_partnerPage = false;
     const bool title = ObjectDti(TopArea()) == kDtiTitle;
     u.backToTitle = title && !g_topWasTitle;
     g_topWasTitle = title;
@@ -3885,8 +4433,9 @@ Units FindUnits() {
         uint32_t unit = Guest32(system + 0x20u + 0x18u * line + 0xCu);
         for (int n = 0; unit != 0 && n < 512; ++n) {
             const uint32_t vtable = Guest32(unit);
-            if (vtable == kSelectCommonVtable) u.select = unit;
+            if (vtable == kSelectCommonVtable || (vtable == kVersusSelectVtable && VersusPageOn(unit))) u.select = unit;
             if (vtable == kTitleManagerVtable) u.title = unit;
+            if (vtable == kEquipMainVtable && g_tag) g_partnerPage = Guest32(unit + 0x34u) == 0 && Guest32(unit + 0x3Cu) == 1u;
             if (vtable == kTenkaManagerVtable || vtable == kResultManagerVtable) u.menu = unit;
             unit = Guest32(unit + 0xCu);
         }
@@ -3901,6 +4450,7 @@ int MenuPlayer() {
     if (g_menuManager == 0 || !Memory::Contains(g_menuManager, 0x358u)) return -1;
     const uint32_t vtable = Guest32(g_menuManager);
     if (vtable != kTenkaManagerVtable && vtable != kResultManagerVtable) return -1;
+    if (g_partnerPage && vtable == kTenkaManagerVtable) return 1;
     const uint32_t slot = Guest32(g_menuManager + (vtable == kTenkaManagerVtable ? 0x198u : 0x354u));
     return slot < 2u ? static_cast<int>(slot) : -1;
 }
@@ -3929,6 +4479,7 @@ struct SelectState {
     int latchedBase[2] = {-1, -1};  // and the base id it plays (the vanilla id for a page-0 cell)
     bool decided[2] = {};
     bool framesApart = false;       // the players look at different pages: PageFrames holds the cursor frames
+    bool opened = false;            // OpenOnLast has been here (not in a save state: after a load nobody is remembered)
     // the grid panes as the game set them (texture pointer and UV words) and the NEW marks' visibility, for page 0
     bool saved = false;
     uint32_t paneTex[31] = {};
@@ -4014,7 +4565,7 @@ uint32_t LoadArchivePath(CpuContext* ctx, std::string path) {
 }
 
 uint32_t LoadArchive(CpuContext* ctx, const Character& c, const char* file) {
-    return LoadArchivePath(ctx, c.dir.substr(c.dir.find("/nativeWii/") == 0 ? 11 : 0) + "/" + file);
+    return LoadArchivePath(ctx, OwnPath(c, file));
 }
 
 uint32_t FindTextureNamed(CpuContext* ctx, const std::string& name) {
@@ -4228,6 +4779,7 @@ struct ParamPatch {
 ParamPatch g_paramPatch;
 void LookIn(int n);  // his own records in the place of his base's while the select's status panel is worked out (below, progress)
 void LookOut();
+bool VersusOpen();  // 決戦's select has its pages (utage_roster_versus.inc)
 
 void PutBackParam() {
     if (g_paramPatch.object == 0) return;
@@ -4307,15 +4859,44 @@ void SelectStatusParam(CpuContext* ctx, uint32_t param, uint32_t slot, int id) {
     g_selectPanel.n = n;
     if (c.portraitArchive == 0 && c.hasPortrait && !c.portraitFailed) LoadPortrait(ctx, c);
     PatchParam(ctx, param, c, c.param, "select status");
-    LookIn(n);
+    if (!VersusOpen()) LookIn(n);  // (決戦 shows the numbers without a level)
+}
+
+// While the picture of a cell and its status panel are drawn (0x802A5C5C, 0x802A6264) the game asks whether the general may be chosen
+// (flag group 7): no = a padlock over him, and no level. An extra character that is open always (unlock "always") sat behind that
+// padlock while his general isn't open in the save yet, and could be chosen all the same (seen 2026-12-27). So from these two places
+// the answer is his, for the drawing only: the save's flag stays as it is. 決戦's select has its own answer (VersusFlag). -1: the
+// game's stands, also when the other player is on the general himself, and in a co-op session with a 1.0.9: the panel lies in the
+// game's memory, which the devices compare.
+int SelectFlag(const CpuContext* ctx, uint32_t group, uint32_t bit) {
+    const uint32_t lr = static_cast<uint32_t>(ctx->lr);
+    if (group != 7u || (lr != 0x802A5CC4u && lr != 0x802A6378u) || !g_selectGate || g_sel.logic == 0 || VersusOpen() || !NetplayCompat::CourseMayDiffer()) return -1;
+    int open = -1;
+    for (uint32_t s = 0; s < (g_sel.twoPlayers ? 2u : 1u); ++s) {
+        const uint32_t cell = Guest32(g_sel.logic + kSlotCell + s * kSlotStride);
+        if (g_sel.page[s] == 0 && cell < kCells && kCellIds[cell] == bit) return -1;
+        const int n = ModAt(g_sel.page[s], cell);
+        if (n < 0) continue;
+        const Character& c = g_chars[static_cast<size_t>(n)];
+        if (static_cast<uint32_t>(c.base) == bit && c.unlock != "with_base") open = n;
+    }
+    if (open < 0) return -1;
+    const Character& c = g_chars[static_cast<size_t>(open)];
+    static std::unordered_set<std::string> s_logged;
+    if (s_logged.size() < 64 && s_logged.insert(c.key + (lr == 0x802A5CC4u ? "@picture" : "@panel")).second) {
+        RT_LOGF(RT_TAG_MOD, "roster: select: %s's %s is drawn as open, whatever the save says of pl%03u\n", c.key.c_str(),
+                lr == 0x802A5CC4u ? "picture" : "panel", bit);
+    }
+    return 1;
 }
 
 // The big portrait and the name of a mod cell: the view drew its base's (vt+0xA0 on a cursor move), the mod's own
-// go on top here, once per change. Each player's own page.
-void ShowPortraits(CpuContext* ctx) {
+// go on top here, once per change. Each player's own page. `opening`: the view has drawn the base's while the page was made and
+// draws no cell before it can be chosen from, so the cell is the one OpenOnLast put him on.
+void ShowPortraits(CpuContext* ctx, bool opening = false) {
     const uint32_t view = g_sel.view;
     for (uint32_t slot = 0; slot < 2; ++slot) {
-        const uint32_t cell = Guest32(view + kViewShown + slot * 8u);
+        const uint32_t cell = opening ? g_sel.lastCell[slot] : Guest32(view + kViewShown + slot * 8u);
         const int n = ModAt(g_sel.page[slot], cell);
         if (n < 0) continue;
         Character& c = g_chars[n];
@@ -4573,9 +5154,10 @@ void DrawArrow(Canvas& cv, float cx, float cy, float h, bool right, const float 
     }
 }
 
-// The title of the grid's page: "[1P|2P] <group title>" and "n/N" (one line each), drawn between "◀L1" and "R1▶".
-std::string TitleText(int page, bool twoPlayers, int focus) {
-    std::string t = twoPlayers ? (focus == 0 ? "1P  " : "2P  ") : "";
+// The title of the grid's page: "[1P|2P|CPU] <group title>" and "n/N" (one line each), drawn between "◀L1" and "R1▶".
+const char* TitleWho();  // utage_roster_versus.inc
+std::string TitleText(int page, const char* who) {
+    std::string t = who;
     t += page > 0 && page < Pages() ? g_groups[static_cast<size_t>(g_pages[static_cast<size_t>(page)].group)].title : g_baseTitle;
     return t + "\n" + std::to_string(page + 1) + "/" + std::to_string(Pages());
 }
@@ -4669,7 +5251,7 @@ void ShowTitle(CpuContext* ctx, uint32_t mode) {
         }
         return;
     }
-    const std::string text = TitleText(g_sel.shownPage, g_sel.twoPlayers, g_sel.focus);
+    const std::string text = TitleText(g_sel.shownPage, TitleWho());
     if (text != g_sel.titleDrawn) {
         WriteTitle(DrawTitle(text));
         g_sel.titleDrawn = text;
@@ -4694,27 +5276,66 @@ void ShowTitle(CpuContext* ctx, uint32_t mode) {
 constexpr uint32_t kJoinReopens = 0x2BCu;           // sMediator, byte
 constexpr uint32_t kPlaceCursor = 0x80191D94u;      // uCharacterSelectCommon vt+0xA4 (logic, slot, cell)
 constexpr uint32_t kViewPlaceCursor = 0x802A67E4u;  // uIdCharacterSelectCommon vt+0x58 (view, slot, cell)
-void KeepFirstPick(CpuContext* ctx, uint32_t mediator) {
-    const int n = std::exchange(g_joinPick, -1);
-    if (n < 0 || n >= static_cast<int>(g_chars.size()) || Guest8(mediator + kJoinReopens) != 1u ||
-        static_cast<int>(Guest32(mediator + kPlayerId)) != g_chars[n].base) {
-        return;
-    }
+// Puts a player's cursor on an extra character, on his page. False: he has no cell.
+bool PutCursorOn(CpuContext* ctx, uint32_t slot, int n, const char* why) {
+    if (n < 0 || n >= static_cast<int>(g_chars.size())) return false;
     for (int page = 1; page < Pages(); ++page) {
         const std::vector<int>& chars = g_pages[static_cast<size_t>(page)].chars;
         const auto it = std::find(chars.begin(), chars.end(), n);
         if (it == chars.end()) continue;
         const uint32_t rank = static_cast<uint32_t>(it - chars.begin());
         const uint32_t cell = rank < kRandomCell ? rank : rank + 1u;  // ModAt's order
-        if (cell >= kCells) return;
-        g_sel.page[0] = page;
-        g_sel.lastCell[0] = cell;
-        Call(ctx, kPlaceCursor, {g_sel.logic, 0u, cell});
-        Call(ctx, kViewPlaceCursor, {g_sel.view, 0u, cell});
-        Memory::Write32(g_sel.view + kViewShown, kNoCell);
-        RT_LOGF(RT_TAG_MOD, "roster: player 2 joins: player 1 stays %s (page %d, cell %u)\n", PickName(n), page + 1, cell);
+        if (cell >= kCells) return false;
+        g_sel.page[slot] = page;
+        g_sel.lastCell[slot] = cell;
+        Call(ctx, kPlaceCursor, {g_sel.logic, slot, cell});
+        Call(ctx, kViewPlaceCursor, {g_sel.view, slot, cell});
+        Memory::Write32(g_sel.view + kViewShown + slot * 8u, kNoCell);
+        RT_LOGF(RT_TAG_MOD, "roster: %s: player %u on %s (page %d, cell %u)\n", why, slot + 1, PickName(n), page + 1, cell);
+        return true;
+    }
+    return false;
+}
+void KeepFirstPick(CpuContext* ctx, uint32_t mediator) {
+    const int n = std::exchange(g_joinPick, -1);
+    if (n < 0 || n >= static_cast<int>(g_chars.size()) || Guest8(mediator + kJoinReopens) != 1u ||
+        static_cast<int>(Guest32(mediator + kPlayerId)) != g_chars[n].base) {
         return;
     }
+    PutCursorOn(ctx, 0, n, "player 2 joins: player 1 stays");
+}
+
+// The game puts a player's cursor on the cell of the number he chose last (sMediator +0x238, for player 1 out of the save after
+// a start). An extra character has his general's number, so the cursor stood on the general, on the game's own page: who pressed
+// on quickly played the general, with the general's weapons (seen 2026-12-26; taken for lost progress). So a select opens on the
+// page of the one chosen last, by the game's own two calls and before its opening shows the faces. Nothing is chosen by it: the
+// number, the picks and the save stay as they are. While player 2 joins from the menu the game chooses for player 1 at once
+// (KeepFirstPick): then only the one he plays, never one remembered. Off in a co-op session, where the other device may be a
+// 1.0.9 and both cursors must stand on the same cell. BASARA_ROSTER_SELECT_LAST=0: as before.
+bool LastChoiceOn() {
+    static const bool s_on = [] {
+        const char* e = std::getenv("BASARA_ROSTER_SELECT_LAST");
+        return !(e && e[0] == '0') && std::getenv("BASARA_ROSTER_PAGE") == nullptr && std::getenv("BASARA_ROSTER_START_ID") == nullptr;
+    }();
+    return s_on && g_forced < 0 && !NetplaySession::Active();
+}
+void OpenOnLast(CpuContext* ctx, uint32_t mediator) {
+    if (!LastChoiceOn()) return;
+    const bool reopened = Guest8(mediator + kJoinReopens) == 1u, two = TwoPlayers(mediator);
+    int one = reopened ? g_joinPick : g_lastChoice[0];
+    if (reopened && one >= 0 && static_cast<int>(Guest32(mediator + kPlayerId)) != g_chars[static_cast<size_t>(one)].base) one = -1;
+    const bool first = PutCursorOn(ctx, 0, one, "the select opens on the last choice");
+    const bool second = two && PutCursorOn(ctx, 1, g_lastChoice[1], "the select opens on the last choice");
+    if (!two || (!first && !second)) return;
+    // both are there from the start: the grid shows player 1's page when he has one, else player 2's as before
+    g_sel.twoPlayers = true;
+    g_sel.focus = first && !reopened ? 0 : 1;
+    for (uint32_t slot = 0; slot < 2; ++slot) g_sel.lastCell[slot] = Guest32(g_sel.logic + kSlotCell + slot * kSlotStride);
+}
+// The picture is made: its panes have the game's faces (0x802A5150 has run, which sets +0x13C for the opening).
+bool PictureThere(uint32_t view) {
+    const uint32_t sprite = Sprite(view, kGridPane);
+    return sprite != 0 && Guest32(sprite + 0x28u) != 0 && Guest8(view + 0x13Cu) != 0;
 }
 
 // Two players on different pages: the grid shows one page, so the frame of the player on the other one would stand on a
@@ -4824,32 +5445,46 @@ void KeepNewMarks() {
     }
 }
 
+void OpenSelect(CpuContext* ctx, uint32_t logic, uint32_t mode) {  // a new select screen
+    ReleaseUi(ctx);
+    g_sel = {};
+    g_pageBitsRead = false;
+    g_sel.logic = logic;
+    g_pick[0] = g_pick[1] = -1;  // published again at this screen's confirm
+    if (const char* env = std::getenv("BASARA_ROSTER_PAGE")) {
+        g_sel.page[0] = g_sel.page[1] = std::clamp(std::atoi(env), 0, Pages() - 1);
+    }
+    RT_LOGF(RT_TAG_MOD, "roster: a select screen (mode %u): %d extra characters on %d pages\n", mode,
+            static_cast<int>(g_chars.size()), Pages() - 1);
+}
+#include "utage_roster_versus.inc"
 void SelectFrame(CpuContext* ctx, uint32_t logic) {
+    if (Guest32(logic) == kVersusSelectVtable) return VersusFrame(ctx, logic);
     const uint32_t mediator = Guest32(kMediatorPtr);
     const uint32_t mode = mediator != 0 ? Guest32(mediator + kMode) : 0u;
-    if (logic != g_sel.logic) {  // a new select screen
-        ReleaseUi(ctx);
-        g_sel = {};
-        g_pageBitsRead = false;
-        g_sel.logic = logic;
-        g_pick[0] = g_pick[1] = -1;  // published again at this screen's confirm
-        if (const char* env = std::getenv("BASARA_ROSTER_PAGE")) {
-            g_sel.page[0] = g_sel.page[1] = std::clamp(std::atoi(env), 0, Pages() - 1);
-        }
-        RT_LOGF(RT_TAG_MOD, "roster: a select screen (mode %u): %d extra characters on %d pages\n", mode,
-                static_cast<int>(g_chars.size()), Pages() - 1);
-    }
+    if (logic != g_sel.logic) OpenSelect(ctx, logic, mode);
     g_selectGate = mode != 0 && mode != 5;
     const uint32_t state = Guest32(logic + kSelectState) & 0xFFu;
     const uint32_t view = Guest32(logic + kSelectView);
-    if (view == 0 || state == 0) return;  // still loading
+    if (view == 0) return;  // still loading
+    if (state == 0 && !(g_selectGate && PictureThere(view))) return;
     g_sel.view = view;
     if (!g_selectGate) return;
+    if (!std::exchange(g_sel.opened, true)) OpenOnLast(ctx, mediator);
+    if (state == 0) {  // the opening: nobody can choose yet; an extra page shows its faces, portraits and title from here on
+        ShowPortraits(ctx, true);
+        const int page = g_sel.page[g_sel.focus];
+        if (page == 0) return;
+        if (page != g_sel.shownPage || !g_sel.saved) ShowPage(ctx, page);
+        ShowTitle(ctx, mode);
+        return;
+    }
     SelectPadLog(ctx);
     const bool twoPlayers = Guest8(logic + 0x23u) != 0;  // +0x23: player 2 has joined
-    if (twoPlayers && !g_sel.twoPlayers) {  // player 2 joins: it starts on page 0 (its cursor on its last pick)
+    if (twoPlayers && !g_sel.twoPlayers) {  // player 2 joins: on his last pick, page 0 for one of the game's own
         g_sel.page[1] = 0;
         g_sel.focus = 1;
+        if (LastChoiceOn()) PutCursorOn(ctx, 1, g_lastChoice[1], "player 2 joins on his last choice");
     } else if (!twoPlayers && g_sel.focus == 1) {
         g_sel.focus = 0;
     }
@@ -4905,6 +5540,7 @@ void SelectFrame(CpuContext* ctx, uint32_t logic) {
     SelectVoice(ctx, logic, state);
     if (state >= 2 && state != 3) {
         for (int slot = 0; slot < 2; ++slot) {
+            if (state != 8 && g_sel.decided[slot]) g_lastChoice[slot] = g_sel.latched[slot];  // (8: back to the menu)
             if (g_pick[slot] != g_sel.latched[slot]) {
                 const int was = g_pick[slot];
                 g_pick[slot] = g_sel.latched[slot];
@@ -4921,7 +5557,8 @@ void SelectFrame(CpuContext* ctx, uint32_t logic) {
 // ---- own equipment texts (data #30): his id_brief set ----
 // The 装備 / バサラ屋 / 固有奥義 texts read the boot-resident set `msg\id_brief\jpn\id_brief` (sMessage category 0x35) by
 // the CARRIER id C: skill names 750+8C+k (k 0-7), weapon names 1000+7C+k (k 0-6), weapon descriptions 1250+7C+k, skill
-// descriptions 1900+8C+k. A roster character brings `rom/jpn/brief/id_brief_bNNN.arc` (its own `msg\id_brief_bNNN\...`
+// descriptions 1900+8C+k. With an item of its own (utage_roster_item.inc) also that one's name 150+n and text 1500+n, n =
+// 0x99+C. A roster character brings `rom/jpn/brief/id_brief_bNNN.arc` (its own `msg\id_brief_bNNN\...`
 // set with the same 2640 indices, only its carrier's 30 + the panel templates filled, own `_r` and FNT): it is built once
 // as a second sMessage set by the game's own loader (0x800F84E8 with the category's name 0x80874A0C pointed at
 // `id_brief_bNNN` for that one call, the boot id_brief set hidden from its by-category match meanwhile), retagged so no
@@ -4966,7 +5603,33 @@ void ReleaseBrief(CpuContext* ctx, OwnBrief& own) {
             }
         }
     }
+    // the archive it came from (its reference was never given back before; as there in a session with a 1.0.9). Asked for by name: after
+    // a loaded state the number may be another thing's
+    const uint32_t resource = Guest32(kResourcePtr);
+    if (own.archive != 0 && own.n >= 0 && resource != 0 && NetplayCompat::CourseMayDiffer()) {
+        const Character& c = g_chars[static_cast<size_t>(own.n)];
+        const std::string file = BriefFile(c);
+        const std::string path = OwnPath(c, file.substr(0, file.size() - std::min<size_t>(file.size(), 4u)));
+        const uint32_t found = CallWithString(ctx, kFindLoaded, path, {resource, kDtiArchive}, {});
+        if (found != 0 && found == own.archive) Call(ctx, kReleaseLoaded, {found});  // ours
+        if (found != 0) Call(ctx, kReleaseLoaded, {found});                          // the reference of the search
+    }
     own = {};
+}
+
+// The equipment texts in a battle: nobody reads them there, but our pins kept both sets through it (the game's from result_id 1.2 MB of
+// the big heap, his own 0.6 MB; m029 with an extra character had 2.9 MB left, 27 Dec 2026). So they go when a mission is made, and are
+// built again when a screen brings the game's set, as after the first battle since the start: only the result pages (result_id, together
+// with id_result), the equipment page and the smithy have it; the pause menu's list of moves is another set (id_skill). Not while the set
+// of the screen before still stands (it would be pinned again), but at most 10 s: then it is somebody else's, and all is as it was before.
+int g_briefWait = 0;  // frames
+void BriefsOutOfBattle(CpuContext* ctx) {
+    static const bool s_off = std::getenv("BASARA_ROSTER_BRIEF_OUT") != nullptr && !EnvOn("BASARA_ROSTER_BRIEF_OUT");  // =0: as before
+    if (s_off || !NetplayCompat::CourseMayDiffer()) return;
+    for (OwnBrief& own : g_briefs) {
+        if (own.slot >= 0 || own.tried) ReleaseBrief(ctx, own);
+    }
+    g_briefWait = 600;
 }
 
 void OwnBriefSlot(CpuContext* ctx, OwnBrief& own, int n) {
@@ -5040,9 +5703,11 @@ void OwnBriefSlot(CpuContext* ctx, OwnBrief& own, int n) {
             name.c_str(), slot, c.base);
 }
 
+bool ItemText(const OwnBrief& brief, uint32_t index);  // utage_roster_item.inc
 bool BriefIndex(const OwnBrief& brief, uint32_t index) {
     const uint32_t C = static_cast<uint32_t>(brief.carrier);
-    return (index >= 750u + 8u * C && index < 758u + 8u * C) || (index >= 1000u + 7u * C && index < 1007u + 7u * C) ||
+    return ItemText(brief, index) ||
+           (index >= 750u + 8u * C && index < 758u + 8u * C) || (index >= 1000u + 7u * C && index < 1007u + 7u * C) ||
            (index >= 1250u + 7u * C && index < 1257u + 7u * C) || (index >= 1900u + 8u * C && index < 1908u + 8u * C);
 }
 
@@ -5251,6 +5916,16 @@ void OwnResultFrame(CpuContext* ctx) {
 }
 
 void OwnBriefFrame(CpuContext* ctx) {
+    if (g_briefWait > 0) {
+        const uint32_t msg = Guest32(kMessagePtr), dti = ObjectDti(TopArea());
+        bool stands = false;
+        for (uint32_t i = 0; msg != 0 && i < 32 && !stands; ++i) {
+            const uint32_t set = Guest32(msg + 0x20u + 4u * i);
+            stands = set != 0 && Guest32(set + 8u) == kBriefCategory;
+        }
+        g_briefWait = stands && (dti == kDtiMission || dti == kDtiMissionQuest) ? g_briefWait - 1 : 0;
+        if (g_briefWait > 0) return OwnResultFrame(ctx);
+    }
     OwnBriefSlot(ctx, g_briefs[0], g_pick[0]);
     OwnBriefSlot(ctx, g_briefs[1], g_pick[1] != g_pick[0] ? g_pick[1] : -1);
     OwnResultFrame(ctx);
@@ -5608,8 +6283,9 @@ void PutWord(std::vector<uint8_t>& records, size_t at, uint32_t v) {
 }
 // What the app's Max All Levels / Max All Weapons (cheats_extra.cpp) write into a general's places, in a record copy.
 void PutMaxLevel(std::vector<uint8_t>& records) {
+    const uint32_t exp = uint32_t(records[8]) << 24 | uint32_t(records[9]) << 16 | uint32_t(records[10]) << 8 | records[11];
     PutWord(records, 4, static_cast<uint32_t>(kGameMaxLevel));
-    PutWord(records, 8, kGameMaxExp);
+    PutWord(records, 8, std::max(exp, kGameMaxExp));  // (never less than he has: MaxLevels)
 }
 void PutMaxWeapons(std::vector<uint8_t>& records) {
     for (uint32_t k = 0; k < 7; ++k) {
@@ -5624,6 +6300,7 @@ void PutMaxWeapons(std::vector<uint8_t>& records) {
 // The records character s.n plays with: his own, or a new character's start (its base's records with the
 // level, experience and battle stats of a level 1 general: PlayerData_H all zero but its vtable word and level +4 =
 // 1; a new general's equipment (FreshEquipment), flag bits (FreshBits) and runs (FreshRuns)). `s` has his base's.
+void ItemTidy(std::vector<uint8_t>& records, int n);  // utage_roster_item.inc
 void RecordsFor(Stash& s, std::vector<uint8_t>& records, std::vector<uint32_t>& bits) {
     const uint32_t save = Guest32(kSavePtr);
     const int n = s.n, base = s.base;
@@ -5717,6 +6394,10 @@ void RecordsFor(Stash& s, std::vector<uint8_t>& records, std::vector<uint32_t>& 
         records[at + 2] = 0;
         records[at + 3] = static_cast<uint8_t>(c);
     }
+    for (uint32_t set = 0; set < 2 && g_chars[n].moves.oneArt; ++set) {  // one_art: nothing to choose, and the pause page names it
+        const size_t at = kRecords[0].size + 0x1C8u + set * 0xE0u;
+        records[at] = records[at + 1] = records[at + 2] = records[at + 3] = 0;
+    }
     // Record +0x1D4 + set * 0xE0 is mTagMode (property list above; an older build wrote -1 there for "no carrier ally" and
     // then showed the prep screen's パートナー mark): a -1 there that the base does not have is put back to the base's
     // value (Katsuie's side record). mAssistman (+0x1D8) is -1 in every outfit of the test save, so
@@ -5787,6 +6468,7 @@ void RecordsFor(Stash& s, std::vector<uint8_t>& records, std::vector<uint32_t>& 
             fresh ? ", new equipment" : "", be32(4), s.levelShown ? " (max-level option)" : "", records[e + 0xB],
             be32(e + 0x10), be32(e + 0x14), be32(e + 0x18), be32(e + 0x1C), be32(e + 0x20), be32(e + 0x108),
             be32(e + 0x10C), be32(e + 0x1C8));
+    ItemTidy(records, n);
 }
 
 // Into the base's places.
@@ -5847,6 +6529,8 @@ bool OldFault() {
 }
 
 void PairMenusLoaded();  // a pair came in: what is still loaded of the one who played alone
+bool TagDoor(CpuContext* ctx, uint32_t save, uint32_t id);  // utage_roster_tag.inc
+bool AnotherRow(const CpuContext* ctx, uint32_t save, uint32_t id);
 #include "utage_roster_own.inc"
 
 // Nobody in play: what was played while the side file couldn't be read goes, and it is tried again.
@@ -6077,6 +6761,7 @@ int MaxProgress(bool levels, bool weapons) {
             put(here->records);
             if (levels && here->levelShown) {
                 std::vector<uint8_t> top(12);
+                std::copy(here->realLevelExp, here->realLevelExp + 8, top.begin() + 4);
                 PutMaxLevel(top);
                 std::copy(top.begin() + 4, top.end(), here->realLevelExp);
             }
@@ -6268,6 +6953,74 @@ bool LastPickFrame(const Units& units) {
     return true;
 }
 
+// The last choice of each player beyond this run of the app (OpenOnLast): "last#player1" / "last#player2" = version 1, the save's
+// play time as in "last#pick", then the character's key, nothing for one of the game's own. Written with a save once there is one
+// to tell of; older apps carry the entries on without reading them, and their next save makes them old (the play time). Without
+// an entry player 1 has "last#pick", which 1.0.9 writes too. In a co-op session nothing is noted: the save is the host's.
+std::string LastChoiceName(int slot) { return slot == 0 ? "last#player1" : "last#player2"; }
+std::vector<uint8_t> LastChoiceHead(uint32_t game) {
+    const uint32_t time = Guest32(game + 8u);
+    return {1u, static_cast<uint8_t>(time >> 24), static_cast<uint8_t>(time >> 16), static_cast<uint8_t>(time >> 8), static_cast<uint8_t>(time)};
+}
+int CharacterOfKey(const std::string& key) {
+    for (size_t i = 0; i < g_chars.size() && !key.empty(); ++i) {
+        if (SideKey(static_cast<int>(i)) == key) return static_cast<int>(i);
+    }
+    return -1;
+}
+bool NoteLastChoice(uint32_t game) {  // at a save; whether the side file has to be written for it
+    if (!LastChoiceOn()) return false;
+    bool changed = false;
+    for (int slot = 0; slot < 2; ++slot) {
+        const auto old = g_side.find(LastChoiceName(slot));
+        if (g_lastChoice[slot] < 0 && old == g_side.end()) continue;
+        std::vector<uint8_t> d = LastChoiceHead(game);
+        const std::string key = g_lastChoice[slot] >= 0 ? SideKey(g_lastChoice[slot]) : std::string();
+        d.insert(d.end(), key.begin(), key.end());
+        if (old != g_side.end() && old->second == d) continue;
+        g_side[LastChoiceName(slot)] = std::move(d);
+        changed = true;
+    }
+    return changed;
+}
+void LastChoiceFrame(const Units& units, bool loaded) {
+    const uint32_t save = Guest32(kSavePtr), mediator = Guest32(kMediatorPtr);
+    if (save == 0 || mediator == 0) return;
+    if (NetplaySession::Active()) {
+        g_lastChoice[0] = g_lastChoice[1] = -1;
+        return;
+    }
+    if (loaded) {
+        const std::vector<uint8_t> head = LastChoiceHead(save + kGameData);
+        for (int slot = 0; slot < 2; ++slot) {
+            const auto note = g_side.find(LastChoiceName(slot));
+            int n = -1;
+            if (note != g_side.end() && note->second.size() > head.size() && std::equal(head.begin(), head.end(), note->second.begin())) {
+                n = CharacterOfKey(std::string(note->second.begin() + static_cast<long>(head.size()), note->second.end()));
+            }
+            if (n < 0 && slot == 0) {  // who the number in the save stands for (LastPickFrame has just read it)
+                n = CharacterOfKey(g_lastKey);
+                if (n >= 0 && static_cast<uint32_t>(g_chars[n].base) != (Guest32(save + kGameData + 0x20u) & 0x1Fu)) n = -1;
+            }
+            g_lastChoice[slot] = n;
+            if (n >= 0) RT_LOGF(RT_TAG_MOD, "roster: the loaded save: player %d chose %s last\n", slot + 1, PickName(n));
+        }
+        return;
+    }
+    const uint32_t dti = ObjectDti(TopArea());
+    if (units.select != 0 || units.backToTitle || dti == kDtiTitle) return;
+    const uint32_t mode = Guest32(mediator + kMode);
+    if (mode == 0 || mode == 3u) {  // story and 決戦 have selects of their own: from their battle on the numbers are theirs
+        if (dti != kDtiMission && dti != kDtiMissionQuest) return;
+        g_lastChoice[0] = g_lastChoice[1] = -1;
+        if (mode == 0) return;
+    }
+    for (uint32_t slot = 0; slot < (TwoPlayers(mediator) || mode == 3u ? 2u : 1u); ++slot) {  // (after a loaded state nothing else says it)
+        const int n = g_pick[slot] >= 0 ? g_pick[slot] : g_heldPick[slot];
+        if (n >= 0 && Guest32(mediator + kPlayerId + 4u * slot) == static_cast<uint32_t>(g_chars[n].base)) g_lastChoice[slot] = n;
+    }
+}
+
 // 天下統一 asks about the run while its select page is still up: 初めから / 続きから by the record of the chosen general
 // (0x8018F508 -> 0x800F3C50), and 初めから writes the new run into that record as the page closes (0x8018FE44 ->
 // 0x800F3434). With the records put in only after the page was gone the question was about the base's run, and a new
@@ -6325,8 +7078,10 @@ void TakeOwnOutfits(CpuContext* ctx, bool loaded) {
 // Records follow the picks: in once a pick is confirmed and the select screen is gone (天下統一: once it is confirmed),
 // out when a select screen or the mode menu comes back. A pick that would share its base with the other player's keeps
 // out (one per base).
-// Player 2 left at the preparation menu (0x805337B0: his general -1, two players 0): the select doesn't open for that, so his
-// pick stayed. An extra character of player 1's own general would then have got his records into the place player 1 plays with.
+// Player 2 left at the preparation menu (0x805337B0: two players 0; his general stays in +0x23C, seen on 2026-12-26): the select
+// doesn't open for that, so his pick stayed. An extra character of player 1's own general would then have got his records into the
+// place player 1 plays with, and his files over that general's. 1.0.9 waited for a general -1, which never comes; a co-op session
+// must go on as there.
 void SecondLeft(const Units& units) {
     if (OldFault()) return;
     static bool s_played = false;  // he was there in an earlier frame, with this pick
@@ -6339,8 +7094,9 @@ void SecondLeft(const Units& units) {
     const uint32_t id = Guest32(mediator + kPlayerId + 4u);
     if (TwoPlayers(mediator)) {
         s_played = id == static_cast<uint32_t>(g_chars[static_cast<size_t>(his)].base);
-    } else if (s_played && id == 0xFFFFFFFFu) {
+    } else if (s_played && (id == 0xFFFFFFFFu || NetplayCompat::CourseMayDiffer())) {
         s_played = false;
+        if (NetplayCompat::CourseMayDiffer()) RecordsOut("player 2 left");  // player 1's own go in again below
         RT_LOGF(RT_TAG_MOD, "roster: player 2 left; %s is not picked any more\n", g_chars[static_cast<size_t>(his)].key.c_str());
         g_pick[1] = g_heldPick[1] = -1;
     }
@@ -6356,6 +7112,11 @@ void TwoPeopleWon() {
     Memory::Write32(g_menuManager + 0x3DCu, 1u);
     RT_LOGF(RT_TAG_MOD, "roster: own records: the result pages are for two different people (state %u)\n", Guest32(g_menuManager + 8u));
 }
+bool g_ownNamesActive = false;  // a picked character has own names (the outside-context watch runs)
+bool OwnNamesWanted() {  // somebody plays whose files have names of their own
+    return g_nameHooks && std::any_of(std::begin(g_pick), std::end(g_pick), [](int n) { return n >= 0 && !g_chars[static_cast<size_t>(n)].nameTag.empty(); });
+}
+#include "utage_roster_tag.inc"
 void ProgressFrame(CpuContext* ctx, const Units& units) {
     if (!g_sideLoaded) LoadSide();
     SidePendingFrame();
@@ -6365,11 +7126,13 @@ void ProgressFrame(CpuContext* ctx, const Units& units) {
         RT_LOGF(RT_TAG_MOD, "roster: the player is told that %s was damaged and put right\n", kSideFile);
     }
     SecondLeft(units);
+    TagFrame(ctx, units);
     if (ContinueOn()) {
         RunFrame(units);
         ContinueFrame(units);
     }
     const bool loaded = LastPickFrame(units);
+    LastChoiceFrame(units, loaded);
     if ((units.select != 0 && !TenkaPicked(units)) || units.backToTitle) {
         RecordsOut(units.select != 0 ? "character select" : "back to the title menus");
         if (units.backToTitle) {
@@ -6473,14 +7236,31 @@ constexpr uint32_t kTwoPlayers = 0x1B8u;
 bool TwoPlayers(uint32_t mediator) { return Guest8(mediator + kTwoPlayers) != 0; }
 // Tag Mode: the general who waits off the field while his partner fights. The game doesn't draw him, but his actor goes on,
 // in neutral (state byte 0), and his Drive time runs out; our looks and sounds of a longer time (hero time, a mode, the sword's
-// glow) went on with him, at the place where he had left. His uActorInfo's byte +0x114 is 1 while he is on the field; it is
-// asked only for the pair of a player with a partner (sMediator +0x1B9; the pair: +0x230 / +0x234).
+// glow) went on with him, at the place where he had left. Asked as the game asks (0x804BAB5C): a player's fighter who has a
+// partner (+0x14D4 bit 25), and the one of the two who fights now (*0x808F34B0 +0x498) is not he (+0x1144). Until 1.0.9 the
+// byte +0x114 of his uActorInfo was asked, which is only the life bar over his head (0x8012BA68): the game hides that one in
+// the BASARA art and at the entrance too, and his looks went out there while he was fighting (still so where the game must run as
+// in 1.0.9: a look that starts takes random numbers).
+constexpr uint32_t kPlayersPtr = 0x808F34B0u;
 bool Resting(uint32_t actor) {
-    const uint32_t med = Guest32(kMediatorPtr);
-    if (med == 0 || Guest8(med + kTwoPlayers + 1u) == 0) return false;
-    const uint32_t info = Guest32(actor + 0x8B0u);
-    return info != 0 && (info == Guest32(med + 0x230u) || info == Guest32(med + 0x234u)) && Guest8(info + 0x114u) == 0;
+    if (!NetplayCompat::CourseMayDiffer()) {
+        const uint32_t med = Guest32(kMediatorPtr), info = Guest32(actor + 0x8B0u);
+        return med != 0 && Guest8(med + kTwoPlayers + 1u) != 0 && info != 0 &&
+               (info == Guest32(med + 0x230u) || info == Guest32(med + 0x234u)) && Guest8(info + 0x114u) == 0;
+    }
+    const uint32_t players = Guest32(kPlayersPtr);
+    return players != 0 && (Guest32(actor + 0x14D4u) & 0x02000000u) != 0 && Guest32(actor + 0x1144u) != Guest32(players + 0x498u);
 }
+bool OfTagPair(uint32_t actor) { return (Guest32(actor + 0x14D4u) & 0x02000000u) != 0; }
+// The pad a player's fighter listens to: his slot's, but a Tag Mode pair has the first one for both (+0x1140, written at
+// 0x800FE494 / 0x800FE49C), and only the one on the field answers to it.
+uint32_t PadOf(uint32_t actor, uint32_t slot) {
+    if (!NetplayCompat::CourseMayDiffer()) return slot;
+    const uint32_t pad = Guest32(actor + 0x1140u);
+    return pad < 2u ? pad : slot;
+}
+// The one of a pair who waits: that pad's presses are his partner's. In a session with a 1.0.9 he takes his slot's, as there.
+bool WaitsOffField(uint32_t actor) { return NetplayCompat::CourseMayDiffer() && Resting(actor); }
 
 template <typename T>
 bool Has(const std::vector<T>& v, uint32_t x) {
@@ -6565,12 +7345,66 @@ OwnHeap g_ownHeap;
 bool OwnHeapLive() {  // (a state saved without it brings back a memory that does not have it)
     return g_ownHeap.object != 0 && Guest32(g_ownHeap.object) == kHeapVtable && Guest32(g_ownHeap.object + 0x34u) == g_ownHeap.lo;
 }
+// Two extra characters together (Tag Mode) unpack to 20 MB: Azai and Hanbei filled the big heap in m029 (28 Dec 2026). For them a
+// third heap of the same class stands behind the console's 64 MB, where this port's MEM2 goes on and the game has nothing. Tag Mode
+// is played alone, so co-op, which compares the 64 MB, never has it. Its object stands there too: nothing of the game's own memory
+// is used, and no address of it moves. A save state holds the whole of MEM2; one made without it brings zeros back, and it is made anew.
+// BASARA_ROSTER_TAGHEAP=0: none.
+constexpr uint32_t kFarObject = 0x94001000u, kFarMemory = 0x94002000u, kFarEnd = 0x95000000u;
+bool g_farOk = false;  // our picture of a new heap is what the game made of the roster heap (MakeOwnHeap)
+uint32_t g_farOwner = 0;
+bool FarHeapLive() { return Guest32(kFarObject) == kHeapVtable && Guest32(kFarObject + 0x34u) == kFarMemory; }
+// What the game's constructor 0x8061ED6C leaves: the object (18 link nodes of 0x20 from +0x38: previous +8, next +0xC) and the one
+// free block at the start of the memory. Its mutex (+0x1C, 0x18 bytes) is zeros.
+void HeapPicture(uint32_t object, uint32_t name, uint32_t memory, uint32_t size, uint32_t owner, std::array<uint32_t, 0xA0>& o, std::array<uint32_t, 8>& m) {
+    o.fill(0);
+    m.fill(0);
+    const auto node = [&](uint32_t j) { return object + 0x38u + 0x20u * j; };
+    const auto at = [&](uint32_t address) -> uint32_t& { return o[(address - object) / 4u]; };
+    o[0] = kHeapVtable;
+    at(object + 0x0Cu) = size;
+    at(object + 0x10u) = name;
+    at(object + 0x14u) = 0x00080004u;
+    at(object + 0x18u) = owner;
+    at(object + 0x34u) = memory;
+    for (uint32_t j = 0; j < 16u; ++j) {
+        at(node(j) + 0x0Cu) = node(j + 1u);
+        at(node(j + 1u) + 8u) = node(j);
+    }
+    at(node(16) + 0x0Cu) = at(node(17) + 8u) = memory;
+    m[2] = node(16);
+    m[3] = node(17);
+    m[4] = 2u;
+    m[5] = (size - 0x20u) >> 4;
+}
+bool MakeFarHeap() {
+    if (!g_farOk || !Memory::Contains(kFarObject, kFarEnd - kFarObject)) return false;
+    const uint8_t* bytes = Memory::GetPointer(kFarObject, kFarEnd - kFarObject);
+    if (std::any_of(bytes, bytes + (kFarEnd - kFarObject), [](uint8_t b) { return b != 0; })) {
+        g_farOk = false;
+        RT_LOGF(RT_TAG_MOD, "roster: Tag Mode: FAULT, the memory at %08X is in use: no heap there\n", kFarObject);
+        return false;
+    }
+    std::array<uint32_t, 0xA0> o;
+    std::array<uint32_t, 8> m;
+    HeapPicture(kFarObject, kFarObject + 0x280u, kFarMemory, kFarEnd - kFarMemory, g_farOwner, o, m);
+    for (uint32_t i = 0; i < o.size(); ++i) Memory::Write32(kFarObject + 4u * i, o[i]);
+    for (uint32_t i = 0; i < m.size(); ++i) Memory::Write32(kFarMemory + 4u * i, m[i]);
+    Memory::Write32(kFarObject + 0x280u, 0x74616700u);  // "tag"
+    RT_LOGF(RT_TAG_MOD, "roster: Tag Mode: two extra characters, a heap for them: %u KB at %08X (f%u)\n", (kFarEnd - kFarMemory) >> 10, kFarMemory, g_frameNo);
+    return true;
+}
+bool FarHeapWanted() {
+    static const bool s_on = []() { const char* e = std::getenv("BASARA_ROSTER_TAGHEAP"); return !(e && e[0] == '0'); }();
+    return s_on && g_tag && g_pick[0] >= 0 && g_pick[1] >= 0 && !NetplaySession::Active() && (FarHeapLive() || MakeFarHeap());
+}
 // Since the mission was made: the lowest free space of the big and the roster heap (KB counted at every allocation), loads
 // of ours the roster heap had no room for, loads of the game's own the big heap refused and the roster heap took.
 struct HeapLows {
     uint32_t bigFree = 0xFFFFFFFFu, ownFree = 0xFFFFFFFFu, toBig = 0, toBigBytes = 0, rescued = 0, rescuedBytes = 0;
 };
-HeapLows g_heapLows;
+HeapLows g_heapLows;               // a save state keeps it, and its size is part of CarryShape: one member more, and 1.0.9's states are refused
+uint32_t g_farLow = 0xFFFFFFFFu;   // the same of the third heap (Tag Mode, two extra characters): for the log only, so not in there
 bool SpareOnly() { return g_chars.empty(); }  // mods, but no roster characters
 const char* HeapTag() { return SpareOnly() ? "memory" : "roster"; }
 struct HeapState {
@@ -6597,6 +7431,9 @@ struct ArchiveLoad {
     int menuOf = -1;   // the character whose own menu file this is (MenuRequest)
     int content = -1;  // for whom the names inside it are meant (ContentOf)
     bool mission = false;  // rom\enemy\mNNN: whom it names is in the mission (NoteMissionLoad)
+    int gives = -1;    // the character whose name the members get (GivesNamesIn): it is his own battle file
+    int apart = -1, number = -1;  // a menu file loaded beside another of its name (ApartPath): whose content, the general's number
+    bool companions = false;      // tenka\friend (the faces and names of all companions) or tenka_plNNN of a general nobody is built on
     std::string name;  // only without roster characters (SpareOnly): for the log
 };
 std::vector<ArchiveLoad> g_archiveLoads;
@@ -6656,6 +7493,7 @@ void LogHeaps(const char* when) {
     };
     for (const GameHeap& g : kGameHeaps) add(g.name, Guest32(g.pointer));
     if (OwnHeapLive()) add(SpareOnly() ? "spare" : "roster", g_ownHeap.object);
+    if (FarHeapLive()) add("tag", kFarObject);
     RT_LOGF(RT_TAG_MOD, "%s: game heaps %s: %s\n", HeapTag(), when, line);
 }
 // The heaps of a mission: one line with the lowest free space when it is left. BASARA_ROSTER_HEAPLOG=1 (PC tests): also a line
@@ -6676,6 +7514,8 @@ void HeapFrame() {
                           l.toBigBytes >> 10, l.rescued, l.rescuedBytes >> 10);
         }
         RT_LOGF(RT_TAG_MOD, "%s: the mission's lowest free memory: big heap %u KB%s\n", HeapTag(), l.bigFree >> 10, own);
+        if (g_farLow != 0xFFFFFFFFu) RT_LOGF(RT_TAG_MOD, "roster: Tag Mode: the third heap gave the two extra characters %u of %u KB at most\n",
+                                                 (kFarEnd - kFarMemory - g_farLow) >> 10, (kFarEnd - kFarMemory) >> 10);
     }
     s_in = in;
     static const bool s_on = EnvOn("BASARA_ROSTER_HEAPLOG");
@@ -6700,7 +7540,7 @@ void SpareHeapFrame() {
     static bool s_in = false, s_live = true;
     const uint32_t dti = ObjectDti(TopArea());
     const bool in = dti == kDtiMission || dti == kDtiMissionQuest;
-    if (in && !s_in) g_heapLows = {};
+    if (in && !s_in) { g_heapLows = {}; g_farLow = 0xFFFFFFFFu; }
     s_in = in;
     // A save state made by an app without the spare heap brings its memory back: the game goes on as in that app. It is not
     // made again there: its address would differ, and a state saved after that would not fit the next start.
@@ -6771,6 +7611,7 @@ void LogMissionGenerals() {
 // A mission the game has just made, before its ready steps: the kept player archives are let go when the files laid
 // over changed since (its loads then read them again), and the picked characters' costume slot is set.
 bool g_missionSeen = false;
+void YdForget();  // utage_yd_live.inc
 void MissionStartFrame(CpuContext* ctx) {
     const uint32_t top = TopArea();
     const uint32_t dti = ObjectDti(top);
@@ -6794,7 +7635,10 @@ void MissionStartFrame(CpuContext* ctx) {
         g_playerFilesChanged = false;
         RT_LOGF(RT_TAG_MOD, "roster: a mission is being made: the kept player archives let go\n");
     }
+    BriefsOutOfBattle(ctx);
+    YdForget();
     g_heapLows = {};
+    g_farLow = 0xFFFFFFFFu;
     LogHeaps("when the mission is made");
     if (EnvOn("BASARA_ROSTER_HEAPLOG")) LogHeapOwners();  // what earlier screens and battles left
 }
@@ -6823,7 +7667,7 @@ void HoldCostume(CpuContext* ctx) {
             g_costumeSynced[slot] = n;
             g_ownAsk = static_cast<int>(slot);  // (a pair: this player's record)
             g_ownAskBy = ctx;
-            const uint32_t c = Call(ctx, 0x800DAFB0u, {0u, static_cast<uint32_t>(g_chars[n].base), slot});
+            const uint32_t c = Call(ctx, 0x800DAFB0u, {0u, static_cast<uint32_t>(g_chars[n].base), TagPlays(mediator) ? 0u : slot});
             g_ownAsk = -1;
             if (c <= 1u && Guest32(mediator + kPlayerCostume + 4u * slot) != c) {
                 Memory::Write32(mediator + kPlayerCostume + 4u * slot, c);
@@ -7025,15 +7869,14 @@ void TestWin() {
 // files under the vanilla names, and the character's resources (other names) never meet them.
 struct NameContext {
     CpuContext* cpu;
-    int character;
+    int character, slot;  // slot: which player's fighter it is, -1 not told
 };
 std::vector<NameContext> g_nameContexts;
-bool g_ownNamesActive = false;  // a picked character has own names (the outside-context watch runs)
 
 struct NameScope {
     bool on;
-    NameScope(CpuContext* cpu, int character) : on(g_nameHooks && character >= 0 && !g_chars[character].nameTag.empty()) {
-        if (on) g_nameContexts.push_back({cpu, character});
+    NameScope(CpuContext* cpu, int character, int slot) : on(g_nameHooks && character >= 0 && !g_chars[character].nameTag.empty()) {
+        if (on) g_nameContexts.push_back({cpu, character, slot});
     }
     ~NameScope() {
         if (on) g_nameContexts.pop_back();
@@ -7043,6 +7886,12 @@ struct NameScope {
 int ContextCharacter(const CpuContext* cpu) {
     for (auto it = g_nameContexts.rbegin(); it != g_nameContexts.rend(); ++it) {
         if (it->cpu == cpu) return it->character;
+    }
+    return -1;
+}
+int ContextSlot(const CpuContext* cpu) {
+    for (auto it = g_nameContexts.rbegin(); it != g_nameContexts.rend(); ++it) {
+        if (it->cpu == cpu) return it->slot;
     }
     return -1;
 }
@@ -7061,18 +7910,16 @@ void ReplaceAll(std::string& s, const std::string& from, const std::string& to) 
     for (size_t at = s.find(from); at != std::string::npos; at = s.find(from, at + to.size())) s.replace(at, from.size(), to);
 }
 
-// The character's name for `asked`, when it brings that resource under its own name.
-bool MapFor(const Character& c, const std::string& asked, std::string& out) {
+// The character's name for `asked`, when it brings that resource under its own name. `type`: the class asked for (ClassOf).
+bool MapFor(const Character& c, const std::string& asked, uint32_t type, std::string& out) {
     std::string key = Lower(asked);
     std::replace(key.begin(), key.end(), '/', '\\');
     if (const auto a = c.ownArchives.find(key); a != c.ownArchives.end()) {
         out = a->second;
         return true;
     }
-    std::string own = key;
-    ReplaceAll(own, c.plToken, c.nameTag);
-    ReplaceAll(own, c.wpToken, c.wpTag);
-    if (own == key || c.ownNames.count(own) == 0) return false;
+    std::string own = OwnNameOf(c, key);
+    if (own == key || (c.ownNames.count(own) == 0 && !GivenThere(c, own, type))) return false;
     out = own;
     return true;
 }
@@ -7162,11 +8009,11 @@ void NoteMissionLoad(const std::string& asked);  // (below)
 #include "utage_roster_whom.inc"
 
 // The rule for a place that is not in the table above (`told` false): as before.
-int UntoldCharacter(const std::string& asked, std::string& own) {
+int UntoldCharacter(const std::string& asked, uint32_t type, std::string& own) {
     DemoOwnerNow();
     if (g_demoOwner >= 0 && g_demoOwner < static_cast<int>(g_chars.size()) && !g_chars[g_demoOwner].nameTag.empty()) {
         std::string mapped;
-        if (MapFor(g_chars[g_demoOwner], asked, mapped)) {
+        if (MapFor(g_chars[g_demoOwner], asked, type, mapped)) {
             own = mapped;
             return g_demoOwner;
         }
@@ -7178,7 +8025,7 @@ int UntoldCharacter(const std::string& asked, std::string& own) {
         if (PairBase() == g_chars[n].base) return -1;  // either player's: the game's own name
         if (found >= 0 && g_chars[found].base == g_chars[n].base) return -1;  // two of one base: ambiguous
         std::string mapped;
-        if (MapFor(g_chars[n], asked, mapped) && !VanillaAlive(g_chars[n].base) && !MissionHas(g_chars[n].base)) {
+        if (MapFor(g_chars[n], asked, type, mapped) && !VanillaAlive(g_chars[n].base) && !MissionHas(g_chars[n].base)) {
             found = n;
             own = mapped;
         }
@@ -7189,14 +8036,15 @@ int UntoldCharacter(const std::string& asked, std::string& own) {
 // For whom a request outside every context is, by the place it comes from; `own` = his name for it. -1: the game's name.
 int OutsideCharacter(const CpuContext* ctx, const std::string& asked, uint32_t lr, uint32_t caller, std::string& own, FileNote& note) {
     std::string mapped;
-    const bool brought = std::any_of(std::begin(g_pick), std::end(g_pick), [&](int n) { return n >= 0 && MapFor(g_chars[static_cast<size_t>(n)], asked, mapped); });
+    const uint32_t type = ClassOf(static_cast<uint32_t>(ctx->gpr[4]));
+    const bool brought = std::any_of(std::begin(g_pick), std::end(g_pick), [&](int n) { return n >= 0 && MapFor(g_chars[static_cast<size_t>(n)], asked, type, mapped); });
     const ArchiveLoad* load = CurrentArchive();
     if (lr == 0x800E6F48u || lr == 0x8000B5E0u || (load != nullptr && load->mission)) NoteMissionLoad(asked);
     if (!brought) return -1;
     note.who = ForWhom(ctx, lr, caller, note.how);
     if (note.who == kPlaysBase) return -1;
-    if (note.who >= 0) return MapFor(g_chars[static_cast<size_t>(note.who)], asked, own) ? note.who : -1;
-    const int n = UntoldCharacter(asked, own);
+    if (note.who >= 0) return MapFor(g_chars[static_cast<size_t>(note.who)], asked, type, own) ? note.who : -1;
+    const int n = UntoldCharacter(asked, type, own);
     static std::unordered_set<uint64_t> s_seen;
     if (s_seen.size() < 200 && s_seen.insert(uint64_t(lr) << 32 | caller).second) {
         const uint32_t f1 = Guest32(static_cast<uint32_t>(ctx->gpr[1])), f2 = Guest32(f1), f3 = Guest32(f2);
@@ -7215,7 +8063,7 @@ int PreloadCharacter(const CpuContext* ctx) {
     // The scene loader 0x8001C3xx..0x8001CBxx: each load's id comes from 0x800ECBB4(sMediator, slot) just before it.
     static constexpr std::pair<uint32_t, int> kSceneLoads[] = {{0x8001C57Cu, 0}, {0x8001C624u, 0}, {0x8001C6E0u, 0},
                                                                {0x8001C7C4u, 1}, {0x8001C870u, 0}, {0x8001C900u, 1},
-                                                               {0x8001C9B0u, 0}, {0x8001CBBCu, 0}};
+                                                               {0x8001C9B0u, 0}, {0x8001CBBCu, 1}};  // (the last: a Tag Mode partner's)
     for (const auto& [lr, slot] : kSceneLoads) {
         if (ctx->lr != lr) continue;
         return SlotPlays(static_cast<uint32_t>(slot));
@@ -7242,8 +8090,8 @@ int PreviewCharacter(const CpuContext* ctx) {
     uint32_t slot = 0xFFu, model = 0;
     if (lr == 0x80551378u || lr == 0x805513DCu) {
         slot = Guest32(static_cast<uint32_t>(ctx->gpr[28]) + 0x34u);
-    } else if (lr == 0x800C864Cu) {
-        const uint32_t up = Guest32(static_cast<uint32_t>(ctx->gpr[1])), place = Guest32(up + 4u);
+    } else if (const uint32_t up = WeaponEffectFrame(ctx); up != 0) {
+        const uint32_t place = Guest32(up + 4u);
         if (place != 0x802FE358u && place != 0x802FE38Cu) return -1;
         model = Guest32(up - 8u);
     } else {
@@ -7303,6 +8151,7 @@ void PairMenusLoaded() {
         }
     }
 }
+#include "utage_roster_apart.inc"
 template <typename Fn>
 bool MenuRequest(CpuContext* ctx, Fn fn, const std::string& asked, int n) {
     const int base = PairBase();
@@ -7337,6 +8186,13 @@ bool MenuRequest(CpuContext* ctx, Fn fn, const std::string& asked, int n) {
     if (place == 0x806DB8BCu || place == 0x806DB8E8u) return false;
     const char* how = "a menu of the pair";
     int who = LoadingMenuOf();
+    if (who < 0 && g_tag) {
+        // the equipment page loads the Tag Mode partner's files by his number (0x80175B34 .. 0x80175D90); the small face in the corner
+        // (0x802A2970 through 0x80158ECC) is the one's of the two whose page this isn't
+        const uint32_t asker = static_cast<uint32_t>(ctx->lr);
+        if (asker > 0x80175B34u && asker < 0x80175D90u) n = SlotPlays(1);
+        else if (const int whose = key.find("\\cp_face_msg\\") != std::string::npos ? TagFaceSlot(ctx) : -1; whose >= 0) n = SlotPlays(static_cast<uint32_t>(whose));
+    }
     if (who < 0) who = n != -1 ? n : PairAsks(ctx, static_cast<uint32_t>(base), &place);
     if (archive && who != -1 && key.find("\\pause\\waza_pl") != std::string::npos) g_pauseAsker = who;
     if (who == -1 && key.compare(0, 12, "msg\\id_skill") == 0) who = g_pauseAsker;
@@ -7352,6 +8208,7 @@ bool MenuRequest(CpuContext* ctx, Fn fn, const std::string& asked, int n) {
     if (who == kPlaysBase) {  // (for the log of the requests: told, and it is the game's)
         g_menuWho = who;
         g_menuHow = how;
+        return Apart(ctx, fn, asked, who);
     }
     if (who < 0) return false;
     const Character& c = g_chars[static_cast<size_t>(who)];
@@ -7453,12 +8310,28 @@ bool g_ownUiOn = false;  // a reference held: requests are looked at
 // battle left by any way, also while it loads, or a loaded state (whose memory may hold either) ends up right.
 // Which side a soldier is on is a word of its army object (+0x120), never the army's number: the same army on both sides
 // is a case of the game's own (Masamune in a battle against Date). The own side's soldiers are of the types 0, 1, 4, 5,
-// 8 and 9 in all the disc's missions; every army has these. Both netplay devices compute it from the same picks.
+// 8, 9, 16 and 19 in all the disc's lists (counted over the 341 there are). A type the army has no file for is waited for
+// for ever (aMission step 13, 0x8000B438; seen with army 27 in m010, 2026-12-25): in such a battle (kArmyLacks) the base's
+// own soldiers stand, all of them, for the models are named by the army too. Both netplay devices compute it from the same
+// picks, the same package and the mission; the answer is taken once, when the battle comes, and holds until it has gone.
+struct ArmyLack {
+    int army;
+    uint32_t mission;
+};
+constexpr ArmyLack kArmyLacks[] = {{27, 10}};  // rom\enemy\army027_toyotomi has no em16
+bool ArmyServes(int army, uint32_t mission) {
+    for (const ArmyLack& l : kArmyLacks) {
+        if (l.army == army && l.mission == mission) return false;
+    }
+    return true;
+}
 constexpr uint32_t kFlagOfChar = 0x80835A00u;  // int[30]: character id -> flag number
 constexpr int kDiscArmy[kBaseCount] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 2, 10, 11, 12, 3, 22, 15, 16, 14, 16, 6, 6, 1, 0, 13, 13, 8, 1, 26, 15};
 constexpr int kDiscFlag[kBaseCount] = {0, 1, 2, 3, 4, 5, 24, 7, 8, 9, 2, 10, 11, 12, 3, 22, 28, 16, 14, 29, 6, 6, 1, 0, 13, 13, 8, 1, 26, 15};
 int DiscArmy(int base) { return base >= 0 && base < kBaseCount ? kDiscArmy[base] : -1; }
 bool g_armyHeld = false;  // the table may hold a character's numbers (or a loaded state's)
+int g_armyFor = -1, g_armyTaken = -1;  // the pick the battle's answer was taken for, and the army (-1 = the base's)
+uint32_t g_armyMission = 0;
 void HoldBattleArmy() {
     const uint32_t system = Guest32(kAreaSystemPtr), depth = system != 0 ? Guest32(system + kAreaDepth) : 0u;
     bool battle = false;
@@ -7467,11 +8340,23 @@ void HoldBattleArmy() {
         battle = dti == kDtiMission || dti == kDtiMissionQuest;
     }
     const int n = battle && !g_chars.empty() ? g_pick[0] : -1;
+    const uint32_t mediator = Guest32(kMediatorPtr), mission = mediator != 0 ? Guest32(mediator + kMissionId) : 0u;
+    if (n < 0) g_armyFor = -1;
     int base = -1, army = -1, flag = -1;
     if (n >= 0 && n < static_cast<int>(g_chars.size()) && g_chars[n].base >= 0 && g_chars[n].base < kBaseCount) {
         const Character& c = g_chars[n];
         base = c.base;
-        army = c.moves.battleArmy;
+        if (g_armyFor != n || g_armyMission != mission) {
+            g_armyFor = n;
+            g_armyMission = mission;
+            g_armyTaken = c.moves.ownArmy >= 0 && NetplayCompat::CourseMayDiffer() ? c.moves.ownArmy : c.moves.battleArmy;
+            if (g_armyTaken >= 0 && !ArmyServes(g_armyTaken, mission)) {
+                RT_LOGF(RT_TAG_MOD, "roster: %s: army %d has not every soldier of mission m%03u: general %d's own stand there\n",
+                        c.key.c_str(), g_armyTaken, mission, base);
+                g_armyTaken = -1;
+            }
+        }
+        army = g_armyTaken;
         flag = c.moves.battleFlag;
     }
     const bool own = army >= 0 || flag >= 0;
@@ -7568,7 +8453,7 @@ int UiNumber(const std::string& s, const char* folder) {
 // in two-player or 決戦, whose CPU sits there), also when both play that same character; -1 when a slot plays the base
 // itself, two different ones do, or a non-player actor of the base lives.
 int PlayedAs(int id, uint32_t mediator) {
-    const uint32_t slots = TwoPlayers(mediator) || Guest32(mediator + kMode) == 3u ? 2u : 1u;
+    const uint32_t slots = SecondPlays(mediator) ? 2u : 1u;
     int found = -1;
     for (uint32_t slot = 0; slot < slots; ++slot) {
         if (static_cast<int>(Guest32(mediator + kPlayerId + 4u * slot)) != id) continue;
@@ -7611,6 +8496,27 @@ uint32_t RequestActor(const CpuContext* ctx) {
 }
 
 // A request for an army label or crest that means a picked character with its own: loaded by its own name.
+// His own name plate or small face; his select art is loaded for it when it isn't.
+template <typename Fn>
+bool CompanionArt(CpuContext* ctx, Fn fn, int n, bool name) {
+    Character& c = g_chars[static_cast<size_t>(n)];
+    if (c.portraitArchive == 0) LoadPortrait(ctx, c);
+    if ((name ? c.cpName : c.cpFaceMsg) == 0) return false;
+    CallWithName(ctx, fn, "roster\\" + c.tag + (name ? "\\cp_name_pl" : "\\cp_face_msg"));
+    return true;
+}
+// A row of the companions asks for a face or a name (0x80158ECC's frame keeps the row twice at +8): an extra character's own on his page
+// and for the partner a leader has.
+template <typename Fn>
+bool CompanionRow(CpuContext* ctx, Fn fn, int id, bool name) {
+    const uint32_t row = Guest32(static_cast<uint32_t>(ctx->gpr[1]) + 8u) / 2u;
+    const int n = AssistShows(id, row);
+    static int s_seen = 0;
+    if (++s_seen <= 16) {
+        RT_LOGF(RT_TAG_MOD, "roster: the companions, row %u, %s of number %d: %s\n", row, name ? "name" : "face", id, n >= 0 ? PickName(n) : "the general's");
+    }
+    return n >= 0 ? CompanionArt(ctx, fn, n, name) : TheGenerals(ctx, fn, GuestCString(static_cast<uint32_t>(ctx->gpr[5])));
+}
 template <typename Fn>
 bool OwnUiRequest(CpuContext* ctx, Fn fn) {
     if (g_sel.logic != 0) return false;  // the select screen sets its panes itself (ShowPortraits)
@@ -7674,6 +8580,26 @@ bool OwnUiRequest(CpuContext* ctx, Fn fn) {
         armyFaces < 0 && evp < 0 && wep < 0) {
         return false;
     }
+    // a row of the companions (0x802BF9D4: face to 0x802BFB44, name to 0x802BFD6C, both through 0x80158ECC): never the player himself.
+    // And the small face in the corner (0x802A2970): of the two in Tag Mode the one whose page this isn't, else the companion.
+    if ((lr == 0x80158F64u || lr == 0x80158F38u) && (cpName >= 0 || cpFaceMsg >= 0)) {
+        const uint32_t row = Guest32(Guest32(static_cast<uint32_t>(ctx->gpr[1])) + 4u);
+        if (row == 0x802B0A04u || row == 0x802B0E90u) {  // the picture beside the line below the list: that line is a general's
+            g_uiHow = "the picture of the line about a companion";
+            return TheGenerals(ctx, fn, asked);
+        }
+        if (row == 0x802BFB44u || row == 0x802BFD6Cu) {
+            g_uiHow = "a row of the companions";
+            return CompanionRow(ctx, fn, cpName >= 0 ? cpName : cpFaceMsg, cpName >= 0);
+        }
+    }
+    if (const int whose = cpFaceMsg >= 0 ? TagFaceSlot(ctx) : -1; whose >= 0) {
+        g_uiHow = "a small face of the two";
+        const int n = whose == 1 ? TagPartnerShown() : g_pick[whose];
+        if (n < 0) return TheGenerals(ctx, fn, asked);
+        return n >= 0 && g_chars[static_cast<size_t>(n)].base == cpFaceMsg && CompanionArt(ctx, fn, n, false);
+    }
+    if (!g_ownUiOn) return false;  // (one of the game's own leads and nobody else is ours: only the companions could be)
     bool tenka = false;
     if (Guest32(mediator + kMode) == 1u && !TwoPlayers(mediator)) {
         for (const auto& [from, to] : kTenkaCode) tenka = tenka || (lr > from && lr < to);
@@ -7704,13 +8630,26 @@ bool OwnUiRequest(CpuContext* ctx, Fn fn) {
         if (Guest32(mediator + kMode) != 3u || static_cast<uint32_t>(ctx->gpr[21]) != 0) return false;
         talkPlayer = 1;
     }
+    // the partner's face beside the gauge: always of player 2's number (0x802CBA04), which can be the leader's, too
+    if (lr == 0x802CBA90u) {
+        g_uiHow = "the partner's face beside the gauge";
+        talkPlayer = 1;
+    }
     if (lr == 0x802CADE8u) {
         g_uiHow = "the crests of the mission's armies";
         return false;
     }
-    if (evp >= 0 && Guest32(mediator + kMode) == 3u && DemoOwnerNow() < 0) {  // the banner before a 決戦, by the players' numbers
-        g_uiHow = "the banner of a player";
-        talkPlayer = static_cast<int>(Guest32(mediator + kPlayerId)) == evp ? 0 : 1;
+    // the name beside a general in 決戦. Its record (r27 at 0x801B07C4) names the player in the scene before the battle: 990 player 1,
+    // 991 player 2 (0x801B0640 puts his number in); in a victory scene it has the number itself: whose scene it is
+    if (evp >= 0 && Guest32(mediator + kMode) == 3u) {
+        const uint32_t named = Guest32(static_cast<uint32_t>(ctx->gpr[27]) + 8u);
+        if (named == 990u || named == 991u) {
+            g_uiHow = "the banner of a player";
+            talkPlayer = static_cast<int>(named - 990u);
+        } else if (DemoOwnerNow() < 0) {
+            g_uiHow = "a scene of the game's general";
+            return false;
+        }
     }
     if (lr == 0x802CB28Cu || lr == 0x802CB2D8u) {  // the cockpit's talk line: who asks (a P1 line in a mirror kept
         static int s_talk = 0;                       // the base's face; diagnostics for the callers that name no unit)
@@ -7842,8 +8781,13 @@ std::string Costume2Weapon(const Character& c, const std::string& own, bool cost
     two.insert(tilde == std::string::npos ? two.size() : tilde, "_2p");
     return c.ownNames.count(Lower(two)) != 0 ? two : own;
 }
-bool PickCostume2(int n) {
+// `player`: whose fighter asks. Two of the same character may wear different ones; without it player 2 in 衣装 弐 held costume 1's
+// shield and sword. In a co-op session with a 1.0.9 as there: the names decide what is loaded where.
+bool PickCostume2(int n, int player) {
     const uint32_t med = Guest32(kMediatorPtr);
+    if (med != 0 && player >= 0 && player < 2 && g_pick[player] == n && NetplayCompat::CourseMayDiffer()) {
+        return Guest32(med + kPlayerCostume + 4u * static_cast<uint32_t>(player)) == 1u;
+    }
     for (uint32_t slot = 0; slot < 2u && med != 0; ++slot) {
         if (g_pick[slot] == n) return Guest32(med + kPlayerCostume + 4u * slot) == 1u;
     }
@@ -7917,7 +8861,7 @@ bool DemoRequest(CpuContext* ctx, Fn fn) {
             RT_LOGF(RT_TAG_MOD, "roster: scene %s is named by the mission: the general's\n", asked.c_str());
             return false;
         }
-        for (uint32_t slot = 0; slot < (TwoPlayers(med) ? 2u : 1u); ++slot) {
+        for (uint32_t slot = 0; slot < (TwoPlayers(med) || TagPlays(med) ? 2u : 1u); ++slot) {
             if (static_cast<int>(Guest32(med + kPlayerId + 4u * slot)) == id) return plays(SlotPlays(slot));
         }
         return false;
@@ -8008,6 +8952,51 @@ uint32_t ParamNumber(const std::string& asked) {  // "actorParam\\plNNN\\plNNN"
     return at != std::string::npos && std::sscanf(asked.c_str() + at + 3, "%3d", &id) == 1 ? static_cast<uint32_t>(id) : 0xFFFFFFFFu;
 }
 
+// 日本遊戯 (and nothing else) takes a share of the health and of the Basara gauge from one arena to the next: 0x800F55F0 works the
+// shares out at the end of an arena, 0x800F5884 turns them back into numbers for the next one and 0x80533E40 for the map. The
+// last two ask before the fighter is there, when his battle files are not in memory yet: his own parameters are then those of his
+// portrait archive, which each player's pick keeps (HoldOwnUi). In a session this waits for the next kSimVersion.
+constexpr uint32_t kGaugeParamLr = 0x8010B590u;  // 0x8010B538, how much the gauge of a general holds
+constexpr uint32_t kKeptShare[][2] = {{0x800F55F0u, 0x800F5864u}, {0x800F5884u, 0x800F59B8u}, {0x80533E40u, 0x80533FD8u}};
+bool KeptShareOn() {
+    static const bool s_off = [] {
+        const char* v = std::getenv("BASARA_ROSTER_KEPT_SHARE");
+        return v != nullptr && std::strcmp(v, "0") == 0;
+    }();
+    return !s_off && NetplayCompat::CourseMayDiffer();
+}
+bool KeptSharePlace(uint32_t place) {
+    return KeptShareOn() && std::any_of(std::begin(kKeptShare), std::end(kKeptShare), [&](const uint32_t (&f)[2]) { return place >= f[0] && place < f[1]; });
+}
+
+// The result page (0x804D9378, 0x804D93E0 for player 2) keeps the parameters of both players' generals for the line "health rose by" of
+// a new level. It asks for them by the general's number, and gets the game's record: a roster character's line told the growth of
+// its base (Azai: 2160 of Muneshige for his own 1840). His health itself was right. Only a text of the page: no session needs it.
+// BASARA_ROSTER_RESULT_PARAM=0 switches it off.
+constexpr uint32_t kResultParamLr[2] = {0x804D93D0u, 0x804D9438u};
+bool ResultPageParam(CpuContext* ctx, const std::string& asked) {
+    static const bool s_off = [] {
+        const char* e = std::getenv("BASARA_ROSTER_RESULT_PARAM");
+        return e != nullptr && e[0] == '0';
+    }();
+    if (s_off || static_cast<uint32_t>(ctx->gpr[4]) != kDtiActorParam || !NetplayCompat::CourseMayDiffer()) return false;
+    const uint32_t lr = static_cast<uint32_t>(ctx->lr);
+    const int player = lr == kResultParamLr[0] ? 0 : lr == kResultParamLr[1] ? 1 : -1;
+    const int n = player >= 0 ? g_pick[player] : -1;
+    if (n < 0) return false;
+    const Character& c = g_chars[static_cast<size_t>(n)];
+    if (ParamNumber(asked) != static_cast<uint32_t>(c.base)) return false;
+    // with a reference, as the game's request (the page lets it go); without this place's return address, the request comes back in here
+    const auto back = std::exchange(ctx->lr, 0u);
+    const uint32_t own = FindParam(ctx, c);
+    ctx->lr = back;
+    RT_LOGF(RT_TAG_MOD, "roster: the result page has %s parameters of %s for player %d\n",
+            own != 0 ? "the own" : "the general's, for want of own", c.key.c_str(), player + 1);
+    if (own == 0) return false;
+    ctx->gpr[3] = own;
+    return true;
+}
+
 template <typename Fn>
 void ResourceRequest(CpuContext* ctx, Fn fn, bool preload) {
     OwnStatParam(ctx);
@@ -8021,11 +9010,12 @@ void ResourceRequest(CpuContext* ctx, Fn fn, bool preload) {
         FileNote note(ctx, FileLogOn() ? GuestCString(static_cast<uint32_t>(ctx->gpr[5])) : std::string(), static_cast<uint32_t>(ctx->lr),
                       Guest32(Guest32(static_cast<uint32_t>(ctx->gpr[1])) + 4u));
         const bool done = (static_cast<uint32_t>(ctx->lr) == kDemoLoad && static_cast<uint32_t>(ctx->gpr[4]) == kDtiArchive && DemoRequest(ctx, fn)) ||
-                          (g_ownUiOn && OwnUiRequest(ctx, fn));
+                          ((g_ownUiOn || CompanionsOpen()) && OwnUiRequest(ctx, fn));
         note.how = g_uiHow != nullptr ? g_uiHow : "a player's picture";
         note.on = note.on && done;
         if (done) return;
     }
+    if (ApartRequest(ctx, fn)) return;
     // the select's status function and the status header ask for an id's record first (see PatchParam)
     const uint32_t lr = static_cast<uint32_t>(ctx->lr);
     // (#40) and a weapon's attribute: 0x8010B5C0(save, id, type) reads the element of the weapon owner's record
@@ -8072,6 +9062,8 @@ void ResourceRequest(CpuContext* ctx, Fn fn, bool preload) {
     const uint32_t caller = Guest32(Guest32(static_cast<uint32_t>(ctx->gpr[1])) + 4u);  // who called the function that asks
     FileNote note(ctx, asked, static_cast<uint32_t>(ctx->lr), caller);
     const char* const ui = g_uiHow;  // a picture or a scene: told already that it is the game's
+    note.how = "the result page";
+    if (ResultPageParam(ctx, asked)) return;
     note.how = "the HUD's slot";
     if (static_cast<uint32_t>(ctx->lr) == kHudCrestLoad && HudCrest(ctx, fn, asked)) return;
     int n = ContextCharacter(ctx);
@@ -8092,8 +9084,29 @@ void ResourceRequest(CpuContext* ctx, Fn fn, bool preload) {
     note.how = page != -1 ? "a page's model" : n != -1 ? how : ui != nullptr ? ui : "not told";
     if (n == -1 && page == -1 && ui != nullptr) note.who = kPlaysBase;
     // a pair in battle: the functions that work out health, attack and the like ask for one or the other of the two
-    if (n == -1 && page == -1 && static_cast<uint32_t>(ctx->gpr[4]) == kDtiActorParam) {
-        const int m = g_own.base >= 0 ? PairAsks(ctx, static_cast<uint32_t>(g_own.base)) : AloneAsks(ctx, ParamNumber(asked));
+    if (n == -1 && page == -1 && static_cast<uint32_t>(ctx->gpr[4]) == kDtiActorParam &&
+        (static_cast<uint32_t>(ctx->lr) != kGaugeParamLr || KeptShareOn())) {
+        uint32_t place = 0;
+        const int m = g_own.base >= 0 ? PairAsks(ctx, static_cast<uint32_t>(g_own.base), &place) : AloneAsks(ctx, ParamNumber(asked), &place);
+        if (m >= 0 && KeptSharePlace(place) && !RosterActorAlive(m)) {
+            const Character& c = g_chars[static_cast<size_t>(m)];
+            // with a reference, as the game's request; without the asking place's return address: the request comes back in here, and
+            // OwnStatParam would take it for the game's and put the other one's level into the record that is read next
+            const auto back = std::exchange(ctx->lr, 0u);
+            const uint32_t own = ParamNumber(asked) == static_cast<uint32_t>(c.base) ? FindParam(ctx, c) : 0u;
+            ctx->lr = back;
+            note.who = m;
+            note.how = "the kept share";
+            static int s_seen = 0;
+            if (++s_seen <= 20) {
+                RT_LOGF(RT_TAG_MOD, "roster: the kept share is reckoned at %08X with %s parameters of %s (gauge %u)\n", place,
+                        own != 0 ? "the own" : "the general's, for want of own", c.key.c_str(), own != 0 ? Guest32(own + 0x70u) : 0u);
+            }
+            if (own != 0) {
+                ctx->gpr[3] = own;
+                return;
+            }
+        }
         if ((m >= 0 && RosterActorAlive(m)) || (m == kPlaysBase && g_own.base < 0)) {
             n = m;
             how = "by the asking place";
@@ -8102,6 +9115,13 @@ void ResourceRequest(CpuContext* ctx, Fn fn, bool preload) {
         }
     }
     const bool archive = static_cast<uint32_t>(ctx->gpr[4]) == kDtiArchive;
+    const uint32_t type = ClassOf(static_cast<uint32_t>(ctx->gpr[4]));
+    // the game's name is what is left: also for a piece of his that nobody else has
+    const auto games = [&] {
+        std::string his;
+        if (OnlyGiven(asked, type, his)) CallWithName(ctx, fn, his);
+        else fn(ctx);
+    };
     if (n == kPlaysBase) {
         if (archive && !g_borrowed.empty()) g_borrowed.erase(AsArchive(asked));
         if (TalkFileBase(asked) >= 0) NoteTalkFile(asked, false);
@@ -8109,11 +9129,11 @@ void ResourceRequest(CpuContext* ctx, Fn fn, bool preload) {
         if (++s_seen <= 60) {
             RT_LOGF(RT_TAG_MOD, "roster: pair: %s is the general's own (LR %08X)\n", asked.c_str(), static_cast<uint32_t>(ctx->lr));
         }
-        fn(ctx);
+        games();
         return;
     }
     std::string own;
-    if (n >= 0 && MapFor(g_chars[n], asked, own)) {
+    if (n >= 0 && MapFor(g_chars[n], asked, type, own)) {
         // A weapon sub-model (0x80115D4C: r30 the actor, r31 = actor + 4 * its slot, getResource returns to 0x80115DE4)
         // takes "<own name>~<slot>" when the character brings one: the host makes every slot from one model name
         // (uPl016: the same sword at joints 50 and 51), the character may hold something else in a slot (Azai: his
@@ -8134,7 +9154,7 @@ void ResourceRequest(CpuContext* ctx, Fn fn, bool preload) {
                 how = "weapon slot";
             }
         }
-        if (const std::string two = Costume2Weapon(g_chars[n], own, PickCostume2(n)); two != own) {
+        if (const std::string two = Costume2Weapon(g_chars[n], own, PickCostume2(n, ContextSlot(ctx))); two != own) {
             own = two;
             how = "costume 2 weapon";
         }
@@ -8147,7 +9167,7 @@ void ResourceRequest(CpuContext* ctx, Fn fn, bool preload) {
         RT_LOGF(RT_TAG_MOD, "roster: %s brings no %s: the game's file, its inner names are his\n", g_chars[static_cast<size_t>(n)].key.c_str(), asked.c_str());
     }
     if (n < 0) {
-        const int m = page < 0 ? OutsideCharacter(ctx, asked, static_cast<uint32_t>(ctx->lr), caller, own, note) : MapFor(g_chars[page], asked, own) ? page : -1;
+        const int m = page < 0 ? OutsideCharacter(ctx, asked, static_cast<uint32_t>(ctx->lr), caller, own, note) : MapFor(g_chars[page], asked, type, own) ? page : -1;
         NoteTalkFile(asked, false);  // the game's, unless its own is served below
         // the character's own rPlParam record is resident only with its battle files: before its actor exists (the
         // loadout / equip / versus headers after the pick: element-7 run e1 showed 00000 and a fire icon) the game's
@@ -8242,7 +9262,7 @@ void ResourceRequest(CpuContext* ctx, Fn fn, bool preload) {
             }
         }
     }
-    fn(ctx);
+    games();
 }
 
 // ---- the roster player class (first step: the mechanism) ----
@@ -8320,6 +9340,17 @@ void OwnWeaponAttack(CpuContext* ctx) {
     ctx->gpr[3] = copy;
 }
 
+// A table of a fighter that has grown since 1.0.9. `first` is what a saved state has always kept, in its place; `more` is saved
+// behind the rest, and only for a package that has so many (CarryObject): a state from before still fits.
+template <class T, size_t Kept, size_t All>
+struct Grown {
+    T first[Kept] = {};
+    T more[All - Kept] = {};
+    T& operator[](size_t i) { return i < Kept ? first[i] : more[i - Kept]; }
+    const T& operator[](size_t i) const { return i < Kept ? first[i] : more[i - Kept]; }
+    static constexpr size_t size() { return All; }
+};
+
 struct RosterObject {
     uint32_t actor = 0, hostVtable = 0, ownVtable = 0;
     uint32_t rowMem = 0;  // InstallRows' block
@@ -8393,7 +9424,7 @@ struct RosterObject {
     bool detonated = false;         // the phase's `detonate` frame passed
     bool gaugeFired = false;        // the phase's hero_gauge frame passed
     uint32_t struckFrame = 0xFFFFFFFFu;  // BASARA_ROSTER_TEST_STRIKE: the phase start it struck in
-    uint32_t bitEffect[8] = {};
+    Grown<uint32_t, 8, kMaxBitEffects> bitEffect;
     uint32_t weaponLook[8] = {};  // [[weapon_look]]: the running effects, and frames until a lost one is started again
     float weaponLookWait = 0.0f;
     struct TimedEffect {
@@ -8558,7 +9589,8 @@ struct RosterObject {
         float age = 0.0f;     // frames since its start (its rim keys)
         uint32_t more[4] = {};  // the other cues
         int wins = 0, level = 1;  // matches of its mode_roll, the level they gave it
-    } modes[4];
+    };
+    Grown<ModeRun, 4, kMaxModes> modes;
     // mef_swap (MefSwapApply): the MEF records this actor's running mode overwrote: address, original bytes, the bytes
     // written (a restore only writes back where the record still holds what we wrote, i.e. the same resident MEF)
     struct MefSave {
@@ -8623,6 +9655,7 @@ struct RosterObject {
     uint32_t rng = 0;               // RosterRand's state (0 = not seeded yet)
     int entryAction = -1, entryPhase = -1;  // a transition / bit event into another action at a phase: that action's
                                             // first phase (taken at its start only, then cleared)
+    std::array<uint32_t, 8> hiddenParts{};  // weapon_hide: the parts mask a hidden weapon slot had (0 = shown)
     bool stateStarting = false;     // StartPhase of a state's first phase (whatever its index: [[state.entry]], entryPhase)
     // [hero] technique (B4S uPl030 NC0 / NC1): the frame the technique was last armed (a technique_arm phase past its
     // frame in hero time), whether a technique runs and the action that took it; hero_pause: the frame a hero_pause
@@ -8705,6 +9738,35 @@ struct RosterObject {
     int latchedOn = -1;             // MoveOn::latch: the phase's `on` entry that hit, taken at its latch frame
 };
 RosterObject g_rosterObjects[2];
+#include "utage_yd_live.inc"
+int SlotOf(const RosterObject& ro) { return static_cast<int>(&ro - g_rosterObjects); }
+// One of a fighter's tables is full (`what`: which, and what becomes of the one that finds no place): said once a run.
+void TableFull(const RosterObject& ro, const char* what) {
+    static std::unordered_set<std::string> s_said;
+    const std::string& key = g_chars[ro.character].key;
+    if (s_said.size() < 64 && s_said.insert(key + what).second) {
+        RT_LOGF(RT_TAG_MOD, "roster: %s %s a table is full: %s\n", key.c_str(), Stamp().c_str(), what);
+    }
+}
+// A free place for an effect with a life (killed when it has run out), or null.
+RosterObject::TimedEffect* FreeTimed(RosterObject& ro) {
+    for (auto& t : ro.timed) {
+        if (t.eff == 0) return &t;
+    }
+    TableFull(ro, "16 effects with a life: this one isn't ended by it");
+    return nullptr;
+}
+// 固有技・改 asked for in a move of his own, taken when its skill window opens (KaiAsk, KaiFromMove). It lives for moments only,
+// so it isn't in RosterObject: every member of that one is written into the save states, and 1.0.9's must go on loading.
+bool g_kaiAsked[2] = {};
+// Beside RosterObject, whose members a save state counts, one per player: what MoveOn::linger and MoveOn::padFor need. A state keeps
+// it with what the shells left (utage_roster_shell.inc).
+struct PhaseMore {
+    bool lingers = false;
+    float ougiFor = 0.0f;
+};
+PhaseMore g_phaseMore[2];
+PhaseMore& PhaseMoreOf(const RosterObject& ro) { return g_phaseMore[&ro == &g_rosterObjects[1] ? 1 : 0]; }
 
 // The game's own step of this frame in 1/60 s, without any slow motion or work rate: 1 at 60 pictures a second, 2 in split
 // screen, in between or more where a device draws fewer. Two words of the game make it, as an actor's step (0x80111500) does:
@@ -8775,6 +9837,14 @@ bool RosterActorAlive(int character) {
 }
 
 int CharacterOfObject(const RosterObject* o) { return o->character; }
+// The mark of an own item worn, in the fighter himself: a bit of his status words that the game never uses (number 0x5F; it has 0x00
+// to 0x40), empty from his start on as they all are. In the game's memory, so a saved state and the other device have it too.
+constexpr uint32_t kItemWord = 0xE88u, kItemMark = 1u;
+const Moveset& Moves(const RosterObject& ro) {
+    const Moveset& m = g_chars[ro.character].moves;
+    return m.worn != nullptr && ro.actor != 0 && (Guest32(ro.actor + kItemWord) & kItemMark) != 0 ? *m.worn : m;
+}
+
 RosterObject* FindRosterObject(uint32_t self) {
     for (RosterObject& o : g_rosterObjects) {
         if (o.actor == self && o.actor != 0) return &o;
@@ -8831,7 +9901,7 @@ int CharacterLevel(const RosterObject& ro) {
 }
 int SkillLevel(const RosterObject& ro, int row) {
     if (row < 0) return 3;
-    for (const MoveRow& r : g_chars[ro.character].moves.rows) {
+    for (const MoveRow& r : Moves(ro).rows) {
         if (r.row != row) continue;
         const int lv = CharacterLevel(ro);
         if (lv < r.lv[0]) return 0;
@@ -8855,12 +9925,12 @@ int ShieldStage(const RosterObject& ro) { return ro.shieldLeft > 15000.0f ? 0 : 
 // out already keeps its look (both games). Only for g_rosterObjects (RosterClassFrame: actors with a roster vtable), each with its
 // own player object, so an original character's number is never touched and two fighters never share one.
 void EffectVariantFrame(RosterObject& ro) {
-    const Moveset& m = g_chars[ro.character].moves;
+    const Moveset& m = Moves(ro);
     const int state = static_cast<int>(Guest8(ro.actor + kStateByte));
     // the level counts for his own moves and the common motion list, not on a horse (its list in bank 4 outside a state of his)
     const bool onFoot = state >= 150 || (Guest16(ro.actor + kMotionLayer) >> 8) == 0;
     int variant = m.speedLevel.on && m.speedLevel.fxVariant && onFoot ? ro.speedLevel - 1 : -1;
-    for (size_t i = 0; i < m.modes.size() && i < 4; ++i) {
+    for (size_t i = 0; i < m.modes.size() && i < kMaxModes; ++i) {
         if (ro.modes[i].on && m.modes[i].fxVariant >= 0) variant = m.modes[i].fxVariant;
     }
     if (const auto it = m.states.find(state - 150); it != m.states.end()) {
@@ -9096,7 +10166,7 @@ void GuestFree(CpuContext* ctx, uint32_t block) {
 // Its command rows into guest memory, on their tree buttons (after the host's init made the tree). Button 5 gets the
 // row of the equipped 固有奥義 (5 + mZabWazaNo), or with the cycle the first learned one when none is equipped.
 void InstallRows(CpuContext* ctx, RosterObject& ro) {
-    const Moveset& m = g_chars[ro.character].moves;
+    const Moveset& m = Moves(ro);
     std::fill(std::begin(ro.rows), std::end(ro.rows), 0u);
     ro.zab = ro.zabNext = -1;
     if (!m.loaded || m.rows.empty()) return;
@@ -9153,7 +10223,7 @@ bool OugiPlaying(const RosterObject& ro) {
     if (state < 150) return false;
     const uint32_t list = Guest32(ro.actor + kZabList);
     if ((list != 0 && Guest32(ro.actor + 0x2F4u + 16u) == list) || Guest32(ro.actor + 0x1490u) == 5u) return true;
-    for (const MoveRow& r : g_chars[ro.character].moves.rows) {
+    for (const MoveRow& r : Moves(ro).rows) {
         if (r.row != 5 + ro.zab) continue;
         for (const auto& e : r.entries) {
             if (150 + e[0] == state) return true;
@@ -9217,10 +10287,31 @@ struct OugiInitChoice {  // around a fighter's init
     OugiInitChoice(const OugiInitChoice&) = delete;
     OugiInitChoice& operator=(const OugiInitChoice&) = delete;
 };
+// The 装備 page lists the 固有奥義 by the level each is learned at, of two with one level the lower number first (0x801796B4). So
+// the learned ones are its first lines, and a place is never left open or given to another one later.
+void PageOrder(const int (&levels)[3], uint8_t (&order)[3]) {
+    for (uint8_t k = 0; k < 3u; ++k) order[k] = k;
+    std::stable_sort(std::begin(order), std::end(order), [&](uint8_t a, uint8_t b) { return levels[a] < levels[b]; });
+}
+// The one `step` lines further on that page than `shown` (a session with a 1.0.9 goes by the numbers, as there).
+int PageStep(const uint8_t (&order)[3], int shown, int step) {
+    if (!NetplayCompat::CourseMayDiffer()) return ((shown + step) % 3 + 3) % 3;
+    const int line = static_cast<int>(std::find(std::begin(order), std::end(order), static_cast<uint8_t>(shown)) - std::begin(order));
+    return order[((line + step) % 3 + 3) % 3];
+}
+void RosterOrder(const RosterObject& ro, uint8_t (&order)[3]) {
+    int levels[3] = {};
+    for (const MoveRow& r : Moves(ro).rows) {
+        if (r.row >= 5 && r.row <= 7) levels[r.row - 5] = r.lv[0];
+    }
+    PageOrder(levels, order);
+}
 void OugiStep(RosterObject& ro, int dir) {
     const int shown = OugiShown(ro);
+    uint8_t order[3];
+    RosterOrder(ro, order);
     for (int k = 1; k <= 3; ++k) {
-        const int z = ((shown + dir * k) % 3 + 3) % 3;
+        const int z = PageStep(order, shown, dir * k);
         if (ro.rows[5 + z] == 0 || SkillLevel(ro, 5 + z) <= 0) continue;
         if (z == shown) break;
         if (ro.zabList[z] == 0) continue;  // its pack is not loaded: cannot play it
@@ -9286,7 +10377,7 @@ void LoadOugiPacks(CpuContext* ctx, RosterObject& ro) {
     if (!c.moves.zabCycle) return;
     const uint32_t self = ro.actor, resource = Guest32(kResourcePtr);
     const uint32_t equipped = Guest32(self + kZabWazaNo);
-    NameScope names(ctx, ro.character);
+    NameScope names(ctx, ro.character, SlotOf(ro));
     for (int k = 0; k < 3; ++k) {
         if (ro.rows[5 + k] == 0) continue;
         if (static_cast<uint32_t>(k) == equipped && Guest32(self + kZabList) != 0) {
@@ -9346,7 +10437,7 @@ bool OugiPressFresh(const RosterObject& ro) {
 // guard + 同時押し too (0x804AF434: action 0x19 or □+△ new with guard held = 0x100 | 0x200): that one fires the current
 // 固有奥義, as with every general.
 bool OugiCycle(RosterObject& ro) {
-    const Moveset& m = g_chars[ro.character].moves;
+    const Moveset& m = Moves(ro);
     if (!m.zabCycle || ro.zab < 0) return false;
     const uint32_t self = ro.actor;
     if ((Guest32(self + kNewPress) & 0x200u) == 0 || (Guest32(self + kHeld) & 0x4000u) == 0) return false;
@@ -9381,9 +10472,14 @@ bool BattlePaused() {
 // menus of the later phases want the D-pad for themselves.
 bool TakesSwitch() { return BattlePhase() <= 1u && !BattlePaused(); }
 void OugiInput(CpuContext* ctx, RosterObject& ro) {
-    const Moveset& m = g_chars[ro.character].moves;
-    const uint32_t pad = Guest32(kPadPtr), player = static_cast<uint32_t>(&ro - g_rosterObjects);
+    const Moveset& m = Moves(ro);
+    const uint32_t pad = Guest32(kPadPtr), player = PadOf(ro.actor, static_cast<uint32_t>(&ro - g_rosterObjects));
     if (!m.zabCycle || !m.cycleGuard || ro.zab < 0 || ro.emptyRow == 0 || pad == 0) return;
+    if (WaitsOffField(ro.actor)) {  // the presses are his partner's; one held over the change is no press of his
+        ro.ougiMuted = false;
+        ro.ougiHeld = true;
+        return;
+    }
     const auto held = [&](uint32_t action) { return (Call(ctx, kPadHeld, {pad, player, action}) & 0xFFu) != 0; };
     const bool ougi = held(kPadOugi);
     if (!ougi) {
@@ -9400,7 +10496,7 @@ uint32_t HeldWord(const RosterObject& ro) { return Guest32(ro.actor + kHeld) & (
 // The switch inputs (frame head): B4S's 固有奥義 order switch, forward 壱⇒弐⇒参 or back 参⇒弐⇒壱, without firing.
 bool g_cycleHeld[2][2] = {};
 void OugiSwitch(CpuContext* ctx, RosterObject& ro, uint32_t slot) {
-    const Moveset& m = g_chars[ro.character].moves;
+    const Moveset& m = Moves(ro);
     if (!m.zabCycle || ro.zab < 0) return;
     OugiInput(ctx, ro);
     const uint32_t pad = Guest32(kPadPtr);
@@ -9408,11 +10504,12 @@ void OugiSwitch(CpuContext* ctx, RosterObject& ro, uint32_t slot) {
     const int actions[2] = {m.cycleAction, m.cycleBackAction};
     // the player's option (virtual_remote.cpp): the D-pad, right / up = the next one, left / down = the one before
     constexpr uint32_t kArrows[2] = {0x8001u, 0x4002u};
-    const uint32_t arrows = KPAD_HLE_RosterArrows(slot);  // hle/input/kpad.cpp
+    const uint32_t from = PadOf(ro.actor, slot), arrows = KPAD_HLE_RosterArrows(from);  // hle/input/kpad.cpp
+    const bool resting = WaitsOffField(ro.actor);
     for (int i = 0; i < 2; ++i) {
-        const bool held = (arrows & kArrows[i]) != 0 ||
-                          (actions[i] >= 0 && (Call(ctx, kPadHeld, {pad, slot, static_cast<uint32_t>(actions[i])}) & 0xFFu) != 0);
-        if (held && !g_cycleHeld[slot & 1u][i] && TakesSwitch()) OugiStep(ro, i == 0 ? 1 : -1);
+        const bool held = resting || (arrows & kArrows[i]) != 0 ||
+                          (actions[i] >= 0 && (Call(ctx, kPadHeld, {pad, from, static_cast<uint32_t>(actions[i])}) & 0xFFu) != 0);
+        if (held && !resting && !g_cycleHeld[slot & 1u][i] && TakesSwitch()) OugiStep(ro, i == 0 ? 1 : -1);
         g_cycleHeld[slot & 1u][i] = held;
     }
 }
@@ -9438,14 +10535,18 @@ void PadLog(CpuContext* ctx, uint32_t slot) {
 }
 
 // 固有技・改: guard held + 通常技 pressed -> its action, from kai_level on.
-// only from neutral, moving or guarding (0, 2..4, 40): never inside a skill, the art, the drive or a taunt
+// From neutral, moving or guarding (0, 2..4, 40) at once; in a move of his own from that move's skill window on (KaiAsk,
+// KaiFromMove); never in the art, the drive or a taunt.
 bool GuardSkillState(int state) { return state == 0 || (state >= 2 && state <= 4) || state == 40; }
 void KaiCheck(CpuContext* ctx, RosterObject& ro) {
-    const Moveset& m = g_chars[ro.character].moves;
+    const Moveset& m = Moves(ro);
     if (m.kaiAction < 0 || CharacterLevel(ro) < m.kaiLevel) return;
     const uint32_t self = ro.actor;
     const uint8_t state = Guest8(self + kStateByte);
     if (!GuardSkillState(state)) return;
+    // The one of a Tag Mode pair who waits hears his partner's pad: asked for in every frame it was held (a phone, 27 Dec 2026:
+    // 356 times, 194 in a row), and the class took none of them.
+    if (WaitsOffField(self)) return;
     // [guard_late]: guard and 通常技 new in the same frame = a pair the game's command tree has no action for, and it takes
     // the press back (0x804B0250 clears the bit in +0x1128): the held time still shows it
     const bool eaten = m.guardLate > 0.0f && ro.heldFor[0] > 0.0f && ro.heldFor[0] <= ro.heldStep + 0.01f;
@@ -9458,15 +10559,68 @@ void KaiCheck(CpuContext* ctx, RosterObject& ro) {
     CallVt(ctx, self, kVtChangeAction, {self, 150u + static_cast<uint32_t>(m.kaiAction)});
 }
 
+// 固有技・改 out of a move of his own, as in Basara 4 (command words 0x1b6a47, reader 0x1b8a30, choice 0x1b8820): it is a
+// command like △, open in the same windows (B4S c0 b09, or b11 = every input; in our motions group 0 bits 8 and 10). It is
+// asked for when guard and 通常技 come together, waits until the window opens or another action starts, and goes before the
+// held 通常技 and the next blow: B4S takes the plain press back in that moment (+0x1818 & 0xef) and bars both.
+// Left alone: a phase that guards (there the guard is the move's own button), and a phase without a way out keeps its own rows.
+// Not with a partner on 1.0.9, where the same buttons go on in the chain. BASARA_ROSTER_KAI_WINDOW=0 switches it off.
+bool HumanPlayer(const RosterObject& ro);
+// Out of itself: some moves bar their own command in every frame (B4S +0x1887: uPl030 0x737114, uPl033 0x765ed4), others don't
+// (uPl032, uPl038). `kai_again` says it; a package without the key: no, but for Hanbei, whose package was out before the key.
+bool KaiAgain(const RosterObject& ro) {
+    const int again = Moves(ro).kaiAgain;
+    if (again >= 0) return again != 0;
+    const std::string& key = g_chars[ro.character].key;
+    return key.size() >= 7 && key.compare(key.size() - 7, 7, "/hanbei") == 0;
+}
+void KaiAsk(RosterObject& ro, const MovePhase& ph) {
+    static const bool s_off = [] {
+        const char* e = std::getenv("BASARA_ROSTER_KAI_WINDOW");
+        return e != nullptr && e[0] == '0';
+    }();
+    const Moveset& m = Moves(ro);
+    const uint32_t self = ro.actor, press = Guest32(self + kNewPress);
+    bool& asked = g_kaiAsked[SlotOf(ro)];
+    if (asked && (ro.heldEdge & 0x1u) != 0 && (HeldWord(ro) & 0x4u) == 0) asked = false;  // a new 通常技 without the guard
+    if (!asked) {
+        if (s_off || m.kaiAction < 0 || CharacterLevel(ro) < m.kaiLevel || (HeldWord(ro) & 0x5u) != 0x5u) return;
+        const bool pressed = (ro.heldEdge & 0x1u) != 0;
+        const bool guarded = (ro.heldEdge & 0x4u) != 0 && ro.heldFor[0] <= m.guardLate;  // [guard_late]: the guard a moment after it
+        if (!pressed && !guarded) return;
+        if ((press & 0x300u) != 0 || (Guest32(self + kCmdBits) & 0x20u) != 0) return;  // as in KaiCheck
+        if (static_cast<int>(Guest8(self + kStateByte)) == 150 + m.kaiAction && !KaiAgain(ro)) return;
+        if (std::find(ph.flags.begin(), ph.flags.end(), 0x11u) != ph.flags.end()) return;
+        if (!NetplayCompat::CourseMayDiffer() || !HumanPlayer(ro)) return;
+        asked = true;
+    }
+    if (ph.cancelTo >= 0.0f) Memory::Write32(self + kNewPress, press & ~0x10u);
+}
+// a transition by 通常技 alone: 固有技・改 goes before it
+bool PlainRow(const MoveOn& on) {
+    return ((on.when == "held" || on.when == "tap") && on.bits == 0x1u) || (on.when == "press" && on.bits == 0x10u);
+}
+bool KaiFromMove(CpuContext* ctx, RosterObject& ro) {
+    const uint32_t self = ro.actor;
+    if (!g_kaiAsked[SlotOf(ro)] || (Guest32(self + 0x410u) & 0x500u) == 0) return false;
+    if ((Call(ctx, kTestFlag, {self, 0xDu}) & 0xFFu) != 0) return false;  // in the air: a move of the ground
+    g_kaiAsked[SlotOf(ro)] = false;
+    RT_LOGF(RT_TAG_MOD, "roster: %s %s 固有技・改 (guard + 通常技) out of action %d phase %d at frame %.1f\n",
+            g_chars[ro.character].key.c_str(), Stamp().c_str(), static_cast<int>(Guest8(self + kStateByte)) - 150, ro.phase,
+            GuestF32(self + kMotionFrame));
+    CallVt(ctx, self, kVtChangeAction, {self, 150u + static_cast<uint32_t>(Moves(ro).kaiAction)});
+    return true;
+}
+
 // [guard_late] frames = N, pairs = [[plain action, guard action], ..]: two thumbs on a touch screen never press in one frame.
 // The guard that comes at most N frames after the button, while the plain attack it began still stands at its start, turns
 // that attack into the guard skill; only when the attack came from a state the guard skill may start from. The guest's own
 // words and frame step decide, so both sides of a co-op game agree.
 void PackForAction(RosterObject& ro, int action);
 void GuardLate(CpuContext* ctx, RosterObject& ro) {
-    const Moveset& m = g_chars[ro.character].moves;
+    const Moveset& m = Moves(ro);
     if (m.guardLate <= 0.0f || ro.heldFor[2] <= 0.0f || ro.heldFor[2] > ro.heldStep + 0.01f) return;  // the guard's first frame
-    if (ro.stateAge > m.guardLate || !GuardSkillState(ro.stateBefore)) return;
+    if (ro.stateAge > m.guardLate || !GuardSkillState(ro.stateBefore) || WaitsOffField(ro.actor)) return;
     const int state = static_cast<int>(Guest8(ro.actor + kStateByte));
     for (const auto& [plain, skill] : m.guardLatePairs) {
         if (state != 150 + plain || m.states.count(skill) == 0) continue;
@@ -9516,10 +10670,10 @@ bool LevelValue(const std::vector<T>& v, const RosterObject& ro, T& out);
 // the mode's set in place of the phase set it `replaces`. ONE rule for the phase code and HitMask (the update slot): they
 // disagreed for mode_mask / loop_rule-only phases (Hanbei: rage whip #110 armed 0x78 instead of 0x18).
 int PhaseMaskNow(const RosterObject& ro, const MovePhase& ph) {
-    int mask = RuleMask(ro, ph);
+    int mask = ph.maskHeld >= 0 && ro.heldFor[0] > 0.0f && NetplayCompat::CourseMayDiffer() ? ph.maskHeld : RuleMask(ro, ph);
     LevelValue(ph.levelMask, ro, mask);  // [speed_level] level_mask (B4S's mask by 切層)
-    const Moveset& mv = g_chars[ro.character].moves;
-    for (size_t i = 0; i < mv.modes.size() && i < 4; ++i) {  // B9: a running mode's hit set for the normal one
+    const Moveset& mv = Moves(ro);
+    for (size_t i = 0; i < mv.modes.size() && i < kMaxModes; ++i) {  // B9: a running mode's hit set for the normal one
         if (!ro.modes[i].on || mv.modes[i].mask < 0) continue;
         if (ph.modeMask >= 0) return ph.modeMask;  // mode_mask: the phase's own set in the mode
         if (mask == mv.modes[i].replaces) mask = mv.modes[i].mask;
@@ -9549,7 +10703,7 @@ bool RuleAgain(RosterObject& ro, const MoveState& st, const MovePhase& ph) {
 uint32_t SpawnEffect(CpuContext* ctx, const RosterObject& ro, const MoveEffect& fx);
 void FireShell(CpuContext* ctx, RosterObject& ro, const MoveShell& sh);
 void SetSpeedLevel(CpuContext* ctx, RosterObject& ro, int level, const char* why, bool fx) {
-    const Moveset::SpeedLevel& L = g_chars[ro.character].moves.speedLevel;
+    const Moveset::SpeedLevel& L = Moves(ro).speedLevel;
     level = std::clamp(level, 0, L.max);
     const int was = ro.speedLevel;
     ro.levelUp = 0.0f;
@@ -9576,13 +10730,23 @@ void SetSpeedLevel(CpuContext* ctx, RosterObject& ro, int level, const char* why
     }
 }
 
+// The low byte of the fighter's state word: 0 = an action, 1 = a reaction to a hit, 2 = struck down (0x804A9BD0). The state's own number
+// means something else in each of them.
+bool Hurt(uint32_t actor) {
+    const uint32_t kind = Guest8(actor + kStateByte + 1u);
+    return kind == 1u || kind == 2u;
+}
+
 // Each frame after the update (B4S slot 61 0x7611a0): reset states -> 0; a gain action's frame counts up (one level per
 // up[L] frames), any other frame counts the gain back; a free state counts down[L-1] frames -> one level down; a step
 // (action, phase, frame) gives +1 once per phase start.
 void SpeedLevelFrame(CpuContext* ctx, RosterObject& ro) {
-    const Moveset::SpeedLevel& L = g_chars[ro.character].moves.speedLevel;
+    const Moveset::SpeedLevel& L = Moves(ro).speedLevel;
     if (!L.on) return;
     const uint32_t self = ro.actor;
+    const bool full = !L.upFull.empty() && !NetplaySession::Active();
+    const std::vector<float>& up = full ? L.upFull : L.up;
+    const auto next = [&] { return full ? L.max : ro.speedLevel + 1; };
     if (ro.levelRimAge >= 0.0f) {
         const float d = GuestF32(self + 0x14u);
         ro.levelRimAge += d > 0.0f && d < 10.0f ? d : 1.0f;
@@ -9592,7 +10756,7 @@ void SpeedLevelFrame(CpuContext* ctx, RosterObject& ro) {
     const int state = static_cast<int>(Guest8(self + kStateByte));
     const int action = state >= 150 ? state - 150 : -1;
     auto in = [](const std::vector<int>& v, int x) { return std::find(v.begin(), v.end(), x) != v.end(); };
-    if (in(L.resetStates, state)) {
+    if (in(L.resetStates, state) || (L.resetHurt && Hurt(self) && !NetplaySession::Active())) {
         if (ro.speedLevel != 0 || ro.levelUp != 0.0f) SetSpeedLevel(ctx, ro, 0, "reset state", false);
         return;
     }
@@ -9603,7 +10767,7 @@ void SpeedLevelFrame(CpuContext* ctx, RosterObject& ro) {
         if (s[0] != action || s[1] != ro.phase || ro.levelStepAt == ro.phaseFrame) continue;
         if (GuestF32(self + kMotionFrame) >= static_cast<float>(s[2])) {
             ro.levelStepAt = ro.phaseFrame;
-            if (ro.speedLevel < L.max) SetSpeedLevel(ctx, ro, ro.speedLevel + 1, "step", true);
+            if (ro.speedLevel < L.max) SetSpeedLevel(ctx, ro, next(), "step", true);
             else ro.levelRose = L.max;  // B4S: the instant +1 counts at the top level too (0x7614da)
         }
     }
@@ -9611,10 +10775,10 @@ void SpeedLevelFrame(CpuContext* ctx, RosterObject& ro) {
         ro.levelDown = 0.0f;
         if (ro.speedLevel < L.max) {
             ro.levelUp += dt;
-            const size_t i = static_cast<size_t>(std::min(ro.speedLevel, static_cast<int>(L.up.size()) - 1));
-            if (!L.up.empty() && ro.levelUp >= L.up[i]) {
-                const float rest = ro.levelUp - L.up[i];
-                SetSpeedLevel(ctx, ro, ro.speedLevel + 1, "gain", true);
+            const size_t i = static_cast<size_t>(std::min(ro.speedLevel, static_cast<int>(up.size()) - 1));
+            if (!up.empty() && ro.levelUp >= up[i]) {
+                const float rest = ro.levelUp - up[i];
+                SetSpeedLevel(ctx, ro, next(), "gain", true);
                 ro.levelUp = rest;
             }
         }
@@ -9631,19 +10795,25 @@ void SpeedLevelFrame(CpuContext* ctx, RosterObject& ro) {
 // [speed_level]: a per-level list's value for the actor's level (a short list keeps its last value)
 template <typename T>
 bool LevelValue(const std::vector<T>& v, const RosterObject& ro, T& out) {
-    if (v.empty() || !g_chars[ro.character].moves.speedLevel.on) return false;
+    if (v.empty() || !Moves(ro).speedLevel.on) return false;
     out = v[static_cast<size_t>(std::clamp(ro.speedLevel, 0, static_cast<int>(v.size()) - 1))];
     return true;
 }
+// The time a phase with one has (0 = it has none): its `time`, or [speed_level] level_time.
+float PhaseTime(const RosterObject& ro, const MovePhase& ph) {
+    float t = ph.time;
+    LevelValue(ph.levelTime, ro, t);
+    return t;
+}
 bool LevelIn(const RosterObject& ro, int lo, int hi) {
     if (lo < 0 && hi < 0) return true;
-    if (!g_chars[ro.character].moves.speedLevel.on) return lo <= 0;  // no levels: level 0
+    if (!Moves(ro).speedLevel.on) return lo <= 0;  // no levels: level 0
     return (lo < 0 || ro.speedLevel >= lo) && (hi < 0 || ro.speedLevel <= hi);
 }
 
 // The command row of the native state the actor is in (-1: none, e.g. a generic state: SkillLevel answers 3 then).
 int RowNow(const RosterObject& ro) {
-    const Moveset& m = g_chars[ro.character].moves;
+    const Moveset& m = Moves(ro);
     const int state = static_cast<int>(Guest8(ro.actor + kStateByte));
     const auto it = m.states.find(state == 1 ? m.basaraAction : state - 150);
     return it != m.states.end() ? it->second.row : -1;
@@ -9651,14 +10821,14 @@ int RowNow(const RosterObject& ro) {
 // The moveset action the actor plays now (the art: basara_action; -1: a generic state).
 int ActionNow(const RosterObject& ro) {
     const int state = static_cast<int>(Guest8(ro.actor + kStateByte));
-    if (state == 1) return g_chars[ro.character].moves.basaraAction;
+    if (state == 1) return Moves(ro).basaraAction;
     return state >= 150 ? state - 150 : -1;
 }
 // NH-A1: does this action play its hero versions now? With [hero] technique, an action of its `actions` / `follow` only
 // while the technique it took runs (B4S: every uPl030 skill handler tests NC1, not hero time); everything else in hero
 // time (B4S: the □ chain's #117, masks, cues).
 bool HeroVersion(const RosterObject& ro, int action) {
-    const Moveset::Hero& h = g_chars[ro.character].moves.hero;
+    const Moveset::Hero& h = Moves(ro).hero;
     if (h.technique && action >= 0) {
         const auto in = [action](const std::vector<int>& v) { return std::find(v.begin(), v.end(), action) != v.end(); };
         if (in(h.techActions) || in(h.techFollow)) return ro.techOn;
@@ -9667,7 +10837,7 @@ bool HeroVersion(const RosterObject& ro, int action) {
 }
 // NH-A1: hero time off, gauge 0, level 0 (its timer, a technique's end, a hero_end phase).
 void HeroEnd(CpuContext* ctx, RosterObject& ro, const char* why) {
-    const Moveset::Hero& h = g_chars[ro.character].moves.hero;
+    const Moveset::Hero& h = Moves(ro).hero;
     if (ro.heroOn && h.heroSeEnd >= 0) RosterSe(ctx, ro, h.heroSeEnd, "hero time over");
     ro.heroOn = false;
     ro.heroGauge = 0.0f;
@@ -9681,13 +10851,13 @@ void TechniqueEnd(CpuContext* ctx, RosterObject& ro, const char* why) {
             ro.techAction, why);
     ro.techOn = false;
     ro.techAction = -1;
-    if (g_chars[ro.character].moves.hero.techEndHero) HeroEnd(ctx, ro, "its hero technique ended");
+    if (Moves(ro).hero.techEndHero) HeroEnd(ctx, ro, "its hero technique ended");
 }
 // [hero] technique at a native state's start (B4S slot 69 0x73627a): a running technique goes on only into a `follow`
 // action; an action of `actions` started while the technique is armed (a technique_arm phase in the frames just before,
 // hero time on) takes it.
 void TechniqueEntry(CpuContext* ctx, RosterObject& ro, int action) {
-    const Moveset::Hero& h = g_chars[ro.character].moves.hero;
+    const Moveset::Hero& h = Moves(ro).hero;
     if (!h.on || !h.technique) return;
     const auto in = [action](const std::vector<int>& v) { return std::find(v.begin(), v.end(), action) != v.end(); };
     const bool armed = ro.heroOn && ro.techArmedAt != 0xFFFFFFFFu && g_frameNo - ro.techArmedAt <= 3u;
@@ -9700,9 +10870,10 @@ void TechniqueEntry(CpuContext* ctx, RosterObject& ro, int action) {
     RT_LOGF(RT_TAG_MOD, "roster: %s %s hero technique: action %d takes it (hero time %.0f frames left)\n",
             g_chars[ro.character].key.c_str(), Stamp().c_str(), action, ro.heroTime);
 }
+#include "utage_yd_hits.inc"
 // air_hits (Moveset::airHits): the generic air attack's most hits, kept every frame before the update.
 void AirHits(RosterObject& ro) {
-    const int n = g_chars[ro.character].moves.airHits;
+    const int n = Moves(ro).airHits;
     if (n < 0) return;
     const uint32_t was = Guest32(ro.actor + 0x120Cu);
     if (was == static_cast<uint32_t>(n)) return;
@@ -9737,7 +10908,9 @@ bool GateOpen(const RosterObject& ro, int row, const Gate& g) {
         if (!g.prevStates.empty() && std::find(g.prevStates.begin(), g.prevStates.end(), prev) == g.prevStates.end()) return false;
         if (g.prevLevel >= 0 && rose < g.prevLevel) return false;
     }
-    if (g.modeIdx >= 0 && (g.modeIdx >= 4 || ro.modes[static_cast<size_t>(g.modeIdx)].on == g.modeNot)) return false;
+    if (g.modeIdx >= 0 && (g.modeIdx >= static_cast<int>(kMaxModes) || ro.modes[static_cast<size_t>(g.modeIdx)].on == g.modeNot)) return false;
+    // (the words of 1.1.0 for a stance ask CourseMayDiffer: beside a program without them both sides pass over them)
+    if (g.notModeIdx >= 0 && NetplayCompat::CourseMayDiffer() && g.notModeIdx < static_cast<int>(kMaxModes) && ro.modes[static_cast<size_t>(g.notModeIdx)].on) return false;
     return true;
 }
 
@@ -9836,7 +11009,7 @@ void AirFrame(CpuContext* ctx, RosterObject& ro) {
 // QTE (MovePhase::Qte): the pool buttons the pad holds now (bit i = buttons[i])
 uint32_t QtePoolHeld(CpuContext* ctx, const RosterObject& ro, const MovePhase::Qte& qt) {
     const uint32_t pad = Guest32(kPadPtr);
-    const uint32_t player = static_cast<uint32_t>(&ro - g_rosterObjects);
+    const uint32_t player = PadOf(ro.actor, static_cast<uint32_t>(&ro - g_rosterObjects));
     uint32_t held = 0;
     for (size_t i = 0; i < qt.buttons.size() && i < 16; ++i) {
         if (pad != 0 && (Call(ctx, kPadHeld, {pad, player, static_cast<uint32_t>(qt.buttons[i])}) & 0xFFu) != 0) held |= 1u << i;
@@ -9924,6 +11097,43 @@ bool RunsOn(const RosterObject& ro, const MovePhase& ph) {
 }
 
 // `wrapped`: the motion of a run_on phase has just wrapped: all that a start does, but the motion runs on
+// ---- a motion that isn't there ----
+// A phase waits for its motion's end, a hit frame or the ground. A motion that its bank doesn't have never runs, so he stood in the
+// T pose until somebody hit him (a player's Hanbei, 27 Dec 2026: a [[state_link]] without `pack` into a skill while bank 4 held
+// another skill's list). So when a phase starts: the list of the skill the action belongs to goes into bank 4, as `pack` would have
+// done; and a state whose motion is still not there ends at its next step, as any state ends. In a session with a 1.0.9 as there.
+// BASARA_ROSTER_MOTION_NET=0: off, =2: only the end (tests).
+int MotionNet() {
+    static const int s_on = [] { const char* e = std::getenv("BASARA_ROSTER_MOTION_NET"); return e != nullptr && *e != 0 ? std::atoi(e) : 1; }();
+    return NetplayCompat::CourseMayDiffer() ? s_on : 0;
+}
+// As the model looks a motion up (0x807DACC4): the bank's list, its table, the number below its count, an entry.
+bool ListHas(uint32_t list, uint32_t index) {
+    const uint32_t table = list != 0 && Memory::Contains(list + 0x60u, 4u) ? Guest32(list + 0x60u) : 0u;
+    return table != 0 && Memory::Contains(table, 8u) && index < Guest16(table + 6u) && Memory::Contains(table + 8u + 4u * index, 4u) &&
+           Guest32(table + 8u + 4u * index) != 0;
+}
+bool MotionThere(uint32_t actor, uint32_t motion) {
+    return ListHas(Guest32(actor + 0x2F4u + 4u * ((motion >> 8) & 0xFu)), motion & 0xFFu);
+}
+void FetchPack(CpuContext* ctx, RosterObject& ro, int action, uint32_t motion) {
+    if (MotionNet() != 1 || (motion >> 8) != 4u || MotionThere(ro.actor, motion)) return;
+    for (const MoveRow& r : Moves(ro).rows) {
+        if (std::none_of(r.entries.begin(), r.entries.end(), [action](const auto& e) { return e[0] == action; })) continue;
+        const uint32_t list = r.row >= 5 && r.row <= 7 ? ro.zabList[r.row - 5]
+                              : r.button >= 0 && r.button < 6 ? Guest32(ro.actor + 0xF98u + 4u * static_cast<uint32_t>(r.button)) : 0u;
+        if (!ListHas(list, motion & 0xFFu)) continue;
+        CallVt(ctx, ro.actor, kVtSetBank, {ro.actor, list, 4u});
+        RT_LOGF(RT_TAG_MOD, "roster: %s %s action %d: motion 4#%u wasn't there: the list of its row %d taken (%08X)\n",
+                g_chars[ro.character].key.c_str(), Stamp().c_str(), action, motion & 0xFFu, r.row, list);
+        return;
+    }
+}
+// keep_input: the press that waits; "stick + special" is one only while the stick is pushed.
+uint32_t KeptPress(uint32_t self) {
+    const uint32_t press = Guest32(self + kNewPress) & 0xFFF0u;
+    return (Guest32(self + kCmdBits) & 0xFu) != 0 ? press : press & ~0x80u;
+}
 void StartPhase(CpuContext* ctx, RosterObject& ro, const MoveState& st, int p, bool restart = false, bool wrapped = false) {
     if (p < 0 || p >= static_cast<int>(st.phases.size())) return;
     const MovePhase& ph = st.phases[static_cast<size_t>(p)];
@@ -9947,6 +11157,7 @@ void StartPhase(CpuContext* ctx, RosterObject& ro, const MoveState& st, int p, b
         ro.timeLeft = ph.time;
         if (float lt = 0.0f; LevelValue(ph.levelTime, ro, lt)) ro.timeLeft = lt;  // [speed_level] level_time
         ro.latchedOn = -1;
+        PhaseMoreOf(ro).lingers = false;
         // move-and-steer: a phase's speed starts at `move` (its own loops and move_carry keep the speed it had)
         if ((p != prev || p == 0) && (!ph.moveCarry || ro.moveSpeed <= 0.0f)) ro.moveSpeed = ph.move;
         if (p != prev) ro.moveIdle = 0.0f;
@@ -10027,6 +11238,7 @@ void StartPhase(CpuContext* ctx, RosterObject& ro, const MoveState& st, int p, b
         if (ro.fieldEff != 0) EndEffect(ctx, ro.fieldEff);
         ro.fieldEff = 0;
         ro.fieldAction = ro.fieldEntry = ro.lightEntry = ro.filterEntry = -1;
+        g_kaiAsked[SlotOf(ro)] = false;
     }
     if (!restart && (ph.mashBits != 0 || p == 0 || ro.stateStarting)) {  // a mash phase starts its count (kept for later phases)
         ro.presses = 0;
@@ -10038,8 +11250,8 @@ void StartPhase(CpuContext* ctx, RosterObject& ro, const MoveState& st, int p, b
     if (ph.heroEnd && !restart && (ro.heroOn || ro.heroGauge > 0.0f)) HeroEnd(ctx, ro, "hero_end phase");
     const bool heroMotion = HeroVersion(ro, st.action) && ph.heroBank >= 0;
     int bank = heroMotion ? ph.heroBank : ph.bank, index = heroMotion ? ph.heroIndex : ph.index;
-    const Moveset& mv = g_chars[ro.character].moves;
-    for (size_t i = 0; i < mv.modes.size() && i < 4; ++i) {  // B9: a running mode's motion instead
+    const Moveset& mv = Moves(ro);
+    for (size_t i = 0; i < mv.modes.size() && i < kMaxModes; ++i) {  // B9: a running mode's motion instead
         if (!ro.modes[i].on) continue;
         for (const auto& s : mv.modes[i].swap) {
             if ((s[0] < 0 || s[0] == st.action) && s[1] == bank && s[2] == index) {
@@ -10055,7 +11267,7 @@ void StartPhase(CpuContext* ctx, RosterObject& ro, const MoveState& st, int p, b
     const uint32_t motion = (static_cast<uint32_t>(bank) << 8) | static_cast<uint32_t>(index & 0xFF);
     float levelRate = 1.0f;  // [speed_level]: the phase's level_speed, else the default table (B4S 各レベル基本スピード)
     if (!LevelValue(ph.levelSpeed, ro, levelRate)) LevelValue(mv.speedLevel.speed, ro, levelRate);
-    for (size_t i = 0; i < mv.modes.size() && i < 4; ++i) {  // [[mode]] speed (B4S roulette work rates)
+    for (size_t i = 0; i < mv.modes.size() && i < kMaxModes; ++i) {  // [[mode]] speed (B4S roulette work rates)
         const auto& sa = mv.modes[i].speedActions;
         if (!ro.modes[i].on || mv.modes[i].speed == 1.0f || (!sa.empty() && std::find(sa.begin(), sa.end(), st.action) == sa.end())) continue;
         levelRate *= mv.modes[i].speed;
@@ -10066,7 +11278,9 @@ void StartPhase(CpuContext* ctx, RosterObject& ro, const MoveState& st, int p, b
     // 0x807DAC3C as its f1 (+0x34C) and f2 (the layer's current frame +0x358) [v main.dis]. start_frame went into f1
     // before (the motion always began at 0: Azai #0 "start 22" read frame 22.1 22 frames later)
     const bool runsOn = wrapped && Guest16(self + kMotionLayer) == motion;  // (not so when a mode or hero time swapped it)
+    const uint32_t waiting = ph.keepInput && !ro.stateStarting && NetplayCompat::CourseMayDiffer() ? KeptPress(self) : 0u;
     if (!runsOn) {
+        FetchPack(ctx, ro, st.action, motion);
         const uint32_t play = static_cast<uint32_t>(ph.blend) & (ph.runOn ? ~4u : ~0u);
         CallF(ctx, Guest32(Guest32(self) + kVtSetMotion), {self, motion, play},
               {GuestF32(self + 0x1428u),
@@ -10089,6 +11303,7 @@ void StartPhase(CpuContext* ctx, RosterObject& ro, const MoveState& st, int p, b
         Memory::Write32(self + 0x119Cu, 2u);
         Call(ctx, kAttackReset, {self});
     }
+    if (waiting != 0) Memory::Write32(self + kNewPress, Guest32(self + kNewPress) | waiting);  // MovePhase::keepInput
     static const bool s_log = EnvOn("BASARA_ROSTER_STATES");
     if (s_log) {
         RT_LOGF(RT_TAG_MOD, "roster: %s %s action %d (%s) phase %d %s %d#%d\n", g_chars[ro.character].key.c_str(),
@@ -10127,7 +11342,7 @@ bool InputHit(CpuContext* ctx, const RosterObject& ro, const MoveOn& on) {
     if (on.alsoHeld != 0 && (Guest32(self + kHeld) & on.alsoHeld) != on.alsoHeld) return false;
     if (on.padAction >= 0) {  // B2: 固有奥義 / BASARA / 同時押し held, from the pad (+0x112C has no bit for them)
         const uint32_t pad = Guest32(kPadPtr);
-        const uint32_t player = static_cast<uint32_t>(&ro - g_rosterObjects);
+        const uint32_t player = PadOf(ro.actor, static_cast<uint32_t>(&ro - g_rosterObjects));
         const bool held = pad != 0 && !(ro.ougiMuted && static_cast<uint32_t>(on.padAction) == kPadOugi) &&
                           (Call(ctx, kPadHeld, {pad, player, static_cast<uint32_t>(on.padAction)}) & 0xFFu) != 0;
         return on.when == "held" ? held : !held;
@@ -10181,7 +11396,7 @@ bool OnConditions(const RosterObject& ro, const MoveState& st, const MoveOn& on)
 // command tree's 0x804B00E0 stores it (+0x1490, buttons 0-5 only; uPlayer slot 27 0x804A9764 sets bank 4 = +0xF98 + 4 x
 // it and the weapons' packs, then -1).
 void PackForAction(RosterObject& ro, int action) {
-    const Moveset& m = g_chars[ro.character].moves;
+    const Moveset& m = Moves(ro);
     for (const MoveRow& r : m.rows) {
         if (r.entries.empty() || r.entries[0][0] != action || r.button < 0 || r.button >= 6) continue;
         const int button = r.button;
@@ -10198,7 +11413,39 @@ void PackForAction(RosterObject& ro, int action) {
 
 // MoveOn::holdFirst: a `held` transition of the phase whose bits are held now and whose window is not over yet makes
 // the phase's cancel window wait (the hold may still reach its held_for threshold).
+// lock: the skills a frame of the motion keeps from cancelling it (YD: the same skill again only near the end, so a button hammered plays
+// the move to its last swing). The press is hidden from this one check and goes on waiting.
+void AskCancel(CpuContext* ctx, RosterObject& ro, const MovePhase& ph, float frame) {
+    const uint32_t self = ro.actor;
+    if (ph.locks.empty() || !NetplayCompat::CourseMayDiffer()) {
+        CallVt(ctx, self, kVtCheckAction, {self, 1u, 1u});
+        return;
+    }
+    const uint32_t press = Guest32(self + kNewPress);
+    uint32_t skills = 0, hidden = 0;
+    for (const auto& l : ph.locks) {
+        if (frame >= l[0] && frame < l[1] + 1.0f) skills |= static_cast<uint32_t>(l[2]);
+    }
+    if ((press & 0x200u) != 0 && (skills & 0xE0u) != 0) hidden |= 0x200u;
+    if ((press & 0x100u) != 0 && (skills & 0x10u) != 0) hidden |= 0x100u;
+    // the special's press word: 0x20, with guard + 0x40, with the stick + 0x80
+    if ((press & 0xE0u) != 0) {
+        const uint32_t which = (press & 0x40u) != 0 ? 4u : (press & 0x80u) != 0 ? 8u : 2u;
+        if ((skills & which) != 0) hidden |= press & 0xE0u;
+    }
+    if (hidden != 0) Memory::Write32(self + kNewPress, press & ~hidden);
+    const uint32_t state = Guest8(self + kStateByte);
+    const int phase = ro.phase;
+    CallVt(ctx, self, kVtCheckAction, {self, 1u, 1u});
+    const uint32_t now = Guest8(self + kStateByte);
+    if (hidden != 0 && now == 40u) {  // the guard took over: its first steps empty the word, so PadWords gives it back
+        Yd(ro).guardPress = hidden;
+        Yd(ro).guardLeft = 8;
+    }
+    if (hidden != 0 && now == state && ro.phase == phase) Memory::Write32(self + kNewPress, Guest32(self + kNewPress) | hidden);
+}
 bool HoldFirstWaits(const RosterObject& ro, const MovePhase& ph, float frame) {
+    if (g_kaiAsked[SlotOf(ro)]) return false;
     const uint32_t held = HeldWord(ro);
     for (const MoveOn& on : ph.on) {
         if (on.holdFirst && on.when == "held" && on.bits != 0 && (held & on.bits) == on.bits && frame <= on.to) return true;
@@ -10213,7 +11460,9 @@ bool TakeOn(CpuContext* ctx, RosterObject& ro, const MoveState& st, const MoveOn
         if (on.pack) PackForAction(ro, on.gotoAction);
         ro.entryAction = on.gotoPhase >= 0 ? on.gotoAction : -1;
         ro.entryPhase = on.gotoPhase;
+        const uint32_t waiting = on.keepInput && NetplayCompat::CourseMayDiffer() ? KeptPress(ro.actor) : 0u;
         CallVt(ctx, ro.actor, kVtChangeAction, {ro.actor, 150u + static_cast<uint32_t>(on.gotoAction)});
+        if (waiting != 0) Memory::Write32(ro.actor + kNewPress, Guest32(ro.actor + kNewPress) | waiting);
         if (on.chain >= 0) Call(ctx, 0x804AFFCCu, {ro.actor, 0u, static_cast<uint32_t>(on.chain)});
         return true;
     }
@@ -10224,10 +11473,72 @@ bool TakeOn(CpuContext* ctx, RosterObject& ro, const MoveState& st, const MoveOn
     return false;
 }
 
+bool LinkLearnt(const RosterObject& ro, const Moveset::StateLink& sl) {
+    return SkillLevel(ro, sl.needsRow) >= 1 && (!sl.needsKai || !NetplayCompat::CourseMayDiffer() || CharacterLevel(ro) >= Moves(ro).kaiLevel);
+}
+void StartLink(CpuContext* ctx, RosterObject& ro, const Moveset::StateLink& sl) {
+    const MoveOn& on = sl.on;
+    if (on.pack) {  // an air form is not the first entry of its row
+        int from = on.gotoAction;
+        for (const MoveRow& r : Moves(ro).rows) {
+            if (r.row == sl.needsRow && !r.entries.empty()) from = r.entries[0][0];
+        }
+        PackForAction(ro, from);
+    }
+    ro.entryAction = on.gotoPhase >= 0 ? on.gotoAction : -1;
+    ro.entryPhase = on.gotoPhase;
+    CallVt(ctx, ro.actor, kVtChangeAction, {ro.actor, 150u + static_cast<uint32_t>(on.gotoAction)});
+}
+
+// cancel_air: the ways out of a phase of his own in the air. First his own skills: the rows that start one out of the fall
+// (state 11), by button and learnt level as there, when the motion lets a skill out (group 0 bits 8 and 10). Then the game's own
+// check for somebody in the air (vt+0x3AC, 0x804B138C, what its jump and fall states call every frame), which goes by the same bits
+// of the motion: □ bit 7 (states 60 + n while there are some left, +0x1208 of +0x120C), △ bit 8 (65), jump bit 9. Returns true when
+// he left the phase. Beside a 1.0.9, which doesn't know the word, not at all: it decides his state.
+constexpr uint32_t kVtCheckAir = 0x3ACu;
+constexpr int kFallState = 11, kAirAttackState = 65;
+bool AirWays(CpuContext* ctx, RosterObject& ro, const MovePhase& ph, float frame) {
+    const bool open = (frame >= ph.airFrom && frame <= ph.airTo) || SteppedOver(ro.lastOnFrame, frame, ph.airFrom, ph.airTo, false);
+    if (!open || !NetplayCompat::CourseMayDiffer()) return false;
+    const uint32_t self = ro.actor;
+    if ((Call(ctx, kTestFlag, {self, 0xDu}) & 0xFFu) == 0) return false;
+    const uint8_t was = Guest8(self + kStateByte);
+    const auto barred = [&](int action) { return std::find(ph.airBar.begin(), ph.airBar.end(), action) != ph.airBar.end(); };
+    if ((Guest32(self + 0x410u) & 0x500u) != 0) {
+        for (const Moveset::StateLink& sl : Moves(ro).stateLinks) {
+            const MoveOn& on = sl.on;
+            if (on.gotoAction < 0 || (on.when != "press" && on.when != "tap") || barred(on.gotoAction)) continue;
+            if (std::find(sl.states.begin(), sl.states.end(), kFallState) == sl.states.end()) continue;
+            if (!InputHit(ctx, ro, on) || !GateOpen(ro, -1, on.gate) || !LinkLearnt(ro, sl)) continue;
+            RT_LOGF(RT_TAG_MOD, "roster: %s %s out of action %d phase %d in the air at frame %.1f (%s) -> action %d\n",
+                    g_chars[ro.character].key.c_str(), Stamp().c_str(), static_cast<int>(was) - 150, ro.phase, frame, on.when.c_str(),
+                    on.gotoAction);
+            StartLink(ctx, ro, sl);
+            return true;
+        }
+    }
+    // Guard + △ in the air begins as the game's jump attack (a row out of state 65). Barred, the △ does nothing while the guard is
+    // held, as in Basara 4 (0x1B8820: the pair takes the single press with it).
+    if (!ph.airBar.empty() && (Guest32(self + kNewPress) & 0x20u) != 0) {
+        for (const Moveset::StateLink& sl : Moves(ro).stateLinks) {
+            if (barred(sl.on.gotoAction) && std::find(sl.states.begin(), sl.states.end(), kAirAttackState) != sl.states.end() &&
+                InputHit(ctx, ro, sl.on)) {
+                return false;
+            }
+        }
+    }
+    CallVt(ctx, self, kVtCheckAir, {self, 1u, 1u});
+    const uint8_t now = Guest8(self + kStateByte);
+    if (now == was) return false;
+    RT_LOGF(RT_TAG_MOD, "roster: %s %s out of action %d in the air at frame %.1f -> state %u\n", g_chars[ro.character].key.c_str(),
+            Stamp().c_str(), static_cast<int>(was) - 150, frame, now);
+    return true;
+}
+
 bool HeldNow(CpuContext* ctx, const RosterObject& ro, uint32_t bits, int pad) {
     if (pad >= 0) {
         const uint32_t pads = Guest32(kPadPtr);
-        const uint32_t player = static_cast<uint32_t>(&ro - g_rosterObjects);
+        const uint32_t player = PadOf(ro.actor, static_cast<uint32_t>(&ro - g_rosterObjects));
         return pads != 0 && !(ro.ougiMuted && static_cast<uint32_t>(pad) == kPadOugi) &&
                (Call(ctx, kPadHeld, {pads, player, static_cast<uint32_t>(pad)}) & 0xFFu) != 0;
     }
@@ -10295,12 +11606,12 @@ bool PressCounters(CpuContext* ctx, RosterObject& ro, const MoveState& st, const
 }
 
 // One frame of a native state (the dispatcher calls the state's slot each frame; step 0 = just entered).
-void ModeEnd(CpuContext* ctx, RosterObject& ro, size_t i, const char* why);
+void ModeEnd(CpuContext* ctx, RosterObject& ro, size_t i, const char* why, bool comesBack = false);
 void ModeStart(CpuContext* ctx, RosterObject& ro, size_t i);
 // NH-A5: a charge phase's frame (see MovePhase::chargeRate). True when it moved to a pose phase.
 void HeroStart(RosterObject& ro, const Moveset::Hero& h, const char* why);  // NH-A1 (below)
 bool HeroCharge(CpuContext* ctx, RosterObject& ro, const MoveState& st, const MovePhase& ph) {
-    const Moveset::Hero& h = g_chars[ro.character].moves.hero;
+    const Moveset::Hero& h = Moves(ro).hero;
     if (!h.on) return false;
     if (!ro.heroOn) {
         ro.heroGauge = std::min(ro.heroGauge + ph.chargeRate * GameStep(), h.max);
@@ -10689,8 +12000,8 @@ void RunMoveState(CpuContext* ctx, RosterObject& ro, const MoveState& st) {
     ro.lastNativeAction = st.action;
     ro.lastNativeFrame = g_frameNo;
     if (Guest8(self + kStepByte) == 0 || ro.phase < 0 || ro.phase >= static_cast<int>(st.phases.size())) {
-        const Moveset& mv = g_chars[ro.character].moves;
-        for (size_t i = 0; i < mv.modes.size() && i < 4; ++i) {  // B9: its action again = the mode ends, no new one
+        const Moveset& mv = Moves(ro);
+        for (size_t i = 0; i < mv.modes.size() && i < kMaxModes; ++i) {  // B9: its action again = the mode ends, no new one
             if (ro.modes[i].on && mv.modes[i].endAction == st.action && Guest8(self + kStepByte) == 0) {
                 ModeEnd(ctx, ro, i, "its action again");
                 ro.phase = -1;
@@ -10699,7 +12010,7 @@ void RunMoveState(CpuContext* ctx, RosterObject& ro, const MoveState& st) {
             }
             const auto& eo = mv.modes[i].endOn;  // end_on: this action ends the mode and plays on
             if (ro.modes[i].on && Guest8(self + kStepByte) == 0 && std::find(eo.begin(), eo.end(), st.action) != eo.end()) {
-                ModeEnd(ctx, ro, i, "end_on action");
+                ModeEnd(ctx, ro, i, "end_on action", true);
             }
         }
         if (Guest8(self + kStepByte) == 0) TechniqueEntry(ctx, ro, st.action);  // a new entry: [hero] technique (B4S slot 69)
@@ -10739,6 +12050,14 @@ void RunMoveState(CpuContext* ctx, RosterObject& ro, const MoveState& st) {
         }
         return;
     }
+    if (const uint32_t motion = Guest16(self + kMotionLayer); motion != 0xFFFFu && MotionNet() != 0 && !MotionThere(self, motion)) {
+        static uint32_t s_ended = 0;
+        RT_LOGF(RT_TAG_MOD, "roster: %s %s action %d phase %d: motion %u#%u isn't there, the state ends (%u so far)\n",
+                g_chars[ro.character].key.c_str(), Stamp().c_str(), st.action, ro.phase, motion >> 8, motion & 0xFFu, ++s_ended);
+        ro.phase = -1;
+        CallVt(ctx, self, kVtEndAction, {self});
+        return;
+    }
     const MovePhase& ph = st.phases[static_cast<size_t>(ro.phase)];
     bool wrapped = false;
     if (ph.runOn) {  // the motion wrapped: the phase's next turn
@@ -10764,6 +12083,7 @@ void RunMoveState(CpuContext* ctx, RosterObject& ro, const MoveState& st) {
         }
         ro.prevHeld = held;
     }
+    KaiAsk(ro, ph);
     for (uint32_t f : ph.flags) {
         Call(ctx, kSetFlag, {self, f});
         // Flag 2 also makes the game step the BASARA art's time-stop list in any state (0x804AB10C -> 0x804B9400): its clock
@@ -10840,7 +12160,7 @@ void RunMoveState(CpuContext* ctx, RosterObject& ro, const MoveState& st) {
     SlowField(ctx, ro, &ph, frame);   // B6: the phase's slow field
     if (ph.gaugeFrame >= 0.0f && !ro.gaugeFired && frame >= ph.gaugeFrame) {  // hero_gauge (B4S 固有技・改 f88)
         ro.gaugeFired = true;
-        const Moveset::Hero& h = g_chars[ro.character].moves.hero;
+        const Moveset::Hero& h = Moves(ro).hero;
         if (h.on && !ro.heroOn) {
             const float was = ro.heroGauge;
             if (ph.gaugeNext) {  // next = true: the next level's threshold (B4S finish-flash instant charge 0x7369a4)
@@ -10880,11 +12200,17 @@ void RunMoveState(CpuContext* ctx, RosterObject& ro, const MoveState& st) {
     }
     if (ph.hidden) HideActorNow(ro);
     if (ph.modesEnd >= 0.0f && frame >= ph.modesEnd) {
-        for (size_t i = 0; i < 4; ++i) ModeEnd(ctx, ro, i, "modes_end");
+        for (size_t i = 0; i < kMaxModes; ++i) ModeEnd(ctx, ro, i, "modes_end");
     }
     if (ph.modeStart >= 0 && frame >= ph.modeFrame && ro.modeFiredAt != ro.phaseFrame) {
         ro.modeFiredAt = ro.phaseFrame;
-        ModeStart(ctx, ro, static_cast<size_t>(ph.modeStart));
+        const size_t md = static_cast<size_t>(ph.modeStart);
+        const int op = NetplayCompat::CourseMayDiffer() ? ph.modeOp : 0;
+        if (op == 1 || (op == 2 && ro.modes[md].on)) {
+            ModeEnd(ctx, ro, md, "a mode_op phase");
+        } else {
+            ModeStart(ctx, ro, md);
+        }
     }
     const bool mashOver = PressCounters(ctx, ro, st, ph, frame);
     if (ph.invulnTo >= 0.0f && frame >= ph.invulnFrom && frame <= ph.invulnTo && GuestF32(self + 0xE40u) < 2.0f) {
@@ -10921,10 +12247,12 @@ void RunMoveState(CpuContext* ctx, RosterObject& ro, const MoveState& st) {
     }
     for (size_t i = 0; i < ph.on.size(); ++i) {
         const MoveOn& on = ph.on[i];
+        if (g_kaiAsked[SlotOf(ro)] && ph.cancelTo >= 0.0f && PlainRow(on)) continue;
         // a `frame` transition whose window lay wholly between the last frame and this one (a long frame step: hitches,
         // hero_speed) is taken too; so is any other one (a hold, a target, a press) when the game's own step was long
         const bool steppedOver = on.when != "random" && SteppedOver(ro.lastOnFrame, frame, on.from, on.to, on.when == "frame");
         if ((frame < on.from || frame > on.to) && !steppedOver) continue;
+        if (on.after > 0.0f && PhaseTime(ro, ph) > 0.0f && PhaseTime(ro, ph) - ro.timeLeft < on.after && NetplayCompat::CourseMayDiffer()) continue;
         if (on.when == "random") {  // the open random transitions of the phase, weighed once (MoveOn::weight)
             if (!OnConditions(ro, st, on)) continue;
             auto open = [&](const MoveOn& o) {
@@ -10955,6 +12283,10 @@ void RunMoveState(CpuContext* ctx, RosterObject& ro, const MoveState& st) {
         } else if (!InputHit(ctx, ro, on) || !OnConditions(ro, st, on)) {
             continue;
         }
+        if ((on.padFor > 0.0f || on.onGround) && NetplayCompat::CourseMayDiffer()) {
+            if (on.padFor > 0.0f && PhaseMoreOf(ro).ougiFor < on.padFor) continue;
+            if (on.onGround && (Call(ctx, kTestFlag, {self, 0xDu}) & 0xFFu) != 0) continue;
+        }
         if (on.latch >= 0.0f) {  // remembered, taken at its frame
             if (ro.latchedOn < 0) {
                 ro.latchedOn = static_cast<int>(i);
@@ -10967,12 +12299,20 @@ void RunMoveState(CpuContext* ctx, RosterObject& ro, const MoveState& st) {
             }
             continue;
         }
+        if (on.linger > 0.0f && PhaseTime(ro, ph) > 0.0f && NetplayCompat::CourseMayDiffer()) {
+            if (!PhaseMoreOf(ro).lingers) ro.timeLeft = on.linger;
+            PhaseMoreOf(ro).lingers = true;
+            continue;
+        }
         if (on.gotoAction < 0 && on.gotoPhase == ro.phase && RunsOn(ro, ph)) {  // run_on: this phase again, at the wrap
             ro.runOnDue = true;
             break;
         }
         if (TakeOn(ctx, ro, st, on)) return;
     }
+    // not only inside `cancel`: the motion's own bit decides (Azai's 刮目・突撃進: frame 14 of its end, where B4S bars the other skills)
+    if (KaiFromMove(ctx, ro)) return;
+    if (AirWays(ctx, ro, ph, frame)) return;
     const float before = ro.lastOnFrame;
     ro.lastOnFrame = frame;
     const bool cancels = (frame >= ph.cancelFrom && frame <= ph.cancelTo) || SteppedOver(before, frame, ph.cancelFrom, ph.cancelTo, false);
@@ -10992,7 +12332,7 @@ void RunMoveState(CpuContext* ctx, RosterObject& ro, const MoveState& st) {
         if (!timeOver) {
             if (motionEnd) StartPhase(ctx, ro, st, ro.phase, true);
             if (cancels && !HoldFirstWaits(ro, ph, frame)) {
-                CallVt(ctx, self, kVtCheckAction, {self, 1u, 1u});
+                AskCancel(ctx, ro, ph, frame);
             }
             return;
         }
@@ -11037,7 +12377,7 @@ void RunMoveState(CpuContext* ctx, RosterObject& ro, const MoveState& st) {
     }
     if ((cancels && !HoldFirstWaits(ro, ph, frame)) ||
         (frame >= ph.specialFrom && frame <= ph.specialTo && (Guest32(self + kNewPress) & 0x20u) != 0)) {
-        CallVt(ctx, self, kVtCheckAction, {self, 1u, 1u});
+        AskCancel(ctx, ro, ph, frame);
     }
 }
 
@@ -11052,6 +12392,7 @@ void StartArtPhase(CpuContext* ctx, RosterObject& ro, const MoveState& st, int p
     if (p != ro.phase || p == 0) ro.clockPhase = g_gameClock;
     if (p == 0 && ro.phase != 0) ro.clockAction = g_gameClock;
     if (p != ro.phase) {  // a new part (a loop_rule replay keeps its count)
+        if (ph.modeInArt > 0.0f) ro.modeFiredAt = 0xFFFFFFFFu;  // (an art sets no phaseFrame: two arts may follow each other)
         ro.rulePlays = 1;
         ro.rulePressCount = 0;
     }
@@ -11111,13 +12452,20 @@ void RunBasara(CpuContext* ctx, RosterObject& ro, const MoveState& st) {
             Memory::Write32(self + 0x1488u, ro.artHostSaved);
             ro.artHostSaved = 0xFFFFFFFFu;
         }
-        if (const auto& h = g_chars[ro.character].moves.hero; h.on && h.basaraStarts) HeroStart(ro, h, "BASARA art");
+        if (const auto& h = Moves(ro).hero; h.on && h.basaraStarts) HeroStart(ro, h, "BASARA art");
         ro.phase = -1;  // part 0 is a new part (loop_rule counts from 1)
         ro.artRepeats = 0;
-        if (const auto& L = g_chars[ro.character].moves.speedLevel; L.on && L.basaraStart >= 0) {  // B4S 切層 0 at the start
+        if (const auto& L = Moves(ro).speedLevel; L.on && L.basaraStart >= 0) {  // B4S 切層 0 at the start
             SetSpeedLevel(ctx, ro, L.basaraStart, "BASARA art start", false);
         }
-        StartArtPhase(ctx, ro, st, 0);
+        int first = 0;  // [[state.entry]] in the art too (Sakon: the 半 stance's own opening)
+        for (const MoveState::Entry& e : st.entries) {
+            if (NetplayCompat::CourseMayDiffer() && e.phase < static_cast<int>(st.phases.size()) && GateOpen(ro, st.row, e.gate)) {
+                first = e.phase;
+                break;
+            }
+        }
+        StartArtPhase(ctx, ro, st, first);
         return;
     }
     const MovePhase& ph = st.phases[static_cast<size_t>(ro.phase)];
@@ -11140,6 +12488,19 @@ void RunBasara(CpuContext* ctx, RosterObject& ro, const MoveState& st) {
     PhaseScreens(ro, ph);
     PhaseShells(ctx, ro, ph);
     PhaseCamera(ctx, ro, ph);
+    if (ph.modeInArt > 0.0f && ph.modeStart >= 0 && ph.modeStart < static_cast<int>(std::size(ro.modes)) && ro.modeFiredAt != ro.phaseFrame &&
+        NetplayCompat::CourseMayDiffer()) {
+        const size_t i = static_cast<size_t>(ph.modeStart);
+        if (GuestF32(self + kMotionFrame) < ph.modeFrame) {
+            ModeEnd(ctx, ro, i, "a new BASARA art");
+        } else {
+            ro.modeFiredAt = ro.phaseFrame;
+            if (!ro.modes[i].on) {
+                ModeStart(ctx, ro, i);
+                ro.modes[i].left = ph.modeInArt;
+            }
+        }
+    }
     PressCounters(ctx, ro, st, ph, GuestF32(self + kMotionFrame));  // press_loops / speed_while_held (no mash in the art)
     // BASARA_ROSTER_STATES: the art's hit windows as the game sees them (BASARA arts land nothing for Ashikaga / Hanbei /
     // Katsuie, carrier or base, while Azai's lands): layer 0's group-0 hit bits (+0x410, bits 0-6), the IDX
@@ -11199,7 +12560,7 @@ void RunBasara(CpuContext* ctx, RosterObject& ro, const MoveState& st) {
     const uint32_t atk = Guest32(self + kAttackObject);
     if (atk != 0 && ro.savedMask != 0xFFFFFFFFu) Call(ctx, kSetAttackMask, {atk, ro.savedMask});
     RT_LOGF(RT_TAG_MOD, "roster: %s %s BASARA art ends\n", g_chars[ro.character].key.c_str(), Stamp().c_str());
-    if (const auto& L = g_chars[ro.character].moves.speedLevel; L.on && L.basaraEnd >= 0) {  // B4S 切層 MAX at the end
+    if (const auto& L = Moves(ro).speedLevel; L.on && L.basaraEnd >= 0) {  // B4S 切層 MAX at the end
         SetSpeedLevel(ctx, ro, L.basaraEnd, "BASARA art end", false);
     }
     CallVt(ctx, self, kVtEndAction, {self});
@@ -11281,8 +12642,28 @@ bool EffectAlive(uint32_t eff) {
 // vt+0x60 (0x8075CED0) = finish: every element leaves its loop and plays its own end, then the game deletes the effect (B4S's
 // "soft end", vt+0xE8); vt+0x38 (0x8000A820, the same as every unit's) = kill: gone the next frame (B4S vt+0x88). The two
 // were taken for each other before, so looks bound to a state (`until`) and marks were cut instead of fading out.
+// A look that stays on him through his actions (hero time's cues, a mode's, his weapon's). The game's own update of an attached
+// effect (uBasaraEffect 0x80151EBC) reads two marks in its word +0x20C, and sets both on the looks its own generals keep (e.g.
+// 0x804B6BA8, 0x804BA10C): without 2 the effect goes as soon as its owner starts another action or is hit (his status 0x43 =
+// at once: 0x804B3E98 sets it, every class's changeAction; 0x65 = by its own end); with 4 it is drawn only while he is. Our
+// cues had neither, so the blade's glow went out at every action and came back with its first flash. It still ends when he is gone.
+// Not in a session of utage-sim-7: an effect takes the seeds of its scattered parts from the game's own random numbers
+// (0x8075F090 -> 0x809BD480), so one that isn't started again leaves the enemies other numbers than 1.0.9 gives them.
+void KeepEffect(uint32_t eff) {
+    constexpr uint32_t kBasaraEffect = 0x8087A278u;  // its vtable (a 2D effect has other fields there)
+    if (!NetplayCompat::CourseMayDiffer() || eff == 0 || !Memory::Contains(eff, 0x210u) || Guest32(eff) != kBasaraEffect) return;
+    Memory::Write32(eff + 0x20Cu, Guest32(eff + 0x20Cu) | 6u);
+}
+// The memory of an effect the game has deleted may hold another unit of the same line by now, so a handle of ours can name one
+// that was never his: a 2D effect (uBasaraEffect2D 0x8087A3B0) has "give memory back" at +0x60, which took what stood in r4 for the
+// address (a room battle, 29 Dec 2026: the look a shell of Azai's left had gone, his BASARA art's picture stood there). Only what has
+// one of the two real ones is finished: uBasaraEffect and its four kinds 0x80152D98, uEffect 0x8075CED0. A 2D effect ends by itself.
+bool CanFinish(uint32_t eff) {
+    const uint32_t vtable = Guest32(eff), fn = Memory::Contains(vtable, 0x64u) ? Guest32(vtable + 0x60u) : 0u;
+    return fn == 0x80152D98u || fn == 0x8075CED0u || !NetplayCompat::CourseMayDiffer();
+}
 void EndEffect(CpuContext* ctx, uint32_t eff) {
-    if (EffectAlive(eff)) CallVt(ctx, eff, 0x60u, {eff});
+    if (EffectAlive(eff) && CanFinish(eff)) CallVt(ctx, eff, 0x60u, {eff});
 }
 void KillEffect(CpuContext* ctx, uint32_t eff) {  // `hard = 1` only
     if (EffectAlive(eff)) CallVt(ctx, eff, 0x38u, {eff});
@@ -11389,6 +12770,12 @@ void OwnTime(uint32_t eff) {
     WriteF32(eff + 0xFCu, 1.0f);
 }
 
+// The second element mask of his looks (Moveset::groundLook): all, or only the ground he stands on.
+uint32_t GroundLook(CpuContext* ctx, const RosterObject& ro) {
+    if (!Moves(ro).groundLook || !NetplayCompat::CourseMayDiffer()) return 0xFFFFFFFFu;
+    const uint32_t mask = Call(ctx, 0x8006C4ACu, {Guest32(ro.actor + 0x838u)});
+    return mask != 0 ? mask : 1u;  // (a ground without looks of its own: the plain one)
+}
 uint32_t SpawnEffect(CpuContext* ctx, const RosterObject& ro, const MoveEffect& fx) {
     const Character& c = g_chars[ro.character];
     const uint32_t mgr = Guest32(kEffectManagerPtr), self = ro.actor;
@@ -11408,11 +12795,12 @@ uint32_t SpawnEffect(CpuContext* ctx, const RosterObject& ro, const MoveEffect& 
         if (parent == 0) return 0;
         // with the actor as owner the spawn counts against its effect budget (0x800C9510: +0x328/+0x32C of the effect
         // manager); full during a BASARA art -> 0x8000 = no effect: then again without an owner
+        const uint32_t ground = fx.joint == -1 ? GroundLook(ctx, ro) : static_cast<uint32_t>(fx.joint);
         uint32_t eff = CallStack(ctx, kSpawnAttached, {mgr, group, static_cast<uint32_t>(fx.row), parent, fx.mask,
-                                                       static_cast<uint32_t>(fx.joint), kEffectLine, self}, {0u});
+                                                       ground, kEffectLine, self}, {0u});
         if (eff == 0) {
             eff = CallStack(ctx, kSpawnAttached, {mgr, group, static_cast<uint32_t>(fx.row), parent, fx.mask,
-                                                  static_cast<uint32_t>(fx.joint), kEffectLine, 0u}, {0u});
+                                                  ground, kEffectLine, 0u}, {0u});
         }
         // the attached spawn always writes joint -1 (0x800C87A4 -> +0x24, beside the parent at +0x20)
         if (eff != 0 && fx.onJoint >= 0 && Memory::Contains(eff + 0x24u, 4u)) {
@@ -11448,10 +12836,12 @@ uint32_t SpawnEffect(CpuContext* ctx, const RosterObject& ro, const MoveEffect& 
     WriteF32(scratch + 8u, (anchored ? ro.anchorPos[2] : GuestF32(self + 0x38u)) + rz);
     WriteF32(scratch + 12u, 1.0f);
     uint32_t rot = self + 0x40u;
-    if (anchored || fx.hasRotate) {
+    if (anchored || fx.hasRotate || fx.hasTurn) {
         // the base rotation times the record's YawPitchRoll (z, then x, then y; degrees), as the after-images
         float l[4] = {0.0f, 0.0f, 0.0f, 1.0f};
-        if (fx.hasRotate) {
+        if (fx.hasTurn) {
+            std::copy(std::begin(fx.turn), std::end(fx.turn), l);
+        } else if (fx.hasRotate) {
             RotateQuat(fx.rotate, l);
         }
         WriteF32(scratch + 0x10u, qw * l[0] + qx * l[3] + qy * l[2] - qz * l[1]);
@@ -11468,11 +12858,12 @@ uint32_t SpawnEffect(CpuContext* ctx, const RosterObject& ro, const MoveEffect& 
             rot = scratch + 0x10u;
         }
     }
+    const uint32_t ground = GroundLook(ctx, ro);
     uint32_t eff = CallStack(ctx, kSpawnWorld, {mgr, group, static_cast<uint32_t>(fx.row), rot, scratch,
-                                                fx.mask, 0xFFFFFFFFu, kEffectLine}, {self, 0u});
+                                                fx.mask, ground, kEffectLine}, {self, 0u});
     if (eff == 0) {  // the owner's effect budget (see above): without an owner
         eff = CallStack(ctx, kSpawnWorld, {mgr, group, static_cast<uint32_t>(fx.row), rot, scratch, fx.mask,
-                                           0xFFFFFFFFu, kEffectLine}, {0u, 0u});
+                                           ground, kEffectLine}, {0u, 0u});
     }
     if (eff != 0 && fx.scale > 0.0f && Memory::Contains(eff + 0x50u, 12u)) {
         for (uint32_t i = 0; i < 3; ++i) WriteF32(eff + 0x50u + 4u * i, fx.scale);
@@ -11513,7 +12904,7 @@ void SetEffectClock(uint32_t eff, float value) {
 float ClockValue(const RosterObject& ro, RosterObject::ClockedEffect& c) {
     if (c.kind == 1) return c.value;
     if (c.kind == 5) return ro.speedClock;
-    const Moveset::Hero& h = g_chars[ro.character].moves.hero;
+    const Moveset::Hero& h = Moves(ro).hero;
     if (c.kind == 2) {
         const float full = std::max(ro.shieldFull, 1.0f), half = 0.5f * full, tenth = 0.1f * full, left = ro.shieldLeft;
         if (c.hero || left <= tenth) return 100.0f;
@@ -11535,7 +12926,7 @@ float ClockValue(const RosterObject& ro, RosterObject::ClockedEffect& c) {
     return ro.heroTime > 400.0f ? 0.0f : std::clamp(400.0f - ro.heroTime, 0.0f, 100.0f);
 }
 void ClockEffect(RosterObject& ro, const MoveEffect& fx, uint32_t eff) {
-    if (eff == 0 || fx.clock == 0) return;
+    if (eff == 0 || fx.clock == 0 || !CanFinish(eff)) return;
     for (auto& c : ro.clocked) {
         if (c.eff != 0 && c.eff != eff) continue;
         c = {eff, fx.clock, fx.clockValue, HeroVersion(ro, ActionNow(ro)), false};
@@ -11543,12 +12934,13 @@ void ClockEffect(RosterObject& ro, const MoveEffect& fx, uint32_t eff) {
         SetEffectClock(eff, c.value);
         return;
     }
+    TableFull(ro, "8 effects with a clock: this one runs by itself");
 }
 void ClockFrame(RosterObject& ro) {
     static const bool s_log = EnvOn("BASARA_ROSTER_STATES");
     for (auto& c : ro.clocked) {
         if (c.eff == 0) continue;
-        if (!EffectAlive(c.eff)) {
+        if (!EffectAlive(c.eff) || !CanFinish(c.eff)) {  // (in a 2D effect the clock's two words are its list of elements and a count)
             c = {};
             continue;
         }
@@ -11576,12 +12968,16 @@ void WriteSpin(const RosterObject::SpinEffect& s) {
 }
 void StartSpin(RosterObject& ro, const MoveEffect& fx, uint32_t eff) {
     if (!Memory::Contains(eff + 0x40u, 16u)) return;
-    RosterObject::SpinEffect* s = &ro.spins[0];
+    RosterObject::SpinEffect* s = nullptr;
     for (auto& r : ro.spins) {
         if (r.eff == 0 || r.eff == eff) {
             s = &r;
             break;
         }
+    }
+    if (s == nullptr) {
+        TableFull(ro, "4 effects with spin: the first one stands still from here on");
+        s = &ro.spins[0];
     }
     *s = {};
     s->eff = eff;
@@ -11676,22 +13072,23 @@ uint32_t SpawnOwnedEffect(CpuContext* ctx, RosterObject& ro, const MoveEffect& s
     ClockEffect(ro, fx, eff);
     if (eff != 0 && (fx.spin != 0.0f || fx.spinMax != 0.0f || !fx.spinStop.empty() || fx.spinFromStop)) StartSpin(ro, fx, eff);
     if (eff != 0 && fx.until != 0) {
+        bool kept = false;
         for (auto& b : ro.bound) {
             if (b.eff != 0) continue;
             b = {eff, fx.until, ro.phase, Guest8(ro.actor + kStateByte), fx.hard, &src};
+            kept = true;
             break;
         }
+        if (!kept) TableFull(ro, "32 effects with until: this one doesn't end with its phase or state");
     }
     if (eff == 0 && HumanPlayer(ro)) {
         const Character& c = g_chars[ro.character];
         LogSpawnFailure(ctx, ro, src, src.eco == 2 && c.collection2 >= 0 ? c.collection2 : c.collection);
     } else if (eff != 0 && src.life > 0) {
-        for (auto& t : ro.timed) {
-            if (t.eff != 0) continue;
-            t.eff = eff;
-            t.left = static_cast<float>(src.life);
-            t.onShell = src.endOnShell;
-            break;
+        if (auto* t = FreeTimed(ro)) {
+            t->eff = eff;
+            t->left = static_cast<float>(src.life);
+            t->onShell = src.endOnShell;
         }
     }
     return eff;
@@ -11716,7 +13113,7 @@ void PhaseEffects(CpuContext* ctx, RosterObject& ro, const MovePhase& ph) {
             }
         }
     }
-    for (size_t k = 0; k < ph.effects.size() && k < 32; ++k) {
+    for (size_t k = 0; k < ph.effects.size() && k < kPhaseLooks; ++k) {
         if ((ro.phaseFired >> k) & 1u || frame < ph.effects[k].frame) continue;
         ro.phaseFired |= 1u << k;
         if (!GateOpen(ro, RowNow(ro), ph.effects[k].gate)) continue;  // struct Gate (e.g. Katsuie's looks by 切層)
@@ -11778,7 +13175,10 @@ void StartScreen(RosterObject& ro, const MoveScreen& sc, float hold) {
         }
         if (run == nullptr && !r.on) run = &r;
     }
-    if (run == nullptr) run = &ro.screens[0];
+    if (run == nullptr) {
+        TableFull(ro, "4 screen clips: the first one gives way");
+        run = &ro.screens[0];
+    }
     *run = {};
     run->on = true;
     run->clip = sc.clip;
@@ -12027,6 +13427,7 @@ struct TrackedShell {
     uint32_t owner = 0;
 };
 TrackedShell g_trackedShells[96];
+void DragHit(const RosterObject& ro, uint32_t shell, uint32_t victim);  // utage_roster_shell.inc
 bool g_shellTrampoline = false;
 
 void ShellHit(CpuContext* ctx) {
@@ -12054,6 +13455,7 @@ void ShellHit(CpuContext* ctx) {
                 }
             }
             if (victim != 0) CatchHit(*o, victim, 2);
+            if (victim != 0 && !t.explosion) DragHit(*o, self, victim);
         }
         if (t.mark) {  // NH-A6: the victim waits for the owner's next update (MarksFrame)
             const uint32_t lr = static_cast<uint32_t>(ctx->lr);
@@ -12173,7 +13575,7 @@ uint32_t SpawnShell(CpuContext* ctx, RosterObject& ro, int row, float life, cons
         const int group = effEco == 2 && c.collection2 >= 0 ? c.collection2 : c.collection >= 0 ? c.collection : 10 + c.base;
         const uint32_t emgr = Guest32(kEffectManagerPtr);
         const uint32_t eff = emgr != 0 ? CallStack(ctx, kSpawnAttached, {emgr, static_cast<uint32_t>(group), static_cast<uint32_t>(effRow),
-                                                                       s, effMask, 0xFFFFFFFFu, kEffectLine, self}, {0u})
+                                                                       s, effMask, GroundLook(ctx, ro), kEffectLine, self}, {0u})
                                        : 0u;
         if (eff != 0) {
             Memory::Write32(s + 0x8CCu, eff);  // the shell's kill kills it, its refcheck clears the handle
@@ -12213,6 +13615,11 @@ void ShellPitch(uint32_t s, float deg) {
     WriteF32(s + 0x4Cu, q[3] * c - q[0] * sn);
 }
 
+// A live shell's attack replaced by another row of the owner's table, as the game's own staged shells do (0x8035A35C:
+// all its attacks ended, 0x801A1E9C, then the row's registered, 0x801A2188): a new attack, so it may hit again.
+constexpr uint32_t kAttackEndAll = 0x801A1E9Cu, kAttackStart = 0x801A2188u;
+#include "utage_roster_shell.inc"
+
 // B3: where one shell of a spec goes (see MoveShell::Pattern): its yaw and offset added to the spec's, or a world point
 // and velocity (a rain drop: its look points down), and its own life.
 struct ShellAim {
@@ -12222,8 +13629,16 @@ struct ShellAim {
     float pos[3] = {0.0f, 0.0f, 0.0f}, vel[3] = {0.0f, 0.0f, 0.0f};
     float life = -1.0f;
     float floor = -1.0e9f;  // a rain drop: the ground height
+    bool place = false;     // MoveShell::More from_mark: beside the point `pos` instead of beside him
 };
 
+float WallBefore(CpuContext* ctx, const float from[3], const float way[3], float reach, float below);  // MoveShell::wallStop (below)
+// MoveShell::onTowers. The shell's constructor clears +0x844, everything after it changes other bits only. In a room with an app that
+// doesn't know the word the old rule stays for both.
+constexpr uint32_t kShellFlags = 0x844u, kShellFromAnySide = 0x10000u;
+void CountOnTowers(uint32_t s, const MoveShell& sh) {
+    if (s != 0 && sh.onTowers && NetplayCompat::CourseMayDiffer()) Memory::Write32(s + kShellFlags, Guest32(s + kShellFlags) | kShellFromAnySide);
+}
 uint32_t FireShellAt(CpuContext* ctx, RosterObject& ro, const MoveShell& sh, const ShellAim& aim) {
     const uint32_t self = ro.actor;
     if (!GateOpen(ro, RowNow(ro), sh.gate)) return 0;  // struct Gate: stage (NH-A6), mode (Hanbei's 分身), 切層 levels ...
@@ -12248,7 +13663,28 @@ uint32_t FireShellAt(CpuContext* ctx, RosterObject& ro, const MoveShell& sh, con
     const bool patterned = aim.yaw != 0.0f || aim.add[0] != 0.0f || aim.add[1] != 0.0f || aim.add[2] != 0.0f;
     turn(base, local);
     rotate(local, off);
-    for (int i = 0; i < 3; ++i) pos[i] = aim.world ? aim.pos[i] : GuestF32(self + 0x30u + 4u * static_cast<uint32_t>(i)) + off[i];
+    for (int i = 0; i < 3; ++i) {
+        pos[i] = aim.world ? aim.pos[i] : aim.place ? aim.pos[i] + off[i] : GuestF32(self + 0x30u + 4u * static_cast<uint32_t>(i)) + off[i];
+    }
+    if (sh.wallStop > 0.0f && !aim.world && !aim.place && NetplayCompat::CourseMayDiffer()) {
+        // he stands nearer to a wall than its place before him: it begins on his side of it (what B4S does then is not known)
+        const float from[3] = {GuestF32(self + 0x30u), pos[1], GuestF32(self + 0x38u)}, way[3] = {pos[0] - from[0], 0.0f, pos[2] - from[2]};
+        const float length = std::sqrt(way[0] * way[0] + way[2] * way[2]);
+        const float wall = WallBefore(ctx, from, way, length + sh.wallStop, 0.7f * sh.wallStop);
+        if (wall >= 0.0f) {
+            const float k = std::clamp((wall - sh.wallStop) / length, 0.0f, 1.0f);
+            pos[0] = from[0] + way[0] * k;
+            pos[2] = from[2] + way[2] * k;
+            RT_LOGF(RT_TAG_MOD, "roster: %s %s shell row %d: a wall %.0f cm before him, it begins at %.0f instead of %.0f\n",
+                    g_chars[ro.character].key.c_str(), Stamp().c_str(), sh.row, wall, length * k, length);
+        }
+    }
+    const MoveShell::More* more = aim.world ? nullptr : MoreOf(sh);  // (a rain drop has its own way down)
+    float floor = aim.floor;
+    if (more != nullptr && more->drop > 0.0f && !DropFloor(ctx, ro, pos, floor)) {
+        RT_LOGF(RT_TAG_MOD, "roster: %s %s shell row %d not dropped: a wall before it\n", g_chars[ro.character].key.c_str(), Stamp().c_str(), sh.row);
+        return 0;
+    }
     // effect_life: the look on its own in the world at the same point (it outlives the shell), ended after its life if
     // still live
     uint32_t look = 0;
@@ -12259,7 +13695,7 @@ uint32_t FireShellAt(CpuContext* ctx, RosterObject& ro, const MoveShell& sh, con
         fx.mask = sh.effectMask;
         fx.eco = sh.effectEco;
         fx.world = true;
-        if (aim.world) {  // the world point in the actor's frame (the inverse rotation of pos - his position)
+        if (aim.world || aim.place) {  // the world point in the actor's frame (the inverse rotation of pos - his position)
             const float d[3] = {pos[0] - GuestF32(self + 0x30u), pos[1] - GuestF32(self + 0x34u), pos[2] - GuestF32(self + 0x38u)};
             const float tx = 2.0f * (-qy * d[2] + qz * d[1]), ty = 2.0f * (-qz * d[0] + qx * d[2]), tz = 2.0f * (-qx * d[1] + qy * d[0]);
             fx.offset[0] = d[0] + qw * tx + (-qy * tz + qz * ty);
@@ -12269,12 +13705,14 @@ uint32_t FireShellAt(CpuContext* ctx, RosterObject& ro, const MoveShell& sh, con
             for (int i = 0; i < 3; ++i) fx.offset[i] = patterned ? local[i] : sh.offset[i];
         }
         fx.life = sh.effectLife > 0 ? sh.effectLife : 60;
+        if (more != nullptr && more->turnLook) {
+            fx.rotate[1] = sh.yaw + aim.yaw;
+            fx.hasRotate = fx.rotate[1] != 0.0f;
+        }
         look = SpawnEffect(ctx, ro, fx);
-        for (auto& t : ro.timed) {
-            if (look == 0 || t.eff != 0) continue;
-            t.eff = look;
-            t.left = static_cast<float>(fx.life);
-            break;
+        if (auto* t = look != 0 ? FreeTimed(ro) : nullptr) {
+            t->eff = look;
+            t->left = static_cast<float>(fx.life);
         }
     }
     if (lookOnly) {
@@ -12293,12 +13731,14 @@ uint32_t FireShellAt(CpuContext* ctx, RosterObject& ro, const MoveShell& sh, con
     const int row2 = hero && sh.heroRow >= 0 ? sh.heroRow2 : sh.row2;
     const float speed = hero && sh.heroSpeed >= 0.0f ? sh.heroSpeed : sh.speed;
     const uint32_t s = SpawnShell(ctx, ro, row, -1.0f, pos, attached, sh.effectMask, sh.effectEco, false, row2);
+    CountOnTowers(s, sh);
     if (s != 0 && aim.world) {  // a drop: its +Z (and its look) straight down = 90 degrees about the world X axis
         WriteF32(s + 0x40u, 0.70710678f);
         WriteF32(s + 0x44u, 0.0f);
         WriteF32(s + 0x48u, 0.0f);
         WriteF32(s + 0x4Cu, 0.70710678f);
     }
+    if (s != 0 && more != nullptr && more->turnLook) ShellYaw(s, sh.yaw + aim.yaw);
     if (s != 0 && sh.pitch != 0.0f) ShellPitch(s, sh.pitch);
     if (s != 0) ShellLookScale(s, sh.effectScale);
     if (sh.se >= 0) RosterSe(ctx, ro, sh.se, "shell");
@@ -12330,8 +13770,14 @@ uint32_t FireShellAt(CpuContext* ctx, RosterObject& ro, const MoveShell& sh, con
         if (aim.world) {
             for (int i = 0; i < 3; ++i) l.vel[i] = aim.vel[i];
         }
+        if (more != nullptr && more->drop != 0.0f) {
+            l.vel[0] = l.vel[2] = 0.0f;
+            l.vel[1] = -more->drop;
+        }
+        if (more != nullptr && !more->path.empty()) std::copy(std::begin(pos), std::end(pos), l.vel);  // where its path begins (PathPlace)
         l.life = aim.life;
-        l.floor = aim.floor;
+        l.floor = floor;
+        if (more != nullptr && !more->drag.empty()) DragForget(ro, s);  // his address may have been another shell's
         l.shell = s;
         l.t = 0.0f;
         l.spec = &sh;
@@ -12450,8 +13896,24 @@ void EmittersFrame(CpuContext* ctx, RosterObject& ro) {
 
 void FireShell(CpuContext* ctx, RosterObject& ro, const MoveShell& sh) {
     const MoveShell::Pattern& p = sh.pattern;
+    const MoveShell::More* more = MoreOf(sh);
+    if (more != nullptr && more->markClear) {
+        for (ShellPlace* q : PlacesOf(ro, more->markEnd)) DropPlace(ctx, ro, *q);
+    }
     if (p.kind == 4 || p.kind == 5) {
         StartEmitter(ctx, ro, sh);
+        return;
+    }
+    if (more != nullptr && more->fromMark > 0) {
+        const auto places = PlacesOf(ro, more->fromMark);
+        for (size_t k = 0; k < places.size(); ++k) {
+            if (more->markIndex >= 0 && more->markIndex != static_cast<int>(k)) continue;
+            ShellAim a;
+            a.place = true;
+            std::copy(std::begin(places[k]->pos), std::end(places[k]->pos), a.pos);
+            DropPlace(ctx, ro, *places[k]);
+            FireShellAt(ctx, ro, sh, a);
+        }
         return;
     }
     const int n = p.kind == 0 ? 1 : std::max(1, p.count);
@@ -12493,12 +13955,182 @@ void TurnWay(CameraTurn& t, float over) {
     t.over = over;
 }
 
+// Walls and a turned view. The game keeps its camera out of walls at its own heading and target (0x804CF4A4: rays from the target to
+// the eye, the eye 10 before the first wall); a cue's view around a shifted target was never asked for one, and stood in the
+// stones and behind the posts of a gate (a player's video, 2026-12-26). So the way from the character to the turned eye is
+// asked for with the game's own question (0x8006B368, the same kinds of walls as its camera), beside him and beside the middle of
+// the picture too, and the eye comes nearer along that way until it is free. Only the picture's eye and target are changed: the
+// camera's own fields stay the game's. Nothing in the way: the view is the cue's, bit for bit.
+// Not in a co-op session with a 1.0.9 (CourseMayDiffer): the view's matrix lies in the game's memory, which the devices compare.
+// BASARA_ROSTER_CAM_WALL=0: off.
+constexpr uint32_t kRayResult = 0x80099DE0u, kRayResultEnd = 0x8002C3ECu, kRay = 0x8006B368u;
+constexpr uint32_t kCameraWalls = 0x404000u;   // the kinds of walls the game's camera asks for
+// BASARA_ROSTER_CAM_MASK=hex: other kinds, to look for what stands in a picture without being one of those (a gate's planks).
+uint32_t CameraWalls() {
+    static const uint32_t s_mask = [] {
+        const char* e = std::getenv("BASARA_ROSTER_CAM_MASK");
+        const uint32_t m = e != nullptr ? static_cast<uint32_t>(std::strtoul(e, nullptr, 16)) : 0u;
+        return m != 0 ? m : kCameraWalls;
+    }();
+    return s_mask;
+}
+constexpr float kWallGap = 10.0f;              // the game's: the eye this far before a wall
+constexpr float kWallSide = 30.0f;             // rays beside the eye: about what the picture's edge needs at the near plane
+// Never nearer to him than this: he is whole in the picture there, and what is lost is an edge that looks through the stone. (Nearer,
+// 100, half the picture was hips and half stone, worse than the hole.) A cue that is nearer itself comes no nearer.
+constexpr float kWallNearest = 250.0f;
+constexpr float kWallIn = 3.0f, kWallOut = 8.0f;  // frames until half of the way in / out again is done
+constexpr float kWallHold = 12.0f;  // frames without a wall until the shift grows again (at a wall's edge the answer changed with every frame)
+struct CameraWall {  // one per turned view; not in a save state (a loaded one starts at the full way)
+    float share = 1.0f;  // of the way from him to the eye, as drawn
+    float shift = 1.0f;  // of the way from the game's own target to the cue's, as drawn
+    float held = 1.0f, open = 0.0f;  // the smallest shift of late, and for how many frames a larger one would do
+    bool told = false;
+} g_walls[2];
+// 2^(-frames / half), from + and * alone (as CueDir: the same bits on every device).
+float Halved(float frames, float half) {
+    const float y = std::clamp(frames / half, 0.0f, 16.0f) * (0.69314718f / 64.0f);
+    float v = 1.0f - y * (1.0f - y * (0.5f - y * (1.0f / 6.0f)));
+    for (int i = 0; i < 6; ++i) v *= v;
+    return v;
+}
+struct Point {
+    float x, y, z;
+};
+// The share of the way from -> to that is free of walls, 1 = all of it. Nothing at the very beginning counts: he stands against
+// that wall himself, and no place on this way would be better.
+// `faces`: 1 = the wall that was hit faces the ray's beginning, -1 = away from it, 0 = none was hit.
+float FreeShare(CpuContext* ctx, const Point& from, const Point& to, int* faces = nullptr, uint32_t mask = CameraWalls(), float* raw = nullptr) {
+    if (raw != nullptr) *raw = -1.0f;
+    if (faces != nullptr) *faces = 0;
+    const float dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z, length = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (!(length > 1.0f) || !std::isfinite(length)) return 1.0f;
+    const float ux = dx / length, uy = dy / length, uz = dz / length;
+    StackBytes room(ctx, 0xE0u);  // two vectors, then the game's result object (0xB0 bytes in its own frames)
+    if (room.at == 0) return 1.0f;
+    const float a[4] = {from.x, from.y, from.z, 0.0f}, b[4] = {to.x + ux * kWallGap, to.y + uy * kWallGap, to.z + uz * kWallGap, 0.0f};
+    for (uint32_t i = 0; i < 4; ++i) {
+        WriteF32(room.at + 4u * i, a[i]);
+        WriteF32(room.at + 0x10u + 4u * i, b[i]);
+    }
+    const uint32_t result = room.at + 0x20u;
+    Call(room.ctx, kRayResult, {result});
+    float share = 1.0f;
+    if (Call(room.ctx, kRay, {result, room.at, room.at + 0x10u, mask}) != 0) {
+        const float hx = GuestF32(result + 0x80u) - from.x, hy = GuestF32(result + 0x84u) - from.y, hz = GuestF32(result + 0x88u) - from.z;
+        const float along = hx * ux + hy * uy + hz * uz;
+        const float against = GuestF32(result + 0x70u) * ux + GuestF32(result + 0x74u) * uy + GuestF32(result + 0x78u) * uz;
+        const float into = std::fabs(against);
+        if (faces != nullptr) *faces = against <= 0.0f ? 1 : -1;
+        if (raw != nullptr) *raw = along;
+        const float free = (along - kWallGap / std::max(into, 0.35f)) / length;
+        if (std::isfinite(free) && along > 20.0f) share = std::clamp(free, 0.0f, 1.0f);
+    }
+    Call(room.ctx, kRayResultEnd, {result, 0xFFFFFFFFu});
+    return share;
+}
+// MoveShell::wallStop: the distance (cm) from `from` along `way` to the first wall within `reach`, -1 = none. Asked at its own height and
+// `below` that, so that a fence counts too. The walls are those that stop the player (0x804C15F0 asks 0x151500 for him: 0x1500 are the
+// floors): what he can walk through doesn't stop it. (The game's own shots ask for 0x2A0000.) BASARA_ROSTER_STAGE_MASK=hex: others, for tests.
+constexpr uint32_t kPlayerWalls = 0x150000u;
+float WallBefore(CpuContext* ctx, const float from[3], const float way[3], float reach, float below) {
+    static const uint32_t s_mask = [] {
+        const char* e = std::getenv("BASARA_ROSTER_STAGE_MASK");
+        const uint32_t m = e != nullptr ? static_cast<uint32_t>(std::strtoul(e, nullptr, 16)) : 0u;
+        return m != 0 ? m : kPlayerWalls;
+    }();
+    const float length = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+    if (!(length > 0.001f) || !std::isfinite(length) || !(reach > kWallGap + 1.0f)) return -1.0f;
+    const float k = (reach - kWallGap) / length;  // (FreeShare looks kWallGap further)
+    float nearest = -1.0f;
+    for (const float down : {0.0f, below}) {
+        const Point a = {from[0], from[1] - down, from[2]}, b = {a.x + way[0] * k, a.y + way[1] * k, a.z + way[2] * k};
+        float at = -1.0f;
+        FreeShare(ctx, a, b, nullptr, s_mask, &at);
+        if (at >= 0.0f && at <= reach && (nearest < 0.0f || at < nearest)) nearest = at;
+    }
+    return nearest;
+}
+// BASARA_ROSTER_CAM_LOG=1: what each kind of wall answers on the way from him to the eye, from the point looked at to the eye, and back
+// from the eye to both, as the distance of the first hit (- = none) and whether it faces the ray's beginning.
+void LogCameraRays(const Point& him, const Point& target, const Point& eye) {
+    std::string s;
+    for (const uint32_t mask : {0x404000u, 0x151500u, 0x2A2A00u, 0x3F00u, 0xFFFFFFFFu}) {
+        char kind[16];
+        std::snprintf(kind, sizeof kind, " | %X:", mask);
+        s += kind;
+        const Point* const ways[4][2] = {{&him, &eye}, {&target, &eye}, {&eye, &him}, {&eye, &target}};
+        for (const auto& way : ways) {
+            int faces = 0;
+            float at = -1.0f;
+            FreeShare(nullptr, *way[0], *way[1], &faces, mask, &at);
+            char b[32];
+            if (faces == 0) std::snprintf(b, sizeof b, " -");
+            else std::snprintf(b, sizeof b, " %.0f%s", at, faces > 0 ? "f" : "b");
+            s += b;
+        }
+    }
+    RT_LOGF(RT_TAG_MOD, "roster: %s camera rays, him %.0f %.0f %.0f, looks at %.0f %.0f %.0f, eye %.0f %.0f %.0f; him>eye point>eye eye>him eye>point%s\n",
+            Stamp().c_str(), him.x, him.y, him.z, target.x, target.y, target.z, eye.x, eye.y, eye.z, s.c_str());
+}
+// How much of the way from him to this eye is free (`length`: of it all). `all`: the rays beside it too. g_wallRays: what each ray said,
+// for the log.
+struct WallRays {
+    float middle, side, target, back;
+    int faces;
+} g_wallRays{};
+float WallShare(CpuContext* ctx, uint32_t actor, const Point& eye, const Point& target, bool all, float& length) {
+    const float foot = GuestF32(actor + 0x34u);
+    const Point him = {GuestF32(actor + 0x30u), std::clamp(target.y, foot + 60.0f, foot + 170.0f), GuestF32(actor + 0x38u)};
+    const float dx = eye.x - him.x, dy = eye.y - him.y, dz = eye.z - him.z;
+    length = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (!(length > 1.0f) || !std::isfinite(length)) return 1.0f;
+    const float ex = target.x - eye.x, ez = target.z - eye.z, flat = std::sqrt(ex * ex + ez * ez);
+    const float sx = flat > 1.0f ? ez / flat * kWallSide : 0.0f, sz = flat > 1.0f ? -ex / flat * kWallSide : 0.0f;
+    float share = 1.0f;
+    if (all) g_wallRays = {1.0f, 1.0f, 1.0f, 1.0f, 0};
+    // the middle of the picture may be beside him: what stands between it and the eye hides as much. But only what is nearer to the
+    // eye than to that point: a post beside it belongs to the picture. And not when a wall parts the two.
+    const float tx = target.x - him.x, tz = target.z - him.z;
+    const bool beside = tx * tx + tz * tz > 900.0f && FreeShare(ctx, him, target) >= 1.0f;
+    for (int side = 0; side < (all ? 3 : 1); ++side) {
+        const float k = side == 0 ? 0.0f : side == 1 ? 1.0f : -1.0f;
+        const Point to = {eye.x + sx * k, eye.y, eye.z + sz * k};
+        const float way = FreeShare(ctx, him, to);
+        share = std::min(share, way);
+        if (all) (side == 0 ? g_wallRays.middle : g_wallRays.side) = side == 0 ? way : std::min(g_wallRays.side, way);
+        if (!beside) continue;
+        if (const float s = FreeShare(ctx, target, to); s > 0.5f) {
+            share = std::min(share, s);
+            if (all) g_wallRays.target = std::min(g_wallRays.target, s);
+        }
+    }
+    return share;
+}
+// Whether a wall stands between him and the eye at this share of the way (not only near it).
+bool WallBefore(CpuContext* ctx, uint32_t actor, const Point& eye, const Point& target, float share, float length) {
+    const float foot = GuestF32(actor + 0x34u);
+    const Point him = {GuestF32(actor + 0x30u), std::clamp(target.y, foot + 60.0f, foot + 170.0f), GuestF32(actor + 0x38u)};
+    const Point to = {him.x + (eye.x - him.x) * share, him.y + (eye.y - him.y) * share, him.z + (eye.z - him.z) * share};
+    float at = -1.0f;
+    FreeShare(ctx, him, to, nullptr, CameraWalls(), &at);
+    return at >= 0.0f && at < length * share - 1.0f;
+}
+
 // The follow camera (uPlCamera, mode 5): pitch +0x390, heading +0x394, eye +0x30, target +0x50; +0x3B4 = the player's camera
 // stick moved it in its last update (0x804CF9B0). A cue's heading goes into both the angle and the eye, so the game goes on
 // from there by itself, and the walk directions (its atan2 of target - eye) are the picture's.
 constexpr uint32_t kCameraMode = 0x140u, kCameraHeading = 0x394u, kCameraStickMoved = 0x3B4u, kCameraTaken = 0x4B7u;
+// The turned view's own sines and angles. The view's matrix, eye and target go into the game's memory, which co-op compares, and a
+// phone's libm changes between Android versions: so they come from the game's tables, as HandHeading's. Until 1.0.9 they came from
+// libm, and beside an app that goes on as 1.0.9 they must still.
+float CueAngle(float x, float z) { return NetplayCompat::CourseMayDiffer() ? GameAtan2(x, z) : std::atan2(x, z); }
+SinCos CueDir(float angle) {
+    if (NetplayCompat::CourseMayDiffer()) return GameSinCos(angle);
+    return {std::sin(angle), std::cos(angle)};
+}
 float CameraHeading(uint32_t cam) {  // for the picture only
-    return std::atan2(GuestF32(cam + 0x50u) - GuestF32(cam + 0x30u), GuestF32(cam + 0x58u) - GuestF32(cam + 0x38u));
+    return CueAngle(GuestF32(cam + 0x50u) - GuestF32(cam + 0x30u), GuestF32(cam + 0x58u) - GuestF32(cam + 0x38u));
 }
 void HandHeading(uint32_t cam, float heading) {
     if (Guest32(cam + kCameraMode) != 5u) return;
@@ -12529,6 +14161,7 @@ void AskTurn(uint32_t cam, uint32_t actor, const MoveCamera& c, bool turned, int
     if (t == nullptr) {
         t = !g_turns[0].on ? &g_turns[0] : &g_turns[1];
         *t = {};
+        g_walls[t - g_turns] = {};
         t->cam = cam;
         t->on = true;
         t->drawn = g_frameNo;
@@ -12545,7 +14178,27 @@ void AskTurn(uint32_t cam, uint32_t actor, const MoveCamera& c, bool turned, int
 // The phase's camera cue whose window holds the motion's frame (see MoveCamera), this frame.
 constexpr uint32_t kCameraOfSlot = 0x800ECF54u, kCameraPreset = 0x804CAB50u, kCameraValues = 0x804CAB18u;
 constexpr uint32_t kCameraFields[7] = {0x404u, 0x408u, 0x40Cu, 0x410u, 0x414u, 0x494u, 0x498u};
+// MovePhase::holdView: the heading of the first frame, until the phase is over or the player's stick has turned it.
+struct HeldView {
+    uint32_t cam = 0, actor = 0, frame = 0;
+    float heading = 0.0f;
+};
+HeldView g_heldViews[2];
+void HoldView(CpuContext* ctx, RosterObject& ro) {
+    const uint32_t mediator = Guest32(kMediatorPtr);
+    const uint32_t cam = mediator != 0 ? Call(ctx, kCameraOfSlot, {mediator, Guest32(ro.actor + 0x1140u)}) : 0u;
+    if (cam == 0 || !Memory::Contains(cam + 0x400u, 0xC0u)) return;
+    HeldView& v = g_heldViews[&ro == &g_rosterObjects[1] ? 1 : 0];
+    if (v.cam != cam || v.actor != ro.actor || g_frameNo - v.frame > 2u || Guest8(cam + kCameraStickMoved) != 0) {  // (the game's own table: this goes into its memory)
+        v.heading = GameAtan2(GuestF32(cam + 0x50u) - GuestF32(cam + 0x30u), GuestF32(cam + 0x58u) - GuestF32(cam + 0x38u));
+    }
+    v.cam = cam;
+    v.actor = ro.actor;
+    v.frame = g_frameNo;
+    HandHeading(cam, v.heading);
+}
 void PhaseCamera(CpuContext* ctx, RosterObject& ro, const MovePhase& ph) {
+    if (ph.holdView && HumanPlayer(ro) && NetplayCompat::CourseMayDiffer()) HoldView(ctx, ro);
     if (ph.cameras.empty() || !HumanPlayer(ro)) {  // a CPU's skill never moves a player's camera
         ro.cameraMark = -1;
         return;
@@ -12642,7 +14295,7 @@ void CameraAfter(CpuContext* ctx, RosterObject& ro) {
 void PhaseShells(CpuContext* ctx, RosterObject& ro, const MovePhase& ph) {
     if (ph.shells.empty()) return;
     const float frame = GuestF32(ro.actor + kMotionFrame);
-    for (size_t k = 0; k < ph.shells.size() && k < 16; ++k) {
+    for (size_t k = 0; k < ph.shells.size() && k < kPhaseShells; ++k) {
         const MoveShell& sh = ph.shells[k];
         if ((ro.shellFired >> k) & 1u || frame < sh.frame || sh.onPress) continue;
         ro.shellFired |= 1u << k;
@@ -12679,9 +14332,6 @@ void DirectZones(RosterObject& ro) {
         }
     }
 }
-// A live shell's attack replaced by another row of the owner's table, as the game's own staged shells do (0x8035A35C:
-// all its attacks ended, 0x801A1E9C, then the row's registered, 0x801A2188): a new attack, so it may hit again.
-constexpr uint32_t kAttackEndAll = 0x801A1E9Cu, kAttackStart = 0x801A2188u;
 void ShellSetRow(CpuContext* ctx, uint32_t s, int row) {
     const uint32_t atk = Guest32(s + kAttackObject);
     if (atk == 0 || row < 0) return;
@@ -12737,8 +14387,8 @@ bool ShellCarried(CpuContext* ctx, RosterObject& ro, RosterObject::LiveShell& l,
             Stamp().c_str(), s, event ? "release event" : "the action ended", c.speed, c.accel);
     return true;
 }
-// A look of its own at a world point (his rotation), ended after `life` frames. 0 = refused.
-uint32_t WorldLook(CpuContext* ctx, RosterObject& ro, int row, uint32_t mask, int eco, int life, const float* pos) {
+// A look of its own at a world point (his rotation, times `turn` when there is one), ended after `life` frames. 0 = refused.
+uint32_t WorldLook(CpuContext* ctx, RosterObject& ro, int row, uint32_t mask, int eco, int life, const float* pos, const float* turn) {
     const uint32_t self = ro.actor;
     const float qx = -GuestF32(self + 0x40u), qy = -GuestF32(self + 0x44u), qz = -GuestF32(self + 0x48u), qw = GuestF32(self + 0x4Cu);
     const float d[3] = {pos[0] - GuestF32(self + 0x30u), pos[1] - GuestF32(self + 0x34u), pos[2] - GuestF32(self + 0x38u)};
@@ -12752,12 +14402,14 @@ uint32_t WorldLook(CpuContext* ctx, RosterObject& ro, int row, uint32_t mask, in
     fx.offset[1] = d[1] + qw * ty + (qz * tx - qx * tz);
     fx.offset[2] = d[2] + qw * tz + (qx * ty - qy * tx);
     fx.life = life;
+    if (turn != nullptr) {
+        fx.hasTurn = true;
+        std::copy(turn, turn + 4, fx.turn);
+    }
     const uint32_t look = SpawnEffect(ctx, ro, fx);
-    for (auto& t : ro.timed) {
-        if (look == 0 || t.eff != 0) continue;
-        t.eff = look;
-        t.left = static_cast<float>(life);
-        break;
+    if (auto* t = look != 0 ? FreeTimed(ro) : nullptr) {
+        t->eff = look;
+        t->left = static_cast<float>(life);
     }
     return look;
 }
@@ -12783,13 +14435,35 @@ void ShellsFrame(CpuContext* ctx, RosterObject& ro) {
             continue;
         }
         if (ShellCarried(ctx, ro, l, dt)) continue;
+        const MoveShell::More* more = l.life < 0.0f ? MoreOf(*l.spec) : nullptr;  // (a rain drop has its own way down)
+        const bool onPath = more != nullptr && !more->path.empty();
+        const float before[3] = {GuestF32(s + 0x30u), GuestF32(s + 0x34u), GuestF32(s + 0x38u)};
         float pos[3];
-        for (int i = 0; i < 3; ++i) {
-            pos[i] = GuestF32(s + 0x30u + 4u * static_cast<uint32_t>(i)) + l.vel[i] * dt;
-            WriteF32(s + 0x30u + 4u * static_cast<uint32_t>(i), pos[i]);
+        for (int i = 0; i < 3; ++i) pos[i] = GuestF32(s + 0x30u + 4u * static_cast<uint32_t>(i));
+        const float step = std::sqrt(l.vel[0] * l.vel[0] + l.vel[1] * l.vel[1] + l.vel[2] * l.vel[2]) * dt;
+        const float wall = l.spec->wallStop > 0.0f && l.carry == 0 && !onPath && step > 0.0f && NetplayCompat::CourseMayDiffer()
+                               ? WallBefore(ctx, pos, l.vel, step + l.spec->wallStop, 0.7f * l.spec->wallStop)
+                               : -1.0f;
+        if (onPath) {
+            // PathPlace puts it (MoreStep): its `vel` is the place it was fired from
+        } else if (wall < 0.0f) {
+            for (int i = 0; i < 3; ++i) {
+                pos[i] += l.vel[i] * dt;
+                WriteF32(s + 0x30u + 4u * static_cast<uint32_t>(i), pos[i]);
+            }
+        } else {  // told once for each stay
+            static uint32_t s_told = 0, s_at = 0;
+            const bool again = s_told == s && g_frameNo - s_at <= 2u;
+            s_told = s;
+            s_at = g_frameNo;
+            if (!again) {
+                RT_LOGF(RT_TAG_MOD, "roster: %s %s shell %08X stays at %.0f %.0f %.0f after %.0f frames: a wall %.0f cm before it\n",
+                        g_chars[ro.character].key.c_str(), Stamp().c_str(), s, pos[0], pos[1], pos[2], l.t, wall);
+            }
         }
         l.t += dt;
-        if (pos[1] <= l.floor) {  // B3 rain: a drop that reached the ground stops there and explodes (a whole frame step
+        const bool over = more != nullptr && MoreStep(ctx, ro, l, *more, before, pos, dt);
+        if ((more == nullptr || more->drop <= 0.0f) && pos[1] <= l.floor) {  // B3 rain: a drop that reached the ground stops there and explodes (a whole frame step
             pos[1] = l.floor;      // of 320 cm left it 280 cm under the ground before: 0 hits in r4as)
             WriteF32(s + 0x34u, pos[1]);
             l.t = std::max(l.t, l.life);
@@ -12798,7 +14472,7 @@ void ShellsFrame(CpuContext* ctx, RosterObject& ro) {
         const bool thrown = l.carry == 2;  // MoveShell::Carry: its own slow-down, turn and end
         const float accel = thrown ? sh.carry.accel : sh.accel;
         bool stopped = false;
-        if (accel != 0.0f) {  // B4S shells that speed up (破邪・防壁's release: 55 + 3/f -> 1449 cm in 18 f, not 990)
+        if (accel != 0.0f && !onPath) {  // B4S shells that speed up (破邪・防壁's release: 55 + 3/f -> 1449 cm in 18 f, not 990)
             const float v = std::sqrt(l.vel[0] * l.vel[0] + l.vel[1] * l.vel[1] + l.vel[2] * l.vel[2]);
             if (v > 0.0f) {
                 const float k = std::max(0.0f, v + accel * dt) / v;
@@ -12809,13 +14483,13 @@ void ShellsFrame(CpuContext* ctx, RosterObject& ro) {
         if (thrown) {
             l.angle = std::fmod(l.angle + sh.carry.spin * dt, 360.0f);
             ShellRoll(s, l.q0, l.angle);
-        } else if (sh.spin[0] != 0.0f || sh.spin[1] != 0.0f) {  // B4S 0x73b0f6: angle += speed, speed += accel up to max
+        } else if (!onPath && (sh.spin[0] != 0.0f || sh.spin[1] != 0.0f)) {  // B4S 0x73b0f6: angle += speed, speed += accel up to max
             l.angle = std::fmod(l.angle + l.spinSpeed * dt, 360.0f);
             l.spinSpeed = std::min(l.spinSpeed + sh.spin[1] * dt, sh.spin[2] > 0.0f ? sh.spin[2] : 1.0e9f);
             ShellRoll(s, l.q0, l.angle);
         }
         const float life = l.life >= 0.0f ? l.life : l.hero && sh.heroLife >= 0.0f ? sh.heroLife : sh.life;
-        if (thrown ? !stopped && l.t < 300.0f : l.t < life) continue;
+        if (!over && (thrown ? !stopped && l.t < 300.0f : l.t < life)) continue;
         const int explodeRow = thrown ? sh.carry.explodeRow : l.hero && sh.heroExplodeRow >= 0 ? sh.heroExplodeRow : sh.explodeRow;
         const float explodeLife = thrown ? sh.carry.explodeLife : l.hero && sh.heroExplodeLife >= 0.0f ? sh.heroExplodeLife : sh.explodeLife;
         if (explodeRow >= 0) {
@@ -12834,8 +14508,9 @@ void ShellsFrame(CpuContext* ctx, RosterObject& ro) {
                                                    sh.carry.explodeEffectMask, sh.carry.explodeEffectEco, true)
                                       : SpawnShell(ctx, ro, explodeRow, explodeLife, pos, sh.explodeEffectRow,
                                                    sh.explodeEffectMask, sh.explodeEffectEco, true, sh.explodeRow2);
+            CountOnTowers(e, sh);
             if (e != 0 && !thrown) {
-                if (sh.pitch != 0.0f) {
+                if (sh.pitch != 0.0f || (more != nullptr && more->turnLook)) {
                     for (uint32_t i = 0; i < 16u; i += 4u) Memory::Write32(e + 0x40u + i, Guest32(s + 0x40u + i));
                 }
                 ShellLookScale(e, sh.explodeEffectScale);
@@ -12843,8 +14518,18 @@ void ShellsFrame(CpuContext* ctx, RosterObject& ro) {
             RT_LOGF(RT_TAG_MOD, "roster: %s %s shell %08X ends after %.0f frames: explosion row %d -> %08X (look %08X)\n",
                     g_chars[ro.character].key.c_str(), Stamp().c_str(), s, l.t, explodeRow, e, e != 0 ? Guest32(e + 0x8CCu) : 0u);
         }
+        if (more != nullptr && Landed(l, *more)) {  // its end look came at the landing; nobody took its place
+            for (ShellPlace* q : PlacesOf(ro, more->markEnd)) {
+                if (q->shell == s) DropPlace(ctx, ro, *q);
+            }
+            if (l.shell != 0) CallVt(ctx, s, 0x38u, {s});
+            l = {};
+            continue;
+        }
+        if (sh.endRow < 0 && more != nullptr && more->markEnd > 0) MarkPlace(ctx, ro, more->markEnd, pos, 0u, 0u);
         if (sh.endRow >= 0) {
-            const uint32_t e = WorldLook(ctx, ro, sh.endRow, sh.endMask, sh.endEco, sh.endLife, pos);
+            const uint32_t e = more != nullptr ? EndLookOf(ctx, ro, sh, s, pos) : WorldLook(ctx, ro, sh.endRow, sh.endMask, sh.endEco, sh.endLife, pos);
+            if (more != nullptr && more->markEnd > 0) MarkPlace(ctx, ro, more->markEnd, pos, e, 0u);
             RT_LOGF(RT_TAG_MOD, "roster: %s %s shell %08X: end look row %d mask %X -> %08X\n", g_chars[ro.character].key.c_str(),
                     Stamp().c_str(), s, sh.endRow, sh.endMask, e);
         }
@@ -12910,7 +14595,7 @@ void DropTarget(CpuContext* ctx, RosterObject& ro, const char* why) {
 void CatchHit(RosterObject& ro, uint32_t victim, int source) {
     if (ro.target != 0 || ro.phase < 0) return;
     const int state = static_cast<int>(Guest8(ro.actor + kStateByte));
-    const Moveset& m = g_chars[ro.character].moves;
+    const Moveset& m = Moves(ro);
     const auto it = m.states.find(state == 1 ? m.basaraAction : state - 150);
     if (it == m.states.end() || ro.phase >= static_cast<int>(it->second.phases.size())) return;
     const MovePhase& ph = it->second.phases[static_cast<size_t>(ro.phase)];
@@ -12991,7 +14676,8 @@ bool CounterFrame(CpuContext* ctx, RosterObject& ro, const MoveState& st, const 
 // The other player's character when only one player plays (B4S 0x18a2c0: slowed with him by a time stop; in split screen
 // it is not, unless it is an enemy of the line walk), 0 = none.
 uint32_t StopPartner(const RosterObject& ro) {
-    const uint32_t med = Guest32(kMediatorPtr), slot = Guest32(ro.actor + 0x1140u);
+    const uint32_t med = Guest32(kMediatorPtr);
+    const uint32_t slot = TagPlays(med) ? static_cast<uint32_t>(SlotOf(ro)) : Guest32(ro.actor + 0x1140u);  // (a Tag Mode pair has one pad)
     if (med == 0 || slot > 1u || TwoPlayers(med)) return 0;
     const uint32_t info = Guest32(med + 0x230u + 4u * (1u - slot));
     return info != 0 && Memory::Contains(info, 0x1C4u) ? Guest32(info + 0x1C0u) : 0u;
@@ -13000,7 +14686,7 @@ void SlowField(CpuContext* ctx, RosterObject& ro, const MovePhase* ph, float fra
     const uint32_t self = ro.actor;
     // a running [[time_stop]] wins over the phase's field: one list of slowed enemies, never two rates on top of each other
     const Moveset::TimeStop* stop = ro.stop.slowLeft > 0.0f && ro.stop.idx >= 0
-                                        ? &g_chars[ro.character].moves.timeStops[static_cast<size_t>(ro.stop.idx)]
+                                        ? &Moves(ro).timeStops[static_cast<size_t>(ro.stop.idx)]
                                         : nullptr;
     const bool on = stop != nullptr ||
                     (ph != nullptr && ph->slowFieldRate > 0.0f && frame >= ph->slowFieldFrom && frame <= ph->slowFieldTo);
@@ -13026,7 +14712,10 @@ void SlowField(CpuContext* ctx, RosterObject& ro, const MovePhase* ph, float fra
             int k = 0;
             while (k < ro.nSlowed && ro.slowed[k].actor != actor) ++k;
             if (k == ro.nSlowed) {
-                if (ro.nSlowed >= 48) continue;
+                if (ro.nSlowed >= 48) {
+                    TableFull(ro, "48 slowed enemies: this one keeps its speed");
+                    continue;
+                }
                 // the state's own B2 target with its own rate (hold / slow_target) keeps the rate it had before that
                 // (TargetFrame's saved one): the field must not save the hold rate and give it back at its end (b2k24:
                 // Katsuie zab01's held target, hold 0.05 + field 0.1 -> left at 0.05 after the release)
@@ -13383,7 +15072,7 @@ void RosterShake(CpuContext* ctx, const RosterObject& ro, float width, float fra
 
 // B1 [[bit_event]] (Moveset::BitEvent), after the update: each event on its bit's edge in the playing motion.
 void BitEventsFrame(CpuContext* ctx, RosterObject& ro) {
-    const Moveset& m = g_chars[ro.character].moves;
+    const Moveset& m = Moves(ro);
     const uint32_t self = ro.actor;
     const uint32_t now[2] = {Guest32(self + 0x410u), Guest32(self + 0x418u)};  // group 0 / group 2 of layer 0
     const uint8_t state = Guest8(self + kStateByte);
@@ -13434,7 +15123,7 @@ void BitEventsFrame(CpuContext* ctx, RosterObject& ro) {
 // generic state the links name, the held rate of speed_while_held and the first open transition (changeAction to
 // 150 + action, at `phase` through RosterObject::entryPhase).
 void StateLinkFrame(CpuContext* ctx, RosterObject& ro) {
-    const Moveset& m = g_chars[ro.character].moves;
+    const Moveset& m = Moves(ro);
     if (m.stateLinks.empty()) return;
     const uint32_t self = ro.actor;
     const int state = static_cast<int>(Guest8(self + kStateByte));
@@ -13464,20 +15153,12 @@ void StateLinkFrame(CpuContext* ctx, RosterObject& ro) {
             open = InputHit(ctx, ro, on) && (!on.sinceStart || (ro.linkHeldRun & on.bits) == on.bits) &&
                    HeldLongEnough(ro, on);  // was read from the file but not asked for: a mash in a dodge fired the hold attack
         }
-        if (!open || !GateOpen(ro, -1, on.gate) || SkillLevel(ro, sl.needsRow) < 1) continue;
+        if (on.stick && (Guest32(self + kCmdBits) & 0xFu) == 0 && NetplayCompat::CourseMayDiffer()) continue;
+        if (!open || !GateOpen(ro, -1, on.gate) || !LinkLearnt(ro, sl)) continue;
         RT_LOGF(RT_TAG_MOD, "roster: %s %s state link: state %d motion %u#%u frame %.1f (%s) -> action %d phase %d\n",
                 g_chars[ro.character].key.c_str(), Stamp().c_str(), state, layer >> 8, layer & 0xFFu, frame, on.when.c_str(),
                 on.gotoAction, on.gotoPhase);
-        if (on.pack) {  // an air form is not the first entry of its row
-            int from = on.gotoAction;
-            for (const MoveRow& r : m.rows) {
-                if (r.row == sl.needsRow && !r.entries.empty()) from = r.entries[0][0];
-            }
-            PackForAction(ro, from);
-        }
-        ro.entryAction = on.gotoPhase >= 0 ? on.gotoAction : -1;
-        ro.entryPhase = on.gotoPhase;
-        CallVt(ctx, self, kVtChangeAction, {self, 150u + static_cast<uint32_t>(on.gotoAction)});
+        StartLink(ctx, ro, sl);
         return;
     }
 }
@@ -13485,6 +15166,7 @@ void StateLinkFrame(CpuContext* ctx, RosterObject& ro) {
 // ScreenFilter: uBasaraColorCorrectFilter (0x40 bytes, constructor 0x80151AB4, setup(shader, level, filter) 0x80151C40), on
 // the draw line 0x3C as the game's own uses of it (0x802EB99C, 0x802F2070, 0x8030D8E4); +8 = the views it is drawn on,
 // +0x20 pass, +0x28 colour, +0x2C blend mode; vt+0x38 ends it. `alive` = still on its line (the game may have freed it).
+constexpr uint32_t kFlatFilterCtor = 0x807CEEB8u, kFlatFilterVtable = 0x808E5140u;  // ScreenFilter::flat
 constexpr uint32_t kFilterCtor = 0x80151AB4u, kFilterSetup = 0x80151C40u, kFilterVtable = 0x8087A1E0u, kUnitAdd = 0x807454B0u,
                    kFilterLine = 0x3Cu;
 bool FilterAlive(uint32_t obj) {
@@ -13492,7 +15174,7 @@ bool FilterAlive(uint32_t obj) {
     if (units == 0 || obj == 0) return false;
     uint32_t u = Guest32(units + 0x18u * kFilterLine + 0x2Cu);
     for (int i = 0; u != 0 && i < 256; ++i, u = Guest32(u + 0xCu)) {
-        if (u == obj) return Guest32(u) == kFilterVtable;
+        if (u == obj) return Guest32(u) == kFilterVtable || Guest32(u) == kFlatFilterVtable;
         if (!Memory::Contains(u, 0x40u)) return false;
     }
     return false;
@@ -13510,11 +15192,12 @@ void FilterStart(CpuContext* ctx, RosterObject& ro, const ScreenFilter& f, const
     if (alloc == 0 || units == 0) return;
     const uint32_t obj = CallVt(ctx, alloc, 0x1Cu, {alloc, 0x40u, 0x10u});
     if (obj == 0) return;
-    Call(ctx, kFilterCtor, {obj});
+    const bool flat = f.flat && NetplayCompat::CourseMayDiffer();  // another class of the game's filters: one colour over all
+    Call(ctx, flat ? kFlatFilterCtor : kFilterCtor, {obj});
     // format 5: brightness with full alpha (GX_TF_IA8), so a grey picture can fade (blend 1, the colour's alpha). The game's
     // table of five (0x80862C58) has no such entry; its index is only tested upward, and -794 reads a 4 = IA8 in the rodata.
     const uint32_t format = f.format == 5 ? static_cast<uint32_t>(-794) : static_cast<uint32_t>(f.format);
-    Call(ctx, kFilterSetup, {obj, static_cast<uint32_t>(f.shader), static_cast<uint32_t>(f.level), format});
+    if (!flat) Call(ctx, kFilterSetup, {obj, static_cast<uint32_t>(f.shader), static_cast<uint32_t>(f.level), format});
     if (const uint32_t med = Guest32(kMediatorPtr); med != 0 && TwoPlayers(med)) Memory::Write32(obj + 8u, 1u << (Guest32(ro.actor + 0x1140u) & 3u));
     Memory::Write32(obj + 0x20u, static_cast<uint32_t>(f.pass));
     Memory::Write32(obj + 0x28u, f.fade > 0.0f ? f.from : f.color);
@@ -13534,16 +15217,18 @@ int OwnHp(const RosterObject& ro) {  // 1 when his info is not there yet
 bool FilterSweep(CpuContext* ctx, RosterObject& ro);
 // each frame: a mode's filter first, else the state's; fades; the cases that remove it at once
 void FilterFrame(CpuContext* ctx, RosterObject& ro) {
-    const Moveset& m = g_chars[ro.character].moves;
+    const Moveset& m = Moves(ro);
     const uint8_t state = Guest8(ro.actor + kStateByte);
-    const bool cut = state == 1u || state == 78u || OwnHp(ro) <= 0;
+    const auto art = state == 1u ? m.states.find(m.basaraAction) : m.states.end();
+    const bool inArt = art != m.states.end() && art->second.filter.on && art->second.filter.tail > 0.0f && NetplayCompat::CourseMayDiffer();
+    const bool cut = (state == 1u && !inArt) || state == 78u || OwnHp(ro) <= 0;
     const ScreenFilter* want = nullptr;
     const char* why = "mode";
     for (size_t i = 0; i < m.modes.size() && i < std::size(ro.modes); ++i) {
         if (ro.modes[i].on && m.modes[i].filter.on) want = &m.modes[i].filter;
     }
     if (want == nullptr) {
-        const int action = static_cast<int>(state) - 150;
+        const int action = inArt ? m.basaraAction : static_cast<int>(state) - 150;
         const auto it = ro.phase >= 0 ? m.states.find(action) : m.states.end();
         if (it == m.states.end()) {
             ro.filterEntry = -1;
@@ -13569,7 +15254,14 @@ void FilterFrame(CpuContext* ctx, RosterObject& ro) {
     if (r.spec == nullptr) return;
     const ScreenFilter& f = *r.spec;
     r.ending = want == nullptr;
-    const float dt = GameStep(), over = r.ending ? f.endFade : f.fade;
+    const float dt = GameStep();
+    if (float& tail = Yd(ro).filterTail; !r.ending) {
+        tail = f.tail;
+    } else if (tail > 0.0f) {  // the picture stays as it is for a while, only then end_fade
+        tail -= dt;
+        r.ending = false;
+    }
+    const float over = r.ending ? f.endFade : f.fade;
     r.t = std::clamp(r.t + (r.ending ? -1.0f : 1.0f) * (over > 0.0f ? dt / over : 1.0f), 0.0f, 1.0f);
     if (r.ending && r.t <= 0.0f) {
         FilterCut(ctx, ro, "over");
@@ -13662,7 +15354,7 @@ void ShowHudAgain() {  // each frame head
 }
 
 void TimeStopFrame(CpuContext* ctx, RosterObject& ro) {
-    const auto& stops = g_chars[ro.character].moves.timeStops;
+    const auto& stops = Moves(ro).timeStops;
     if (stops.empty()) return;
     auto& r = ro.stop;
     const uint32_t self = ro.actor, layer = Guest16(self + kMotionLayer), med = Guest32(kMediatorPtr);
@@ -13756,7 +15448,7 @@ void TimeStopFrame(CpuContext* ctx, RosterObject& ro) {
 constexpr uint32_t kStageLightOn = 0x804B9C94u, kStageLightOff = 0x804B9E2Cu, kLightColor = 0x808F3D94u;
 // [[stage_env]] (Moveset::StageEnv), each frame after the update.
 void StageEnvFrame(CpuContext* ctx, RosterObject& ro) {
-    const Moveset& m = g_chars[ro.character].moves;
+    const Moveset& m = Moves(ro);
     if (m.stageEnvs.empty()) return;
     if (ro.lightAction >= 0) {  // the state's own [state.stage_light] took the screen over
         ro.envOn = false;
@@ -13787,7 +15479,7 @@ void StageEnvFrame(CpuContext* ctx, RosterObject& ro) {
             row != nullptr ? row->fade : ro.envEndFade, slot, action + 150, layer >> 8, layer & 0xFFu, frame);
 }
 void FieldFrame(CpuContext* ctx, RosterObject& ro) {
-    const Moveset& m = g_chars[ro.character].moves;
+    const Moveset& m = Moves(ro);
     const int action = static_cast<int>(Guest8(ro.actor + kStateByte)) - 150;
     const auto it = ro.phase >= 0 ? m.states.find(action) : m.states.end();
     const MoveState* st = it != m.states.end() ? &it->second : nullptr;
@@ -13867,7 +15559,7 @@ void FieldFrame(CpuContext* ctx, RosterObject& ro) {
 
 // The effects with `warm = 1`: a second after he enters the stage each one for five seconds, 1/1000 of its size, inside him.
 void WarmFrame(CpuContext* ctx, RosterObject& ro) {
-    const auto& list = g_chars[ro.character].moves.warmEffects;
+    const auto& list = Moves(ro).warmEffects;
     if (list.empty() || ro.warmFrame < 0) return;
     const int f = ro.warmFrame++;
     if (f < 60) return;
@@ -13921,7 +15613,7 @@ void TestState(RosterObject& ro) {
 // [[weapon_look]]: the looks of the weapon he carries, kept on for as long as he lives (Moveset::WeaponLook). One that is
 // gone (the game cleared its effects) is started again after a second; another weapon number ends the old one's.
 void WeaponLookFrame(CpuContext* ctx, RosterObject& ro) {
-    const Moveset& m = g_chars[ro.character].moves;
+    const Moveset& m = Moves(ro);
     if (m.weaponLooks.empty()) return;
     const int number = WeaponNumberOf(ro.actor);
     if (ro.weaponLookWait > 0.0f) ro.weaponLookWait -= GameStep();
@@ -13938,6 +15630,7 @@ void WeaponLookFrame(CpuContext* ctx, RosterObject& ro) {
         }
         if (eff != 0 || ro.weaponLookWait > 0.0f) continue;
         eff = SpawnEffect(ctx, ro, w.fx);
+        KeepEffect(eff);
         started = true;
         static int s_logged = 0;
         if (s_logged < 12) {
@@ -13951,7 +15644,7 @@ void WeaponLookFrame(CpuContext* ctx, RosterObject& ro) {
 
 // After the update: group-2 bits of the playing motion (layer 0, +0x418) drive the bit effects and the speed bursts.
 void BitEffectsFrame(CpuContext* ctx, RosterObject& ro) {
-    const Moveset& m = g_chars[ro.character].moves;
+    const Moveset& m = Moves(ro);
     if (ro.target != 0 && static_cast<int>(Guest8(ro.actor + kStateByte)) != ro.targetState) DropTarget(ctx, ro, "state over");
     const uint32_t self = ro.actor, g2 = Guest32(self + 0x418u);
     static const bool s_log = EnvOn("BASARA_ROSTER_STATES");
@@ -14065,7 +15758,7 @@ void BitEffectsFrame(CpuContext* ctx, RosterObject& ro) {
     // [[mode]] motion_speed: the motion's rate itself, as in B4S: each frame it sets the mode's 1.1 (vt+0x1e8, 0x7c4f26) and
     // then, through the same setter 0x1a5a00, the window's rate (vt+0x1f0 -> 0x184ad0 -> 0x7c5030): it replaces the 1.1.
     // A speed burst wins over both (0x17a450 writes c2 b07 / b08 to +0x1318 after them)
-    for (size_t i = 0; rate == 0.0f && i < m.modes.size() && i < 4; ++i) {
+    for (size_t i = 0; rate == 0.0f && i < m.modes.size() && i < kMaxModes; ++i) {
         if (!ro.modes[i].on || m.modes[i].motionSpeed.empty()) continue;
         const uint32_t playing = Guest16(self + kMotionLayer);
         const float at = GuestF32(self + kMotionFrame);
@@ -14095,16 +15788,16 @@ void BitEffectsFrame(CpuContext* ctx, RosterObject& ro) {
 // state becomes the character's (not in the BASARA art, whose parts set theirs; GameAttackMask: armed -> disable bits).
 int HeroMask(const RosterObject& ro, const Moveset::Hero& h);  // NH-A1: the mask of its mode (below)
 void HitMask(CpuContext* ctx, RosterObject& ro) {
-    const Moveset& moves = g_chars[ro.character].moves;
+    const Moveset& moves = Moves(ro);
     int want = moves.hero.on ? HeroMask(ro, moves.hero) : moves.hitMask;
-    for (size_t i = 0; i < moves.modes.size() && i < 4; ++i) {
+    for (size_t i = 0; i < moves.modes.size() && i < kMaxModes; ++i) {
         if (ro.modes[i].on && moves.modes[i].mask >= 0) want = moves.modes[i].mask;  // B9: the mode's hit set
     }
     if (want < 0) return;
     const uint32_t self = ro.actor, atk = Guest32(self + kAttackObject);
     if (atk == 0 || !Memory::Contains(atk, kAttackMask + 4u) || Guest8(self + kStateByte) == 1u) return;
     if (ro.phase >= 0) {  // a native state's phase with a mask of its own keeps it
-        const Moveset& m = g_chars[ro.character].moves;
+        const Moveset& m = Moves(ro);
         const auto st = m.states.find(static_cast<int>(Guest8(self + kStateByte)) - 150);
         if (st != m.states.end() && ro.phase < static_cast<int>(st->second.phases.size())) {
             const MovePhase& ph = st->second.phases[static_cast<size_t>(ro.phase)];
@@ -14136,7 +15829,7 @@ void HitMask(CpuContext* ctx, RosterObject& ro) {
 // The host's own code-driven effects (carrier_effects): an effect handle the host stored is destroyed (vt+0x60, as the
 // host's own reset 0x80418104 does) and cleared, so the carrier's look never shows on the character.
 void ClearCarrierEffects(CpuContext* ctx, RosterObject& ro) {
-    const Moveset& m = g_chars[ro.character].moves;
+    const Moveset& m = Moves(ro);
     for (uint32_t off : m.carrierEffects) {
         const uint32_t eff = Guest32(ro.actor + off);
         if (eff == 0 || !Memory::Contains(eff, 0x210u)) continue;
@@ -14156,7 +15849,7 @@ void ClearCarrierEffects(CpuContext* ctx, RosterObject& ro) {
 constexpr uint32_t kExtraHitsSlot = 81u, kExtraHits = 0x14B0u, kCriticalRate = 0x1418u;
 constexpr uint32_t kHitCounterPtr = 0x808F34B0u;  // the object with the hit counter (+0x404) and the koban factor (+0x474)
 bool HitWindow(const RosterObject& ro) {  // [speed_level] hit_windows: is he in one of them? (none listed: always)
-    const Moveset& m = g_chars[ro.character].moves;
+    const Moveset& m = Moves(ro);
     if (m.speedLevel.hitWindows.empty()) return true;
     const int action = static_cast<int>(Guest8(ro.actor + kStateByte)) - 150;
     const auto it = ro.phase >= 0 ? m.states.find(action) : m.states.end();
@@ -14169,9 +15862,9 @@ bool HitWindow(const RosterObject& ro) {  // [speed_level] hit_windows: is he in
     });
 }
 void ModeHits(const RosterObject& ro) {
-    const Moveset& m = g_chars[ro.character].moves;
+    const Moveset& m = Moves(ro);
     int add = 0;
-    for (size_t i = 0; i < m.modes.size() && i < 4; ++i) {
+    for (size_t i = 0; i < m.modes.size() && i < kMaxModes; ++i) {
         if (!ro.modes[i].on || m.modes[i].hits.empty()) continue;
         add += m.modes[i].hits[std::min(static_cast<size_t>(std::max(ro.modes[i].level, 1) - 1), m.modes[i].hits.size() - 1)];
     }
@@ -14187,9 +15880,9 @@ void ModeHits(const RosterObject& ro) {
 // (0x804BAE9C), so the mode's part is put on it when it changes and taken off again; a new value from the game is a new
 // base. (criticalSeen = the value left there)
 void ModeGains(RosterObject& ro) {
-    const Moveset& m = g_chars[ro.character].moves;
+    const Moveset& m = Moves(ro);
     float want = 0.0f;
-    for (size_t i = 0; i < m.modes.size() && i < 4; ++i) {
+    for (size_t i = 0; i < m.modes.size() && i < kMaxModes; ++i) {
         const Moveset::Mode& md = m.modes[i];
         // koban: the hit counter's +0x480 goes on top of its koban factor (+0x474: 1 under 100 hits .. 4, 5, 10) in its own
         // frame (0x800FC984) and is cleared there, exactly like B4S's +0x4C8 (0x72FA6)
@@ -14242,12 +15935,12 @@ void HeroStart(RosterObject& ro, const Moveset::Hero& h, const char* why) {
 
 void MefSwapApply(CpuContext* ctx, RosterObject& ro, const std::vector<std::pair<int, int>>& pairs, bool on);
 void ModeCues(CpuContext* ctx, RosterObject& ro, size_t i) {
-    const Moveset::Mode& md = g_chars[ro.character].moves.modes[i];
+    const Moveset::Mode& md = Moves(ro).modes[i];
     auto& run = ro.modes[i];
     const bool up = run.level > 1 && md.levelCue.row >= 0;
-    if ((md.hasCue || up) && (run.cue == 0 || !EffectAlive(run.cue))) run.cue = SpawnEffect(ctx, ro, up ? md.levelCue : md.cue);
+    if ((md.hasCue || up) && (run.cue == 0 || !EffectAlive(run.cue))) KeepEffect(run.cue = SpawnEffect(ctx, ro, up ? md.levelCue : md.cue));
     for (size_t n = 0; n < md.moreCues.size() && n < 4; ++n) {
-        if (run.more[n] == 0 || !EffectAlive(run.more[n])) run.more[n] = SpawnEffect(ctx, ro, md.moreCues[n]);
+        if (run.more[n] == 0 || !EffectAlive(run.more[n])) KeepEffect(run.more[n] = SpawnEffect(ctx, ro, md.moreCues[n]));
     }
 }
 void ModeCuesEnd(CpuContext* ctx, RosterObject& ro, size_t i) {
@@ -14259,7 +15952,13 @@ void ModeCuesEnd(CpuContext* ctx, RosterObject& ro, size_t i) {
     }
 }
 void ModeStart(CpuContext* ctx, RosterObject& ro, size_t i) {
-    const Moveset::Mode& md = g_chars[ro.character].moves.modes[i];
+    const Moveset::Mode& md = Moves(ro).modes[i];
+    for (const std::string& n : NetplayCompat::CourseMayDiffer() ? md.ends : std::vector<std::string>{}) {
+        const auto& all = Moves(ro).modes;
+        for (size_t k = 0; k < all.size() && k < kMaxModes; ++k) {
+            if (k != i && all[k].name == n) ModeEnd(ctx, ro, k, md.name.c_str());
+        }
+    }
     const int level = std::clamp(SkillLevel(ro, md.row), 1, static_cast<int>(md.time.size()));
     ro.modes[i].on = true;
     ro.modes[i].left = md.time[static_cast<size_t>(level - 1)];
@@ -14274,29 +15973,49 @@ void ModeStart(CpuContext* ctx, RosterObject& ro, size_t i) {
             "mef_swap %zu\n", g_chars[ro.character].key.c_str(), Stamp().c_str(), md.name.c_str(), level, ro.modes[i].left, md.mask,
             ro.modes[i].cue, md.seEvery, md.seFrames, static_cast<int>(md.rim.keys.size()), md.mefSwap.size());
 }
-void ModeEnd(CpuContext* ctx, RosterObject& ro, size_t i, const char* why) {
+void ModeEnd(CpuContext* ctx, RosterObject& ro, size_t i, const char* why, bool comesBack) {
     if (!ro.modes[i].on) return;
     ro.modes[i].on = false;
-    ro.modes[i].left = 0.0f;
+    ro.modes[i].left = Moves(ro).modes[i].fromStart && !comesBack ? -1.0f : 0.0f;  // (below 0: ModeFromStart leaves it off)
     ModeCuesEnd(ctx, ro, i);
-    const Moveset::Mode& md = g_chars[ro.character].moves.modes[i];
+    const Moveset::Mode& md = Moves(ro).modes[i];
     const bool resting = Resting(ro.actor);
     if (md.endFx.row >= 0 && !resting) SpawnEffect(ctx, ro, md.endFx);
     if (md.seEnd >= 0 && !resting) RosterSe(ctx, ro, md.seEnd, "mode end");
     if (!md.mefSwap.empty()) MefSwapApply(ctx, ro, md.mefSwap, false);
     RT_LOGF(RT_TAG_MOD, "roster: %s %s %s over (%s)\n", g_chars[ro.character].key.c_str(), Stamp().c_str(),
-            g_chars[ro.character].moves.modes[i].name.c_str(), why);
+            Moves(ro).modes[i].name.c_str(), why);
+}
+// Whether the BASARA art runs, for a mode's end: state 1 is also the number of a reaction to a hit (Hurt). The modes without
+// from_start count that as well, as they always have, and in a network room all of them do.
+bool ArtForMode(uint32_t actor, const Moveset::Mode& md) {
+    return Guest8(actor + kStateByte) == 1u && !(md.fromStart && !NetplaySession::Active() && Hurt(actor));
+}
+// from_start: whether a mode that is off now begins by itself: not while the partner of a Tag Mode pair waits off the field, and not when
+// he has fallen. Nothing is remembered but what every mode keeps (ModeRun::left, 0 before its first start and after a stop that ends with
+// the art or the action), so a state saved before the word existed loads as ever.
+bool ModeFromStart(const RosterObject& ro, const Moveset::Mode& md, const RosterObject::ModeRun& run) {
+    if (!md.fromStart || run.left < 0.0f || NetplaySession::Active() || (md.endHurt && Hurt(ro.actor))) return false;
+    const int state = static_cast<int>(Guest8(ro.actor + kStateByte));
+    if (ArtForMode(ro.actor, md) || (state >= 150 && std::find(md.endOn.begin(), md.endOn.end(), state - 150) != md.endOn.end())) return false;
+    return !Resting(ro.actor) && !UnitDown(Guest32(ro.actor + 0x8B0u));
 }
 void ModesFrame(CpuContext* ctx, RosterObject& ro) {
-    const Moveset& mv = g_chars[ro.character].moves;
-    const uint8_t state = Guest8(ro.actor + kStateByte);
+    const Moveset& mv = Moves(ro);
     const bool resting = Resting(ro.actor);
     const float step = GameStep();
-    for (size_t i = 0; i < mv.modes.size() && i < 4; ++i) {
+    for (size_t i = 0; i < mv.modes.size() && i < kMaxModes; ++i) {
         auto& run = ro.modes[i];
-        if (!run.on) continue;
-        if (mv.modes[i].endBasara && state == 1u) {
-            ModeEnd(ctx, ro, i, "the BASARA art");
+        if (!run.on) {
+            if (ModeFromStart(ro, mv.modes[i], run)) ModeStart(ctx, ro, i);
+            continue;
+        }
+        if (mv.modes[i].endBasara && ArtForMode(ro.actor, mv.modes[i])) {
+            ModeEnd(ctx, ro, i, "the BASARA art", true);
+            continue;
+        }
+        if (mv.modes[i].endHurt && Hurt(ro.actor) && !NetplaySession::Active()) {
+            ModeEnd(ctx, ro, i, "a hit");
             continue;
         }
         run.left -= step;
@@ -14305,7 +16024,7 @@ void ModesFrame(CpuContext* ctx, RosterObject& ro) {
             ModeEnd(ctx, ro, i, "time");
             continue;
         }
-        resting ? ModeCuesEnd(ctx, ro, i) : ModeCues(ctx, ro, i);
+        resting || (NetplayCompat::CourseMayDiffer() && UnitDown(Guest32(ro.actor + 0x8B0u))) ? ModeCuesEnd(ctx, ro, i) : ModeCues(ctx, ro, i);
         if (mv.modes[i].seEvery >= 0) {
             run.seLeft -= step;
             if (run.seLeft <= 0.0f) {
@@ -14318,7 +16037,7 @@ void ModesFrame(CpuContext* ctx, RosterObject& ro) {
 
 // [[mode_roll]]: see Moveset::ModeRoll
 void ModeRollFrame(CpuContext* ctx, RosterObject& ro) {
-    const Moveset& mv = g_chars[ro.character].moves;
+    const Moveset& mv = Moves(ro);
     if (mv.modeRolls.empty()) return;
     RosterObject::RollRun& r = ro.roll;
     const int action = static_cast<int>(Guest8(ro.actor + kStateByte)) - 150;
@@ -14338,18 +16057,16 @@ void ModeRollFrame(CpuContext* ctx, RosterObject& ro) {
     const auto look = [&](const std::vector<MoveEffect>& v, size_t i) {
         if (i >= v.size() || v[i].row < 0) return;
         const uint32_t e = SpawnEffect(ctx, ro, v[i]);
-        for (auto& t : ro.timed) {
-            if (e == 0 || v[i].life <= 0 || t.eff != 0) continue;
-            t.eff = e;
-            t.left = static_cast<float>(v[i].life);
-            break;
+        if (auto* t = e != 0 && v[i].life > 0 ? FreeTimed(ro) : nullptr) {
+            t->eff = e;
+            t->left = static_cast<float>(v[i].life);
         }
     };
     if (r.spec < 0) {
         if (r.doneAt == ro.phaseFrame && r.doneAt != 0) return;  // once per motion
         for (size_t n = 0; n < mv.modeRolls.size() && r.spec < 0; ++n) {
             const Moveset::ModeRoll& m = mv.modeRolls[n];
-            const bool runs = std::any_of(m.modes.begin(), m.modes.end(), [&](int k) { return k >= 0 && k < 4 && ro.modes[static_cast<size_t>(k)].on; });
+            const bool runs = std::any_of(m.modes.begin(), m.modes.end(), [&](int k) { return k >= 0 && k < static_cast<int>(kMaxModes) && ro.modes[static_cast<size_t>(k)].on; });
             if (!runs) continue;
             for (const auto& mo : m.motions) {
                 if ((mo[0] >= 0 && mo[0] != action) || mo[1] != ph->bank || mo[2] != ph->index || frame < static_cast<float>(mo[3]) ||
@@ -14370,7 +16087,7 @@ void ModeRollFrame(CpuContext* ctx, RosterObject& ro) {
     if (r.eff != 0) EndEffect(ctx, r.eff);
     const size_t pick = RosterRand(ro) % std::max<size_t>(1, m.modes.size());
     const int mode = m.modes.empty() ? -1 : m.modes[pick];
-    const bool win = mode >= 0 && mode < 4 && ro.modes[static_cast<size_t>(mode)].on;
+    const bool win = mode >= 0 && mode < static_cast<int>(kMaxModes) && ro.modes[static_cast<size_t>(mode)].on;
     look(win ? m.win : m.lose, pick);
     if (win) {
         auto& run = ro.modes[static_cast<size_t>(mode)];
@@ -14453,8 +16170,23 @@ void HeroAfterImage(CpuContext* ctx, RosterObject& ro, const Moveset::Hero& h) {
     }
 }
 
+// In the pose of a new level (the motion of a phase that a `charge` of this state names), before the pose's own burst (its first
+// effect)
+bool BeforeBurst(const RosterObject& ro) {
+    const auto& states = Moves(ro).states;
+    const auto it = states.find(ActionNow(ro));
+    if (it == states.end() || ro.phase < 0 || static_cast<size_t>(ro.phase) >= it->second.phases.size()) return false;
+    const auto& phases = it->second.phases;
+    const auto& now = phases[static_cast<size_t>(ro.phase)];
+    const bool pose = std::any_of(phases.begin(), phases.end(), [&](const MovePhase& p) {
+        return std::any_of(std::begin(p.chargePose), std::end(p.chargePose), [&](int i) {
+            return i >= 0 && static_cast<size_t>(i) < phases.size() && phases[i].bank == now.bank && phases[i].index == now.index;
+        });
+    });
+    return pose && !now.effects.empty() && GuestF32(ro.actor + kMotionFrame) < now.effects.front().frame;
+}
 void HeroFrame(CpuContext* ctx, RosterObject& ro) {
-    const Moveset::Hero& h = g_chars[ro.character].moves.hero;
+    const Moveset::Hero& h = Moves(ro).hero;
     if (!h.on) return;
     const uint32_t self = ro.actor;
     if (!ro.heroTested && Guest8(self + kStateByte) == 0u) {  // PC test: BASARA_ROSTER_TEST_HERO=<gauge>, once it
@@ -14538,13 +16270,17 @@ void HeroFrame(CpuContext* ctx, RosterObject& ro) {
                 Stamp().c_str(), before, ro.heroLevel, ro.heroGauge);
     }
     if (ro.heroOn && !resting && h.afterBit >= 0 && h.afterRow >= 0 && !h.afterEntries.empty()) HeroAfterImage(ctx, ro, h);
-    // cues: an effect of its own while its level (or hero time) holds; respawned when it ended, soft-ended when not
+    // cues: an effect of its own while its level (or hero time) holds; respawned when it ended, soft-ended when not, also when
+    // he falls (B4S 0x7327e0(1)). A new one waits for the burst of the level-up pose (B4S mActStatFree bit 9, 0x736b10).
+    const bool ours = NetplayCompat::CourseMayDiffer(), down = ours && UnitDown(Guest32(self + 0x8B0u)), waits = ours && BeforeBurst(ro);
     for (size_t i = 0; i < h.cues.size() && i < 6; ++i) {
         const auto& cue = h.cues[i];
-        const bool want = !resting && (cue.level <= 0 ? ro.heroOn : ro.heroLevel >= cue.level);
+        const bool want = !resting && !down && (cue.level <= 0 ? ro.heroOn : ro.heroLevel >= cue.level);
         uint32_t& eff = ro.heroCue[i];
         if (want && (eff == 0 || !EffectAlive(eff))) {
+            if (waits) continue;
             eff = SpawnEffect(ctx, ro, cue.fx);
+            KeepEffect(eff);
             ClockEffect(ro, cue.fx, eff);
             static int s_logged = 0;
             if (s_logged < 12) {
@@ -14590,6 +16326,7 @@ void WeaponForms(RosterObject& ro);
 void WeaponShowFrame(RosterObject& ro);
 void ArtWeapons(CpuContext* ctx, RosterObject& ro);
 void PhantomFrame(CpuContext* ctx, RosterObject& ro);
+void WeaponHide(RosterObject& ro);
 void ModesFrame(CpuContext* ctx, RosterObject& ro);
 
 // ---- hero-time body glow ----
@@ -14706,7 +16443,7 @@ SightSaved SightApply(uint32_t scn, uint32_t view) {
     return saved;
 }
 // The picture's place for this draw: the material's own data, or the model's copy of it. Returns how many were changed.
-int SlideApply(uint32_t scn, std::array<SlideSaved, 4>& saved) {
+int SlideApply(uint32_t scn, std::array<SlideSaved, 16>& saved) {
     const ModelSlide* hit = nullptr;
     for (const ModelSlide& s : g_slides) {
         if (s.slides && SlideAlive(s) && FxModelScn(s.model) == scn) hit = &s;
@@ -14714,7 +16451,11 @@ int SlideApply(uint32_t scn, std::array<SlideSaved, 4>& saved) {
     const uint32_t mdl = hit != nullptr ? Guest32(scn + 0xE8u) : 0u;
     if (mdl == 0 || Guest32(mdl) != kMdl0) return 0;
     const uint32_t mats = mdl + Guest32(mdl + 0x30u), copies = Guest32(scn + 0x150u);
-    const uint32_t count = std::min<uint32_t>(Guest32(mats + 4u), static_cast<uint32_t>(saved.size()));
+    int parts = 4;  // slide_parts of who fights here
+    for (const RosterObject& ro : g_rosterObjects) {
+        if (ro.actor != 0 && ro.character >= 0) parts = std::max(parts, Moves(ro).slideParts);
+    }
+    const uint32_t count = std::min<uint32_t>(Guest32(mats + 4u), static_cast<uint32_t>(parts));
     for (uint32_t i = 0; i < count; ++i) {
         const uint32_t mat = mats + Guest32(mats + 8u + 16u * (i + 1u) + 12u);
         const uint32_t srt = copies != 0 ? copies + kTexSrtBytes * Guest32(mat + 0xCu) : mat + kMatTexSrt;
@@ -14730,7 +16471,7 @@ int SlideApply(uint32_t scn, std::array<SlideSaved, 4>& saved) {
 template <int K>
 void G3dProcHook(CpuContext* ctx) {
     const uint32_t mdl = static_cast<uint32_t>(ctx->gpr[3]), task = static_cast<uint32_t>(ctx->gpr[4]);
-    std::array<SlideSaved, 4> slid{};
+    std::array<SlideSaved, 16> slid{};
     const int nSlid = (task == 6u || task == 7u) && !g_slides.empty() ? SlideApply(mdl, slid) : 0;
     const SightSaved sight = task == 4u && !g_slides.empty() ? SightApply(mdl, static_cast<uint32_t>(ctx->gpr[6])) : SightSaved{};
     const TintSet* hit = nullptr;
@@ -15118,7 +16859,7 @@ void AddTintModel(TintSet& t, uint32_t model) {
 // the motion), leaving them ends it; a preset without a loop ends after its last key; what ended fades from its colour of
 // the moment over `fade` frames (B4S 0x961b80 / 0x9616a0).
 void MotionRimFrame(RosterObject& ro) {
-    const std::vector<MotionRim>& all = g_chars[ro.character].moves.motionRims;
+    const std::vector<MotionRim>& all = Moves(ro).motionRims;
     if (all.empty()) return;
     const uint32_t self = ro.actor;
     const int layer = static_cast<int>(Guest16(self + kMotionLayer));
@@ -15171,7 +16912,7 @@ void RimFrame(RosterObject& ro) {
     if (k >= 2) return;
     TintSet& t = g_tint[k];
     t.n = 0;
-    const Moveset& mv = g_chars[ro.character].moves;
+    const Moveset& mv = Moves(ro);
     const Moveset::Hero& h = mv.hero;
     const bool heroRim = h.on && h.tint && ro.heroOn;
     const RimSpec* rim = nullptr;
@@ -15193,7 +16934,7 @@ void RimFrame(RosterObject& ro) {
         rimAge = ro.motionRimAge;
     }
     const bool hero = heroRim && motionRim == nullptr;
-    for (size_t i = 0; !hero && i < mv.modes.size() && i < 4 && rim == nullptr; ++i) {
+    for (size_t i = 0; !hero && i < mv.modes.size() && i < kMaxModes && rim == nullptr; ++i) {
         if (ro.modes[i].on && mv.modes[i].rim.on) {
             rim = &mv.modes[i].rim;
             rimName = mv.modes[i].name.c_str();
@@ -15305,7 +17046,7 @@ struct ArtStopsScope {
     uint32_t times = 0, saved[6] = {};
     explicit ArtStopsScope(const RosterObject& ro) {
         static const bool s_off = [] { const char* e = std::getenv("BASARA_ROSTER_ART_STOPS"); return e != nullptr && e[0] == '0'; }();
-        const Moveset& m = g_chars[ro.character].moves;
+        const Moveset& m = Moves(ro);
         const auto art = s_off ? m.states.end() : m.states.find(m.basaraAction);
         if (art == m.states.end() || art->second.stops.empty()) return;
         const uint32_t table = Guest32(kTable), id = Guest32(ro.actor + 0x1488u);
@@ -15370,7 +17111,7 @@ int BaseOverride() {
 }
 void ResolveSlots(RosterObject& ro) {
     const Character& c = g_chars[ro.character];
-    const Moveset& m = c.moves;
+    const Moveset& m = Moves(ro);
     const int env = BaseOverride();
     int mode = env == 0 ? 0 : env == 1 ? 1 : m.baseSlots;
     // uPlayer's table must be where the study read it: the carriers override 33..42 of its 246 slots
@@ -15462,7 +17203,7 @@ void RosterSlot(CpuContext* ctx, uint32_t slot) {
         if (g_rosterObjects[0].hostVtable != 0) InvokeIndirectCpu(Guest32(g_rosterObjects[0].hostVtable + 8u + 4u * slot), ctx);
         return;
     }
-    const Moveset& m = g_chars[ro->character].moves;
+    const Moveset& m = Moves(*ro);
     // the function the slot resolved to (ResolveSlots: the carrier's, uPlayer's own, a route's)
     const uint32_t original = ResolvedFn(*ro, slot);
     const uint32_t bit = slot - kFirstClassSlot;  // (the seen-log's bit only)
@@ -15478,7 +17219,7 @@ void RosterSlot(CpuContext* ctx, uint32_t slot) {
                 slotNative != nullptr ? "slot native" : native != m.states.end() ? "native" : SlotHowName(ro->how[slot]),
                 original);
     }
-    NameScope names(ctx, ro->character);  // its states' loads (shells, packs) under its own names
+    NameScope names(ctx, ro->character, SlotOf(*ro));  // its states' loads (shells, packs) under its own names
     // the resolved function, or the [[slot_native]] C++ function in its place (with the resolved one as its fallback)
     auto runOriginal = [&]() {
         if (slotNative != nullptr) {
@@ -15520,6 +17261,14 @@ void RosterSlot(CpuContext* ctx, uint32_t slot) {
         const uint32_t r3 = static_cast<uint32_t>(ctx->gpr[3]);
         OugiInput(ctx, *ro);
         if (ro->ougiMuted) Memory::Write32(self + kNewPress, Guest32(self + kNewPress) & ~0x200u);
+        if (YdLive& y = Yd(*ro); y.guardLeft > 0) {  // AskCancel
+            --y.guardLeft;
+            if (Guest8(self + kStateByte) != 40u) {
+                y.guardLeft = 0;
+            } else {
+                Memory::Write32(self + kNewPress, Guest32(self + kNewPress) | y.guardPress);
+            }
+        }
         ctx->gpr[3] = r3;
         const ArtStopsScope stops(*ro);
         runOriginal();
@@ -15568,6 +17317,7 @@ void RosterSlot(CpuContext* ctx, uint32_t slot) {
         OugiTake(*ro);
         HitMask(ctx, *ro);
         AirHits(*ro);
+        if (Moves(*ro).rankHits && NetplayCompat::CourseMayDiffer()) RankHits(ctx, *ro, true);
     }
     if (slot == kHitLandedSlot) {
         ++ro->hitsLanded;
@@ -15603,6 +17353,9 @@ void RosterSlot(CpuContext* ctx, uint32_t slot) {
             if (!(dt > 0.0f && dt < 10.0f)) dt = 1.0f;
             for (uint32_t b = 0; b < 8u; ++b) ro->heldFor[b] = ((held >> b) & 1u) != 0 ? ro->heldFor[b] + dt : 0.0f;
             ro->heldStep = dt;
+            if (Moves(*ro).padFor && NetplayCompat::CourseMayDiffer()) {
+                PhaseMoreOf(*ro).ougiFor = HeldNow(ctx, *ro, 0u, static_cast<int>(kPadOugi)) ? PhaseMoreOf(*ro).ougiFor + dt : 0.0f;
+            }
             ro->stateAge += ScreenDt(*ro);  // not dt: his own rate (Hanbei runs at 0.35 while □ is held) would stretch the window
         }
         if (const int sb = static_cast<int>(Guest8(ro->actor + kStateByte)); sb != ro->stateNow) {  // Gate::prevStates
@@ -15611,6 +17364,7 @@ void RosterSlot(CpuContext* ctx, uint32_t slot) {
             ro->stateAge = 0.0f;
             ro->levelRoseBefore = ro->levelRose;
             ro->levelRose = -1;
+            g_kaiAsked[SlotOf(*ro)] = false;
         }
         ClearCarrierEffects(ctx, *ro);
         ReleaseWatch(*ro);
@@ -15620,6 +17374,7 @@ void RosterSlot(CpuContext* ctx, uint32_t slot) {
         ro->updatedAt = g_frameNo;
         BitEffectsFrame(ctx, *ro);
         ShellsFrame(ctx, *ro);
+        ShellWeapons(*ro);
         EmittersFrame(ctx, *ro);
         CameraAfter(ctx, *ro);
         static const bool s_frames = EnvOn("BASARA_ROSTER_FRAMES");  // PC tests: which motion frame a picture shows
@@ -15651,6 +17406,7 @@ void RosterSlot(CpuContext* ctx, uint32_t slot) {
         WeaponShowFrame(*ro);  // before the art: BASARA gives the slots back first
         ArtWeapons(ctx, *ro);
         PhantomFrame(ctx, *ro);
+        WeaponHide(*ro);
         ModesFrame(ctx, *ro);
         ModeRollFrame(ctx, *ro);
         ModeGains(*ro);
@@ -15694,7 +17450,7 @@ void RosterSetMotion(CpuContext* ctx) {
     for (const RosterObject& o : g_rosterObjects) {
         if (o.actor != self || o.actor == 0) continue;
         const uint8_t state = Guest8(self + kStateByte);
-        const Moveset& m = g_chars[o.character].moves;
+        const Moveset& m = Moves(o);
         if (o.drivePose && (state == 8u || state == 230u) && ((ctx->gpr[4] >> 8) & 0xFFu) == 3u) {
             // the Drive activation's pose (bank 3 #10 from 0x804B5BA0) -> the character's own
             const uint32_t pose = (static_cast<uint32_t>(m.driveBank) << 8) | static_cast<uint32_t>(m.driveIndex & 0xFF);
@@ -15702,6 +17458,15 @@ void RosterSetMotion(CpuContext* ctx) {
                     Stamp().c_str(), pose >> 8, pose & 0xFFu, static_cast<uint32_t>((ctx->gpr[4] >> 8) & 0xFFu),
                     static_cast<uint32_t>(ctx->gpr[4] & 0xFFu));
             ctx->gpr[4] = pose;
+        }
+        for (size_t i = 0; state != 1u && state < 150u && NetplayCompat::CourseMayDiffer() && i < m.modes.size() && i < kMaxModes; ++i) {  // [[mode]] generic_swap
+            if (!o.modes[i].on) continue;
+            const uint32_t asked = static_cast<uint32_t>(ctx->gpr[4]) & 0xFFFFu;
+            for (const auto& s : m.modes[i].genericSwap) {
+                if (asked != ((static_cast<uint32_t>(s[0]) << 8) | static_cast<uint32_t>(s[1] & 0xFF))) continue;
+                ctx->gpr[4] = (static_cast<uint32_t>(s[2]) << 8) | static_cast<uint32_t>(s[3] & 0xFF);
+                break;
+            }
         }
         if (s_log) {
             const uint32_t motion = static_cast<uint32_t>(ctx->gpr[4]);
@@ -15748,7 +17513,7 @@ void WeaponPackSync(CpuContext* ctx, RosterObject& ro) {
     }
 }
 void WeaponForms(RosterObject& ro) {
-    const Moveset::WeaponForms& f = g_chars[ro.character].moves.forms;
+    const Moveset::WeaponForms& f = Moves(ro).forms;
     if (f.slot < 0) return;
     const uint32_t sub = Guest32(ro.actor + 0x880u + 4u * static_cast<uint32_t>(f.slot));
     if (sub == 0 || !Memory::Contains(sub, 0x2F4u)) return;
@@ -15812,7 +17577,7 @@ void WeaponForms(RosterObject& ro) {
 }
 // [[state.weapon]] (MoveState::WeaponShow), each frame in any state
 void WeaponShowFrame(RosterObject& ro) {
-    const Moveset& m = g_chars[ro.character].moves;
+    const Moveset& m = Moves(ro);
     const auto it = ro.phase >= 0 ? m.states.find(static_cast<int>(Guest8(ro.actor + kStateByte)) - 150) : m.states.end();
     if (ro.showWeaponMask == 0 && (it == m.states.end() || it->second.weaponShow.empty())) return;
     const float frame = GuestF32(ro.actor + kMotionFrame);
@@ -15850,7 +17615,7 @@ void WeaponShowFrame(RosterObject& ro) {
 }
 // [art_weapons]: B4S's BASARA weapon set on sub-models made by extra_weapons (see Moveset::ArtWeapons)
 void ArtWeapons(CpuContext* ctx, RosterObject& ro) {
-    const Moveset::ArtWeapons& a = g_chars[ro.character].moves.artWeapons;
+    const Moveset::ArtWeapons& a = Moves(ro).artWeapons;
     if (!a.any) return;
     static const bool s_log = EnvOn("BASARA_ROSTER_STATES");
     auto put = [&](const std::vector<std::array<uint32_t, 2>>& set, const char* why) {
@@ -15883,7 +17648,7 @@ void ArtWeapons(CpuContext* ctx, RosterObject& ro) {
     auto hangBack = [&] {  // to the joints of extra_weapons
         for (const auto& q : a.phases) {
             for (const auto& [slot, joint] : q.joint) {
-                for (const auto& w : g_chars[ro.character].moves.extraWeapons) {
+                for (const auto& w : Moves(ro).extraWeapons) {
                     if (static_cast<uint32_t>(w[0]) == slot) hang(slot, static_cast<uint32_t>(w[1]));
                 }
             }
@@ -15967,13 +17732,13 @@ void ReleaseWeaponPacks(CpuContext* ctx, RosterObject& ro) {
 }
 void WeaponRate(RosterObject& ro) {
     static const bool s_log = EnvOn("BASARA_ROSTER_STATES");
-    for (int slot : g_chars[ro.character].moves.weaponMirror) {
+    for (int slot : Moves(ro).weaponMirror) {
         const uint32_t sub = Guest32(ro.actor + 0x880u + 4u * static_cast<uint32_t>(slot));
         if (sub == 0 || !Memory::Contains(sub, 0x78Cu)) continue;
         Memory::Write32(sub + 0x788u, Guest32(ro.actor + 0x788u));
         // the weapon's own layer 0 next to the body's, each time the weapon's motion changes (first one only)
         const uint16_t wm = Guest16(sub + kMotionLayer);
-        if (!s_log || slot != g_chars[ro.character].moves.weaponMirror.front()) continue;
+        if (!s_log || slot != Moves(ro).weaponMirror.front()) continue;
         const bool changed = wm != ro.weaponTraced;
         if (changed) ro.weaponTraceLeft = 20;  // and once more 20 frames into it (frames in step = played in sync)
         if (changed || (ro.weaponTraceLeft > 0 && --ro.weaponTraceLeft == 0)) {
@@ -15995,7 +17760,7 @@ void WeaponPlace(RosterObject& ro) {
         return e != nullptr && *e == '0';
     }();
     if (s_off) return;
-    for (int slot : g_chars[ro.character].moves.weaponMirror) {
+    for (int slot : Moves(ro).weaponMirror) {
         const uint32_t sub = Guest32(ro.actor + 0x880u + 4u * static_cast<uint32_t>(slot));
         if (sub == 0 || !Memory::Contains(sub, 0x160u) || Guest32(sub + 0x20u) != ro.actor) continue;
         const float x = GuestF32(sub + 0x30u), y = GuestF32(sub + 0x34u), z = GuestF32(sub + 0x38u);
@@ -16066,7 +17831,7 @@ void RosterLayerMotion(CpuContext* ctx) {
     const uint32_t self = static_cast<uint32_t>(ctx->gpr[3]);
     for (RosterObject& o : g_rosterObjects) {
         if (o.actor != self || o.actor == 0) continue;
-        const Moveset& m = g_chars[o.character].moves;
+        const Moveset& m = Moves(o);
         const uint32_t layer = static_cast<uint32_t>(ctx->gpr[4]), motion = static_cast<uint32_t>(ctx->gpr[5]),
                        flags = static_cast<uint32_t>(ctx->gpr[6]);
         const float f1 = static_cast<float>(ctx->fpr[1].d), f2 = static_cast<float>(ctx->fpr[2].d), f3 = static_cast<float>(ctx->fpr[3].d);
@@ -16100,11 +17865,11 @@ bool g_trampolineInstalled = false;
 // its folder), the motion list put into its free bank (vt+0x54, as uPlayer's init puts `_basara` into bank 2), the
 // references let go (the bank keeps the list).
 void LoadDrivePose(CpuContext* ctx, RosterObject& ro) {
-    const Moveset& m = g_chars[ro.character].moves;
+    const Moveset& m = Moves(ro);
     ro.drivePose = false;
     const uint32_t resource = Guest32(kResourcePtr);
     if (m.driveBank < 0 || resource == 0) return;
-    NameScope names(ctx, ro.character);
+    NameScope names(ctx, ro.character, SlotOf(ro));
     const uint32_t arc = m.driveArchive.empty() ? 0u
                                                 : CallWithString(ctx, kGetResource, m.driveArchive, {resource, kDtiArchive}, {1u});
     const uint32_t list = CallWithString(ctx, kGetResource, m.driveList, {resource, kDtiMotionList}, {0x80u});
@@ -16126,7 +17891,7 @@ void MakeExtraWeapons(CpuContext* ctx, RosterObject& ro) {
     const Character& c = g_chars[ro.character];
     if (c.moves.extraWeapons.empty()) return;
     const uint32_t self = ro.actor;
-    NameScope names(ctx, ro.character);
+    NameScope names(ctx, ro.character, SlotOf(ro));
     char name[64];
     std::snprintf(name, sizeof(name), "model\\game\\pl%03d\\wp%03d_%02u", c.base, c.base, Guest32(self + kWeaponSet) & 0xFFu);
     if (c.moves.extraWeaponsHostName && !c.weaponName.empty() && c.weaponName.size() < sizeof(name)) {
@@ -16189,6 +17954,25 @@ void PhantomHide(uint32_t sub, uint32_t parts) {
     Memory::Write32(sub + 0x18Cu, parts);
     Memory::Write32(sub + 0x2F0u, Guest32(sub + 0x2F0u) | 0x00040000u);
 }
+// weapon_hide: parts mask 0 while the bit is on, the mask it had before put back after
+void WeaponHide(RosterObject& ro) {
+    const auto& list = Moves(ro).weaponHide;
+    if (list.empty() || !NetplayCompat::CourseMayDiffer()) return;
+    const uint32_t g2 = Guest32(ro.actor + 0x418u);
+    for (const auto& h : list) {
+        const uint32_t sub = Guest32(ro.actor + 0x880u + 4u * static_cast<uint32_t>(h[0]));
+        if (sub == 0 || !Memory::Contains(sub, 0x2F4u)) continue;
+        uint32_t& kept = ro.hiddenParts[static_cast<size_t>(h[0])];
+        if (((g2 >> h[1]) & 1u) != 0) {
+            const uint32_t now = Guest32(sub + 0x18Cu);
+            if (now != 0) kept = now;
+            PhantomHide(sub, 0u);
+        } else if (kept != 0) {
+            PhantomHide(sub, kept);
+            kept = 0;
+        }
+    }
+}
 void PhantomFrame(CpuContext* ctx, RosterObject& ro) {
     const Character& c = g_chars[ro.character];
     const Moveset::Phantom& ph = c.moves.phantom;
@@ -16200,7 +17984,7 @@ void PhantomFrame(CpuContext* ctx, RosterObject& ro) {
     if (!r.made) {
         if (!open || r.tried) return;
         r.tried = true;
-        NameScope names(ctx, ro.character);
+        NameScope names(ctx, ro.character, SlotOf(ro));
         char body[64];
         std::snprintf(body, sizeof(body), "model\\game\\pl%03d\\pl%03d", c.base, c.base);
         r.body = MakePhantomPart(ctx, ro, body, ph.bodySlot);
@@ -16355,10 +18139,10 @@ constexpr uint32_t kPlWepLoadMotions = 0x80553540u, kSetLayerCount = 0x807DCA1Cu
 void WeaponPackSync(CpuContext* ctx, RosterObject& ro);
 void LoadWeaponLists(CpuContext* ctx, RosterObject& ro) {
     const Character& c = g_chars[ro.character];
-    const Moveset& m = c.moves;
+    const Moveset& m = Moves(ro);
     const uint32_t self = ro.actor, resource = Guest32(kResourcePtr);
     if (m.weaponLists.empty() || resource == 0) return;
-    NameScope names(ctx, ro.character);
+    NameScope names(ctx, ro.character, SlotOf(ro));
     const uint32_t arc = m.weaponArchive.empty() ? 0u
                                                  : CallWithString(ctx, kGetResource, m.weaponArchive, {resource, kDtiArchive}, {1u});
     int pack = -1;
@@ -16381,7 +18165,10 @@ void LoadWeaponLists(CpuContext* ctx, RosterObject& ro) {
             // a plain uWep (DTI 0x809247C0, vtable 0x808B0F88: uPl000 makes its swords so, 0x803548EC): uPlWep's loader
             // done here - one layer (0x807DCA1C, as the loader's first call), bank 0 the list, bank 2 the BASARA list,
             // the pack lists kept by the runtime for bank 4 (WeaponPackSync)
-            if (plain >= std::size(ro.wepPacks)) continue;
+            if (plain >= std::size(ro.wepPacks)) {
+                TableFull(ro, "6 plain weapons with motion lists: this one stays without");
+                continue;
+            }
             RosterObject::WeaponPacks& wp = ro.wepPacks[plain++];
             wp.slot = w.slot;
             if (Guest32(sub + 0x740u) == 0) Call(ctx, kSetLayerCount, {sub, 1u});
@@ -16468,7 +18255,21 @@ void EnterWeapon(CpuContext* ctx, const RosterObject& ro) {
 // actorParam, sounds, cloth: all its own resources).
 constexpr uint32_t kInitSlot = 5u;
 void PatchMef(CpuContext* ctx, const Character& c);
+void GivenCollection(CpuContext* ctx, Character& c);
 void MefRestore(RosterObject& ro);
+// cloth_free: the fighter's cloth units stand at +0xFFC, one for each plNNN_cl_NN (made by 0x804B2C08, bound by 0x804B2C9C). Each
+// says at +0x1478 which event bits of the motion hold the motion's share; -1 = none, the file's own mBlend counts (0x8002E6E8).
+// The co-op check compares the whole memory, the cloth too: in a session with a 1.0.9 it stays as there.
+void FreeCloth(const RosterObject& ro) {
+    if (!NetplayCompat::CourseMayDiffer()) return;
+    for (const uint32_t k : Moves(ro).clothFree) {
+        const uint32_t unit = Guest32(ro.actor + 0xFFCu + 4u * k);
+        if (unit == 0 || !Memory::Contains(unit, 0x14B0u)) continue;
+        Memory::Write32(unit + 0x1478u, 0xFFFFFFFFu);
+        RT_LOGF(RT_TAG_MOD, "roster: %s: cloth %u swings by its own weight in every motion\n", g_chars[ro.character].key.c_str(), k);
+    }
+}
+
 void RosterInit(CpuContext* ctx) {
     const uint32_t self = static_cast<uint32_t>(ctx->gpr[3]);
     for (const RosterObject& o : g_rosterObjects) {
@@ -16487,10 +18288,11 @@ void RosterInit(CpuContext* ctx) {
         }
         {
             const OugiInitChoice choice(static_cast<uint32_t>(&o - g_rosterObjects), o.character);
-            NameScope names(ctx, o.character);
+            NameScope names(ctx, o.character, SlotOf(o));
             InvokeIndirectCpu(ResolvedFn(o, kInitSlot), ctx);
         }
         const uint32_t r3 = static_cast<uint32_t>(ctx->gpr[3]);
+        if (g_nameHooks) GivenCollection(ctx, g_chars[o.character]);
         if (g_nameHooks) PatchMef(ctx, g_chars[o.character]);
         if (RosterObject* ro = FindRosterObject(self)) {
             InstallRows(ctx, *ro);
@@ -16500,6 +18302,7 @@ void RosterInit(CpuContext* ctx) {
             MakeExtraWeapons(ctx, *ro);
             LoadWeaponLists(ctx, *ro);
             EnterWeapon(ctx, *ro);
+            FreeCloth(*ro);
             ClearCarrierEffects(ctx, *ro);
             LogParam(*ro, "after init");
             LogHeaps("after our packs and weapons");
@@ -16537,10 +18340,18 @@ void LetGoRosterObject(CpuContext* ctx, RosterObject& ro) {
     ReleaseOugiPacks(ctx, ro);
     ReleaseWeaponPacks(ctx, ro);
     MefRestore(ro);
+    Yd(ro) = {};
     if (ro.actor != 0 && Guest32(ro.actor) != ro.ownVtable) {
         GuestFree(ctx, ro.ownVtable);
         GuestFree(ctx, ro.rowMem);
     }
+    // His light too (RimFrame fills the list in his own update only): it goes by the models' addresses, and the next fighter's may
+    // be the same ones. Pictures only.
+    TintSet& tint = g_tint[&ro - g_rosterObjects];
+    if (tint.n > 0) RT_LOGF(RT_TAG_MOD, "roster: %s: his light is let go with him (%d models)\n", g_chars[ro.character].key.c_str(), tint.n);
+    tint = {};
+    Left(ro) = {};
+    PhaseMoreOf(ro) = {};
     ro = {};
 }
 
@@ -16631,9 +18442,20 @@ void SoftUnitHook(CpuContext* ctx) {
         ++g_soft.elements;
         uint32_t softness = Guest32(body + 0x1Cu);
         if (softness == 0) softness = g_soft.all;
-        if (softness == 0 || softness > 0xFFu) continue;  // 0: the game's own; more than a byte: not our word
-        if (softness > kSoftMax) {
-            softness = kSoftMax;
+        if (softness > 0x100u && softness <= 0x1FFu) {  // 0x100 | cm, YD's shader: 52.. are these lengths from now on
+            if (g_yd.softCm == 0u) aurora_gx_soft_edge_cm(true);
+            g_yd.softCm = 1u;
+            static constexpr uint32_t kCm[12] = {1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 50};
+            uint32_t best = 0;
+            const uint32_t cm = softness & 0xFFu;
+            for (uint32_t c = 1; c < 12u; ++c) {
+                if (std::abs(static_cast<int>(kCm[c]) - static_cast<int>(cm)) < std::abs(static_cast<int>(kCm[best]) - static_cast<int>(cm))) best = c;
+            }
+            softness = 52u + best;
+        } else if (softness == 0 || softness > 0xFFu) {
+            continue;  // 0: the game's own; more than a byte: not our word
+        } else if (const uint32_t most = g_yd.softCm != 0u ? 51u : kSoftMax; softness > most) {
+            softness = most;
             ++g_soft.clamped;
         }
         const uint32_t word = Guest32(element + 0x1ACu);
@@ -16831,6 +18653,7 @@ uint32_t OwnSlotTarget(const RosterObject& ro, uint32_t s) {
     }
     return kTrampolineBase + 4u * s;
 }
+void HookLifeGauge();  // (below, beside ClearView)
 // Everything a fighter's battle needs from this run of the program: redirects, trampolines, changed tables of the game. There
 // are two ways into a battle, and both call this: AttachRosterVtable (the game has built the fighter) and AfterLoad (a save
 // state brought it, maybe into a run that has not had a battle yet). A new hook goes in here and nowhere else.
@@ -16843,6 +18666,7 @@ void BattleHooks(RosterObject& ro) {
     SoftEdgesOn();
     HookModelSlides();
     HookSceneLights();
+    HookLifeGauge();
 }
 
 bool AttachRosterVtable(CpuContext* ctx, uint32_t slot, uint32_t actor, int n, const char* when) {
@@ -16968,6 +18792,7 @@ void TestLook(CpuContext* ctx, RosterObject& ro) {
     s_wait = i.life + 45;
 }
 
+uint32_t g_cpuFighter = 0;  // 決戦 against the CPU: the uActorInfo of its fighter (VersusCpuFighter)
 void RosterClassFrame(CpuContext* ctx) {
     static const bool s_on = [] {
         const char* env = std::getenv("BASARA_ROSTER_CLASS");
@@ -16986,6 +18811,7 @@ void RosterClassFrame(CpuContext* ctx) {
     }
     if (!s_on) return;
     if (areaDti != kDtiMission && areaDti != kDtiMissionQuest) {
+        g_cpuFighter = 0;
         // the battle is over: once the game has taken the fighter down (its vtable pointer is no longer ours)
         for (RosterObject& ro : g_rosterObjects) {
             if (ro.actor == 0 || Guest32(ro.actor) == ro.ownVtable) continue;
@@ -16999,7 +18825,10 @@ void RosterClassFrame(CpuContext* ctx) {
     for (uint32_t slot = 0; slot < 2; ++slot) {
         RosterObject& ro = g_rosterObjects[slot];
         const int n = g_pick[slot];
-        const uint32_t info = Guest32(mediator + 0x230u + 4u * slot);
+        uint32_t info = Guest32(mediator + 0x230u + 4u * slot);
+        if (info == 0 && slot == 1u && ro.actor != 0 && Guest32(ro.actor) == ro.ownVtable && (Guest32(Guest32(ro.actor + 0x8B0u) + 0x24Cu) & 1u) == 0) {
+            info = Guest32(ro.actor + 0x8B0u);  // the CPU's fighter in 決戦: no player's, so sMediator doesn't have him
+        }
         const uint32_t actor = info != 0 ? Guest32(info + 0x1C0u) : 0u;
         if (ro.actor != 0 && Guest32(ro.actor) == ro.ownVtable) {  // in place (made at creation or an earlier frame)
             if (ro.actor == actor) {
@@ -17091,10 +18920,31 @@ void ShellInitHook(CpuContext* ctx) {
         RT_LOGF(RT_TAG_MOD, "roster: %s %s shell %08X (row %d) init in its own names' context\n",
                 g_chars[ro->character].key.c_str(), Stamp().c_str(), self, static_cast<int>(Guest32(self + 0x8B4u)));
     }
-    NameScope names(ctx, ro->character);
+    NameScope names(ctx, ro->character, SlotOf(*ro));
     CallRecord(g_shellInitOriginal, ctx);
 }
 const RawDispatchRecord kShellInitRecord{kShellPlInit, &ShellInitHook, kPpcAllNonvolatileFprMask, false};
+
+// 決戦 against the CPU, 個人戦: its fighter is nobody's to the game (no slot of sMediator's, of +0x24C bit 1 only), but it plays what was
+// chosen for side 2. The match puts it down itself: 0x8000F5E8, where the spawn returns to 0x8000F6E0. `info` = its uActorInfo.
+bool VersusCpuFighter(const CpuContext* ctx, uint32_t info, uint32_t flags, int base) {
+    const uint32_t mediator = Guest32(kMediatorPtr);
+    const int n = g_pick[1];
+    if ((flags & 3u) != 2u || n < 0 || g_chars[static_cast<size_t>(n)].base != base || mediator == 0 || Guest32(mediator + kMode) != 3u ||
+        TwoPlayers(mediator)) {
+        return false;
+    }
+    const RosterObject& now = g_rosterObjects[1];
+    if (now.actor != 0 && Guest32(now.actor) == now.ownVtable && Guest32(now.actor + 0x8B0u) != info) return false;  // he is there already
+    bool match = info == g_cpuFighter;  // made anew
+    uint32_t sp = static_cast<uint32_t>(ctx->gpr[1]);
+    for (int up = 0; up < 4 && !match && Memory::Contains(sp, 8u); ++up) {
+        sp = Guest32(sp);
+        match = Memory::Contains(sp, 8u) && Guest32(sp + 4u) == 0x8000F6E0u;
+    }
+    if (match) g_cpuFighter = info;
+    return match;
+}
 
 template <int Base>
 void NewInstanceHook(CpuContext* ctx) {
@@ -17104,7 +18954,7 @@ void NewInstanceHook(CpuContext* ctx) {
     const uint32_t object = static_cast<uint32_t>(ctx->gpr[3]);
     if (object == 0) return;
     const uint32_t flags = lr == kNewInstanceReturn && info != 0 ? Guest32(info + 0x24Cu) : 0u;
-    const int slot = (flags & 1u) == 0 ? -1 : (flags & 8u) != 0 ? 0 : (flags & 0x10u) != 0 ? 1 : -1;
+    const int slot = (flags & 1u) == 0 ? (VersusCpuFighter(ctx, info, flags, Base) ? 1 : -1) : (flags & 8u) != 0 ? 0 : (flags & 0x10u) != 0 ? 1 : -1;
     const int n = slot >= 0 ? g_pick[slot] : -1;
     if (n < 0 || g_chars[n].base != Base || g_chars[n].nameTag.empty()) {
         // not a human slot with a pick of this base: a non-player general, a partner, the other player's base
@@ -17150,27 +19000,41 @@ void Redirect(const RawDispatchRecord* record) {
 constexpr uint32_t kCollectionNames = 0x80873550u, kCollectionCount = 220u, kEmptyName = 0x808F4A20u;
 constexpr uint32_t kDtiMotSeqEfct = 0x80901060u;
 
-void AssignCollections(CpuContext* ctx) {
+int NewCollection(CpuContext* ctx, const Character& c, const std::string& eco) {  // the next free index names it from now on; -1: none
     const uint32_t allocator = Guest32(kAllocatorPtr);
     const uint32_t alloc = allocator != 0 ? Guest32(Guest32(allocator) + 0x1Cu) : 0u;
     uint32_t next = 40;
-    auto assign = [&](const Character& c, const std::string& eco) -> int {
-        if (c.ownNames.count(eco) == 0 || alloc == 0) return -1;
-        while (next < kCollectionCount && Guest32(kCollectionNames + 4u * next) != kEmptyName) ++next;
-        if (next >= kCollectionCount) return -1;
-        const uint32_t str = Call(ctx, alloc, {allocator, static_cast<uint32_t>(eco.size() + 1u + 15u) & ~15u, 16u});
-        if (str == 0) return -1;
-        for (size_t i = 0; i < eco.size(); ++i) Memory::Write8(str + static_cast<uint32_t>(i), static_cast<uint8_t>(eco[i]));
-        Memory::Write8(str + static_cast<uint32_t>(eco.size()), 0);
-        Memory::Write32(kCollectionNames + 4u * next, str);
-        RT_LOGF(RT_TAG_MOD, "roster: %s: effect collection %u = %s\n", c.key.c_str(), next, eco.c_str());
-        return static_cast<int>(next++);
-    };
+    while (next < kCollectionCount && Guest32(kCollectionNames + 4u * next) != kEmptyName) ++next;
+    if (alloc == 0 || next >= kCollectionCount) return -1;
+    const uint32_t str = Call(ctx, alloc, {allocator, static_cast<uint32_t>(eco.size() + 1u + 15u) & ~15u, 16u});
+    if (str == 0) return -1;
+    for (size_t i = 0; i < eco.size(); ++i) Memory::Write8(str + static_cast<uint32_t>(i), static_cast<uint8_t>(eco[i]));
+    Memory::Write8(str + static_cast<uint32_t>(eco.size()), 0);
+    Memory::Write32(kCollectionNames + 4u * next, str);
+    RT_LOGF(RT_TAG_MOD, "roster: %s: effect collection %u = %s\n", c.key.c_str(), next, eco.c_str());
+    return static_cast<int>(next);
+}
+void AssignCollections(CpuContext* ctx) {
+    auto assign = [&](const Character& c, const std::string& eco) { return c.ownNames.count(eco) != 0 ? NewCollection(ctx, c, eco) : -1; };
     for (Character& c : g_chars) {
         if (c.nameTag.empty() || c.ownFiles.empty()) continue;
         if (c.collection < 0) c.collection = assign(c, "effect\\xls\\efl_" + c.nameTag);
         if (c.collection >= 0 && c.collection2 < 0) c.collection2 = assign(c, "effect\\xls\\efl_" + c.nameTag + "_2");
     }
+}
+
+// A made character's list gets its name only while his file is read (utage_roster_given.inc), and only if it is in one of his files:
+// so his index is looked for after the init of his fighter, when his files are in memory. Without the list: none, the general's
+// index and names, as before. An index stays his from the first battle on (its name lies in the game's memory, also in a state).
+void GivenCollection(CpuContext* ctx, Character& c) {
+    if (!c.givesNames) return;
+    const std::string eco = "effect\\xls\\efl_" + c.nameTag;
+    c.collection = -1;
+    if (LivePiece(kGivenCollection, eco) == 0) return;
+    for (uint32_t i = 40u; i < kCollectionCount && c.collection < 0; ++i) {
+        if (GuestCString(Guest32(kCollectionNames + 4u * i)) == eco) c.collection = static_cast<int>(i);
+    }
+    if (c.collection < 0) c.collection = NewCollection(ctx, c, eco);
 }
 
 // Its MEF ("\0FEM", u16 version, u16 count, 8 zero bytes, 0x70-byte records whose word 0 is the collection): the game
@@ -17323,6 +19187,9 @@ void InstallSkillTables(CpuContext* ctx) {
 uint32_t SkillTableFor(const CpuContext* ctx, uint32_t id) {
     const uint32_t vanilla = VanillaSkillTable(id);
     if (id >= static_cast<uint32_t>(kBaseCount)) return vanilla;
+    if (const int asked = VersusAsks(ctx, id); asked >= 0 && g_chars[static_cast<size_t>(asked)].skillTable != 0) {
+        return g_chars[static_cast<size_t>(asked)].skillTable;  // 決戦's select: what he has learned
+    }
     const int n = PlacedAs(ctx, id);
     if (n < 0) return vanilla;
     Character& c = g_chars[n];
@@ -17378,6 +19245,8 @@ void HeapAllocHook(CpuContext* ctx) {
     bool own = ours;
     const bool refuse = g_heapTestRefuse != 0 && archive != nullptr && size >= g_heapTestRefuse;
     uint32_t ptr = ours ? from(g_ownHeap.object) : refuse ? 0u : from(heap);
+    bool third = false;
+    if (ptr == 0 && ours && FarHeapWanted()) third = own = (ptr = from(kFarObject)) != 0;
     if (ptr == 0 && ours) {
         ++g_heapLows.toBig;
         g_heapLows.toBigBytes += size;
@@ -17385,6 +19254,7 @@ void HeapAllocHook(CpuContext* ctx) {
         ptr = from(heap);
     } else if (ptr == 0 && live) {
         ptr = from(g_ownHeap.object);
+        if (ptr == 0 && FarHeapWanted()) third = (ptr = from(kFarObject)) != 0;
         own = ptr != 0;
         if (own) {
             ++g_heapLows.rescued;
@@ -17410,7 +19280,9 @@ void HeapAllocHook(CpuContext* ctx) {
         }
         return;
     }
-    if (own) {
+    if (third) {
+        g_farLow = std::min(g_farLow, HeapFree(kFarObject));
+    } else if (own) {
         g_heapLows.ownFree = std::min(g_heapLows.ownFree, HeapFree(g_ownHeap.object));
     } else {
         g_heapLows.bigFree = std::min(g_heapLows.bigFree, HeapFree(heap));
@@ -17419,7 +19291,16 @@ void HeapAllocHook(CpuContext* ctx) {
 }
 void HeapFreeHook(CpuContext* ctx) {
     const uint32_t ptr = static_cast<uint32_t>(ctx->gpr[4]);
+    if (ptr != 0 && ptr < 0x80000000u) {  // no address of the game's: whoever asks holds something wrong
+        static int s_told = 0;
+        if (s_told < 8) {
+            ++s_told;
+            RT_LOGF(RT_TAG_MOD, "roster: FAULT: f%u memory given back that is none: %08X (lr %08X)\n", g_frameNo, ptr, static_cast<uint32_t>(ctx->lr));
+        }
+        if (NetplayCompat::CourseMayDiffer()) return;
+    }
     if (ptr >= g_ownHeap.lo && ptr < g_ownHeap.hi && OwnHeapLive()) ctx->gpr[3] = g_ownHeap.object;
+    if (ptr >= kFarMemory && ptr < kFarEnd && FarHeapLive()) ctx->gpr[3] = kFarObject;
     if (g_heapLog) g_heapBlocks.erase(ptr);
     CallRecord(g_heapFreeOriginal, ctx);
 }
@@ -17448,12 +19329,22 @@ int MenuArchiveOf(const std::string& path) {
 // gives back the resource of that name if one lives, whatever file it came from. The members of a character's own menu file
 // would be the general's for whoever asks, or the general's his: those with their number go in under a name of their own.
 // Only a pair loads these files by their own path, so nothing is renamed for one of them alone.
+// The same for the battle files of a made character, whose names inside are the general's (utage_roster_given.inc).
 void MemberHook(CpuContext* ctx) {
-    const int n = LoadingMenuOf();
-    if (n >= 0) {
+    const ArchiveLoad* load = CurrentArchive();
+    const int n = load != nullptr ? load->menuOf : -1, gives = load != nullptr ? load->gives : -1;
+    const bool apart = load != nullptr && (load->apart != -1 || load->companions);
+    if (n >= 0 || gives >= 0 || apart) {
         const std::string name = GuestCString(static_cast<uint32_t>(ctx->gpr[6]), 64);
-        if (g_chars[static_cast<size_t>(n)].menuNames.count(Lower(name)) != 0) {
-            const std::string own = MenuPrefix(g_chars[static_cast<size_t>(n)]) + name;
+        std::string own;
+        if (n >= 0) {
+            if (g_chars[static_cast<size_t>(n)].menuNames.count(Lower(name)) != 0) own = MenuPrefix(g_chars[static_cast<size_t>(n)]) + name;
+        } else if (apart) {
+            own = ApartMember(ctx, load->apart, load->number, load->companions, name);
+        } else {
+            own = GivenMember(g_chars[static_cast<size_t>(gives)], name, ClassOf(static_cast<uint32_t>(ctx->gpr[5])));
+        }
+        if (!own.empty()) {
             const uint32_t sp = static_cast<uint32_t>(ctx->gpr[1]);
             const uint32_t frame = (sp - 0x20u - ((static_cast<uint32_t>(own.size()) + 16u) & ~15u)) & ~0xFu;
             for (size_t i = 0; i <= own.size(); ++i) Memory::Write8(frame + 0x10u + static_cast<uint32_t>(i), static_cast<uint8_t>(own.c_str()[i]));
@@ -17473,16 +19364,27 @@ void ArchiveLoadHook(CpuContext* ctx) {
     load.thread = Guest32(0x800000E4u);
     load.ours = !SpareOnly() && OwnPlayerArchive(path);
     if (load.ours) load.menuOf = MenuArchiveOf(path);
-    if (g_ownNamesActive) load.content = ContentOf(path);
+    if (std::string plain; !SpareOnly() && g_memberOriginal != nullptr && NetplayCompat::CourseMayDiffer()) {
+        load.apart = ApartOf(path, plain);
+        load.number = load.ours ? -1 : MenuFileNumber(AsArchive(plain));
+        const std::string key = AsArchive(plain);
+        const uint32_t mediator = Guest32(kMediatorPtr);
+        load.companions = !load.ours && load.apart == -1 &&
+                          (key.find("\\tenka\\friend") != std::string::npos ||  // (天下統一 shows an army's name on pages of its own, too)
+                           (load.number < 0 && key.find("\\tenka\\tenka_pl") != std::string::npos && mediator != 0 && Guest32(mediator + kMode) != 1u));
+        if (load.apart == -1 && load.number >= 0) g_menuContent[key] = MenuContentNow(key);
+    }
+    if (g_ownNamesActive) load.content = load.apart != -1 ? load.apart : ContentOf(path);
     const ArchiveLoad* outer = CurrentArchive();  // a player archive inside an enemy archive is that general's too, whoever else borrows its name
     load.mission = AsArchive(path).compare(0, 10, "rom\\enemy\\") == 0 || (outer != nullptr && outer->mission);
     if (g_ownNamesActive && load.mission) load.content = kPlaysBase;
+    if (load.ours && load.menuOf < 0) load.gives = GivesNamesIn(path);
     if (SpareOnly()) load.name = path;
     if (g_heapLog) {
         const auto at = std::find(g_heapPaths.begin(), g_heapPaths.end(), path);
         load.path = static_cast<int>(at - g_heapPaths.begin());
         if (at == g_heapPaths.end()) g_heapPaths.push_back(std::move(path));
-    } else if (!load.ours && !SpareOnly() && !g_ownNamesActive) {
+    } else if (!load.ours && !SpareOnly() && !g_ownNamesActive && load.apart == -1 && !load.companions) {
         CallRecord(g_archiveLoadOriginal, ctx);
         return;
     }
@@ -17572,6 +19474,14 @@ void MakeOwnHeap(CpuContext* ctx) {
         return;
     }
     g_ownHeap = {object, memory, memory + size};
+    std::array<uint32_t, 0xA0> o;
+    std::array<uint32_t, 8> m;
+    g_farOwner = Guest32(object + 0x18u);
+    HeapPicture(object, object + 0x280u, memory, size, g_farOwner, o, m);
+    g_farOk = true;
+    for (uint32_t i = 0; i < o.size(); ++i) g_farOk = g_farOk && ((i >= 9u && i < 13u) || Guest32(object + 4u * i) == o[i]);  // (without the mutex)
+    for (uint32_t i = 0; i < m.size(); ++i) g_farOk = g_farOk && Guest32(memory + 4u * i) == m[i];
+    if (!g_farOk) RT_LOGF(RT_TAG_MOD, "roster: FAULT: a new heap of the game's looks different: none for two extra characters\n");
     RT_LOGF(RT_TAG_MOD, "%s: %s heap %08X: %u KB at %08X to %08X (f%u)\n", HeapTag(), SpareOnly() ? "spare" : "roster", object,
             size >> 10, memory, memory + size, g_frameNo);
 }
@@ -17593,10 +19503,10 @@ void InstallHeapHooks(CpuContext* ctx) {
     Redirect(&kHeapAllocRecord);
     Redirect(&kHeapFreeRecord);
     Redirect(&kArchiveLoadRecord);
-    if (PairOn()) {
+    if (PairOn() || std::any_of(g_chars.begin(), g_chars.end(), [](const Character& c) { return c.givesNames; })) {
         g_memberOriginal = FindStaticIndirectDispatchEntryFast(table, kMember);
         if (g_memberOriginal != nullptr) Redirect(&kMemberRecord);
-        else RT_LOGF(RT_TAG_MOD, "roster: pair: FAULT: the loader's member call %08X is not in the table: both players' menus show the general's\n", kMember);
+        else RT_LOGF(RT_TAG_MOD, "roster: pair: FAULT: the loader's member call %08X is not in the table: both players' menus and made characters show the general's\n", kMember);
     }
     MakeOwnHeap(ctx);
 }
@@ -17648,47 +19558,63 @@ void InstallOwnUiHook() {
 // device's player (player 1, in a co-op session the player of its slot) plays a roster character whose guard + 固有奥義 switches its 固有奥義 (OugiCycle); bit 2 one whose 固有技・改 its level
 // already opens (KaiCheck). 0 everywhere else, so the app hides them.
 std::atomic<int> g_touchFlags{0};
+// Whose skills a player's HUD shows and his buttons switch: in Tag Mode the one's on the field.
+uint32_t HudSlot(uint32_t player) {
+    const uint32_t mediator = Guest32(kMediatorPtr), info = mediator != 0 ? Guest32(mediator + 0x230u) : 0u;
+    const uint32_t first = info != 0 ? Guest32(info + 0x1C0u) : 0u;
+    return player == 0 && !UtageSplitScreen() && first != 0 && Memory::Contains(first, 0x14D8u) && WaitsOffField(first) ? 1u : player;
+}
+// Two learned at least: his switch has somewhere to go.
+bool HasOugiChoice(const RosterObject& ro) {
+    int n = 0;
+    for (int k = 0; k < 3; ++k) n += ro.rows[5 + k] != 0 && ro.zabList[k] != 0 && SkillLevel(ro, 5 + k) > 0 ? 1 : 0;
+    return n > 1;
+}
+
 // Per player: the D-pad may switch the 固有奥義 now (UtageRosterDpadSwitch): his roster character stands in a battle that
 // is not paused and no QTE waits for him. Menus and the pause screen keep the D-pad.
 std::atomic<bool> g_dpadReady[2] = {};
 void PublishTouch(const Units& units) {
     int flags = 0;
     if (units.select != 0 && g_selectGate && g_sel.view != 0 && Pages() > 1 &&
-        (Guest32(units.select + kSelectState) & 0xFFu) == 1u) {
+        (Guest32(units.select + kSelectState) & 0xFFu) == 1u && (!VersusOpen() || g_vs.choosing[0] || g_vs.choosing[1])) {
         flags |= 1;
     }
-    const uint32_t me = NetplaySession::Active() && NetplaySession::LocalSlot() == 1 ? 1u : 0u;
+    const uint32_t me = HudSlot(NetplaySession::Active() && NetplaySession::LocalSlot() == 1 ? 1u : 0u);
     const RosterObject& ro = g_rosterObjects[me];
     const uint32_t mediator = Guest32(kMediatorPtr);
     const uint32_t info = mediator != 0 ? Guest32(mediator + 0x230u + 4u * me) : 0u;
     if (units.select == 0 && ro.actor != 0 && ro.character >= 0 && info != 0 && Guest32(info + 0x1C0u) == ro.actor &&
         Guest32(ro.actor) == ro.ownVtable &&
         (ObjectDti(TopArea()) == kDtiMission || ObjectDti(TopArea()) == kDtiMissionQuest)) {  // 日本遊戯 too
-        const Moveset& m = g_chars[ro.character].moves;
-        if (m.zabCycle && m.cycleGuard && ro.zab >= 0 && ro.emptyRow != 0) flags |= 2;
+        const Moveset& m = Moves(ro);
+        if (m.zabCycle && m.cycleGuard && ro.zab >= 0 && ro.emptyRow != 0 && HasOugiChoice(ro)) flags |= 2;
         if (m.kaiAction >= 0 && CharacterLevel(ro) >= m.kaiLevel) flags |= 4;
     }
     g_touchFlags.store(flags, std::memory_order_relaxed);
     const bool battle = units.select == 0 && mediator != 0 && TakesSwitch() &&
                         (ObjectDti(TopArea()) == kDtiMission || ObjectDti(TopArea()) == kDtiMissionQuest);
     for (uint32_t k = 0; k < 2; ++k) {
-        const RosterObject& o = g_rosterObjects[k];
-        const uint32_t his = battle ? Guest32(mediator + 0x230u + 4u * k) : 0u;
+        const uint32_t slot = HudSlot(k);
+        const RosterObject& o = g_rosterObjects[slot];
+        const uint32_t his = battle ? Guest32(mediator + 0x230u + 4u * slot) : 0u;
         const bool ready = his != 0 && o.actor != 0 && o.character >= 0 && Guest32(his + 0x1C0u) == o.actor &&
-                           Guest32(o.actor) == o.ownVtable && g_chars[o.character].moves.zabCycle && o.zab >= 0 && !o.qte.on;
+                           Guest32(o.actor) == o.ownVtable && Moves(o).zabCycle && o.zab >= 0 && !o.qte.on && HasOugiChoice(o);
         g_dpadReady[k].store(ready, std::memory_order_relaxed);
     }
 }
 
 // The game's own generals with the switch on (utage_own_ougi.inc): the same touch button and D-pad for them.
 void PublishOwnOugi() {
-    const uint32_t me = NetplaySession::Active() && NetplaySession::LocalSlot() == 1 ? 1u : 0u;
+    const uint32_t me = HudSlot(NetplaySession::Active() && NetplaySession::LocalSlot() == 1 ? 1u : 0u);
     int flags = g_chars.empty() ? 0 : g_touchFlags.load(std::memory_order_relaxed);
     const uint32_t area = ObjectDti(TopArea());
     const bool battle = area == kDtiMission || area == kDtiMissionQuest;
     for (uint32_t k = 0; k < 2; ++k) {
-        const bool his = battle && OwnInBattle(g_ownOugi[k]);
-        if (his && k == me) flags |= 2;
+        const uint32_t slot = HudSlot(k);
+        const OwnOugi& o = g_ownOugi[slot];
+        const bool his = battle && OwnInBattle(o) && OwnOugiAllowed(o.id) && (o.learned & (o.learned - 1u)) != 0;
+        if (his && slot == me) flags |= 2;
         if (his) {
             g_dpadReady[k].store(TakesSwitch(), std::memory_order_relaxed);
         } else if (g_chars.empty()) {
@@ -17701,7 +19627,7 @@ void PublishOwnOugi() {
 // ---- 固有奥義 switch HUD ----
 // Each player's current 固有奥義 in battle, beside his own gauge (a split screen, over the network too, has player 1's at the
 // top of the picture and player 2's at the bottom, both on every device): three small rounded slots 壱 弐 参 right of the portrait ring, just above the life
-// bar (the current one gold and larger, learned ones dark with a light edge, unlearned dim), and the current one's name
+// bar (the current one gold and larger, the other learned ones dark with a light edge), and the current one's name
 // to their right (data #51's name art: B4S's kanji, or the romaji art in the Utage-ID waza style when a translation patch
 // is in use: BASARA_STATE_PATCH = "<id> <version>" set by the app, "none" or unset = kanji). A switch (L2+R1, the touch
 // "Ganti 固有奥義", stick + 固有奥義): the new current slot pops 1.3 -> 1.0 over 12/60 s with a white flash; the name
@@ -17717,8 +19643,11 @@ void PublishOwnOugi() {
 constexpr float kZabFaceRight = 0.3496f, kZabFaceTop = 0.5549f, kZabFaceHeight = 0.2424f;  // logged at 1920x991
 struct ZabHudState {
     bool on = false;
+    bool tag = false;  // Tag Mode: the partner's portrait and bars stand over his own
+    bool companion = false;  // a chosen companion's face in a strip beside his own
     int character = -1, zab = -1, count = 0;
     uint8_t learned = 0;
+    uint8_t order[3] = {0, 1, 2};  // the three as the 装備 page lists them (PageOrder)
 };
 ZabHudState g_zabHud[2];        // one for each player
 bool g_zabHudSplit = false;     // two players share the picture: player 1's gauge is the upper one
@@ -17770,18 +19699,31 @@ void QteHudFrame() {
     }
 }
 
+// The game draws that strip for a companion chosen on the preparation page, not for a mission's default one (0x802186F0).
+bool CompanionStrip(uint32_t player) {
+    const uint32_t mediator = Guest32(kMediatorPtr);
+    return player == 0 && !g_zabHudSplit && mediator != 0 && Guest32(mediator + 0x298u) != 0xFFFFFFFFu && Guest8(mediator + 0x2A4u) == 0;
+}
+
 // The game's own generals with their own switching (utage_own_ougi.inc): the same HUD, beside the face the game gives them.
 bool OwnHudFrame(uint32_t player, ZabHudState& h) {
-    const OwnOugi& o = g_ownOugi[player];
+    const OwnOugi& o = g_ownOugi[HudSlot(player)];
     const uint32_t area = ObjectDti(TopArea());
     if (!g_ownOugiOn || (player != 0 && !g_zabHudSplit) || !OwnInBattle(o) || (area != kDtiMission && area != kDtiMissionQuest)) return false;
     ZabHudWatch(player, true, o.face);
     const uint8_t state = Guest8(o.actor + kStateByte);
     h.character = kOwnArtFirst + o.id;
-    h.zab = OwnShown(o);
+    h.zab = OwnOugiAllowed(o.id) ? OwnShown(o) : static_cast<int>(Guest32(o.actor + kZabWazaNo));
     h.learned = o.learned;
+    OwnOrder(o, h.order);
     h.count = std::popcount(o.learned);
-    h.on = !BattlePaused() && state != 1u && state != 8u && state != 9u && state != 230u;
+    h.tag = OfTagPair(o.actor);
+    h.companion = !h.tag && CompanionStrip(player);
+    h.on = h.zab >= 0 && h.zab <= 2 && !BattlePaused() && state != 1u && state != 8u && state != 9u && state != 230u;
+    static int s_shown[2] = {-1, -1};
+    if (const int shown = o.id * 32 + h.learned * 4 + (h.zab & 3); std::exchange(s_shown[player], shown) != shown) {
+        RT_LOGF(RT_TAG_MOD, "own skills: HUD: P%u shows %s 固有奥義 %d of learned %u\n", player + 1u, OwnName(o).c_str(), h.zab, h.learned);
+    }
     return true;
 }
 
@@ -17800,25 +19742,27 @@ void ZabHudFrame(uint32_t player) {
         if (player == 0) s_lastDti = dti;
     }
     if (OwnHudFrame(player, h)) return;
-    const RosterObject& ro = g_rosterObjects[player];
+    const uint32_t slot = HudSlot(player);
+    const RosterObject& ro = g_rosterObjects[slot];
     const uint32_t mediator = Guest32(kMediatorPtr);
-    const uint32_t info = mediator != 0 ? Guest32(mediator + 0x230u + 4u * player) : 0u;
+    const uint32_t info = mediator != 0 ? Guest32(mediator + 0x230u + 4u * slot) : 0u;
     if ((player != 0 && !g_zabHudSplit) || ro.actor == 0 || ro.character < 0 || info == 0 || Guest32(info + 0x1C0u) != ro.actor ||
         Guest32(ro.actor) != ro.ownVtable ||
         (ObjectDti(TopArea()) != kDtiMission && ObjectDti(TopArea()) != kDtiMissionQuest)) {
         ZabHudWatch(player, false);
         return;
     }
-    const Moveset& m = g_chars[ro.character].moves;
+    const Moveset& m = Moves(ro);
     if (!m.zabCycle || ro.zab < 0 || ro.zab > 2) {
         ZabHudWatch(player, false);
         return;
     }
-    ZabHudWatch(player, true);
+    ZabHudWatch(player, true, slot != player ? g_ownUi[slot].cpFace : 0u);
     int count = 0;
     uint8_t learned = 0;
     for (int k = 0; k < 3; ++k) {
-        if (ro.rows[5 + k] != 0 && SkillLevel(ro, 5 + k) > 0) {
+        // learned in this very battle: its pack comes with the next one
+        if (ro.rows[5 + k] != 0 && ro.zabList[k] != 0 && SkillLevel(ro, 5 + k) > 0) {
             ++count;
             learned |= static_cast<uint8_t>(1u << k);
         }
@@ -17844,6 +19788,9 @@ void ZabHudFrame(uint32_t player) {
     h.zab = zab;
     h.count = count;
     h.learned = learned;
+    RosterOrder(ro, h.order);
+    h.tag = OfTagPair(ro.actor);
+    h.companion = !h.tag && CompanionStrip(player);
     h.on = count > 0 && !paused && state != 1u && state != 8u && state != 9u && state != 230u;
 }
 
@@ -17966,6 +19913,41 @@ float PictureTop(const ImVec2& display, float height) {
 
 void DrawQteRows(ImDrawList* l, float left, float top, float w, float hgt);
 
+// The title of a page of the companions (utage_roster_tag.inc), in the empty place left of the list: the game's name, the page and the
+// two buttons that turn it, as the select screen's.
+void DrawAssistTitleAt(ImDrawList* l, float left, float top, float w, float hgt) {
+    const AssistTitle t = g_assistTitle;
+    ImFont* const font = ImGui::GetFont();
+    const float x0 = left + 0.012f * w, x1 = left + 0.196f * w, y = top + 0.40f * hgt, big = 0.034f * hgt, small = 0.026f * hgt;
+    const auto width = [&](float size, const char* text) { return font->CalcTextSizeA(size, 1.0e9f, 0.0f, text).x; };
+    float size = big;
+    while (size > 0.018f * hgt && width(size, t.text) > (x1 - x0) * 0.94f) size *= 0.95f;
+    char page[16];
+    std::snprintf(page, sizeof(page), "%d/%d", t.at, t.pages);
+    const float mid = (x0 + x1) * 0.5f, line = std::max(1.0f, 0.0025f * hgt), bottom = y + 0.098f * hgt;
+    l->AddRectFilled(ImVec2(x0, y), ImVec2(x1, bottom), IM_COL32(15, 10, 8, 175));
+    l->AddRectFilled(ImVec2(x0, y), ImVec2(x1, y + line), IM_COL32(219, 178, 92, 240));
+    l->AddRectFilled(ImVec2(x0, bottom - line), ImVec2(x1, bottom), IM_COL32(219, 178, 92, 240));
+    l->AddText(font, size, ImVec2(mid - width(size, t.text) * 0.5f, y + 0.008f * hgt), IM_COL32(255, 245, 219, 255), t.text);
+    const float row = y + 0.056f * hgt;
+    l->AddText(font, small, ImVec2(mid - width(small, page) * 0.5f, row), IM_COL32(250, 204, 97, 255), page);
+    l->AddText(font, small, ImVec2(x0 + 0.05f * (x1 - x0), row), IM_COL32(235, 219, 178, 255), "< L1");
+    l->AddText(font, small, ImVec2(x1 - 0.05f * (x1 - x0) - width(small, "R1 >"), row), IM_COL32(235, 219, 178, 255), "R1 >");
+}
+
+// Why the battle isn't started with two extra characters (TagRoomFrame): a box in the lower half of the picture.
+void DrawTagNoticeAt(ImDrawList* l, float left, float top, float w, float hgt) {
+    const TagNotice t = g_tagNotice;
+    ImFont* const font = ImGui::GetFont();
+    const float size = 0.042f * hgt, room = 0.62f * w, pad = 0.025f * hgt;
+    const ImVec2 text = font->CalcTextSizeA(size, 1.0e9f, room, t.text);
+    const float x = left + (w - text.x) * 0.5f, y = top + 0.56f * hgt, line = std::max(1.0f, 0.003f * hgt);
+    const ImVec2 a(x - pad, y - pad), b(x + text.x + pad, y + text.y + pad);
+    l->AddRectFilled(a, b, IM_COL32(15, 10, 8, 235));
+    l->AddRect(a, b, IM_COL32(219, 178, 92, 255), 0.0f, 0, line);
+    l->AddText(font, size, ImVec2(x, y), IM_COL32(255, 245, 219, 255), t.text, nullptr, room);
+}
+
 void DrawQteHud() {
     const ImVec2 display = ImGui::GetIO().DisplaySize;
     float w = display.x, hgt = display.y;
@@ -17973,13 +19955,21 @@ void DrawQteHud() {
     float aspect = 0.0f;  // the game picture, as DrawZabHud
     if (!DisplaySettings::GameWidescreen() || settings.aspect == DisplaySettings::kAspect4x3) {
         aspect = 4.0f / 3.0f;
-    } else if (settings.aspect == DisplaySettings::kAspect16x9 || w / std::max(hgt, 1.0f) <= 16.0f / 9.0f) {
+    } else if (settings.aspect == DisplaySettings::kAspect16x9 || hgt > w) {
         aspect = 16.0f / 9.0f;
     }
     if (aspect > 0.0f) {
         if (w / std::max(hgt, 1.0f) > aspect) w = hgt * aspect; else hgt = w / aspect;
     }
     const float left = (display.x - w) * 0.5f, top = PictureTop(display, hgt);
+    if (g_assistTitle.on) {
+        DrawAssistTitleAt(ImGui::GetBackgroundDrawList(), left, top, w, hgt);
+        if (ImDrawList* recorded = aurora_imgui_recorded_list(left, top, w, hgt)) DrawAssistTitleAt(recorded, left, top, w, hgt);
+    }
+    if (g_tagNotice.on) {
+        DrawTagNoticeAt(ImGui::GetForegroundDrawList(), left, top, w, hgt);
+        if (ImDrawList* recorded = aurora_imgui_recorded_list(left, top, w, hgt)) DrawTagNoticeAt(recorded, left, top, w, hgt);
+    }
     if (!g_qteHud[0].on && !g_qteHud[1].on) return;
     DrawQteRows(ImGui::GetForegroundDrawList(), left, top, w, hgt);
     // a recording takes the game's picture without the overlays: these buttons belong to it
@@ -18022,6 +20012,8 @@ void DrawZabHud(uint32_t player) {
     struct Anim {
         int shown = -1, phase = 0, character = -1;  // phase 0 idle, 1 out, 2 in
         float t = 0.0f, pop = 0.0f;
+        int still = 0;             // Tag Mode: presented frames since his portrait stands
+        float last[4] = {};
         int seen = -1, edges = 0;  // the log's
         float logged[4] = {};
     };
@@ -18035,6 +20027,7 @@ void DrawZabHud(uint32_t player) {
     const ZabHudState& h = g_zabHud[player];
     if (!h.on || h.character != s_character) {
         s_shown = -1;
+        anim.still = 0;
         s_character = h.on ? h.character : -1;
         if (!h.on) return;
     }
@@ -18055,6 +20048,12 @@ void DrawZabHud(uint32_t player) {
         anim.seen = seen;
     }
     if (faceSerial == 0 || aurora_current_frame() - faceFrame > 3u || face[2] <= face[0] || face[3] <= face[1]) return;
+    // The two portraits change places in Tag Mode: nothing is drawn beside one that still moves or grows
+    const bool moves = std::fabs(face[0] - anim.last[0]) + std::fabs(face[1] - anim.last[1]) + std::fabs(face[2] - anim.last[2]) +
+                       std::fabs(face[3] - anim.last[3]) > 0.004f;
+    std::memcpy(anim.last, face, sizeof(face));
+    anim.still = moves ? 0 : std::min(anim.still + 1, 1000);
+    if (h.tag && anim.still < 8) return;
     const float dt = std::clamp(ImGui::GetIO().DeltaTime, 0.0f, 0.1f);
     constexpr float kOut = 4.0f / 60.0f, kIn = 9.0f / 60.0f, kPop = 12.0f / 60.0f;
     if (s_pop > 0.0f) s_pop = std::max(0.0f, s_pop - dt);
@@ -18078,14 +20077,15 @@ void DrawZabHud(uint32_t player) {
         if (s_t >= kIn) s_phase = 0;
     }
     const float a = s_phase == 1 ? 1.0f - std::min(s_t / kOut, 1.0f) : s_phase == 2 ? std::min(s_t / kIn, 1.0f) : 1.0f;
-    // the game picture (GameLayout::GameView's rule: 4:3, 16:9 pillar/letterbox, or the whole window in Fill)
+    // the game picture: 4:3, 16:9 with bars, or in Fill the whole window, also one narrower than 16:9 (a tablet); only upright it is
+    // 16:9 there (EffectiveAspect in display_settings.cpp)
     const ImVec2 display = ImGui::GetIO().DisplaySize;
     float w = display.x, hgt = display.y;
     const auto settings = DisplaySettings::Current();
     float aspect = 0.0f;
     if (!DisplaySettings::GameWidescreen() || settings.aspect == DisplaySettings::kAspect4x3) {
         aspect = 4.0f / 3.0f;
-    } else if (settings.aspect == DisplaySettings::kAspect16x9 || w / std::max(hgt, 1.0f) <= 16.0f / 9.0f) {
+    } else if (settings.aspect == DisplaySettings::kAspect16x9 || hgt > w) {
         aspect = 16.0f / 9.0f;
     }
     if (aspect > 0.0f) {
@@ -18126,31 +20126,38 @@ void DrawZabHud(uint32_t player) {
         // Utage's P1 HUD (Fill): life bar from x 0.376 H, its top at y 0.889 H of the picture. Slots 0.042 H
         // (the current 0.054 H) = the design at ~70 % (24 / 31 px at 576 lines), bottoms just above the bar
         const float slot = 0.042f * H, cur = 0.054f * H, gap = 0.008f * H;
-        const float yc = oy + 0.889f * H - 0.006f * H - cur * 0.5f;
-        float x = ox + 0.378f * H;
+        // Player 1's gauge with two players is the upper one, and it is the other way round: its two bars end at y 0.755 H, and
+        // the HUD hangs under them as far as player 2's stands over his (0.0205 H of air; it hung 0.053 H lower, beside the crest).
+        const bool upper = g_zabHudSplit && player == 0;
+        // In Tag Mode the partner's portrait and his two bars stand there: right of the one, which ends 0.095 of the own portrait's
+        // width beside it (Fill widens both), as far above the others (y 0.828 H) as it is above the own bar without a partner.
+        const float bar = h.tag ? 0.828f : 0.889f;
+        const float yc = upper ? oy + 0.7758f * H + cur * 0.5f : oy + (bar - 0.006f) * H - cur * 0.5f;
+        // A companion's strip ends 0.31 of the portrait's width beside it.
+        float x = h.tag ? fx1 + 0.16f * (face[2] - face[0]) * w : h.companion ? fx1 + 0.34f * (face[2] - face[0]) * w : ox + 0.378f * H;
         const float popT = s_pop > 0.0f ? s_pop / kPop : 0.0f;  // 1 -> 0
         const int current = std::clamp(h.zab, 0, 2);
-        for (int k = 0; k < 3; ++k) {
+        int place = 0;  // its number: the line of the 装備 page, where only the learned ones stand
+        for (const int k : h.order) {
             const bool isCur = k == current;
+            if (!isCur && ((h.learned >> k) & 1u) == 0) continue;
             float size = isCur ? cur * (1.0f + 0.3f * popT) : slot;
             const float cx = x + (isCur ? cur : slot) * 0.5f;
             x += (isCur ? cur : slot) + gap;
-            const bool learned = k < 3 && ((h.learned >> k) & 1u) != 0;
             const ImVec2 p0(cx - size * 0.5f, yc - size * 0.5f), p1(cx + size * 0.5f, yc + size * 0.5f);
             const float r = size * 0.18f, edge = std::max(1.0f, size * 0.07f);
             ImU32 fill, rim, glyph;
             if (isCur) {
                 fill = IM_COL32(96, 66, 14, 225), rim = IM_COL32(255, 206, 84, 255), glyph = IM_COL32(255, 214, 96, 255);
-            } else if (learned) {
-                fill = IM_COL32(14, 12, 10, 200), rim = IM_COL32(215, 215, 215, 235), glyph = IM_COL32(235, 235, 235, 255);
             } else {
-                fill = IM_COL32(10, 10, 10, 110), rim = IM_COL32(90, 90, 90, 140), glyph = IM_COL32(110, 110, 110, 140);
+                fill = IM_COL32(14, 12, 10, 200), rim = IM_COL32(215, 215, 215, 235), glyph = IM_COL32(235, 235, 235, 255);
             }
             list->AddRectFilled(p0, p1, fill, r);
             list->AddRect(p0, p1, rim, r, 0, edge);
             const float gi = size * 0.10f;
-            list->AddImage(tex, ImVec2(p0.x + gi, p0.y + gi), ImVec2(p1.x - gi, p1.y - gi), uv(64.0f * static_cast<float>(k), 336.0f),
-                           uv(64.0f * static_cast<float>(k + 1), 400.0f), glyph);
+            list->AddImage(tex, ImVec2(p0.x + gi, p0.y + gi), ImVec2(p1.x - gi, p1.y - gi), uv(64.0f * static_cast<float>(place), 336.0f),
+                           uv(64.0f * static_cast<float>(place + 1), 400.0f), glyph);
+            ++place;
             if (isCur && popT > 0.0f) {  // the flash
                 list->AddRectFilled(p0, p1, IM_COL32(255, 255, 255, static_cast<int>(190.0f * popT)), r);
             }
@@ -18244,7 +20251,8 @@ void DemoForms() {
 // next frame head, so it never lasts longer than one picture: a cue cut short, a new area or a save state meets everybody as
 // the game left them. The other half of the screen keeps everybody. What hangs on a body (+0x20 = its parent) goes with it, so
 // do its shadow (class 0x808ADBA8, +0x24 = the body) and its life bar: uIdLifeGauge draws ten slots of 0x18 bytes, five for
-// each player (0x802EDA44: +0xF8 the fighter, +0xEC the place of its picture, below 0 = none). The enemy he holds or has just thrown (RosterObject::target / relActor) stays.
+// each player (0x802EDA44: +0xF8 the fighter, +0xEC the place of its picture, below 0 = none). The bar is left out in its own
+// draw (LifeGaugeDrawHook). The enemy he holds or has just thrown (RosterObject::target / relActor) stays.
 // BASARA_ROSTER_CAMERA_CLEAR=0: everybody is drawn.
 struct ClearedUnit {
     uint32_t unit = 0, bit = 0;
@@ -18253,7 +20261,7 @@ std::array<std::vector<ClearedUnit>, 64> g_cleared;  // by sUnit line
 struct ClearedBar {
     uint32_t gauge = 0, line = 0, slot = 0, place = 0;
 };
-std::vector<ClearedBar> g_clearedBars;
+std::vector<ClearedBar> g_clearedBars;  // only the old way (BarsByDraw)
 constexpr uint32_t kBodyShadowVtable = 0x808ADBA8u, kLifeGaugeVtable = 0x8088F86Cu;
 bool g_anyCleared = false;
 std::vector<std::array<uint32_t, 3>> g_clearedLog;  // BASARA_ROSTER_STATES: unit, line, bit of all since the cue began
@@ -18262,11 +20270,13 @@ struct ClearedBody {
     uint32_t actor = 0, until = 0;
 };
 std::vector<ClearedBody> g_clearedBodies[2];  // by view: a body stays away a few frames after it stopped covering him
+uint32_t g_clearedIn[2] = {0xFFFFFFFFu, 0xFFFFFFFFu};  // by view: the frame in which they were taken away last
 void DropCleared() {
     for (auto& line : g_cleared) line.clear();
     g_clearedBars.clear();
     g_anyCleared = false;
 }
+bool BarsByDraw();        // below: the bars of those who are away are left out in their draw
 void CountCleared() {  // the proof line once a cue is over: units still there without their view bit (must be 0)
     if (g_clearedLog.empty() || g_frameNo - g_clearedAt < 3u) return;
     const uint32_t units = Guest32(kUnitSystemPtr);
@@ -18350,6 +20360,7 @@ void ClearView(const CameraTurn& t, const float eye[3]) {
         return b.until < g_frameNo || b.actor == held[0] || b.actor == held[1];
     }), bodies.end());
     if (bodies.empty()) return;
+    g_clearedIn[view] = g_frameNo;
     const uint32_t bit = 1u << (6u + view), lines = std::min(Guest32(units + 0x620u), static_cast<uint32_t>(g_cleared.size()));
     const auto away = [&](uint32_t a) {
         return a != 0 && std::any_of(bodies.begin(), bodies.end(), [&](const ClearedBody& b) { return b.actor == a; });
@@ -18360,6 +20371,7 @@ void ClearView(const CameraTurn& t, const float eye[3]) {
         for (int n = 0; u != 0 && n < 8192 && Memory::Contains(u, 0x24u); ++n, u = Guest32(u + 0xCu)) {
             const uint32_t w = Guest32(u + 4u), vt = Guest32(u);
             if (vt == kLifeGaugeVtable && Memory::Contains(u, 0x3F4u)) {
+                if (BarsByDraw()) continue;
                 const bool split = TwoPlayers(med);
                 for (uint32_t k = 0; k < 10u; ++k) {
                     const uint32_t place = Guest32(u + 0xECu + 0x18u * k);
@@ -18389,8 +20401,157 @@ void ClearView(const CameraTurn& t, const float eye[3]) {
     g_clearedMost = std::max(g_clearedMost, off);
 }
 
+// ---- the life bars of those who are away ----
+// uIdLifeGauge has ten places of 0x18 bytes from +0xE8: +0xEC the number of the place's picture (-1 = none), +0xF0 / +0xF1 it is held
+// (a warning, an item), +0xF8 the enemy. The numbers nobody uses lie at +0x3C0, their count at +0x3E8: used and free are ten together.
+// Its update (0x802EDC54) moves the places when a nearer enemy comes in (0x802EEF08), and gives a place's number back only when it is
+// 0 or more. Until 1.0.9 and in the test builds before this one the numbers of those who are away were -1 from getView to the next frame head
+// and were put back by their place. The update runs in between: a number was lost when its place had moved, and with it one of the
+// ten bars until the next battle (29 Dec 2026, m030 with Azai: nine of ten gone after a minute and a half). So the bar is left out in
+// the draw alone, and the number is back before the draw returns: the game never sees it.
+// The one switch: false = the old way, to the letter, beside a 1.0.9 (the game's memory runs differently with it).
+bool BarsByDraw() { return NetplayCompat::CourseMayDiffer(); }
+constexpr uint32_t kLifeGaugeDraw = 0x802EDA44u, kBars = 10u, kNoBar = 0xFFFFFFFFu;
+const RawDispatchRecord* g_lifeGaugeOriginal = nullptr;
+uint32_t BarAt(uint32_t gauge, uint32_t place, uint32_t offset) { return gauge + offset + 0x18u * place; }
+void LifeGaugeDrawHook(CpuContext* ctx) {
+    const uint32_t gauge = static_cast<uint32_t>(ctx->gpr[3]), draw = static_cast<uint32_t>(ctx->gpr[4]);
+    std::array<uint32_t, kBars> number;
+    number.fill(kNoBar);
+    const bool away[2] = {g_clearedIn[0] == g_frameNo, g_clearedIn[1] == g_frameNo};
+    if ((away[0] || away[1]) && BarsByDraw() && Memory::Contains(gauge, 0x3F4u) && Guest32(gauge) == kLifeGaugeVtable) {
+        const uint32_t med = Guest32(kMediatorPtr);
+        const bool split = med != 0 && TwoPlayers(med);  // places 0-4 are drawn in the first view only, 5-9 in the second
+        const uint32_t half = Memory::Contains(draw, 0xC8u) && (Guest32(draw + 0xC4u) >> 24) != 0 ? 1u : 0u;
+        for (uint32_t k = 0; k < kBars; ++k) {
+            const uint32_t enemy = Guest32(BarAt(gauge, k, 0xF8u)), have = Guest32(BarAt(gauge, k, 0xECu));
+            if ((split && k / 5u != half) || static_cast<int32_t>(have) < 0 || enemy == 0) continue;
+            bool hidden = false;
+            for (uint32_t v = 0; v < 2u && !hidden; ++v) {
+                hidden = away[v] && (!split || v == half) &&
+                         std::any_of(g_clearedBodies[v].begin(), g_clearedBodies[v].end(), [&](const ClearedBody& b) { return b.actor == enemy; });
+            }
+            if (!hidden) continue;
+            number[k] = have;
+            Memory::Write32(BarAt(gauge, k, 0xECu), kNoBar);
+            static const bool s_log = EnvOn("BASARA_ROSTER_STATES");
+            static std::unordered_map<uint32_t, uint32_t> s_last;  // enemy -> the frame it was left out in last
+            static int s_told = 0;
+            if (s_log) {
+                const auto [it, first] = s_last.try_emplace(enemy, g_frameNo);
+                if ((first || g_frameNo - it->second > 2u) && ++s_told <= 60) {
+                    RT_LOGF(RT_TAG_MOD, "roster: %s camera clear: the life bar of %08X is left out (place %u, number %u, view %u)\n",
+                            Stamp().c_str(), enemy, k, have, half);
+                }
+                it->second = g_frameNo;
+            }
+        }
+    }
+    CallRecord(g_lifeGaugeOriginal, ctx);
+    for (uint32_t k = 0; k < kBars; ++k) {
+        if (number[k] != kNoBar) Memory::Write32(BarAt(gauge, k, 0xECu), number[k]);
+    }
+}
+const RawDispatchRecord kLifeGaugeDrawRecord{kLifeGaugeDraw, &LifeGaugeDrawHook, kPpcAllNonvolatileFprMask, false};
+namespace {
+void HookLifeGauge() {  // (declared above BattleHooks, in the unnamed namespace)
+    static bool s_done = false;
+    if (s_done) return;
+    s_done = true;
+    const auto* table = g_publishedStaticIndirectDispatchTable.load(std::memory_order_acquire);
+    g_lifeGaugeOriginal = table != nullptr ? FindStaticIndirectDispatchEntryFast(table, kLifeGaugeDraw) : nullptr;
+    if (g_lifeGaugeOriginal != nullptr) Redirect(&kLifeGaugeDrawRecord);
+    RT_LOGF(RT_TAG_MOD, "roster: the draw of the life bars %s\n", g_lifeGaugeOriginal != nullptr ? "hooked" : "is MISSING: the bars of those who are away stay");
+}
+}  // namespace
+
+// BASARA_ROSTER_STATES, each frame head: are the ten numbers all there, each once? A lost one is told with what can have done it:
+// the old way above (`hidden` = what it had taken in the frame before), or the game itself, which copies a held place over an earlier one
+// that isn't held (0x802EDF18) without giving that one's number back.
+void CheckBarNumbers(const std::vector<ClearedBar>& hidden, bool loaded) {
+    static const bool s_log = EnvOn("BASARA_ROSTER_STATES");
+    if (!s_log) return;
+    struct Bar {
+        uint32_t number = kNoBar, enemy = 0;
+        bool held = false;
+    };
+    static uint32_t s_gauge = 0, s_line = 0, s_lost = 0;
+    static std::array<Bar, kBars> s_was;
+    static bool s_known = false;
+    static int s_told = 0;
+    if (loaded) s_known = false;  // the places were those of the memory before the load
+    const uint32_t units = Guest32(kUnitSystemPtr);
+    if (units == 0) return;
+    if (s_gauge == 0 || !UnitOnLine(s_gauge, s_line) || Guest32(s_gauge) != kLifeGaugeVtable) {
+        s_gauge = 0;
+        s_known = false;
+        if (g_frameNo % 30u != 0) return;
+        const uint32_t lines = std::min(Guest32(units + 0x620u), 64u);
+        for (uint32_t line = 0; line < lines && s_gauge == 0; ++line) {
+            uint32_t u = Guest32(units + 0x20u + 0x18u * line + 0xCu);
+            for (int n = 0; u != 0 && n < 8192 && Memory::Contains(u, 0x14u); ++n, u = Guest32(u + 0xCu)) {
+                if (Guest32(u) != kLifeGaugeVtable || !Memory::Contains(u, 0x3F4u)) continue;
+                s_gauge = u;
+                s_line = line;
+                break;
+            }
+        }
+        if (s_gauge == 0) return;
+    }
+    if ((Guest32(s_gauge + 4u) >> 29) != 2u) return;  // not set up yet, or on its way out
+    std::array<Bar, kBars> now;
+    std::array<int, kBars> seen{};
+    int used = 0, wrong = 0;
+    const auto count = [&](uint32_t n) {
+        if (n < kBars) {
+            ++seen[n];
+        } else {
+            ++wrong;
+        }
+    };
+    for (uint32_t k = 0; k < kBars; ++k) {
+        now[k] = {Guest32(BarAt(s_gauge, k, 0xECu)), Guest32(BarAt(s_gauge, k, 0xF8u)),
+                  Guest8(BarAt(s_gauge, k, 0xF0u)) != 0 || Guest8(BarAt(s_gauge, k, 0xF1u)) != 0};
+        if (static_cast<int32_t>(now[k].number) < 0) continue;
+        ++used;
+        count(now[k].number);
+    }
+    const uint32_t freeCount = Guest32(s_gauge + 0x3E8u);
+    for (uint32_t i = 0; i < std::min(freeCount, kBars); ++i) count(Guest32(s_gauge + 0x3C0u + 4u * i));
+    uint32_t lost = 0;
+    for (uint32_t n = 0; n < kBars; ++n) {
+        if (seen[n] == 1) continue;
+        lost |= 1u << n;
+        if ((s_lost & (1u << n)) != 0 && s_known) continue;
+        if (++s_told > 40) continue;
+        uint32_t place = kBars;
+        for (uint32_t k = 0; k < kBars && s_known; ++k) {
+            if (s_was[k].number == n) place = k;
+        }
+        const bool ours = std::any_of(hidden.begin(), hidden.end(), [&](const ClearedBar& b) { return b.gauge == s_gauge && b.place == n; });
+        bool heldMoved = false;  // a held place from behind stands further in front now
+        for (uint32_t q = place + 1u; q < kBars && place < kBars; ++q) {
+            if (!s_was[q].held || s_was[q].enemy == 0) continue;
+            for (uint32_t k = 0; k < q; ++k) heldMoved = heldMoved || now[k].enemy == s_was[q].enemy;
+        }
+        char at[80];
+        if (place < kBars) {
+            std::snprintf(at, sizeof(at), "it was at place %u with %08X%s", place, s_was[place].enemy, s_was[place].held ? " (held)" : "");
+        } else {
+            std::snprintf(at, sizeof(at), "%s", s_known ? "it was free" : "so since this gauge was seen first");
+        }
+        RT_LOGF(RT_TAG_MOD, "roster: FAULT: %s life bars: number %u is there %d times (%d used, %u free, %d wrong): %s; hidden by us then: %s; "
+                "a held one moved up: %s\n", Stamp().c_str(), n, seen[n], used, freeCount, wrong, at, ours ? "yes" : "no", heldMoved ? "yes" : "no");
+    }
+    if (s_known && s_lost != 0 && lost == 0) RT_LOGF(RT_TAG_MOD, "roster: %s life bars: all ten numbers are there again\n", Stamp().c_str());
+    s_was = now;
+    s_lost = lost;
+    s_known = true;
+}
+
 namespace {
 #include "utage_roster_state.inc"
+#include "utage_roster_item.inc"
 }  // namespace
 
 void StateBeforeSave() { CarryBeforeSave(); }
@@ -18439,17 +20600,21 @@ void FrameHead(CpuContext* ctx) {
         g_look = {};
     }
     if (!g_hudHidden.empty()) ShowHudAgain();
+    const std::vector<ClearedBar> hidden = g_clearedBars;  // (for the check)
     ShowCleared();
+    CheckBarNumbers(hidden, g_stateLoaded);
     PutBackParam();
     LookOut();
     g_selectPanel = {};
     if (!g_loadTried) {
         if (Guest32(kFstPointer) == 0) return;  // the disc isn't published yet
         Load();
+        UtageModelCounts::Install();
         InstallHeapHooks(ctx);
         InstallNameHooks(ctx);
         InstallOwnUiHook();
         InstallSkillTables(ctx);
+        InstallTag();
         InstallOwnOugi();
     }
     OugiChoiceFrame();
@@ -18472,8 +20637,10 @@ void FrameHead(CpuContext* ctx) {
             if (g_pick[s] >= 0) Memory::Write32(mediator + 0x240u + 4u * s, static_cast<uint32_t>(std::clamp(std::atoi(s_testWeapon), 0, 6)));
         }
     }
+    if (g_assistTitle.on && g_frameNo - g_assistTitle.frame > 2u) g_assistTitle.on = false;  // the page is closed
     const Units units = FindUnits();
     g_menuManager = units.menu;
+    if (g_vs.on && (units.select == 0 || Guest32(units.select) != kVersusSelectVtable)) g_vs = {};
     if (units.select != 0) {
         SelectFrame(ctx, units.select);
         HoldOwnUi(ctx);
@@ -18486,8 +20653,7 @@ void FrameHead(CpuContext* ctx) {
     StartId(units);
     TestP2(units);
     ForcedPicks();
-    g_ownNamesActive = g_nameHooks && ((g_pick[0] >= 0 && !g_chars[g_pick[0]].nameTag.empty()) ||
-                                       (g_pick[1] >= 0 && !g_chars[g_pick[1]].nameTag.empty()));
+    g_ownNamesActive = OwnNamesWanted();
     if (units.select == 0) HoldCostume(ctx);
     ProgressFrame(ctx, units);
     OwnBriefFrame(ctx);
@@ -18502,6 +20668,10 @@ void FrameHead(CpuContext* ctx) {
     TestKill(ctx);
     TestWin();
     RosterClassFrame(ctx);
+    for (const RosterObject& ro : g_rosterObjects) {
+        if (ro.actor == 0 || ro.character < 0 || !Moves(ro).rankHits || ro.ownVtable == 0 || !NetplayCompat::CourseMayDiffer()) continue;
+        if (Memory::Contains(ro.actor, 0xE44u) && Guest32(ro.actor) == ro.ownVtable) RankHits(ctx, ro, false);
+    }
     FilterWatch(ctx);
     if (g_ownNamesActive) PreviewForms();
     DemoForms();
@@ -18519,6 +20689,18 @@ void FrameHead(CpuContext* ctx) {
 int Count() { return static_cast<int>(g_chars.size()); }
 
 std::string Fingerprint() { return g_fingerprint; }
+
+void FileTablePublished() {
+    NetplayCompat::NoteFileTable();
+    uint32_t base = 0, count = 0;
+    if (FstPlace(base, count)) ShortDirs(GuestTable{base}, count, true);
+}
+
+void ShortNamesIn(std::vector<uint8_t>& table) {
+    const TableCopy copy{table};
+    const uint32_t count = copy.Word(8u);
+    if (count != 0 && count <= 200000u && uint64_t{count} * 12u < table.size()) ShortDirs(copy, count, false);
+}
 
 bool CharacterOfActor(uint32_t actor, ActorCharacter& out) {
     for (int slot = 0; slot < 2; ++slot) {
@@ -18792,6 +20974,52 @@ extern "C" void UtageRosterPl016PreviewWeapon_HLE(CpuContext* ctx) {
 }
 PPC_NATIVE_OVERRIDE_VOID(804129BC, UtageRosterPl016PreviewWeapon_HLE, (CpuContext* ctx), (ctx));
 
+// The weapon table of a general by his number (0x804A5F08: r3 the number, r4 slot, r5 costume, r6 joint*, r7 effect*, r8 flags*, r9:
+// a jump to his class's table with each of them one register down; 0 above 0x1D). The 装備 preview asks it for the slots 0 to 9
+// (0x802FE424, 0x802FCCC4). Where the class has nothing on a slot, an extra character built on him who says extra_weapons_preview gets
+// his extra weapon of that slot: the model's name is the one of slot 0, and the request for it becomes "<own name>~<slot>" as in battle.
+// uPl016's table does that itself (above). The scenes' weapons come one by one from their own data and are not touched: only the
+// preview's two frames have joint, effect and flags at r1 + 0x24 / 0x20 / 0x1C.
+constexpr uint32_t kWeaponTables[kBaseCount] = {
+    0x8035449Cu, 0x8035ABE0u, 0x8036035Cu, 0x80368828u, 0x80373F30u, 0x8038C114u, 0x80394B68u, 0x8039C7B8u, 0x803ACE94u, 0x803B616Cu,
+    0x803BE28Cu, 0x803CE298u, 0x803D25E4u, 0x803E0140u, 0x803ECE08u, 0x803FEE14u, 0x804129BCu, 0x80419A74u, 0x8042AC28u, 0x80430B28u,
+    0x8043AA70u, 0x8043F804u, 0x80447448u, 0x80459150u, 0x8045EF24u, 0x8046E068u, 0x80473D00u, 0x80479DD4u, 0x804842C8u, 0x8048D380u};
+extern "C" void UtageRosterWeaponTable_HLE(CpuContext* ctx) {
+    const uint32_t id = static_cast<uint32_t>(ctx->gpr[3]);
+    if (id >= static_cast<uint32_t>(kBaseCount)) {
+        ctx->gpr[3] = 0;
+        return;
+    }
+    uint32_t args[6];
+    for (uint32_t i = 0; i < 6u; ++i) args[i] = static_cast<uint32_t>(ctx->gpr[4u + i]);
+    const auto ask = [&](uint32_t slot) {
+        ctx->gpr[3] = slot;
+        for (uint32_t i = 1; i < 6u; ++i) ctx->gpr[3u + i] = args[i];
+        const auto lr = ctx->lr;
+        InvokeIndirectCpu(kWeaponTables[id], ctx);
+        ctx->lr = lr;
+    };
+    const uint32_t k = args[0], joint = args[2], eff = args[3], flags = args[4], sp = static_cast<uint32_t>(ctx->gpr[1]);
+    ask(k);
+    if (ctx->gpr[3] != 0 || id == 16u || joint != sp + 0x24u || eff != sp + 0x20u || flags != sp + 0x1Cu) return;
+    for (const int n : g_pick) {
+        if (n < 0 || n >= static_cast<int>(g_chars.size()) || g_chars[n].base != static_cast<int>(id) || !g_chars[n].moves.extraWeaponsPreview) continue;
+        if (PairBase() == static_cast<int>(id) && PreviewCharacter(ctx) != n) continue;  // the other player's preview
+        for (const auto& [slot, on] : g_chars[n].moves.extraWeapons) {
+            if (static_cast<uint32_t>(slot) != k) continue;
+            ask(0);
+            if (ctx->gpr[3] == 0) return;
+            Memory::Write32(joint, static_cast<uint32_t>(on));
+            Memory::Write32(eff, 0xFFFFFFFFu);
+            Memory::Write32(flags, 0xFFFFFFFFu);
+            static int s_logs = 0;
+            if (++s_logs <= 8) RT_LOGF(RT_TAG_MOD, "roster: %s: 装備 preview weapon slot %u on joint %d (its extra weapon)\n", g_chars[n].key.c_str(), k, on);
+            return;
+        }
+    }
+}
+PPC_NATIVE_OVERRIDE_VOID(804A5F08, UtageRosterWeaponTable_HLE, (CpuContext* ctx), (ctx));
+
 // sMessage getSet (0x800F8EF4, leaf: r3 sMessage, r4 slot -> set or 0). From uIdBase::setMessage (0x80341380, the call
 // at 0x803414B0: unit r21, index r22, parameter pairs r29 / count r30) an id_brief unit that draws one of the roster
 // carrier's blocks (or a template whose type-0 parameter is one) is moved to the character's own set (its slot +0x38;
@@ -18882,7 +21110,51 @@ PPC_NATIVE_OVERRIDE_VOID(800F8EF4, UtageRosterMessageSet_HLE, (CpuContext* ctx),
 // requestTalk (LR 0x802D20F8) when a page of the string is spoken on the PLAYER side (FC17 slot >= 0x14, page +0x2C) by
 // a roster pick's carrier (speaker = its base id, page +0x10) or that carrier's retainer; the carrier as another unit
 // on the field (general slots) keeps its lines. Every other call answers as the game does.
-int RetainerOf(int base) { return base == 16 ? 58 : base == 5 ? 57 : base == 0 ? 23 : base == 1 ? 22 : -1; }
+//
+// Whose lines are the carrier's own on the players' side, besides his number (and 100 + it) in player 1's place: the voice
+// banks of those who speak to him there in his 47 talk files. Counted over the disc's files of all 30: a retainer or a friend
+// speaks in 45 missions or more, everybody else's lines are in every general's files (39, 50..53, 60). A general whose
+// companion speaks from the general's own bank has his number here too (8, 14, 19); 29's own bank is 41.
+// 0, 1, 5 and 16 are as they were in 1.0.9, but for Date's three men (54): about 2,000 lines about their leader.
+constexpr int16_t kHisVoices[kBaseCount][4] = {
+    {23, 54, -1, -1},    // 0
+    {22, -1, -1, -1},    // 1
+    {10, -1, -1, -1},    // 2
+    {14, -1, -1, -1},    // 3
+    {56, -1, -1, -1},    // 4
+    {57, -1, -1, -1},    // 5
+    {20, 21, -1, -1},    // 6
+    {107, -1, -1, -1},   // 7
+    {26, 8, 108, -1},    // 8
+    {55, -1, -1, -1},    // 9
+    {2, 102, -1, -1},    // 10
+    {-1, -1, -1, -1},    // 11
+    {-1, -1, -1, -1},    // 12
+    {-1, -1, -1, -1},    // 13
+    {3, 14, 114, -1},    // 14
+    {-1, -1, -1, -1},    // 15
+    {58, -1, -1, -1},    // 16
+    {19, -1, -1, -1},    // 17
+    {-1, -1, -1, -1},    // 18
+    {17, 19, -1, -1},    // 19
+    {6, 21, -1, -1},     // 20
+    {20, 6, -1, -1},     // 21
+    {1, -1, -1, -1},     // 22
+    {54, 0, -1, -1},     // 23
+    {25, -1, -1, -1},    // 24
+    {24, -1, -1, -1},    // 25
+    {8, -1, -1, -1},     // 26
+    {-1, -1, -1, -1},    // 27
+    {-1, -1, -1, -1},    // 28
+    {58, 16, 41, 129},   // 29
+};
+bool HisVoice(int base, int speaker) {
+    if (base < 0 || base >= kBaseCount) return false;
+    // with a partner on 1.0.9 only what that app knows, four generals' first: which talk is queued has to be the same on both sides
+    const bool old = (base == 0 || base == 1 || base == 5 || base == 16) && speaker == kHisVoices[base][0];
+    if (!old && !NetplayCompat::CourseMayDiffer()) return false;
+    return std::find(std::begin(kHisVoices[base]), std::end(kHisVoices[base]), speaker) != std::end(kHisVoices[base]);
+}
 
 // Own voice set guard (interim: the maps were built from de-duplicated line lists, so some carrier pages of
 // an own set still point at the CARRIER's stream - Katsuie's talk 818 played Yukimura's line): a carrier-speaker page of an
@@ -18956,7 +21228,7 @@ bool CarrierTalk(CpuContext* ctx, uint32_t set, uint32_t mif, uint32_t first, in
             // 100 + c = the voice bank of the carrier's story stages (3sNNN: 宗茂's m012 / m016 / m042). It is a bank, not a
             // speaker: in player 1's place the carrier talks, in a general's slot the others of the scene do
             // (m016 talk 2003, slot 1 = 天海; run vt2) or the carrier as a general (m038, m042): those keep their voice.
-            const bool his = (place == 0x14 && (speaker == c || speaker == 100 + c)) || (place >= 0x14 && speaker == RetainerOf(c));
+            const bool his = (place == 0x14 && (speaker == c || speaker == 100 + c)) || (place >= 0x14 && HisVoice(c, speaker));
             std::string why;
             if (!his) {
             } else if (g_ownTalk[c] && OwnVoicePage(ctx, set, page, why)) {
@@ -19063,6 +21335,10 @@ void BeforeLoad(uint32_t save) {
         OwnFaultSummary("a load");
         g_own = {};
     }
+    if (g_tag) {  // who leads and who helps is read again from what was saved (TagFrame)
+        g_tag = false;
+        g_pick[1] = g_heldPick[1] = -1;
+    }
     if (g_stash.empty()) return;
     for (auto it = g_stash.rbegin(); it != g_stash.rend(); ++it) {
         WritePlace(save, it->base, it->records, it->bits, save + kFlagWords);
@@ -19078,7 +21354,13 @@ extern "C" void func_80108A20(CpuContext* ctx);  // the copier
 extern "C" void func_80108AEC(CpuContext* ctx);  // the copier
 extern "C" void func_80108C94(CpuContext* ctx);  // the copier
 extern "C" void func_80108F9C(CpuContext* ctx);  // the copier
-extern "C" void UtageRosterGetPlayer_HLE(CpuContext* ctx) { OwnRecordCall(ctx, 0, false, func_80108A20); }
+extern "C" void UtageRosterGetPlayer_HLE(CpuContext* ctx) {
+    const uint32_t from = static_cast<uint32_t>(ctx->lr), record = static_cast<uint32_t>(ctx->gpr[5]);
+    const bool row = from == 0x80171C30u || from == 0x805319B4u;  // the shop's row of the own item, and where it opens
+    const int n = row ? ItemAsker(ctx, static_cast<uint32_t>(ctx->gpr[4])) : -1;
+    OwnRecordCall(ctx, 0, false, func_80108A20);
+    if (row) ItemRow(n, from, record);
+}
 PPC_NATIVE_OVERRIDE_VOID(8010D978, UtageRosterGetPlayer_HLE, (CpuContext* ctx), (ctx));
 extern "C" void UtageRosterSetPlayer_HLE(CpuContext* ctx) { OwnRecordCall(ctx, 0, true, func_80108A20); }
 PPC_NATIVE_OVERRIDE_VOID(8010D990, UtageRosterSetPlayer_HLE, (CpuContext* ctx), (ctx));
@@ -19094,12 +21376,33 @@ extern "C" void UtageRosterGetVersus_HLE(CpuContext* ctx) { OwnRecordCall(ctx, 3
 PPC_NATIVE_OVERRIDE_VOID(8010DFAC, UtageRosterGetVersus_HLE, (CpuContext* ctx), (ctx));
 extern "C" void UtageRosterSetVersus_HLE(CpuContext* ctx) { OwnRecordCall(ctx, 3, true, func_80108F9C); }
 PPC_NATIVE_OVERRIDE_VOID(8010DFC4, UtageRosterSetVersus_HLE, (CpuContext* ctx), (ctx));
-extern "C" void UtageRosterFlagGet_HLE(CpuContext* ctx) { OwnFlagCall(ctx, OwnFlag::kGet); }
+extern "C" void UtageRosterFlagGet_HLE(CpuContext* ctx) {
+    if (ItemFoundBefore(ctx)) {
+        ctx->gpr[3] = 0;
+        return;
+    }
+    OwnFlagCall(ctx, OwnFlag::kGet);
+}
 PPC_NATIVE_OVERRIDE_VOID(8010A41C, UtageRosterFlagGet_HLE, (CpuContext* ctx), (ctx));
 extern "C" void UtageRosterFlagSet_HLE(CpuContext* ctx) { OwnFlagCall(ctx, OwnFlag::kSet); }
 PPC_NATIVE_OVERRIDE_VOID(8010A564, UtageRosterFlagSet_HLE, (CpuContext* ctx), (ctx));
 extern "C" void UtageRosterFlagClear_HLE(CpuContext* ctx) { OwnFlagCall(ctx, OwnFlag::kClear); }
 PPC_NATIVE_OVERRIDE_VOID(8010A6A4, UtageRosterFlagClear_HLE, (CpuContext* ctx), (ctx));
+
+// An extra character's own item (utage_roster_item.inc): the four functions of the stock, the name of an item's picture and the status
+// bit of a worn one. Without such a character, and in a session with a 1.0.9, they do what the game's did, stack included.
+extern "C" void UtageRosterItemCount_HLE(CpuContext* ctx) { ItemCount(ctx); }
+PPC_NATIVE_OVERRIDE_VOID(800D99E0, UtageRosterItemCount_HLE, (CpuContext* ctx), (ctx));
+extern "C" void UtageRosterItemLeft_HLE(CpuContext* ctx) { ItemLeft(ctx); }
+PPC_NATIVE_OVERRIDE_VOID(800D9A4C, UtageRosterItemLeft_HLE, (CpuContext* ctx), (ctx));
+extern "C" void UtageRosterItemWear_HLE(CpuContext* ctx) { ItemWear(ctx); }
+PPC_NATIVE_OVERRIDE_VOID(800D9CA8, UtageRosterItemWear_HLE, (CpuContext* ctx), (ctx));
+extern "C" void UtageRosterItemAdd_HLE(CpuContext* ctx) { ItemAdd(ctx); }
+PPC_NATIVE_OVERRIDE_VOID(800D9AF8, UtageRosterItemAdd_HLE, (CpuContext* ctx), (ctx));
+extern "C" void UtageRosterItemPicture_HLE(CpuContext* ctx) { ItemPicture(ctx); }
+PPC_NATIVE_OVERRIDE_VOID(800CA93C, UtageRosterItemPicture_HLE, (CpuContext* ctx), (ctx));
+extern "C" void UtageRosterItemStatus_HLE(CpuContext* ctx) { ItemStatus(ctx); }
+PPC_NATIVE_OVERRIDE_VOID(8012ED80, UtageRosterItemStatus_HLE, (CpuContext* ctx), (ctx));
 
 // An empty MT constructor (0x806824AC, blr) with 50 callers; its call at the top of the save serializer (0x8010D354,
 // return address 0x8010D374, save object r29, working SaveData_H r30, a full copy of the canonical one made just
@@ -19119,7 +21422,8 @@ extern "C" void UtageRosterBeforeSave_HLE(CpuContext* ctx) {
     }
     LookOut();
     SideAgainInPlay();
-    const bool last = NoteLastPick(save + kWorkingDelta + kGameData);
+    const bool chosen = NoteLastChoice(save + kWorkingDelta + kGameData);
+    const bool last = NoteLastPick(save + kWorkingDelta + kGameData) || chosen;
     const bool noted = (ContinueOn() && NotesAtSave(save)) || last;
     if (g_own.base >= 0) {  // a pair: the general's own record into what is written, the extra characters' to the side file
         KeepPairCopy();
@@ -19214,7 +21518,7 @@ extern "C" void UtageRosterEffectBudget_HLE(CpuContext* ctx) {
     const uint32_t kind = static_cast<uint32_t>(ctx->gpr[5]);
     for (RosterObject& o : g_rosterObjects) {
         if (o.actor == 0 || o.character < 0) continue;
-        const Moveset& m = g_chars[o.character].moves;
+        const Moveset& m = Moves(o);
         if (m.gateTo == 0) continue;
         // its spawn: owned by it or a weapon sub-model of it, or made while its carrier code runs (owner 0 included)
         bool its = owner == o.actor || (owner == 0 ? g_hostActor == o.actor : false);
@@ -19314,6 +21618,80 @@ extern "C" void UtageRosterPlaySe_HLE(CpuContext* ctx) {
 }
 PPC_NATIVE_OVERRIDE_VOID(800D28F0, UtageRosterPlaySe_HLE, (CpuContext* ctx), (ctx));
 
+// The sound of a landed blow (0x80128B70, once per blow that is taken, right after the attacker's slot 33): request 270 + kind out
+// of the STRUCK one's table (+0x7B8), so a common wave whoever strikes. Two of the game's own generals are an exception there, by the
+// attacker's number: 13 plays 0x3C9 of his second table (+0x7D4), 18 plays 0x235 of his own. An extra character with `hit_sounds`
+// does the same with his own table. A sound only; but a request of the game's draws from the random numbers the battle uses, too,
+// so beside a 1.0.9, which doesn't know the word, both sides keep the game's sound. BASARA_ROSTER_HIT_SOUNDS=0 switches it off.
+constexpr uint32_t kHitSoundReturn = 0x80129040u, kHitSoundFirst = 270u, kHitSoundLast = 339u;  // the call at 0x8012903C; r30 = the blow
+constexpr uint32_t kBlowAttackerPlayer = 0x20u;  // the player behind it, also for his shells (utage_element7.cpp)
+void OwnHitSound(CpuContext* ctx, uint32_t& table, uint32_t& request) {
+    if (static_cast<uint32_t>(ctx->lr) != kHitSoundReturn || request < kHitSoundFirst || request > kHitSoundLast) return;
+    const uint32_t blow = static_cast<uint32_t>(ctx->gpr[30]);
+    if (!Memory::Contains(blow + kBlowAttackerPlayer, 4u)) return;
+    const uint32_t by = Guest32(blow + kBlowAttackerPlayer);
+    for (const RosterObject& o : g_rosterObjects) {
+        if (by == 0 || o.actor != by || o.character < 0) continue;
+        const auto& sounds = Moves(o).hitSounds;
+        const auto it = sounds.find(request - kHitSoundFirst);
+        const uint32_t own = Guest32(by + kSeBank);
+        static const bool s_off = [] {
+            const char* e = std::getenv("BASARA_ROSTER_HIT_SOUNDS");
+            return e != nullptr && e[0] == '0';
+        }();
+        if (s_off || it == sounds.end() || own == 0 || !NetplayCompat::CourseMayDiffer()) return;
+        // Which of the waves: by his landed hits (one more with every blow of his own, slot 33 just before) and the struck one's health
+        // (his shells don't count there): both the same on both sides of a session, where the number of random draws has to be the same
+        const uint32_t struck = static_cast<uint32_t>(ctx->gpr[6]), info = Memory::Contains(struck + 0x8B0u, 4u) ? Guest32(struck + 0x8B0u) : 0u;
+        const uint32_t health = info != 0 && Memory::Contains(info + 0x204u, 4u) ? Guest32(info + 0x204u) : 0u;
+        const uint32_t was = request;
+        table = own;
+        request = it->second[(o.hitsLanded + health) % it->second.size()];
+        static const bool s_log = EnvOn("BASARA_ROSTER_SE_LOG");
+        if (s_log) {
+            RT_LOGF(RT_TAG_MOD, "roster-se: %s %s hit sound: kind %u (%u of the struck one) -> his %u in state %u\n",
+                    g_chars[o.character].key.c_str(), Stamp().c_str(), was - kHitSoundFirst, was, request,
+                    Guest8(o.actor + kStateByte));
+        }
+        return;
+    }
+}
+
+// The sound request at a place, 0x800D27A4(sSound, table, request, actor, place, r8, r9), a native copy: table != 0 ->
+// 0x800D299C(r3, r4, r5, r6, 1), then 0x80736474(r3..r9, r8 = 0x800D1CB4 when 0); returns its r3 (table 0: r3 as it came).
+// Its stack frame, the registers it keeps and the return addresses are the original's, word for word: what it calls copies fields it
+// never filled out of the stack into a request, so with another frame one byte of the game's memory differed (28 Dec 2026, a
+// recorded session of rc11b played again), and a co-op room compares all of it, also with a 1.0.9, which has the original.
+extern "C" void UtageRosterPlaySeAt_HLE(CpuContext* ctx) {
+    uint32_t table = static_cast<uint32_t>(ctx->gpr[4]), request = static_cast<uint32_t>(ctx->gpr[5]);
+    if (table != 0) OwnHitSound(ctx, table, request);
+    const uint32_t sp = static_cast<uint32_t>(ctx->gpr[1]), frame = sp - 0x30u, lr = static_cast<uint32_t>(ctx->lr);
+    uint32_t kept[7];
+    Memory::Write32(frame, sp);
+    Memory::Write32(sp + 4u, lr);
+    for (uint32_t i = 0; i < 7u; ++i) {
+        kept[i] = static_cast<uint32_t>(ctx->gpr[25u + i]);
+        Memory::Write32(frame + 0x14u + 4u * i, kept[i]);
+    }
+    if (table == 0) return;
+    ctx->gpr[1] = frame;
+    ctx->gpr[4] = table;
+    ctx->gpr[5] = request;
+    for (uint32_t i = 0; i < 7u; ++i) ctx->gpr[25u + i] = ctx->gpr[3u + i];  // r25..r31 = its seven parameters
+    ctx->gpr[7] = 1u;
+    ctx->lr = 0x800D27E0u;
+    InvokeIndirectCpu(0x800D299Cu, ctx);
+    for (uint32_t i = 0; i < 7u; ++i) ctx->gpr[3u + i] = ctx->gpr[25u + i];
+    const bool own = static_cast<uint32_t>(ctx->gpr[8]) != 0;
+    if (!own) ctx->gpr[8] = 0x800D1CB4u;
+    ctx->lr = own ? 0x800D2808u : 0x800D2830u;
+    InvokeIndirectCpu(0x80736474u, ctx);
+    for (uint32_t i = 0; i < 7u; ++i) ctx->gpr[25u + i] = kept[i];
+    ctx->gpr[1] = sp;
+    ctx->lr = lr;
+}
+PPC_NATIVE_OVERRIDE_VOID(800D27A4, UtageRosterPlaySeAt_HLE, (CpuContext* ctx), (ctx));
+
 // The getResource thunk (0x800D0FB4: `b 0x80728A00`, 244 direct callers): a character's own names inside its contexts.
 extern "C" void UtageRosterGetResource_HLE(CpuContext* ctx) { ResourceRequest(ctx, func_80728A00, false); }
 PPC_NATIVE_OVERRIDE_VOID(800D0FB4, UtageRosterGetResource_HLE, (CpuContext* ctx), (ctx));
@@ -19328,7 +21706,8 @@ extern "C" void UtageRosterResourceKey_HLE(CpuContext* ctx) {
     if (!g_nameContexts.empty() || g_ownNamesActive) {
         const int n = ContextCharacter(ctx);
         std::string own;
-        if (n >= 0 && MapFor(g_chars[n], name, own)) {
+        const uint32_t type = ClassOf(dti);
+        if (n >= 0 && MapFor(g_chars[n], name, type, own)) {
             LogMapped(n, name, own, "find");
             name = own;
         } else if (n < 0) {
@@ -19343,6 +21722,7 @@ extern "C" void UtageRosterResourceKey_HLE(CpuContext* ctx) {
                 name = own;
             }
         }
+        if (OnlyGiven(name, type, own)) name = own;  // (his name has no number of a general in it: never twice)
     }
     const uint32_t table = Guest32(Guest32(0x808F1AE8u) + 0x10u);
     const uint32_t sp = static_cast<uint32_t>(ctx->gpr[1]);
@@ -19419,12 +21799,19 @@ bool UtageRosterCameraView(uint32_t camera, bool paused, float eye[3], float tar
     if (const int loads = SaveState_LoadsDone(); loads != s_loads) {
         s_loads = loads;
         for (CameraTurn& t : g_turns) t = {};
+        for (CameraWall& w : g_walls) w = {};
     }
     for (CameraTurn& t : g_turns) {
         if (!t.on || t.cam != camera) continue;
+        CameraWall& wall = g_walls[&t - g_turns];
+        static const bool s_walls = [] {
+            const char* e = std::getenv("BASARA_ROSTER_CAM_WALL");
+            return !(e && e[0] == '0');
+        }();
         const bool step = !paused && t.drawn != g_frameNo;
         if ((step && g_frameNo > t.drawn + 60u) || Guest32(camera + kCameraMode) != 5u || FindRosterObject(t.actor) == nullptr) {
             t = {};
+            wall = {};
             return false;
         }
         if (step && !t.back && g_frameNo > t.asked + 2u) {  // no cue any more: the phase or the skill is over
@@ -19433,22 +21820,94 @@ bool UtageRosterCameraView(uint32_t camera, bool paused, float eye[3], float tar
         }
         const float ex = eye[0] - target[0], ez = eye[2] - target[2], dist = std::sqrt(ex * ex + ez * ez);
         if (dist < 1.0f) return false;
-        const float heading = std::atan2(-ex, -ez);
+        const float heading = CueAngle(-ex, -ez);
         if (step) {
             t.drawn = g_frameNo;
             t.n += GameStep();
             const float k = t.over > 0.0f ? std::min(1.0f, t.n / t.over) : 1.0f;
             float dx = 0.0f, dz = 0.0f;
             if (!t.back && Memory::Contains(t.actor, 0x880u)) {
-                const float own = GuestF32(t.actor + 0x87Cu), s = std::sin(own), c = std::cos(own);
+                const auto [s, c] = CueDir(GuestF32(t.actor + 0x87Cu));
                 dx = GuestF32(t.actor + 0x30u) + c * t.x + s * t.z - target[0];
                 dz = GuestF32(t.actor + 0x38u) - s * t.x + c * t.z - target[2];
             }
             t.head = t.fromHead + std::remainder(heading - t.fromHead, 6.2831853f) * k;
             t.dx = t.fromX + (dx - t.fromX) * k;
             t.dz = t.fromZ + (dz - t.fromZ) * k;
-            if (t.back && k >= 1.0f) {
+            if (s_walls && NetplayCompat::CourseMayDiffer()) {
+                // what is free where the view is now and, on the way there, where it will be in six frames: the eye starts early
+                // Never nearer than kWallNearest. Where a wall is between him and that eye still, it is the shifted target that put the eye
+                // behind it: the game's own view has asked for its walls. So the shift is made smaller then, as far as it helps (a gate's
+                // planks: the eye 165 from him, the wood 90; its black filled two thirds of the picture).
+                float shift = 1.0f;
+                const auto view = [&](float at, bool all, float part, bool& clear) {
+                    const float head = t.fromHead + std::remainder(heading - t.fromHead, 6.2831853f) * at;
+                    const Point to = {target[0] + (t.fromX + (dx - t.fromX) * at) * part, target[1], target[2] + (t.fromZ + (dz - t.fromZ) * at) * part};
+                    const SinCos dir = CueDir(head);
+                    const Point from = {to.x - dist * dir.s, eye[1], to.z - dist * dir.c};
+                    float length = 0.0f;
+                    const float way = WallShare(nullptr, t.actor, from, to, all, length);
+                    const float share = std::max(way, std::min(1.0f, kWallNearest / std::max(length, 1.0f)));
+                    clear = share == way || !WallBefore(nullptr, t.actor, from, to, share, length);
+                    return share;
+                };
+                const auto free = [&](float at, bool all) {
+                    bool clear = false;
+                    const float first = view(at, all, 1.0f, clear);
+                    if (clear) return first;
+                    for (const float part : {0.5f, 0.0f}) {
+                        if (const float share = view(at, false, part, clear); clear) {
+                            shift = std::min(shift, part);
+                            return share;
+                        }
+                    }
+                    return first;  // nothing helps: as it was
+                };
+                // back at the game's own view: it has asked for its walls itself, and this ends
+                float want = t.back && k >= 1.0f ? 1.0f : free(k, true);
+                if (k < 1.0f) want = std::min(want, free(std::min(1.0f, (t.n + 6.0f) / t.over), false));
+                const bool cut = !t.back && t.over <= 0.0f && t.n <= GameStep();  // the view jumps itself
+                if (cut || shift <= wall.held || (t.back && k >= 1.0f) || (wall.open += GameStep()) >= kWallHold) {
+                    wall.held = shift;
+                    wall.open = 0.0f;
+                } else {
+                    bool clear = false;
+                    shift = wall.held;
+                    want = view(k, false, shift, clear);
+                }
+                const float half = want < wall.share ? kWallIn : kWallOut;
+                wall.share = cut ? want : want + (wall.share - want) * Halved(GameStep(), half);
+                if (want >= 1.0f && wall.share > 0.998f) wall.share = 1.0f;
+                wall.shift = cut ? shift : shift + (wall.shift - shift) * Halved(GameStep(), shift < wall.shift ? kWallIn : kWallOut);
+                if (shift >= 1.0f && wall.shift > 0.998f) wall.shift = 1.0f;
+                static const bool s_rays = [] {
+                    const char* e = std::getenv("BASARA_ROSTER_CAM_LOG");
+                    return e && e[0] == '1';
+                }();
+                if (s_rays && g_frameNo % 15u == 0) {
+                    const float foot = GuestF32(t.actor + 0x34u);
+                    const Point to = {target[0] + t.dx * wall.shift, target[1], target[2] + t.dz * wall.shift};
+                    LogCameraRays({GuestF32(t.actor + 0x30u), std::clamp(to.y, foot + 60.0f, foot + 170.0f), GuestF32(t.actor + 0x38u)}, to,
+                                  {to.x - dist * CueDir(t.head).s, eye[1], to.z - dist * CueDir(t.head).c});
+                }
+                static int s_told = 0;
+                if (const bool in = want < 1.0f || shift < 1.0f; in != wall.told && s_told < 60) {
+                    ++s_told;
+                    const Point full = {target[0] + t.dx - dist * CueDir(t.head).s, eye[1], target[2] + t.dz - dist * CueDir(t.head).c};
+                    const Point him = {GuestF32(t.actor + 0x30u), target[1], GuestF32(t.actor + 0x38u)};
+                    if (in) g_wallRays.back = FreeShare(nullptr, full, him, &g_wallRays.faces);
+                    RT_LOGF(RT_TAG_MOD, "roster: %s camera cue: %s (%.0f%% of the way to him free, distance %.0f, heading %.1f; free on the middle ray "
+                            "%.0f%%, beside it %.0f%%, from the point looked at %.0f%%, back from the eye %.0f%% faces %d; %.0f%% of the cue's shift)\n", Stamp().c_str(),
+                            in ? "a wall in the way" : "the way is free again", want * 100.0f, dist, t.head * 57.29578f, g_wallRays.middle * 100.0f,
+                            g_wallRays.side * 100.0f, g_wallRays.target * 100.0f, g_wallRays.back * 100.0f, g_wallRays.faces, shift * 100.0f);
+                }
+                wall.told = want < 1.0f || shift < 1.0f;
+            } else {
+                wall = {};
+            }
+            if (t.back && k >= 1.0f && wall.share >= 1.0f) {
                 t = {};
+                wall = {};
                 return false;
             }
         }
@@ -19456,10 +21915,19 @@ bool UtageRosterCameraView(uint32_t camera, bool paused, float eye[3], float tar
             t = {};
             return false;
         }
-        target[0] += t.dx;
-        target[2] += t.dz;
-        eye[0] = target[0] - dist * std::sin(t.head);
-        eye[2] = target[2] - dist * std::cos(t.head);
+        target[0] += t.dx * wall.shift;
+        target[2] += t.dz * wall.shift;
+        const SinCos dir = CueDir(t.head);
+        eye[0] = target[0] - dist * dir.s;
+        eye[2] = target[2] - dist * dir.c;
+        if (wall.share < 1.0f && Memory::Contains(t.actor, 0x880u)) {  // nearer to him, on the way WallShare asked for
+            const float foot = GuestF32(t.actor + 0x34u);
+            const float him[3] = {GuestF32(t.actor + 0x30u), std::clamp(target[1], foot + 60.0f, foot + 170.0f), GuestF32(t.actor + 0x38u)};
+            for (int i = 0; i < 3; ++i) {  // the point looked at too: the view keeps its direction, and he his place in the picture
+                eye[i] = him[i] + (eye[i] - him[i]) * wall.share;
+                target[i] = him[i] + (target[i] - him[i]) * wall.share;
+            }
+        }
         if (step && !t.back) ClearView(t, eye);
         return true;
     }

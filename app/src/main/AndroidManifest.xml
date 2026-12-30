@@ -31,6 +31,10 @@
          background, so Android does not end it for memory when the player opens another app. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Messages from the admins (MessageJob): the notification, asked for with the first message (Android 13 and newer), and the
+         looks for new ones that go on after the phone was restarted. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:allowBackup="false"
@@ -95,6 +99,33 @@
             </intent-filter>
         </activity>
 
+        <!-- A shared touch skin ("name.sb3uskin.zip") opened from a chat or a file manager. Only files of that name: the app must
+             not show up for every .zip. pathSuffix is Android 12's; pathPattern does the same before it, once for each dot
+             the path may have in front. A sender that hides the name (an opaque content address) isn't matched: Import takes
+             the file then. -->
+        <activity
+            android:name=".SkinFileActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:host="*" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:pathSuffix=".sb3uskin.zip" />
+                <data android:pathPattern=".*\\.sb3uskin\\.zip" />
+                <data android:pathPattern=".*\\..*\\.sb3uskin\\.zip" />
+                <data android:pathPattern=".*\\..*\\..*\\.sb3uskin\\.zip" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.sb3uskin\\.zip" />
+            </intent-filter>
+        </activity>
+
         <!-- The game runs in its own process: the native runtime is built to start once per
              process, so leaving the game always ends that process and the next start is fresh. -->
         <activity
@@ -118,6 +149,19 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps a paused game session in memory while the player briefly uses another app" />
         </service>
+
+        <!-- Looks for messages from the admins while the app is closed, and the window their notification opens. -->
+        <service
+            android:name=".MessageJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <activity
+            android:name=".MessageActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/MessageTheme"
+            android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation" />
 
         <receiver
             android:name=".UpdateReceiver"

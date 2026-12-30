@@ -8,6 +8,7 @@
 #include <atomic>
 #include <bit>
 #include <cstring>
+#include <string>
 #include <utility>
 
 #ifdef __ANDROID__
@@ -38,6 +39,7 @@
 int UtageRosterMaxProgress(bool levels, bool weapons);  // hle/utage_roster.cpp: the extra characters' own records
 bool UtageRosterRefusesProgress(const char* what);  // two characters of one general play together (the same file)
 extern "C" int SaveState_LoadsDone();                   // hle/savestate.cpp
+bool UtageTopCamOn();                                   // hle/utage_topcam.cpp: the view from above is chosen
 
 namespace CheatsExtra {
 namespace {
@@ -230,13 +232,39 @@ uint32_t Player1() {
     return slot != 0 ? Pointer(slot + 0x1C0u) : 0;
 }
 
-// The dash (action 0x15 at +0x1A, after a few seconds of running; 0x804C07E4) twice as fast: every frame the way the game
-// has just gone is gone once more. The game's own ground and walls come after it, from the new place on.
+// The battle camera goes the extra way of the dash too. Its follow handler (0x804CCCA4) measures the player's step against
+// where he stood when his own update began (player +0x7A0, 0x804CCDD8), so it never sees what was added before that, and
+// it moves at most 14 units or 1.2 times the step it saw: he ran out of the picture. The handler starts from the camera's
+// eye +0x30 and target +0x50, and its ground and the ray that keeps the eye before a wall (0x80150E28) come after it: both
+// points moved as far as he was leave it the same picture as without the cheat. Only player 1's battle camera while it
+// follows him (+0x140 == 5). Left alone: an enemy is locked (+0x4B4, +0x4B0: both points go by the enemy, and it is fast
+// enough), the game held an end of it still in the last frame (+0x4BC, 0x804CEAF0), the top-down view (it has him in the
+// middle).
+bool CarryCamera(uint32_t p, float dx, float dz) {
+    const uint32_t game = Pointer(0x808F3498u);
+    const uint32_t camera = game != 0 ? Pointer(game + 0x2DCu) : 0;
+    uint32_t vtable = 0, mode = 0, follows = 0, flags = 0, lock = 0, enemy = 0;
+    if (camera == 0 || !R32(camera, vtable) || vtable != 0x808AC8C8u || !R32(camera + 0x140u, mode) || mode != 5u ||
+        !R32(camera + 0x2E8u, follows) || follows != p || !R32(camera + 0x4BCu, flags) || (flags & 0x08100000u) != 0 ||
+        !R32(camera + 0x4B4u, lock) || !R32(camera + 0x4B0u, enemy) || ((lock >> 24) != 0 && enemy != 0) || UtageTopCamOn()) {
+        return false;
+    }
+    float eyeX = 0.0f, eyeZ = 0.0f, targetX = 0.0f, targetZ = 0.0f;
+    return RF(camera + 0x30u, eyeX) && RF(camera + 0x38u, eyeZ) && RF(camera + 0x50u, targetX) && RF(camera + 0x58u, targetZ) &&
+           WF(camera + 0x30u, eyeX + dx) && WF(camera + 0x38u, eyeZ + dz) && WF(camera + 0x50u, targetX + dx) &&
+           WF(camera + 0x58u, targetZ + dz);
+}
+
+// The dash (action 0x15 at +0x1A, after a few seconds of running; 0x804C07E4) twice as fast: every frame he goes on by
+// as much again as the game moves him. The game's own ground and walls come after it, from the new place on. What is
+// added is half of all the way since the last frame (the game's step and what was added then), which settles at one
+// step of the game's: what a wall took back is not gone the other way next, or he and the camera would shake along it.
 struct FastDash {
     static constexpr float kExtra = 1.0f;
-    uint32_t player = 0;  // dashing since the last frame, and where he was left
-    float x = 0.0f, z = 0.0f;
-    bool logged = false;
+    static constexpr float kShare = kExtra / (1.0f + kExtra);
+    uint32_t player = 0;  // dashing since the last frame, where he was left and what was added
+    float x = 0.0f, z = 0.0f, addedX = 0.0f, addedZ = 0.0f;
+    bool logged = false, loggedCamera = false;
     void Run(uint32_t p, bool on) {
         uint32_t action = 0;
         float nowX = 0.0f, nowZ = 0.0f;
@@ -244,12 +272,18 @@ struct FastDash {
             player = 0;
             return;
         }
-        if (p == player) {
-            const float dx = nowX - x, dz = nowZ - z, way = dx * dx + dz * dz;
-            if (way > 0.01f && way < 100.0f * 100.0f && WF(p + 0x30u, nowX + dx * kExtra) && WF(p + 0x38u, nowZ + dz * kExtra)) {
-                nowX += dx * kExtra;
-                nowZ += dz * kExtra;
+        const float dx = nowX - x, dz = nowZ - z, way = dx * dx + dz * dz;
+        if (p != player || !(way < 100.0f * 100.0f)) {  // begins to dash, or was put somewhere else
+            addedX = addedZ = 0.0f;
+        } else if (way > 0.01f) {
+            const float moreX = (dx + addedX) * kShare, moreZ = (dz + addedZ) * kShare;
+            if (WF(p + 0x30u, nowX + moreX) && WF(p + 0x38u, nowZ + moreZ)) {
+                nowX += moreX;
+                nowZ += moreZ;
+                addedX = moreX;
+                addedZ = moreZ;
                 LogOnce(logged, "fast dash");
+                if (CarryCamera(p, moreX, moreZ)) LogOnce(loggedCamera, "fast dash: the camera goes with him");
             }
         }
         player = p;
@@ -308,11 +342,14 @@ bool SaveLoaded(uint32_t root) {
     return true;
 }
 
+// Who has more experience already (the game goes up to 9,999,999) keeps it: less would be a loss, and the extra characters' guard
+// takes a record that falls for another's and refuses every save of it (utage_roster_guard.inc GuardCheck).
 void MaxLevels(uint32_t root) {
     for (uint32_t i = 0; i < 30u; ++i) {
         const uint32_t g = root + 0xE3Cu + i * 0x60u;
+        uint32_t exp = 0;
         W32(g + 4u, 200u);
-        W32(g + 8u, 3000000u);
+        if (!R32(g + 8u, exp) || exp < 3000000u) W32(g + 8u, 3000000u);
     }
     RT_LOGF(RT_TAG_OS, "cheats: every general to level 200, EXP MAX\n");
 }
@@ -330,12 +367,34 @@ void MaxWeapons(uint32_t root) {
     RT_LOGF(RT_TAG_OS, "cheats: every weapon owned, level MAX, 6 slots, bonuses MAX\n");
 }
 
+// Which of them are switched on, one line at the start and after every change: a player's 99,999 kokudaka in one battle looked
+// like a fault of the game's until the cheat was found further down in the log (28 Dec 2026).
+void LogSwitchedOn() {
+    static constexpr const char* kNames[kCount] = {"player 2's HP", "koban MAX", "combo MAX", "kokudaka", "kills MAX", "Boost never ends",
+                                                   "gauge kept", "Drive stocks MAX", "attack MAX", "defense MAX", "high jump", "big characters",
+                                                   "fast dash", "99 boxes", "999 draws", "max levels", "max weapons"};
+    static constexpr const char* kTimes[5] = {"", " x2", " x5", " x10", " MAX"};
+    std::string on;
+    for (int i = 0; i < kCount; ++i) {
+        const int32_t v = V(static_cast<Index>(i));
+        if (v == 0) continue;
+        on += (on.empty() ? "" : ", ") + std::string(kNames[i]);
+        if (i == kKokudaka) on += kTimes[std::min(std::max(v, 0), 4)];
+        if (i == kMaxLevelsSeq || i == kMaxWeaponsSeq) on += " (used " + std::to_string(v) + " times)";
+    }
+    RT_LOGF(RT_TAG_OS, "cheats switched on: %s\n", on.empty() ? "none" : on.c_str());
+}
+
 } // namespace
 
 void Set(const int32_t* values, size_t count) {
+    static std::atomic<bool> s_told{false};
+    bool changed = false;
     for (size_t i = 0; i < kCount; ++i) {
-        g_values[i].store(i < count ? values[i] : 0, std::memory_order_relaxed);
+        const int32_t v = i < count ? values[i] : 0;
+        changed = g_values[i].exchange(v, std::memory_order_relaxed) != v || changed;
     }
+    if (!s_told.exchange(true) || changed) LogSwitchedOn();
     int32_t none = -1;
     g_levelsDone.compare_exchange_strong(none, V(kMaxLevelsSeq));
     none = -1;

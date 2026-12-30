@@ -8,7 +8,8 @@ namespace SB3Utage.Launcher;
 /// The signature of the project's own characters (docs/sb3umod-spec.md "Signed packages"): the archive comment of the package's
 /// zip, over every byte before it, so to everything else a signed package is a package like any other. Ported from the Android
 /// app's ModSign.java: the same rule, the same messages. A mod that calls itself one of ModPackage.Reserved must have it; all
-/// others are taken as they are, and only one that says a key of ours signed it is held to that.
+/// others are taken as they are, and only one that says a key of ours signed it is held to that. Such a one is ours whatever its
+/// id (Marked): it only comes from the Mod Library and is kept in the launcher's own storage, as the reserved ones are.
 /// </summary>
 public static class ModSign
 {
@@ -32,14 +33,37 @@ public static class ModSign
     public static string Rule(string appVersion) => Keys.Count == 0 ? "none"
         : (Released(appVersion) ? "all " : "test ") + string.Join(' ', Keys.Select(k => Signer(Convert.FromBase64String(k))));
 
+    /// <summary>Whether the package at `file` is one of the project's own characters, by its id or by its signature.</summary>
+    public static bool Ours(ModPackage.Manifest manifest, string file) => manifest.IsReserved || Marked(file);
+
+    /// <summary>Whether `file` says that a key of ours signed it: one of the project's own characters. Quick; Check proves it.</summary>
+    public static bool Marked(string file)
+    {
+        try
+        {
+            using var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 12);
+            if (input.Length < End + Length || !Ends(input, input.Length, Length)) return false;
+            var comment = new byte[Length];
+            input.ReadExactly(comment);
+            var said = Form.Match(Encoding.Latin1.GetString(comment));
+            return said.Success && Keys.Any(k => Signer(Convert.FromBase64String(k)) == said.Groups[1].Value);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     /// Throws (in the player's language) when `file` may not be the mod `manifest` says it is. A test build also takes a package
     /// without a signature, so that a character can be tried before it is signed; a wrong signature is refused there too.
     /// </summary>
-    public static void Check(string file, ModPackage.Manifest manifest, string appVersion)
+    public static void Check(string file, ModPackage.Manifest manifest, string appVersion) => Check(file, manifest, appVersion, manifest.IsReserved);
+
+    /// <summary>`must`: a package without a signature is not taken.</summary>
+    public static void Check(string file, ModPackage.Manifest manifest, string appVersion, bool must)
     {
         if (Keys.Count == 0) return;
-        var must = manifest.IsReserved;
         using var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16);
         var size = input.Length;
         if (size >= End && Ends(input, size, 0))

@@ -23,6 +23,7 @@ typedef unsigned long VisualID;
 #include <vk_mem_alloc.h>
 
 #include "vk_memory_stats.h"
+#include "pass_build_lock.hpp"
 
 #if defined(__ANDROID__)
 // Android: every Vulkan call goes through these pointers, filled from either the system loader or a
@@ -833,6 +834,19 @@ VkShaderStageFlags ToVk(WGPUShaderStage stages) {
   return out;
 }
 
+// What a pass is for, by the label aurora gives it: the time after the game's picture is logged apart ("gpu:" line).
+enum class PassUse : uint8_t { Game, Upscale, Image, Screen };
+PassUse UseOf(const WGPUStringView& label) {
+  if (label.data == nullptr) {
+    return PassUse::Game;
+  }
+  const std::string_view name(label.data, label.length == WGPU_STRLEN ? std::strlen(label.data) : label.length);
+  return name == "FSR1 EASU pass"                ? PassUse::Upscale
+         : name == "Interpolation snapshot pass" ? PassUse::Image
+         : name == "Presentation copy pass"      ? PassUse::Screen
+                                                 : PassUse::Game;
+}
+
 // GPU timestamps of one command buffer: query 0 at its start, the last at its end, and a pair around
 // each render pass. Read back when the submission retires (AURORA_VK_GPU_TIMING=0 turns them off).
 struct SlotTiming {
@@ -853,6 +867,7 @@ struct SlotTiming {
     uint32_t draws;
     uint32_t width;
     uint32_t height;
+    PassUse use = PassUse::Game;
   };
   VkQueryPool pool = VK_NULL_HANDLE;
   uint32_t capacity = kQueries;
@@ -882,6 +897,7 @@ struct GpuTimingStats {
   double worstFrameMs = 0;
   double heaviestPassMs = 0;
   SlotTiming::Pass heaviestPass{};
+  std::array<double, 4> useMs{};  // by PassUse
   struct PipelineCost {
     double ms = 0;
     uint64_t draws = 0;
@@ -1011,23 +1027,23 @@ struct WGPUDeviceImpl : Object {
     std::chrono::steady_clock::time_point windowStart{};
     uint64_t passes = 0, frames = 0, loadBytes = 0, storeBytes = 0, clears = 0;
   } traffic;
-  // One pipeline build in the driver at a time (pipelineBuildMutex): every PowerVR driver. An ADVAN S50
+  // One pipeline build in the driver at a time (passBuild.Build()): every PowerVR driver. An ADVAN S50
   // (BXM-8-256, Vulkan 1.1.170) crashed inside the driver's shader compiler (libufwriter.so) with four
   // workers building the boot prewarm (1.0.5); a Xiaomi 24094RAD4G (BXM-8-256, Vulkan 1.3.303) aborted in
   // Scudo ("invalid chunk state when deallocating") inside vkCreateGraphicsPipelines with four workers
   // building (1.0.7.1), so Vulkan 1.3 drivers build one at a time too.
   bool serialPipelineBuilds = false;
-  std::mutex pipelineBuildMutex;
   // PowerVR (serialPipelineBuilds) also compiles a render pass's own programs (its tile loads, clears and stores)
   // in the compiler a pipeline build uses (libusc.so), inside vkCmdBeginRenderPass/vkCmdEndRenderPass the first
   // time it meets that kind of pass. A TECNO BG7 (GE8320, Vulkan 1.1.170) crashed there at nearly every start of
   // 1.0.8 and 1.0.8.1: the frame worker, in vkCmdEndRenderPass, had PVRUniFlexCompileToHw call a null pointer
   // while a background worker was inside the same function building the boot prewarm. A pass of a kind not
-  // finished before now begins and ends under pipelineBuildMutex (PassKindLock); the kinds done are kept here.
-  // AURORA_VK_PASS_LOCK=all takes the lock at every pass, 0 never.
-  int passLock = 1;  // 0 never, 1 a new kind of pass, 2 every pass
-  std::mutex passKindsMutex;
-  std::unordered_set<uint64_t> passKindsSeen;
+  // finished before now begins and ends under the lock of the builds, which give way to it (pass_build_lock.hpp).
+  // By default only that driver's passes wait (PassBuildLock::Default). AURORA_VK_PASS_LOCK=1 this lock on any PowerVR, 109 as
+  // 1.0.9 had it (a build gives way to nobody, a framebuffer is known by its handle, which the driver uses again for the
+  // next one), all takes the lock at every pass, 0 never.
+  PassBuildLock passBuild;
+  bool passLockByWord = false;  // AURORA_VK_PASS_LOCK is set: the crash guard leaves it alone
   // Every driver: builds into pipelineCache share this, a save of the cache (vkGetPipelineCacheData) takes it
   // alone. Vulkan allows both at once, but a phone's driver that writes a damaged cache then crashes every
   // later start reading it (a Mali-G52 in libGLES_mali.so, 1.0.7.2); PowerVR had its builds serialised already.
@@ -1045,7 +1061,9 @@ struct WGPUDeviceImpl : Object {
   struct CachedFramebuffer {
     VkFramebuffer fb = VK_NULL_HANDLE;
     std::vector<VkImageView> views;
+    uint64_t number = 0;  // never used twice, unlike the handle
   };
+  uint64_t framebuffersMade = 0;
   std::mutex framebufferMutex;
   std::unordered_map<std::string, CachedFramebuffer> framebuffers;
   // Submitted fences in serial order, and the last serial seen finished. Guarded by fenceMutex.
@@ -1170,11 +1188,11 @@ WGPUDeviceImpl* g_device = nullptr;
 WGPUInstanceImpl* g_instanceObj = nullptr;
 VkInstance g_vkInstance = VK_NULL_HANDLE;
 
-void ReportError(WGPUDeviceImpl* dev, const std::string& message) {
+void ReportError(WGPUDeviceImpl* dev, const std::string& message, WGPUErrorType type = WGPUErrorType_Validation) {
   Log("error: %s", message.c_str());
   if (dev != nullptr && dev->errorCallback.callback != nullptr) {
     WGPUDevice handle = dev;
-    dev->errorCallback.callback(&handle, WGPUErrorType_Validation, WGPUStringView{message.data(), message.size()},
+    dev->errorCallback.callback(&handle, type, WGPUStringView{message.data(), message.size()},
                                 dev->errorCallback.userdata1, dev->errorCallback.userdata2);
   }
 }
@@ -1965,6 +1983,7 @@ void AddGpuTiming(WGPUDeviceImpl* dev, SlotTiming& timing) {
     s.passMs += passMs;
     ++s.passes;
     s.draws += pass.draws;
+    s.useMs[static_cast<size_t>(pass.use)] += passMs;
     if (passMs > s.heaviestPassMs) {
       s.heaviestPassMs = passMs;
       s.heaviestPass = pass;
@@ -2017,10 +2036,11 @@ void AddGpuTiming(WGPUDeviceImpl* dev, SlotTiming& timing) {
   }
   const double frames = static_cast<double>(s.frames);
   Log("gpu: %.2f ms a frame (worst %.2f), passes %.2f ms in %.1f with %.0f draws, outside passes %.2f; "
-      "heaviest pass %.2f ms %ux%u %u draws",
+      "heaviest pass %.2f ms %ux%u %u draws; after the game's picture: upscaled %.2f, onto the image with the overlay %.2f, "
+      "to the screen %.2f",
       s.busyMs / frames, s.worstFrameMs, s.passMs / frames, s.passes / frames, s.draws / frames,
       (s.busyMs - s.passMs) / frames, s.heaviestPassMs, s.heaviestPass.width, s.heaviestPass.height,
-      s.heaviestPass.draws);
+      s.heaviestPass.draws, s.useMs[1] / frames, s.useMs[2] / frames, s.useMs[3] / frames);
   if (!s.pipelines.empty()) {
     std::vector<std::pair<uint32_t, GpuTimingStats::PipelineCost>> costs(s.pipelines.begin(), s.pipelines.end());
     std::sort(costs.begin(), costs.end(), [](const auto& a, const auto& b) { return a.second.ms > b.second.ms; });
@@ -2041,6 +2061,7 @@ void AddGpuTiming(WGPUDeviceImpl* dev, SlotTiming& timing) {
   s.windowStart = now;
   s.frames = 0;
   s.busyMs = s.passMs = s.worstFrameMs = s.heaviestPassMs = 0;
+  s.useMs = {};
   s.passes = s.draws = 0;
 }
 
@@ -2687,28 +2708,22 @@ uint64_t MixPassKind(uint64_t h, uint64_t v) {
   return h ^ (v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2));
 }
 
-// pipelineBuildMutex, held for a pass of a kind this device has not finished before (WGPUDeviceImpl::passKindsSeen),
-// or not held. PassKindDone records the kind once its call is made.
+// The lock for a pass of a kind this device has not finished before, or none (pass_build_lock.hpp). passBuild.Done takes it
+// back once the pass's call is made.
 std::unique_lock<std::mutex> PassKindLock(WGPUDeviceImpl* dev, uint64_t kind) {
-  std::unique_lock<std::mutex> lock(dev->pipelineBuildMutex, std::defer_lock);
-  if (!dev->serialPipelineBuilds || dev->passLock == 0) {
-    return lock;
+  if (!dev->serialPipelineBuilds) {
+    return {};
   }
-  if (dev->passLock == 1) {
-    std::lock_guard seen(dev->passKindsMutex);
-    if (dev->passKindsSeen.contains(kind)) {
-      return lock;
-    }
+  auto lock = dev->passBuild.Pass(kind);
+  if (PassBuildLock::Waits w; dev->passBuild.Report(w)) {
+    static uint64_t s_madeBefore = 0;
+    std::lock_guard framebuffers(dev->framebufferMutex);
+    Log("render passes of a new kind waited for pipeline builds %u times in 10 s: longest %u ms, %u ms in all; since the "
+        "last such line %u new kinds, %llu framebuffers made",
+        w.count, w.longestMs, w.totalMs, w.newKinds, static_cast<unsigned long long>(dev->framebuffersMade - s_madeBefore));
+    s_madeBefore = dev->framebuffersMade;
   }
-  lock.lock();
   return lock;
-}
-
-void PassKindDone(WGPUDeviceImpl* dev, uint64_t kind, const std::unique_lock<std::mutex>& lock) {
-  if (lock.owns_lock() && dev->passLock == 1) {
-    std::lock_guard seen(dev->passKindsMutex);
-    dev->passKindsSeen.insert(kind);
-  }
 }
 
 } // namespace
@@ -3114,10 +3129,10 @@ void SavePipelineCacheLocked(WGPUDeviceImpl* dev) {
   if (dev == nullptr || dev->device == VK_NULL_HANDLE || dev->pipelineCache == VK_NULL_HANDLE) {
     return;
   }
-  // PowerVR on Vulkan 1.1/1.2: not while a worker builds into the same cache (pipelineBuildMutex). The
+  // PowerVR on Vulkan 1.1/1.2: not while a worker builds into the same cache (passBuild). The
   // save every 64 builds runs on whichever pipeline worker crossed the count, while the other builds.
-  std::unique_lock serial(dev->pipelineBuildMutex, std::defer_lock);
-  if (dev->serialPipelineBuilds) serial.lock();
+  std::unique_lock<std::mutex> serial;
+  if (dev->serialPipelineBuilds) serial = dev->passBuild.Build();
   // No build into the cache while the driver writes it out (pipelineCacheUse); the file is written after.
   std::unique_lock use(dev->pipelineCacheUse);
   size_t size = 0;
@@ -3476,7 +3491,7 @@ void NoteLegacyPassTraffic(WGPUDeviceImpl* dev, uint64_t loadBytes, uint64_t sto
 
 // A tier 0 pass's framebuffer, cached on the device and evicted when any of its views is destroyed.
 VkFramebuffer GetCachedFramebuffer(WGPUDeviceImpl* dev, VkRenderPass renderPass, const std::vector<VkImageView>& views,
-                                   uint32_t width, uint32_t height) {
+                                   uint32_t width, uint32_t height, uint64_t& number) {
   std::string key;
   key.reserve(sizeof(renderPass) + sizeof(width) + sizeof(height) + views.size() * sizeof(VkImageView));
   const auto put = [&key](const auto& v) { key.append(reinterpret_cast<const char*>(&v), sizeof(v)); };
@@ -3488,6 +3503,7 @@ VkFramebuffer GetCachedFramebuffer(WGPUDeviceImpl* dev, VkRenderPass renderPass,
   }
   std::lock_guard lock(dev->framebufferMutex);
   if (const auto it = dev->framebuffers.find(key); it != dev->framebuffers.end()) {
+    number = it->second.number;
     return it->second.fb;
   }
   const VkFramebufferCreateInfo fbInfo{
@@ -3501,7 +3517,8 @@ VkFramebuffer GetCachedFramebuffer(WGPUDeviceImpl* dev, VkRenderPass renderPass,
   };
   VkFramebuffer fb = VK_NULL_HANDLE;
   VK_CHECK(vkCreateFramebuffer(dev->device, &fbInfo, nullptr, &fb));
-  dev->framebuffers.emplace(std::move(key), WGPUDeviceImpl::CachedFramebuffer{fb, views});
+  number = ++dev->framebuffersMade;
+  dev->framebuffers.emplace(std::move(key), WGPUDeviceImpl::CachedFramebuffer{fb, views, number});
   return fb;
 }
 
@@ -3956,15 +3973,22 @@ WGPUDeviceImpl* CreateDevice() {
       serial = *v == '1';
     }
     dev->serialPipelineBuilds = serial;
-    if (const char* v = std::getenv("AURORA_VK_PASS_LOCK"); v != nullptr && *v != 0) {
-      dev->passLock = std::strcmp(v, "all") == 0 ? 2 : *v == '0' ? 0 : 1;
-    }
+    const char* passWord = std::getenv("AURORA_VK_PASS_LOCK");
+    dev->passLockByWord = passWord != nullptr && *passWord != 0;
+    dev->passBuild.mode = dev->passLockByWord ? PassBuildLock::FromWord(passWord) : PassBuildLock::Default(dev->props.apiVersion, name);
     if (serial) {
-      Log("pipelines: one build in the driver at a time (PowerVR, Vulkan %u.%u); render passes %s",
+      Log("pipelines: one build in the driver at a time (PowerVR, Vulkan %u.%u.%u); render passes %s (%s%s)",
           VK_API_VERSION_MAJOR(dev->props.apiVersion), VK_API_VERSION_MINOR(dev->props.apiVersion),
-          dev->passLock == 2   ? "all under the build lock (AURORA_VK_PASS_LOCK=all)"
-          : dev->passLock == 1 ? "of a new kind under the build lock"
-                               : "never under the build lock (AURORA_VK_PASS_LOCK=0)");
+          VK_API_VERSION_PATCH(dev->props.apiVersion),
+          [mode = dev->passBuild.mode.load()] {
+            switch (mode) {
+            case PassBuildLock::Mode::Never: return "never under the build lock";
+            case PassBuildLock::Mode::EveryPass: return "all under the build lock";
+            case PassBuildLock::Mode::As109: return "of a new kind under the build lock, as in 1.0.9";
+            default: return "of a new kind under the build lock, builds give way";
+            }
+          }(),
+          dev->passLockByWord ? "AURORA_VK_PASS_LOCK=" : "the rule for this driver", dev->passLockByWord ? passWord : "");
     }
     bool noBackground = serial && oldPowerVR && name.find("Rogue") == std::string::npos;
     if (const char* v = std::getenv("AURORA_VK_NO_BACKGROUND_BUILDS"); v != nullptr && *v != 0) {
@@ -4072,6 +4096,21 @@ void aurora_vk_stop_background_pipeline_builds() {
   Log("pipelines: none built behind the game from now on (the driver's compiler crashed on this phone)");
 }
 
+// The render passes of this PowerVR run free of the lock of the builds (PassBuildLock::Mode::Never), so a pass can compile beside one.
+bool aurora_vk_render_passes_free() {
+  return g_device != nullptr && g_device->serialPipelineBuilds && g_device->passBuild.mode == PassBuildLock::Mode::Never;
+}
+
+// From now on they wait as on the driver that is known to crash (pipeline_cache.cpp's crash guard, before the workers build).
+// False: they did already, or AURORA_VK_PASS_LOCK says what they do.
+bool aurora_vk_lock_render_passes() {
+  if (!aurora_vk_render_passes_free() || g_device->passLockByWord) {
+    return false;
+  }
+  g_device->passBuild.mode = PassBuildLock::Mode::NewKinds;
+  return true;
+}
+
 WGPUInstance wgpuCreateInstance(const WGPUInstanceDescriptor*) {
 #if defined(__ANDROID__)
   // Once with the custom driver if one is named, then with the system driver if that fails.
@@ -4104,6 +4143,15 @@ WGPUInstance wgpuCreateInstance(const WGPUInstanceDescriptor*) {
     g_instanceObj->AddRef();
   }
   return g_instanceObj;
+}
+
+// The player's driver is given up (webgpu/gpu.cpp initialize): the next instance comes from the phone's own. Vulkan's loader
+// makes an instance for a driver without a GPU too, and wgpuCreateInstance would go on with that one. It is not destroyed:
+// something made from it may still be there.
+extern "C" void aurora_vk_forget_instance() {
+  if (UsingCustomDriver()) {
+    g_vkInstance = VK_NULL_HANDLE;
+  }
 }
 
 namespace {
@@ -4145,8 +4193,8 @@ void CreateVkInstance() {
         .enabledExtensionCount = static_cast<uint32_t>(extensions.size()),
         .ppEnabledExtensionNames = extensions.data(),
     };
-    if (vkCreateInstance(&info, nullptr, &g_vkInstance) != VK_SUCCESS) {
-      Log("vkCreateInstance failed");
+    if (const VkResult created = vkCreateInstance(&info, nullptr, &g_vkInstance); created != VK_SUCCESS) {
+      Log("vkCreateInstance failed (VkResult %d)", static_cast<int>(created));
       g_vkInstance = VK_NULL_HANDLE;
     }
   }
@@ -4983,15 +5031,15 @@ WGPURenderPipeline wgpuDeviceCreateRenderPipeline(WGPUDevice dev, const WGPURend
     return pipeline; // VK_NULL_HANDLE pipeline: draws with it are skipped
   }
   // PowerVR on Vulkan 1.1/1.2 (serialPipelineBuilds): the shader modules are made under
-  // pipelineBuildMutex as well. The driver's shader compiler (libufwriter.so) is not safe from two
+  // the same lock (passBuild) as well. The driver's shader compiler (libufwriter.so) is not safe from two
   // threads at once, and vkCreateShaderModule can enter it: the GE8320 driver (DDK 1.13@5776728)
   // parses the SPIR-V's entry points there (BILExtractEntryPoint) under the StripSPVDebugInfo app
   // hint. Godot serializes the same calls on PowerVR Rogue and BXM-8-256 (godot #123614), as does a
   // report to Imagination of BILParseStream crashes from two threads (BXM-8-256, 1.15@6133110). Cheap:
   // the driver only copies the code here.
-  std::unique_lock serial(dev->pipelineBuildMutex, std::defer_lock);
+  std::unique_lock<std::mutex> serial;
   if (dev->serialPipelineBuilds) {
-    serial.lock();
+    serial = dev->passBuild.Short();
     aurora_pipeline_driver_mark(true);
   }
   const VkShaderModule vs = MakeModule(dev, vsCode);
@@ -5183,7 +5231,7 @@ WGPURenderPipeline wgpuDeviceCreateRenderPipeline(WGPUDevice dev, const WGPURend
       .subpass = 0,
   };
   if (dev->serialPipelineBuilds) {
-    serial.lock();
+    serial = dev->passBuild.Build();
     aurora_pipeline_driver_mark(true);
   }
   const VkResult result = [&] {
@@ -5211,7 +5259,7 @@ WGPURenderPipeline wgpuDeviceCreateRenderPipeline(WGPUDevice dev, const WGPURend
             static_cast<unsigned long long>(dev->statPipelineFailures.load(std::memory_order_relaxed)));
       }
     } else {
-      ReportError(dev, message);
+      ReportError(dev, message, WGPUErrorType_Internal);  // the driver's failure, not the shader's: still fatal
     }
   }
   if (dev->serialPipelineBuilds) aurora_pipeline_driver_mark(false);
@@ -5247,9 +5295,9 @@ WGPUComputePipeline wgpuDeviceCreateComputePipeline(WGPUDevice dev, const WGPUCo
     return pipeline;
   }
   // PowerVR on Vulkan 1.1/1.2: module, pipeline and the module's end under one hold of
-  // pipelineBuildMutex (see wgpuDeviceCreateRenderPipeline).
-  std::unique_lock serial(dev->pipelineBuildMutex, std::defer_lock);
-  if (dev->serialPipelineBuilds) serial.lock();
+  // the build lock (see wgpuDeviceCreateRenderPipeline).
+  std::unique_lock<std::mutex> serial;
+  if (dev->serialPipelineBuilds) serial = dev->passBuild.Build();
   const VkShaderModule module = MakeModule(dev, code);
   const VkComputePipelineCreateInfo info{
       .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
@@ -5726,7 +5774,8 @@ WGPURenderPassEncoder wgpuCommandEncoderBeginRenderPass(WGPUCommandEncoder encod
       NoteLegacyPassTraffic(encoder->dev, loadBytes, storeBytes, cleared, presents);
     }
     const VkRenderPass renderPass = LegacyRenderPass(encoder->dev, legacyColors, legacyResolves, legacyDepth);
-    const VkFramebuffer fb = GetCachedFramebuffer(encoder->dev, renderPass, views, fbWidth, fbHeight);
+    uint64_t fbNumber = 0;
+    const VkFramebuffer fb = GetCachedFramebuffer(encoder->dev, renderPass, views, fbWidth, fbHeight, fbNumber);
     const VkRenderPassBeginInfo begin{
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
         .renderPass = renderPass,
@@ -5735,11 +5784,13 @@ WGPURenderPassEncoder wgpuCommandEncoderBeginRenderPass(WGPUCommandEncoder encod
         .clearValueCount = static_cast<uint32_t>(clears.size()),
         .pClearValues = clears.empty() ? nullptr : clears.data(),
     };
-    kind = MixPassKind(MixPassKind(1, reinterpret_cast<uint64_t>(renderPass)), reinterpret_cast<uint64_t>(fb));
+    kind = MixPassKind(MixPassKind(1, reinterpret_cast<uint64_t>(renderPass)),
+                       encoder->dev->passBuild.mode == PassBuildLock::Mode::As109 ? reinterpret_cast<uint64_t>(fb)
+                                                                                  : fbNumber);
     for (const auto& c : lateClears) {
       lateClearKinds |= (c.aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) != 0 ? 1u : 2u;
     }
-    // A new kind of pass on PowerVR begins under the build lock (WGPUDeviceImpl::passKindsSeen).
+    // A new kind of pass on PowerVR begins under the build lock (WGPUDeviceImpl::passBuild).
     const uint64_t beginKind = MixPassKind(kind, 0x200u);
     const auto passLock = PassKindLock(encoder->dev, beginKind);
     vkCmdBeginRenderPass(cb, &begin, VK_SUBPASS_CONTENTS_INLINE);
@@ -5747,12 +5798,12 @@ WGPURenderPassEncoder wgpuCommandEncoderBeginRenderPass(WGPUCommandEncoder encod
       const VkClearRect rect{.rect = {{0, 0}, {fbWidth, fbHeight}}, .baseArrayLayer = 0, .layerCount = 1};
       vkCmdClearAttachments(cb, static_cast<uint32_t>(lateClears.size()), lateClears.data(), 1, &rect);
     }
-    PassKindDone(encoder->dev, beginKind, passLock);
+    encoder->dev->passBuild.Done(beginKind, passLock);
   } else {
     const uint64_t beginKind = MixPassKind(kind, 0x200u);
     const auto passLock = PassKindLock(encoder->dev, beginKind);
     vkCmdBeginRendering(cb, &info);
-    PassKindDone(encoder->dev, beginKind, passLock);
+    encoder->dev->passBuild.Done(beginKind, passLock);
   }
   // WebGPU's defaults: the whole target, y up.
   const VkViewport viewport{0.0f, static_cast<float>(height), static_cast<float>(width), -static_cast<float>(height),
@@ -5768,7 +5819,7 @@ WGPURenderPassEncoder wgpuCommandEncoderBeginRenderPass(WGPUCommandEncoder encod
   pass->encoder = encoder;
   encoder->AddRef();
   pass->cb = cb;
-  pass->timed = {startQuery, 0, width, height};
+  pass->timed = {startQuery, 0, width, height, startQuery != UINT32_MAX ? UseOf(descriptor->label) : PassUse::Game};
   pass->kind = kind;
   pass->clearKinds = lateClearKinds;
   return pass;
@@ -5779,7 +5830,7 @@ void wgpuRenderPassEncoderRelease(WGPURenderPassEncoder pass) { pass->Release();
 void wgpuRenderPassEncoderEnd(WGPURenderPassEncoder pass) {
   {
     // A new kind of pass on PowerVR ends under the build lock: the driver compiles the pass's programs here
-    // (WGPUDeviceImpl::passKindsSeen). Its clears are part of the kind.
+    // (WGPUDeviceImpl::passBuild). Its clears are part of the kind.
     WGPUDeviceImpl* dev = pass->encoder->dev;
     const uint64_t endKind = MixPassKind(pass->kind, 0x100u | pass->clearKinds);
     const auto passLock = PassKindLock(dev, endKind);
@@ -5788,7 +5839,7 @@ void wgpuRenderPassEncoderEnd(WGPURenderPassEncoder pass) {
     } else {
       vkCmdEndRendering(pass->cb);
     }
-    PassKindDone(dev, endKind, passLock);
+    dev->passBuild.Done(endKind, passLock);
   }
   if (pass->timed.query != UINT32_MAX) {
     WriteTimestamp(pass->encoder->slot, true);

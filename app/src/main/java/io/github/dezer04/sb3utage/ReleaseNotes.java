@@ -33,6 +33,54 @@ final class ReleaseNotes {
     }
 
     private static final Entry[] ALL = {
+        new Entry("1.1.0", "A new look, and fixes from players' reports", "2026-12-30",
+                new String[] {
+                    "Azai Nagamasa has a personal item of his own, Riso. Buy it in the shop after he has cleared Unification.",
+                    "Extra characters can now be chosen in Versus mode, one against one, against the CPU or player 2. The CPU itself only plays the game's own generals. Not yet in team battles or in online rooms.",
+                    "Each touch button's name shows for a moment in the first battles, and the letters L1, L2, R1 and R2 are larger. To keep the names there: Controls > Button Names.",
+                    "Touch buttons can be switched off one by one: Controls > Controls Shown, or in the layout editor.",
+                    "Button skins can be shared and imported, with your layout if you like: Controls > Button Skin.",
+                    "Co-op Settings: everything that counts for two players in one place. Before you start, the room says what will make your phone stutter.",
+                    "Co-op starts faster: choose the room on the Play page before the game opens. The last room is one tap away.",
+                    "New versions of characters, mods and patches can be installed right from the Play page, Send Log is in More > Help, and the buttons in every window are larger.",
+                    "Messages from the admins now reach the app: a bell on the first page, and a notification if you allow it. The switch is in More > Messages.",
+                    "The Mod Library has pages now, and you can choose the order.",
+                    "A mod's comments open from its page.",
+                    "Characters with more than one Secret Art can now switch them in battle: hold L1 and press R2. It is on from the start and can be turned off in Settings > Controls.",
+                    "Tag Mode: the partner can switch Secret Arts too.",
+                    "Extra GPU drivers can be installed right from the Play page: the Custom Driver button.",
+                    "The Light and Lightest presets now use the default camera. If your camera is set farther away, choose the preset once more.",
+                    "Gamepads: the gamepad pressed first now becomes player 1.",
+                    "Check Game Files, on the More page: makes sure the game, the patch and the mods are complete, and says what is damaged.",
+                    "Two players on one device: Azai can be played together with Muneshige, and Hanbei with Kanbei, each with their own level and weapons.",
+                    "Extra characters can now be Tag Mode partners too.",
+                    "Gamepads: the touch controls now hide by themselves while a gamepad is in use, and come back when you touch the screen.",
+                    "Quick save for gamepads (Experimental): hold SELECT and press R1 to save, hold SELECT and L1 to load. The buttons can be changed in Controls > Gamepad Buttons.",
+                    "Report a Problem, in More > Help and in the game's menu: your words, the log and screenshots go straight to us, and you get a report number.",
+                },
+                new String[] {
+                    "When the phone's storage is full, the game no longer stops on the saving page. The old save stays safe, and you can save again once there is room.",
+                    "The Fast Dash cheat: the camera now keeps up, so your character no longer runs out of the picture.",
+                    "Extra characters: the glow on weapon and body stays on while their power-up lasts, instead of going out with every attack.",
+                    "The shop no longer offers Tachibana Muneshige's personal item to Azai Nagamasa.",
+                    "Max All Levels: pressing it again no longer takes EXP away. Weapons an extra character wins afterwards are now saved.",
+                    "Camera Distance and the Top-Down Camera now work for both players in split screen.",
+                    "Some character mods with a model of their own could close the game in the middle of a battle: such models are now put right as they are loaded.",
+                    "Downloads of mods, patches and updates that break off now go on by themselves.",
+                    "The Secret Art display shows only the ones you have unlocked, and in Tag Mode it no longer covers the partner's health bar.",
+                    "Kojuro and Tadakatsu can now use all their Secret Arts by switching.",
+                    "Very short button presses are no longer missed when the FPS are low.",
+                    "Extra characters: L1 + square now links out of moves and combos, as in Basara 4.",
+                    "Extra characters: their hits now use the sounds of Basara 4.",
+                    "Characters you made with a long name no longer hang at loading.",
+                    "After an extra character's attack effect was gone, the app sometimes used memory that already belonged to other data. Usually you wouldn't notice, but now and then the game could freeze or close.",
+                    "Enemies' health bars no longer disappear one by one when an extra character uses a skill with its own camera.",
+                },
+                new String[] {
+                    "Co-op: on slower phones the sound can still break up now and then in a busy battle.",
+                    "Co-op: both phones need SB3Utage 1.1.0. A phone with another version can't join the room.",
+                    "In online rooms, Riso has no effect yet and is shown as Tachibana Muneshige's item. Alone, or with two players on one device, Riso works fully.",
+                }),
         new Entry("1.0.9", "Two-player co-op, Mod Library, new first page", "2026-12-26",
                 new String[] {
                     "Co-op (Beta): two players, each on their own phone, on the same Wi-Fi or over the internet with a room code. Player 1 taps Host a Room and their save is played; player 2's save is not changed. Each phone shows its own character on the whole screen instead of a split screen.",
@@ -45,7 +93,7 @@ final class ReleaseNotes {
                     "The talk box is hidden in 2-player battles for a clearer view. Voices and mission announcements stay. To show it again: Settings > Display > Talk Box with 2 Players.",
                     "Azai Nagamasa, the first extra character: free for everybody in the Mod Library.",
                     "Extra characters can be used in Tag Mode, and they also run on an ISO patched with one of our patches (Indonesian 1.3.2 and 1.4.1, Deskripsi 1.0, English 1.0 and 1.0.1).",
-                    "All 固有奥義 in Battle (Experimental, off at first): the game's own characters carry every 固有奥義 they have learned. Press L1+R2 to pick the next one. It is in Settings > Controls.",
+                    "All Secret Arts in Battle (Experimental, off at first): the game's own characters carry every Secret Art they have learned. Press L1+R2 to pick the next one. It is in Settings > Controls.",
                     "Characters that are coming show in the Mod Library with the days left until they open to everybody. Members can install them earlier.",
                 },
                 new String[] {
@@ -547,7 +595,7 @@ final class ReleaseNotes {
         page.addView(rowsScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         page.addView(done, matchWidth(dp(10)));
 
-        dialog = new Dialog(activity, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen);
+        dialog = new PadDialog(activity, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen);
         dialog.setContentView(page);
         // Bars stay visible (like the launcher); the page keeps clear of them.
         SystemBars.edgeToEdge(dialog.getWindow());

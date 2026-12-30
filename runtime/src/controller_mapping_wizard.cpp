@@ -1,4 +1,5 @@
 #include "controller_mapping_wizard.h"
+#include "pad_automap.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
 
@@ -309,28 +310,6 @@ void HandleAxisMotion(const SDL_JoyAxisEvent& event) {
 }
 
 #if defined(SDL_PLATFORM_ANDROID)
-// The L2/R2 key codes are SDL's Android joystick buttons 15 and 16, which its own mapping leaves out: it
-// takes the triggers from axes only, so on a pad whose L2/R2 are plain buttons they did nothing in the game
-// though Gamepad Buttons offered them. A second binding beside an axis is fine (SDL reads the trigger from
-// whichever is non-zero); a mapping that already uses the button keeps it.
-std::string WithDigitalTriggers(std::string mapping) {
-    const auto uses = [&mapping](const std::string& input) {
-        for (size_t at = mapping.find(input); at != std::string::npos; at = mapping.find(input, at + 1)) {
-            const size_t end = at + input.size();
-            if (at > 0 && mapping[at - 1] == ':' && (end == mapping.size() || mapping[end] == ',')) {
-                return true;
-            }
-        }
-        return false;
-    };
-    if (!mapping.empty() && mapping.back() != ',') {
-        mapping += ',';
-    }
-    if (!uses("b15")) mapping += "lefttrigger:b15,";
-    if (!uses("b16")) mapping += "righttrigger:b16,";
-    return mapping;
-}
-
 void AddDigitalTriggers(SDL_JoystickID id, const std::string& name) {
     char* current = SDL_GetGamepadMappingForID(id);
     if (current == nullptr) {
@@ -348,7 +327,7 @@ void AddDigitalTriggers(SDL_JoystickID id, const std::string& name) {
     if (!bindings.empty() && bindings.back() != ',') {
         bindings += ',';
     }
-    const std::string updated = WithDigitalTriggers(bindings);
+    const std::string updated = PadAutomap::WithDigitalTriggers(bindings);
     if (updated == bindings) {
         return;
     }
@@ -359,6 +338,18 @@ void AddDigitalTriggers(SDL_JoystickID id, const std::string& name) {
         return;
     }
     RT_LOG(RT_TAG_CONFIG) << "L2/R2 buttons as triggers: '" << name << "': " << mapping << std::endl;
+}
+#endif
+
+#if defined(SDL_PLATFORM_ANDROID)
+// The name in the mapping a joystick has now: "*" when SDL made it up from the buttons.
+std::string MappingName(SDL_JoystickID id) {
+    char* current = SDL_GetGamepadMappingForID(id);
+    const std::string text = current != nullptr ? current : "";
+    SDL_free(current);
+    const size_t first = text.find(',');
+    const size_t second = first == std::string::npos ? first : text.find(',', first + 1);
+    return second == std::string::npos ? std::string() : text.substr(first + 1, second - first - 1);
 }
 #endif
 
@@ -375,13 +366,18 @@ void AddDigitalTriggers(SDL_JoystickID id, const std::string& name) {
 // stick gets SDL's usual Android layout with every button (SDLControllerManager.getButtonMask gives every
 // pad 20 buttons or more); anything stick-less without those buttons (a remote, a keyboard) is left alone.
 //
-// Pads SDL does map get the L2/R2 keys as their triggers as well (WithDigitalTriggers).
+// Pads SDL does map get the L2/R2 keys as their triggers as well. The mappings themselves: pad_automap.h.
 void AutoMapGenericAndroidPad(SDL_JoystickID id) {
 #if defined(SDL_PLATFORM_ANDROID)
     const char* rawName = SDL_GetJoystickNameForID(id);
     std::string name = rawName != nullptr ? rawName : "Generic USB Gamepad";
     std::replace(name.begin(), name.end(), ',', ' ');
-    if (SDL_IsGamepad(id)) {
+    const SDL_GUID guid = SDL_GetJoystickGUIDForID(id);
+    const unsigned mask = PadAutomap::ButtonMask(guid.data);
+    const bool mapped = SDL_IsGamepad(id);
+    // The stand-in for a pad without a device (SDLControllerManager.feedLooseGamepad) has every bit on purpose, and no maker.
+    const bool standIn = SDL_GetJoystickVendorForID(id) == 0 && SDL_GetJoystickProductForID(id) == 0;
+    if (mapped && (mask != 0xffff || standIn)) {
         AddDigitalTriggers(id, name);
         return;
     }
@@ -393,17 +389,17 @@ void AutoMapGenericAndroidPad(SDL_JoystickID id) {
     const int axes = SDL_GetNumJoystickAxes(joystick);
     const int hats = SDL_GetNumJoystickHats(joystick);
     SDL_CloseJoystick(joystick);
+    if (mapped && !PadAutomap::EveryBitSet(mask, buttons, MappingName(id))) {
+        AddDigitalTriggers(id, name);
+        return;
+    }
     std::string mapping = GuidString(id) + "," + name + ",";
     if (buttons <= 23) {
         // No generic BUTTON_1..4 range: the Android layout, as SDL's own mapping numbers the key codes.
         if (axes < 2) {
             return;
         }
-        mapping += "a:b0,b:b1,x:b2,y:b3,back:b4,start:b6,leftstick:b7,rightstick:b8,leftshoulder:b9,"
-                   "rightshoulder:b10,dpup:b11,dpdown:b12,dpleft:b13,dpright:b14,leftx:a0,lefty:a1,";
-        if (axes >= 4) mapping += "rightx:a2,righty:a3,";
-        if (axes >= 6) mapping += "lefttrigger:a4,righttrigger:a5,";
-        mapping = WithDigitalTriggers(mapping);
+        mapping += PadAutomap::Named(axes);
         if (SDL_AddGamepadMapping(mapping.c_str()) < 0) {
             RT_LOG(RT_TAG_CONFIG) << "pad without face buttons: mapping rejected (" << SDL_GetError()
                                   << "): " << mapping << std::endl;
@@ -413,31 +409,7 @@ void AutoMapGenericAndroidPad(SDL_JoystickID id) {
                               << axes << " axes) mapped in the Android layout: " << mapping << std::endl;
         return;
     }
-    static constexpr std::array<std::pair<const char*, int>, 12> kButtons = {{
-        {"y", 20}, {"b", 21}, {"a", 22}, {"x", 23}, {"lefttrigger", 24}, {"righttrigger", 25},
-        {"leftshoulder", 26}, {"rightshoulder", 27}, {"back", 28}, {"start", 29},
-        {"leftstick", 30}, {"rightstick", 31},
-    }};
-    for (const auto& [key, button] : kButtons) {
-        if (button < buttons) {
-            mapping += std::string(key) + ":b" + std::to_string(button) + ",";
-        }
-    }
-    // SDL's Android joystick lists AXIS_HAT_X/Y as a hat, and the axes sorted X, Y, RX, RY, Z, RZ, then
-    // the rest (SDLControllerManager RangeComparator). These PS-style DirectInput pads put the right
-    // stick on Z/RZ: a2/a3 with four axes, a4/a5 when RX/RY are there too. The vc46 guess of a2/a3 on
-    // an eight-axis "Twin USB Gamepad" left the right stick dead and the d-pad (a hat) unmapped.
-    if (hats > 0) {
-        mapping += "dpup:h0.1,dpright:h0.2,dpdown:h0.4,dpleft:h0.8,";
-    } else {
-        mapping += "dpup:b11,dpdown:b12,dpleft:b13,dpright:b14,";
-    }
-    if (axes >= 2) mapping += "leftx:a0,lefty:a1,";
-    if (axes >= 6) {
-        mapping += "rightx:a4,righty:a5,";
-    } else if (axes >= 4) {
-        mapping += "rightx:a2,righty:a3,";
-    }
+    mapping += PadAutomap::Numbered(mask, buttons, axes, hats);
     if (SDL_AddGamepadMapping(mapping.c_str()) < 0) {
         RT_LOG(RT_TAG_CONFIG) << "generic pad: mapping rejected (" << SDL_GetError() << "): " << mapping
                               << std::endl;

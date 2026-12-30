@@ -74,9 +74,8 @@ final class HomePage {
         patchCard.addView(patchRows, Ui.matchWidth(0));
         patchActions = new LinearLayout(activity);
         patchActions.setOrientation(LinearLayout.VERTICAL);
-        patchCard.addView(patchActions, Ui.matchWidth(dp(12)));
-        patchNote = Ui.text(activity, "", 11.5f, Ui.MUTED);
-        patchCard.addView(patchNote, Ui.matchWidth(dp(10)));
+        patchNote = Ui.text(activity, "", 12.5f, Ui.SECONDARY);
+        patchCard.addView(button(R.drawable.ic_folder, Tr.t("Choose a .patch File"), Ui.PLAIN, this::chooseFile), Ui.matchWidth(dp(14)));
         mods = new ModsPage(activity, settings, changed);
     }
 
@@ -119,6 +118,32 @@ final class HomePage {
 
     /** Installed mods with a newer version in the library. */
     int modUpdates() { return mods.updates(); }
+
+    /** The patch in use and the installed mods with a newer version, `most` of them, each with its button; null: none. */
+    View updatesCard(int most, Runnable all) {
+        final List<View> rows = new ArrayList<>();
+        final PatchCatalog.Choice patch = activeChoice();
+        if (patch != null && patch.installable() && AppFiles.gameReady(activity)) {
+            final boolean download = patch.local == null
+                    || patch.online != null && Updater.isNewer(patch.online.version, patch.local.version);
+            final PatchCatalog.Online source = download ? PatchCatalog.source(patch) : null;
+            rows.add(ModsPage.updateRow(activity, patch.name, patch.installed.version, patch.newest(),
+                    source != null ? source.size : 0, () -> {
+                        if (!busy()) install(patch, null);
+                    }));
+        }
+        rows.addAll(mods.updateRows());
+        if (rows.size() > most + 1) {
+            final int more = rows.size() - most;
+            rows.subList(most, rows.size()).clear();
+            final TextView rest = Ui.text(activity, String.format(Locale.ROOT, Tr.t("and %d more ›"), more), 13, Ui.GOLD2);
+            rest.setGravity(Gravity.CENTER_VERTICAL);
+            rest.setMinHeight(dp(40));
+            rest.setOnClickListener(v -> all.run());
+            rows.add(rest);
+        }
+        return ModsPage.updatesCard(activity, rows);
+    }
 
     /** A patch or a mod is being downloaded or installed: the game must not start. */
     boolean busy() { return busy || mods.busy(); }
@@ -263,6 +288,8 @@ final class HomePage {
         // Settings > Game File could change it.
         gameRows.addView(button(R.drawable.ic_folder, Tr.t("Choose Another Game File"), Ui.PLAIN, activity::pickDisc),
                 Ui.matchWidth(dp(10)));
+        gameRows.addView(button(R.drawable.ic_check, Tr.t("Check Game Files"), Ui.PLAIN, activity::checkFiles),
+                Ui.matchWidth(dp(8)));
     }
 
     /** A label and its value; `note` (or null) a smaller line under the value. */
@@ -304,6 +331,10 @@ final class HomePage {
 
     private void showPatches() {
         patchRows.removeAllViews();
+        for (View part : new View[] {patchNote, patchActions}) {
+            if (part.getParent() instanceof LinearLayout) ((LinearLayout) part.getParent()).removeView(part);
+        }
+        showActions();  // for the chosen row, which takes them in
         final String chosen = selected != null ? selected : activeId();
         final boolean noneActive = activeId().isEmpty();
         patchRows.addView(patchRow("", Tr.t("No Patch"), null, Tr.t("The original Japanese game."),
@@ -331,7 +362,6 @@ final class HomePage {
             final String version = c.installed != null ? c.installed.version : c.newest();
             patchRows.addView(patchRow(c.id, c.name, version, c.description, state, color, c.id.equals(chosen)));
         }
-        showActions();
     }
 
     private View patchRow(String id, String name, String version, String about, String state, int stateColor,
@@ -339,8 +369,7 @@ final class HomePage {
         final LinearLayout row = new LinearLayout(activity);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(12), dp(10), dp(12), dp(10));
-        row.setBackground(Ui.touchBox(activity, chosen ? Ui.SELECTED : Ui.RAISED, chosen ? Ui.ACCENT : Ui.BORDER,
-                Ui.RADIUS_CONTROL + 2));
+        if (!chosen) row.setBackground(Ui.touchBox(activity, Ui.RAISED, Ui.BORDER, Ui.RADIUS_CONTROL + 2));
         row.addView(radio(chosen), new LinearLayout.LayoutParams(dp(20), dp(20)));
         final LinearLayout text = new LinearLayout(activity);
         text.setOrientation(LinearLayout.VERTICAL);
@@ -360,15 +389,29 @@ final class HomePage {
         final LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         textParams.leftMargin = dp(12);
         row.addView(text, textParams);
-        row.setClickable(true);
-        row.setOnClickListener(v -> {
-            if (busy) return;
-            selected = id;
-            showPatches();
-        });
-        final LinearLayout.LayoutParams params = Ui.matchWidth(dp(8));
-        row.setLayoutParams(params);
-        return row;
+        if (!chosen) {
+            row.setOnClickListener(v -> {
+                if (busy) return;
+                selected = id;
+                showPatches();
+            });
+            row.setLayoutParams(Ui.matchWidth(dp(8)));
+            return row;
+        }
+        // The chosen one opens: what can be done with it stands in it. Under the whole list nobody looked for it.
+        final LinearLayout open = new LinearLayout(activity);
+        open.setOrientation(LinearLayout.VERTICAL);
+        open.setBackground(Ui.box(activity, Ui.SELECTED, Ui.ACCENT, Ui.RADIUS_CONTROL + 2));
+        open.addView(row, Ui.matchWidth(0));
+        final boolean any = patchActions.getChildCount() > 0, note = patchNote.length() > 0;
+        for (View part : new View[] {patchNote, patchActions}) {
+            if (!(part == patchNote ? note : any)) continue;
+            final LinearLayout.LayoutParams at = Ui.matchWidth(0);
+            at.setMargins(dp(12), 0, dp(12), part == patchActions || !any ? dp(12) : 0);
+            open.addView(part, at);
+        }
+        open.setLayoutParams(Ui.matchWidth(dp(8)));
+        return open;
     }
 
     /** A radio mark: a ring, filled with a dot when chosen. */
@@ -383,7 +426,7 @@ final class HomePage {
         return mark;
     }
 
-    /** The buttons under the list, for the chosen row. */
+    /** What can be done with the chosen row, and a line about it: patchRow puts both into that row. */
     private void showActions() {
         patchActions.removeAllViews();
         patchNote.setText("");
@@ -416,14 +459,22 @@ final class HomePage {
                         c.installable() ? Ui.PLAIN : Ui.PRIMARY, () -> use(c.id)));
             }
             if (c.installed == null && !c.installable()) {
-                patchNote.setText(Tr.t("Not released yet. When you have its .patch file, put it in Download or "
+                // Not "not released": without the online list nobody knows.
+                patchNote.setText(onlineFailed ? Tr.t("The patches online can't be reached. Check the internet connection, "
+                        + "or choose a .patch file you have.") : !onlineDone ? Tr.t("Checking the online list…")
+                        : Tr.t("Not released yet. When you have its .patch file, put it in Download or "
                         + "SB3Utage/Patch, or choose it below."));
+                if (onlineFailed) {
+                    patchActions.addView(button(0, Tr.t("Try Again"), Ui.PRIMARY, () -> {
+                        onlineFailed = onlineDone = false;  // "Checking the online list…" until it answers
+                        reload();
+                    }));
+                }
             }
             if (c.installed != null) {
-                patchActions.addView(button(0, Tr.t("Remove"), Ui.DANGER, () -> remove(c)));
+                patchActions.addView(button(0, Tr.t("Remove ") + c.name, Ui.DANGER, () -> remove(c)));
             }
         }
-        patchActions.addView(button(R.drawable.ic_folder, Tr.t("Choose a .patch File"), Ui.PLAIN, this::chooseFile));
     }
 
     private View button(int icon, String label, int style, Runnable run) {
@@ -567,7 +618,7 @@ final class HomePage {
                         if (total > 0) bar.setProgress((int) (done * 1000 / total));
                         label.setText(String.format(Locale.ROOT, Tr.t("Downloading… %d of %d MB"),
                                 done >> 20, total >> 20));
-                    }), cancel) : choice.local;
+                    }), DownloadSheet.line(activity, main, label, cancel::get, choice.id), cancel) : choice.local;
                 }
                 if (info != null && !cancel.get()) {
                     main.post(() -> {
@@ -612,7 +663,10 @@ final class HomePage {
                 selected = null;
                 reload();
                 changed.run();
-                if (error != null) {
+                if (why instanceof Download.Broken) {
+                    DownloadSheet.broken(activity, (Download.Broken) why, true, choice.id, () -> install(choice, null))
+                            .action(Tr.t("Close"), null, false, false, null).show();
+                } else if (error != null) {
                     // A damaged ISO or RVZ fails at the same file every time: "Install again" sent a player round
                     // eleven times (an Infinix X6895B, 1.0.7.2); DamagedFile's words say to get the file again.
                     final boolean damaged = DamagedFile.imageDamaged(error);

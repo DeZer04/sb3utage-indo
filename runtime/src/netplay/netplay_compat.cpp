@@ -1,6 +1,7 @@
 #include "netplay_compat.h"
 
 #include "memory.h"
+#include "netplay_session.h"
 
 #include <xxhash.h>
 
@@ -10,10 +11,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <string_view>
 
 namespace NetplayCompat {
 namespace {
 
+std::atomic<uint64_t> g_files{0};  // NoteFileTable
 std::atomic<int> g_crossPlay{-1};  // -1: BASARA_NET_CROSSPLAY decides
 
 std::string CompatEnv(const char* name) {
@@ -77,6 +80,30 @@ uint64_t CompatFileTable() {
 
 } // namespace
 
+uint8_t KnownHere() {
+    const auto is = [](const char* name, const char* wanted) {
+        const char* value = std::getenv(name);
+        return value != nullptr && std::strcmp(value, wanted) == 0;
+    };
+#if defined(__aarch64__)
+    constexpr bool kPhone = true;
+#else
+    constexpr bool kPhone = false;
+#endif
+    uint8_t knows = kKnowsCourse110;
+    if ((kPhone || is("BASARA_KNOW_REVERB", "1")) && !is("BASARA_REVERB_NATIVE", "0") && !is("BASARA_REVERB_COMPARE", "1")) {
+        knows |= kKnowsNativeReverb;
+    }
+    return knows;
+}
+
+void NoteFileTable() { g_files.store(CompatFileTable(), std::memory_order_release); }
+
+bool CourseMayDiffer() {
+    constexpr bool kFromSim8 = std::string_view(kSimVersion) != "utage-sim-7";
+    return kFromSim8 || !NetplaySession::Active() || NetplaySession::AllKnow(kKnowsCourse110);
+}
+
 void SetCrossPlay(bool on) {
     g_crossPlay.store(on ? 1 : 0, std::memory_order_relaxed);
 }
@@ -111,7 +138,7 @@ Info Local() {
     info.modsList = CompatEnv("BASARA_MODS");
     info.modSetKnown = ParseMods(CompatEnv("BASARA_MODS_SET"), info.modSet) && info.modSet.empty() == info.mods.empty();
     info.game = CompatDiscId();
-    info.files = CompatFileTable();
+    info.files = g_files.load(std::memory_order_acquire);
     return info;
 }
 

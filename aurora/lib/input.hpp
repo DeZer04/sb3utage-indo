@@ -39,6 +39,7 @@ struct GameController {
   uint16_t m_rumbleIntensityLow = 32767;
   uint16_t m_rumbleIntensityHigh = 32767;
   bool m_mappingLoaded = false;
+  bool m_pressed = false;  // a button was pressed on it since it connected (note_press)
   constexpr bool operator==(const GameController& other) const {
     return m_controller == other.m_controller && m_index == other.m_index;
   }
@@ -49,6 +50,17 @@ struct GameController {
   bool m_hasRgbLed = false;
 };
 
+struct ControllerNews {
+  Uint32 instance = 0;
+  std::string name;
+  int32_t port = -1;
+  bool gone = false;
+};
+
+// The next controller that came, went or changed its port since the last call; false: none.
+bool take_controller_news(ControllerNews& news) noexcept;
+// A button went down on it: its first press can give it port 1 (pad_order.hpp).
+void note_press(SDL_JoystickID which) noexcept;
 GameController* get_controller_for_player(uint32_t player) noexcept;
 Sint32 get_instance_for_player(uint32_t player) noexcept;
 SDL_JoystickID add_controller(SDL_JoystickID which) noexcept;

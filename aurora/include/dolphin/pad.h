@@ -204,6 +204,9 @@ u32 PADCount();
 const char* PADGetNameForControllerIndex(u32 idx);
 void PADSetPortForIndex(u32 index, u32 port);
 s32 PADGetIndexForPort(u32 port);
+/* The next controller that connected, left or got another port since the last call: its name (UTF-8), its port (-1 none) and
+ * whether it left. FALSE when there is none. From any thread. */
+BOOL PADTakeControllerNews(char* name, u32 size, s32* port, BOOL* gone);
 void PADGetVidPid(u32 port, u32* vid, u32* pid);
 void PADClearPort(u32 port);
 const char* PADGetName(u32 port);

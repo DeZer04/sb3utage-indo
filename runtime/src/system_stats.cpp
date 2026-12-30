@@ -191,6 +191,30 @@ void SetHostBattery(int percent, float tempC) {
     g_hostBatteryTempC.store(tempC, std::memory_order_relaxed);
 }
 
+namespace {
+std::mutex g_powerMutex;
+HostPower g_power;
+int64_t g_currentSum = 0;
+int g_currentCount = 0;
+} // namespace
+
+void SetHostPower(int plugged, int milliVolt, int64_t current) {
+    std::lock_guard<std::mutex> lock(g_powerMutex);
+    g_power.plugged = plugged;
+    g_power.milliVolt = milliVolt;
+    g_currentSum += current;
+    ++g_currentCount;
+}
+
+HostPower TakeHostPower() {
+    std::lock_guard<std::mutex> lock(g_powerMutex);
+    HostPower power = g_power;
+    power.current = g_currentCount > 0 ? g_currentSum / g_currentCount : 0;
+    g_currentSum = 0;
+    g_currentCount = 0;
+    return power;
+}
+
 SystemStats SampleSystemStats() {
     static std::mutex s_mutex;
     std::lock_guard<std::mutex> lock(s_mutex);

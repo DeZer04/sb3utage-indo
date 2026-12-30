@@ -58,5 +58,8 @@ bool Suppressed();
 // The same for keys held now: the key that closes the F10 bar must not reach the game as well.
 void SuppressUntilReleased();
 void ResetDefaults();
+// Every binding at once, from the Android app: lines "classic_a=L" or "rstick_left=Left,Q", the keys as in [keyboard] ("None": no
+// key). An action that isn't named keeps its keys. Not saved: the app writes Config.toml itself.
+void SetAll(const std::string& lines);
 
 } // namespace Keybinds

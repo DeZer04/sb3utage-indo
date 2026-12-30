@@ -28,16 +28,75 @@ uint32_t GuestFiberManager::s_currentGuestThread = 0;
 bool GuestFiberManager::s_initialized = false;
 thread_local CpuContext* GuestFiberManager::s_cpuContext = nullptr;
 
+namespace {
+// Guest threads and their 1 MB host stacks, in the log every 256 threads: how many started, ended (by themselves
+// or cancelled) and still have a stack.
+struct StackCounts {
+    uint32_t started = 0, ended = 0, freed = 0, kept = 0;
+};
+StackCounts g_stackCounts;
+
+// A guest thread that ends itself still runs on its stack at the switch away from it, where the list of stacks
+// to free is emptied. It was skipped there and forgotten, and every one leaked: a battle starts and ends about
+// 250 threads, so 250 MB of memory a battle on Windows (2.7 GB after 35 minutes, 2026-12-27) and a mapping with
+// a few touched pages each on Android. Now it waits for the next switch, which comes from another stack.
+// BASARA_THREAD_STACKS=0: as before.
+bool StacksGivenBack() {
+    static const bool s_on = [] {
+        const char* env = std::getenv("BASARA_THREAD_STACKS");
+        const bool on = env == nullptr || env[0] != '0';
+        if (!on) RT_LOGF(RT_TAG_OS, "guest threads: the stack of a thread that ends itself is never freed\n");
+        return on;
+    }();
+    return s_on;
+}
+} // namespace
+
+void GuestFiberManager::DestroyFiber(void* fiber) {
+    HostContext::Destroy(fiber);
+    ++g_stackCounts.freed;
+}
+
 void GuestFiberManager::PurgePendingFibers() {
     std::vector<void*> toDelete;
     {
         std::lock_guard<std::mutex> lock(s_mutex);
+        if (s_fibersPendingDelete.empty()) {
+            return;
+        }
         toDelete.swap(s_fibersPendingDelete);
+        if (StacksGivenBack()) {
+            for (auto it = toDelete.begin(); it != toDelete.end();) {
+                if (*it != nullptr && HostContext::IsCurrent(*it)) {
+                    s_fibersPendingDelete.push_back(*it);
+                    it = toDelete.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
     }
     for (void* f : toDelete) {
         if (f && !HostContext::IsCurrent(f)) {
-            HostContext::Destroy(f);
+            DestroyFiber(f);
         }
+    }
+}
+
+void GuestFiberManager::KeepCurrentStack() {
+    std::lock_guard<std::mutex> lock(s_mutex);
+    for (auto& [addr, gf] : s_fibers) {
+        if (gf.fiber != nullptr && HostContext::IsCurrent(gf.fiber)) {
+            gf.keepStack = true;
+            return;
+        }
+    }
+    // A thread that has ended and waits in the scheduler, on its old stack, for another to run.
+    const auto it = std::find_if(s_fibersPendingDelete.begin(), s_fibersPendingDelete.end(),
+                                 [](void* f) { return HostContext::IsCurrent(f); });
+    if (it != s_fibersPendingDelete.end()) {
+        s_fibersPendingDelete.erase(it);
+        ++g_stackCounts.kept;
     }
 }
 
@@ -227,8 +286,8 @@ bool GuestFiberManager::CreateGuestFiber(uint32_t guestThreadAddr, uint32_t entr
     auto existingIt = s_fibers.find(guestThreadAddr);
     if (existingIt != s_fibers.end()) {
         // Delete the old fiber if it exists and is not the scheduler fiber
-        if (existingIt->second.fiber && !existingIt->second.isSchedulerFiber) {
-            HostContext::Destroy(existingIt->second.fiber);
+        if (existingIt->second.fiber && !existingIt->second.isSchedulerFiber && !existingIt->second.keepStack) {
+            DestroyFiber(existingIt->second.fiber);
         }
         s_fibers.erase(existingIt);
     }
@@ -265,8 +324,15 @@ bool GuestFiberManager::CreateGuestFiber(uint32_t guestThreadAddr, uint32_t entr
     }
 
     s_fibers[guestThreadAddr] = gf;
-    
-    
+
+    if (++g_stackCounts.started % 256 == 0) {
+        const auto alive = std::count_if(s_fibers.begin(), s_fibers.end(), [](const auto& entry) {
+            return entry.second.fiber != nullptr && !entry.second.isSchedulerFiber;
+        });
+        RT_LOGF(RT_TAG_OS, "guest threads: %u started, %u ended, %d alive; stacks: %u freed, %u kept, %zu waiting\n",
+                g_stackCounts.started, g_stackCounts.ended, static_cast<int>(alive), g_stackCounts.freed,
+                g_stackCounts.kept, s_fibersPendingDelete.size());
+    }
     return true;
 }
 
@@ -316,12 +382,15 @@ void GuestFiberManager::ExitGuestThread(uint32_t guestThreadAddr, ThreadState fi
     }
     
     if (it->second.fiber && !it->second.isSchedulerFiber) {
-        if (HostContext::IsCurrent(it->second.fiber)) {
+        if (it->second.keepStack) {
+            ++g_stackCounts.kept;
+        } else if (HostContext::IsCurrent(it->second.fiber)) {
             s_fibersPendingDelete.push_back(it->second.fiber);
         } else {
-            HostContext::Destroy(it->second.fiber);
+            DestroyFiber(it->second.fiber);
         }
         it->second.fiber = nullptr;
+        ++g_stackCounts.ended;
     }
 }
 

@@ -3,6 +3,7 @@
 
 #include <aurora/aurora.h>
 #include <aurora/gfx.h>
+#include <dolphin/pad.h>
 
 #include "cheats.h"
 #include "utage_talk_box.h"
@@ -11,6 +12,7 @@
 #include "hle_stubs.h"
 #include "host_suspend.h"
 #include "graphics_info.h"
+#include "keybinds.h"
 #include "runtime_config.h"
 #include "settings_overlay.h"
 #include "system_stats.h"
@@ -145,6 +147,49 @@ JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSetTou
     VirtualRemote::SetTouchPlusPad(on == JNI_TRUE);
 }
 
+// GameActivity.nativeSetKeyboardKeys: Settings > Controls > Keyboard Keys (keybinds.h SetAll).
+JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSetKeyboardKeys(JNIEnv* env, jclass, jstring keys)
+{
+    const char* text = keys != nullptr ? env->GetStringUTFChars(keys, nullptr) : nullptr;
+    if (text == nullptr) return;
+    Keybinds::SetAll(text);
+    env->ReleaseStringUTFChars(keys, text);
+}
+
+// GameActivity.nativePadNews: gamepads that came, went or changed players since the last call, a line each: '+' or '-', the player
+// (0: plays nobody), '|', the name; null for none. As bytes: a pad's name can hold what JNI's own strings can't.
+JNIEXPORT jbyteArray JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativePadNews(JNIEnv* env, jclass)
+{
+    std::string text;
+    char name[128];
+    s32 port = -1;
+    BOOL gone = FALSE;
+    while (PADTakeControllerNews(name, sizeof(name), &port, &gone)) {
+        int player = 0;
+        if (NetplaySession::Active()) {
+            player = port == 0 ? NetplaySession::LocalSlot() + 1 : 0;  // this phone's player; the others are not here
+        } else {
+            for (uint32_t chan = 0; chan < 2 && port >= 0; ++chan) {
+                if (VirtualRemote::PadPortFor(chan) == port) player = static_cast<int>(chan) + 1;
+            }
+        }
+        for (char& c : name) {
+            if (c == '\n') c = ' ';
+        }
+        text += text.empty() ? "" : "\n";
+        text += gone ? '-' : '+';
+        text += static_cast<char>('0' + player);
+        text += '|';
+        text += name;
+    }
+    if (text.empty()) return nullptr;
+    jbyteArray bytes = env->NewByteArray(static_cast<jsize>(text.size()));
+    if (bytes != nullptr) {
+        env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(text.size()), reinterpret_cast<const jbyte*>(text.data()));
+    }
+    return bytes;
+}
+
 // GameActivity.nativeSetDpadSwitch: Settings > Controls > Gamepad > Switch 固有奥義 with the D-Pad.
 JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSetDpadSwitch(JNIEnv*, jclass, jboolean on)
 {
@@ -229,6 +274,13 @@ JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSetBat
                                                                             jfloat tempC)
 {
     SetHostBattery(percent, tempC);
+}
+
+// GameActivity.pushBattery: the charger, the voltage and the current now, for the log's thermal line.
+JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSetPower(JNIEnv*, jclass, jint plugged,
+                                                                          jint milliVolt, jint current)
+{
+    SetHostPower(plugged, milliVolt, current);
 }
 
 // GameActivity.nativeSetDeviceName: what this phone is called in room lists.
@@ -347,6 +399,13 @@ JNIEXPORT void JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeSetMen
     } else {
         HostSuspend::RequestResume();
     }
+}
+
+// GameActivity.nativeLittleCores: the hot phone took its fast cores away and the game eases off (cpu_boost.h). For a hint
+// to the player, once its words are agreed; nothing in the app asks yet.
+JNIEXPORT jboolean JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeLittleCores(JNIEnv*, jclass)
+{
+    return CpuBoost::LittleCoresHold() ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL Java_io_github_dezer04_sb3utage_GameActivity_nativeGamePaused(JNIEnv*, jclass)

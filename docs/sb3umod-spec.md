@@ -55,7 +55,11 @@ discs.json, discs/...    optional: how its changes are made on a disc that has o
 The ids `azai`, `hanbei`, `katsuie` and `ashikaga` are the project's own characters. A released app and launcher take a mod with one
 of them (or with one in `former_ids`) from the Mod Library only, and only signed ("Signed packages"); test builds take it from a file
 too. The app keeps them, and every merged layer with one of them, in its own storage (`files/Mods`) and not in `SB3Utage/Mods`; a
-folder with such an id that is put into `SB3Utage/Mods` by hand is not used.
+folder with such an id that is put into `SB3Utage/Mods` by hand is not used. From 1.1.0 on:
+- The ids of the characters still to come are the project's too (`ModPackage.RESERVED`, `ModPackage.Reserved`: one list, twice).
+- A package that a key of the project signed is the project's whatever its id, so a character that isn't in the list needs no new app.
+- A player's own mod that was installed under such an id before stays where it is and plays on.
+- Mod Studio's characters never have such an id: it adds a hyphen and four characters by chance to the name.
 
 ### files[]
 ```json
@@ -286,6 +290,11 @@ Its files are below `nativeWii/roster/<mod id>/<id>/`:
   and maps only the character's own requests (its actor's init and states, its player slot's preload) by the same
   rule, so a non-player or other player's base in the same battle keeps the game's files and names.
   `name_tag` = `r` + the last 4 base-36 digits of the 10-hex ui tag's value (a leading `p` becomes `q`).
+  The converter does this renaming. A package may also leave every name as the disc has it (Mod Studio's "Buat Karakter"): from the
+  app after 1.0.9 on, the runtime itself gives its models, textures and effects the character's name while it reads the files,
+  so the character and his general keep their own looks in one battle; in 1.0.9 the file read first gives its look to both.
+  All or nothing: one name with `name_tag` in it, and the runtime renames nothing. In a co-op session with a 1.0.9 it doesn't
+  either. Names with the number but without `pl`/`wp` before it (`cp_face_msg_NNN`) stay shared.
 - `ui.arc` (kind `file`, op `add`): its select-grid face, one TEX member `roster\<tag>\face` (72x72).
 - `moveset.toml` (optional, kind `file`, op `add`): its own moves for the roster player class (command rows, native
   states, 固有技・改, the 固有奥義 switch, ...; the runtime reads it from the character's folder with the roster
@@ -411,6 +420,18 @@ version number or changes an id. It says who made a package; it doesn't keep its
 
 **Riivolution / Dolphin export:** files below `nativeWii/roster/` and `roster.toml` are left out (they would do
 nothing there); the page lists the characters as "SB3Utage only".
+
+**What a later app has (from 1.1.0 on).** An app that meets something in a character that only a later one knows plays him without it
+and tells the player so, instead of calling the package damaged:
+- an unknown `group`: the page Mods; an unknown `element`: the base's; an unknown `unlock`: `always`;
+- a word in `moveset.toml` that isn't in `assets/roster_words.txt` (made from the game's source by `tools/roster_words.py`, which also
+  says which words of a move file are not on it: `--file`): the game passes over it and logs it, a line at the mod says that some of
+  his moves need a newer version;
+- a `format` at the top of `moveset.toml` higher than the game takes: the mod stays off.
+
+`app_min` comes before all of it: a package that can't be read and names a later app is said to need that app. A layer from which an
+app left a mod out, or in which it didn't know something, is made anew by another version of the app. Apps up to 1.0.9 do none of
+this: for them `app_min` stays the only guard, so a package that needs any of it names it.
 
 **Validation rules (mod library and every reader):**
 1. `format_version` 2 when `characters`, `from` or a skin is used, 3 with `former_ids`, 4 with a `patch` in a skin, 5 with a `copy`; readers that know only a lower one refuse it.

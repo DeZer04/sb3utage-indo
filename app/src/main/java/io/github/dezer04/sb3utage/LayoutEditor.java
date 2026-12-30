@@ -42,7 +42,10 @@ final class LayoutEditor implements TouchControlsView.EditListener {
     private final TouchControlsView touch;
     private final Host host;
     private final FrameLayout root;
-    private final LinearLayout panel;
+    private final LinearLayout panel, sliders, actions;
+    private final TextView hint, offNote;
+    private final LinearLayout head;   // title, what is selected, and sideways its switch
+    private final LinearLayout power;  // the selected control's switch: in a line of its own when the phone is upright
     private final TextView selection, sizeValue, opacityValue, stickChip, resetChip, imageChip, resetImageChip, skinLabel;
     private final SeekBar size, opacity;
     private boolean open, atBottom, quiet;
@@ -65,7 +68,7 @@ final class LayoutEditor implements TouchControlsView.EditListener {
         panel.setClickable(true);
 
         // 1: title, what is selected, how it works.
-        final LinearLayout head = new LinearLayout(activity);
+        head = new LinearLayout(activity);
         head.setGravity(Gravity.CENTER_VERTICAL);
         head.addView(Ui.icon(activity, R.drawable.ic_move, Ui.TEXT, 16));
         final TextView title = Ui.text(activity, Tr.t("Edit Layout"), 14, Ui.TEXT);
@@ -75,12 +78,24 @@ final class LayoutEditor implements TouchControlsView.EditListener {
         selection.setTypeface(Ui.MEDIUM);
         selection.setPadding(dp(10), dp(3), dp(10), dp(3));
         selection.setBackground(Ui.box(activity, Ui.ACTIVE, Ui.BORDER_STRONG, 10));
+        selection.setSingleLine(true);
+        selection.setEllipsize(android.text.TextUtils.TruncateAt.END);
         head.addView(selection, margins(dp(10), 0));
-        final TextView hint = Ui.text(activity, Tr.t("Drag to move · Pinch to resize"), 11, Ui.MUTED);
+        hint = Ui.text(activity, Tr.t("Drag to move · Pinch to resize"), 11, Ui.MUTED);
         hint.setGravity(Gravity.END);
         hint.setSingleLine(true);
         hint.setEllipsize(android.text.TextUtils.TruncateAt.END);
         head.addView(hint, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        power = new LinearLayout(activity);
+        power.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        power.setMinimumHeight(dp(40));
+        power.setOnClickListener(v -> {
+            final String key = touch.selected();
+            if (key == null) return;
+            touch.setOff(key, !touch.isOff(key));
+            refresh();
+        });
+        head.addView(power, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         // Moves the panel between the top and the bottom, off whatever it covers.
         final TextView swap = chip("⇅", v -> place(!atBottom));
         swap.setTextSize(15);
@@ -88,19 +103,19 @@ final class LayoutEditor implements TouchControlsView.EditListener {
         swap.setContentDescription(Tr.t("Move panel"));
         head.addView(swap, margins(dp(10), 0));
         panel.addView(head, Ui.matchWidth(0));
+        offNote = Ui.text(activity, "", 12, Ui.PENDING);
+        panel.addView(offNote, Ui.matchWidth(dp(2)));
 
         // 2: size and opacity side by side.
-        final LinearLayout sliders = new LinearLayout(activity);
+        sliders = new LinearLayout(activity);
         sliders.setGravity(Gravity.CENTER_VERTICAL);
+        sliders.setPadding(0, 0, 0, dp(2));
         size = slider(SIZE_MIN, SIZE_MAX);
         sizeValue = value();
         opacity = slider(OPACITY_MIN, OPACITY_MAX);
         opacityValue = value();
-        sliders.addView(sliderGroup(Tr.t("Size"), size, sizeValue), new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        final LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        second.leftMargin = dp(16);
-        sliders.addView(sliderGroup(Tr.t("Opacity"), opacity, opacityValue), second);
+        sliders.addView(sliderGroup(Tr.t("Size"), size, sizeValue));
+        sliders.addView(sliderGroup(Tr.t("Opacity"), opacity, opacityValue));
         panel.addView(sliders, Ui.matchWidth(dp(8)));
         size.setOnSeekBarChangeListener(new Listener() {
             @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
@@ -150,19 +165,56 @@ final class LayoutEditor implements TouchControlsView.EditListener {
         chips.addView(skinLabel, margins(dp(10), 0));
         final HorizontalScrollView scroller = new HorizontalScrollView(activity);
         scroller.setHorizontalScrollBarEnabled(false);
+        scroller.setHorizontalFadingEdgeEnabled(true);  // more chips beside: they fade out at the edge
+        scroller.setFadingEdgeLength(dp(28));
         scroller.addView(chips);
-        final LinearLayout actions = new LinearLayout(activity);
-        actions.setGravity(Gravity.CENTER_VERTICAL);
-        actions.addView(scroller, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        actions.addView(Ui.button(activity, 0, Tr.t("Cancel"), Ui.PLAIN, v -> cancel()), margins(dp(10), 0));
-        actions.addView(Ui.button(activity, R.drawable.ic_save, Tr.t("Save"), Ui.PRIMARY, v -> save()), margins(dp(8), 0));
+        actions = new LinearLayout(activity);
+        actions.addView(scroller);
+        final LinearLayout decide = new LinearLayout(activity);
+        decide.setGravity(Gravity.END);
+        decide.addView(Ui.button(activity, 0, Tr.t("Cancel"), Ui.PLAIN, v -> cancel()), margins(dp(10), 0));
+        decide.addView(Ui.button(activity, R.drawable.ic_save, Tr.t("Save"), Ui.PRIMARY, v -> save()), margins(dp(8), 0));
+        actions.addView(decide);
         panel.addView(actions, Ui.matchWidth(dp(8)));
 
         root.addView(panel, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         activity.addContentView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
+        // The phone turned while the panel is open (Screen Orientation: Auto-rotate).
+        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (open && r - l != or - ol) v.post(this::arrange);
+        });
         touch.setEditListener(this);
+    }
+
+    /** Sideways everything stands beside each other in three lines; upright the sliders and the buttons get lines of their own. */
+    private void arrange() {
+        final android.util.DisplayMetrics screen = activity.getResources().getDisplayMetrics();
+        final boolean tall = screen.heightPixels > screen.widthPixels;
+        // Big letters (the phone's font size) take the sliders' room: the panel gets wider with them.
+        final float letters = Math.max(1f, activity.getResources().getConfiguration().fontScale);
+        final int wide = Math.min(Math.round(dp(620) * letters),
+                Math.round(screen.widthPixels * (tall ? 0.94f : letters > 1.1f ? 0.84f : 0.72f)));
+        panel.getLayoutParams().width = wide;
+        ((ViewGroup) power.getParent()).removeView(power);
+        if (tall) panel.addView(power, 1, Ui.matchWidth(0));
+        else head.addView(power, head.getChildCount() - 1, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        // A long name must not push the switch or the ⇅ out.
+        selection.setMaxWidth(Math.max(dp(90), wide - Math.round((tall ? dp(95) : dp(215)) * letters) - dp(110)));
+        hint.setText(tall ? "" : Tr.t("Drag to move · Pinch to resize"));
+        for (LinearLayout line : new LinearLayout[] {sliders, actions}) {
+            line.setOrientation(tall ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+            line.setGravity(tall ? Gravity.NO_GRAVITY : Gravity.CENTER_VERTICAL);
+            for (int i = 0; i < 2; ++i) {
+                final LinearLayout.LayoutParams at = tall ? Ui.matchWidth(i == 0 ? 0 : dp(6))
+                        : new LinearLayout.LayoutParams(line == actions && i == 1 ? ViewGroup.LayoutParams.WRAP_CONTENT : 0,
+                                ViewGroup.LayoutParams.WRAP_CONTENT, line == actions && i == 1 ? 0f : 1f);
+                if (!tall && line == sliders && i == 1) at.leftMargin = dp(16);
+                line.getChildAt(i).setLayoutParams(at);
+            }
+        }
+        panel.requestLayout();
     }
 
     boolean isOpen() { return open; }
@@ -178,8 +230,7 @@ final class LayoutEditor implements TouchControlsView.EditListener {
         touch.setFixedStick(savedFixed);
         touch.setEditMode(true);
         touch.beginScaleAll();
-        final int width = Math.min(dp(620), Math.round(activity.getResources().getDisplayMetrics().widthPixels * 0.72f));
-        panel.getLayoutParams().width = width;
+        arrange();
         place(false);
         panel.setAlpha(1f);
         root.setVisibility(View.VISIBLE);
@@ -291,6 +342,23 @@ final class LayoutEditor implements TouchControlsView.EditListener {
     private void refresh() {
         final String key = touch.selected();
         selection.setText(key != null ? TouchControlsView.nameOf(key) : Tr.t("All Controls"));
+        // Shown or off, for the selected one; without one the line says how the editor works.
+        final boolean tall = power.getParent() != head;
+        hint.setVisibility(key == null || tall ? View.VISIBLE : View.GONE);  // empty upright: it keeps the ⇅ at the edge
+        power.setVisibility(key == null ? View.GONE : View.VISIBLE);
+        final boolean off = key != null && touch.isOff(key);
+        power.removeAllViews();
+        if (key != null) {
+            final TextView state = Ui.text(activity, off ? Tr.t("Off") : Tr.t("Shown"), 13, off ? Ui.DANGER_TEXT : Ui.TEXT);
+            state.setTypeface(Ui.MEDIUM);
+            power.addView(state, tall ? new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) : margins(0, 0));
+            final View toggle = Ui.toggle(activity, !off);
+            ((LinearLayout.LayoutParams) toggle.getLayoutParams()).leftMargin = dp(8);
+            power.addView(toggle);
+            power.setContentDescription(TouchControlsView.nameOf(key) + ": " + state.getText());
+        }
+        offNote.setText(off ? TouchControlsView.offNote(key) : "");
+        offNote.setVisibility(off ? View.VISIBLE : View.GONE);
         showSize(key != null ? Math.round(touch.scaleOf(key) * 100) : 100);
         quiet = true;
         opacity.setProgress((Math.round(touch.opacity() * 100) - OPACITY_MIN) / STEP);
@@ -342,11 +410,11 @@ final class LayoutEditor implements TouchControlsView.EditListener {
         row.setGravity(Gravity.CENTER_VERTICAL);
         final TextView name = Ui.caption(activity, label);
         row.addView(name);
-        final LinearLayout.LayoutParams minus = new LinearLayout.LayoutParams(dp(30), dp(30));
+        final LinearLayout.LayoutParams minus = new LinearLayout.LayoutParams(dp(40), dp(40));
         minus.leftMargin = dp(8);
         row.addView(stepButton("−", bar, -1), minus);
-        row.addView(bar, new LinearLayout.LayoutParams(0, dp(32), 1f));
-        row.addView(stepButton("+", bar, 1), new LinearLayout.LayoutParams(dp(30), dp(30)));
+        row.addView(bar, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        row.addView(stepButton("+", bar, 1), new LinearLayout.LayoutParams(dp(40), dp(40)));
         row.addView(value, margins(dp(4), 0));
         return row;
     }
@@ -356,8 +424,7 @@ final class LayoutEditor implements TouchControlsView.EditListener {
         final TextView b = Ui.text(activity, sign, 16, Ui.TEXT);
         b.setGravity(Gravity.CENTER);
         b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setBackground(Ui.touchBox(activity, Ui.SURFACE, Ui.BORDER_STRONG, 15));
-        b.setLayoutParams(new LinearLayout.LayoutParams(dp(30), dp(30)));
+        b.setBackground(Ui.touchBox(activity, Ui.SURFACE, Ui.BORDER_STRONG, 20));
         b.setOnClickListener(v -> {
             final int next = Math.max(0, Math.min(bar.getMax(), bar.getProgress() + direction));
             if (next == bar.getProgress()) return;
@@ -391,6 +458,7 @@ final class LayoutEditor implements TouchControlsView.EditListener {
         chip.setGravity(Gravity.CENTER);
         chip.setSingleLine(true);
         chip.setPadding(dp(10), dp(7), dp(10), dp(7));
+        chip.setMinHeight(dp(40));
         chip.setBackground(Ui.touchBox(activity, Ui.SURFACE, Ui.BORDER_STRONG, 8));
         chip.setOnClickListener(onClick);
         return chip;

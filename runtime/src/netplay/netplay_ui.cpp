@@ -2111,6 +2111,14 @@ bool LobbyTest() {
             begun = false;
         }
     }
+    // BASARA_LOBBY_WAIT=<file>: nothing before that file is there, so that a room can be opened in the middle of a battle.
+    static const char* const s_wait = std::getenv("BASARA_LOBBY_WAIT");
+    if (!begun && s_wait != nullptr && s_wait[0] != '\0') {
+        std::error_code ec;
+        if (!std::filesystem::exists(std::filesystem::u8path(s_wait), ec)) {
+            return true;
+        }
+    }
     if (mode == "coophost" || mode == "coopjoin" || mode == "relayhost" || mode == "relayjoin") {
         return CoopLanTest(mode, peer, begun);
     }

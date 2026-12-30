@@ -20,6 +20,9 @@ extern uint32_t sDlSize;
 extern uint32_t sDlWritePos;
 } // namespace detail
 
+// Capacity of a FIFO write buffer, and of a chunk of the GX thread's queue, until it has to grow.
+constexpr uint32_t kInitialCapacity = 64 * 1024;
+
 void init();
 
 // Decodes one run of big-endian FIFO bytes (drain's body; the GX thread calls it per chunk).

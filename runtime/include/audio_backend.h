@@ -63,6 +63,7 @@ private:
     float EffectiveGainLocked() const;
     void ApplyGainLocked();
     bool PushFramesLocked(const int16_t* frames, size_t frameCount);
+    std::unique_lock<std::mutex> LockForPush();
     void ReopenIfStalledLocked();
     static void SDLCALL PullCallback(void* userdata, SDL_AudioStream* stream, int additionalAmount, int totalAmount);
     void PullStretched(int16_t* out, size_t frames);
@@ -73,17 +74,28 @@ private:
 #if defined(__ANDROID__)
     // Android with time stretching: the stretcher feeds AAudio straight from its data callback, the
     // way ARMSX2's Oboe output does (no SDL audio thread and triple buffer in between).
-    bool OpenAAudioLocked();
-    bool TryOpenAAudioLocked(aaudio_performance_mode_t mode, bool deviceRate = false);
+    // Opening, starting and closing a stream can take hundreds of ms on a route change. `lock`: the reconnecting thread's,
+    // let go around each of those calls; nullptr (the start, on the game thread): m_mutex is held throughout.
+    using AwayLock = std::unique_lock<std::mutex>;
+    bool OpenAAudioLocked(AwayLock* lock = nullptr);
+    bool TryOpenAAudioLocked(aaudio_performance_mode_t mode, bool deviceRate = false, AwayLock* lock = nullptr);
+    // The output is gone (headphones, Bluetooth): closed and opened again on a thread of its own, while the game goes on.
+    void ReconnectLocked(const char* why);
+    void Reconnect();
+    uint64_t ReconnectDelayMs() const;
     void PullConverted(int16_t* out, size_t frames);
     void LogLatencyLocked();
-    void CloseAAudioLocked();
+    void CloseAAudioLocked(AwayLock* lock = nullptr);
     static aaudio_data_callback_result_t AAudioData(AAudioStream* stream, void* userdata, void* audioData,
                                                     int32_t numFrames);
     static void AAudioError(AAudioStream* stream, void* userdata, aaudio_result_t error);
     AAudioStream* m_aaudio = nullptr;
     aaudio_performance_mode_t m_aaudioMode = AAUDIO_PERFORMANCE_MODE_LOW_LATENCY;
     std::atomic<bool> m_aaudioLost{false};
+    std::atomic<bool> m_reconnecting{false};   // the thread above runs: m_aaudio and what belongs to it are its own
+    std::atomic<bool> m_reconnectStop{false};  // it is to give up: the output is closed or opened otherwise
+    uint32_t m_failedReconnects = 0;           // in a row; each waits longer for the next (ReconnectDelayMs)
+    uint64_t m_longestPushNs = 0;              // the game thread's longest wait for m_mutex meanwhile
     int32_t m_lastXruns = 0;
     // The stream's rate when it is the device's own and not the game's (the low-latency path): the
     // stretcher's output goes through m_converter in the data callback. 0: no conversion.

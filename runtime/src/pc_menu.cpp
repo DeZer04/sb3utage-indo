@@ -150,6 +150,9 @@ void ResolveLanguage() {
     } else {
         g_indonesian = WindowsIsIndonesian();
     }
+#ifdef _WIN32
+    _putenv_s("SB3UTAGE_LANG_NOW", g_indonesian ? "id" : "en");  // for the texts the game side draws (AppInIndonesian)
+#endif
 }
 
 // 固有奥義 is written as in the game (aurora's imgui.cpp takes the four characters from Windows), in letters on a PC

@@ -1,9 +1,17 @@
 ﻿#include "cpu_boost.h"
 
+#include "cpu_core_state.h"
 #include "cpu_pin_watch.h"
 
+#include "det_clock.h"
 #include "runtime_log.h"
+#include "system_stats.h"
 #include "thermal.h"
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 
 #if defined(__ANDROID__)
 #include <android/api-level.h>
@@ -16,13 +24,71 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
-#include <chrono>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
+#include <string>
 #endif
 
 namespace CpuBoost {
+
+namespace {
+
+LittleHold g_littleHold;
+
+int64_t SteadyMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+struct LittleTest {
+    bool off = false;
+    int from = 0, seconds = 0;
+};
+const LittleTest& LittleCoresTest() {
+    static const LittleTest s_test = [] {
+        LittleTest test;
+        const char* env = std::getenv("BASARA_LITTLE_CORES");
+        if (env != nullptr && std::sscanf(env, "%d:%d", &test.from, &test.seconds) == 2) {
+            RT_LOGF(RT_TAG_RUNTIME, "cpu boost: little cores: a test, from second %d for %d s\n", test.from, test.seconds);
+        } else if (env != nullptr && std::strcmp(env, "0") == 0) {
+            RT_LOGF(RT_TAG_RUNTIME, "cpu boost: little cores: left alone (BASARA_LITTLE_CORES=0)\n");
+            test.off = true;
+        }
+        return test;
+    }();
+    return s_test;
+}
+
+// Once a frame: the test's pretended case, and a line when it starts and when it is over.
+void FollowLittleHold() {
+    static const int64_t s_start = SteadyMs();
+    static int64_t s_since = -1;
+    const int64_t now = SteadyMs(), second = (now - s_start) / 1000;
+    const LittleTest& test = LittleCoresTest();
+    if (second >= test.from && second < static_cast<int64_t>(test.from) + test.seconds) {
+        g_littleHold.Seen(now);
+    }
+    const bool on = LittleCoresHold();
+    if (on == (s_since >= 0)) {
+        return;
+    }
+    if (on) {
+        RT_LOGF(RT_TAG_RUNTIME, "cpu boost: little cores: at most 30 fps and 80%% of the resolution from now, until the "
+                "others are back for 60 s\n");
+        s_since = now;
+    } else {
+        RT_LOGF(RT_TAG_RUNTIME, "cpu boost: little cores: over after %d s, back to the player's own fps and resolution\n",
+                static_cast<int>((now - s_since) / 1000));
+        s_since = -1;
+    }
+}
+
+} // namespace
+
+static std::atomic<bool> s_littleSeen{false};
+bool TakeLittleCoresSeen() { return s_littleSeen.exchange(false, std::memory_order_relaxed); }
+
+bool LittleCoresHold() {
+    // The lease first: before the first frame the app may ask while env.txt is not read yet.
+    return g_littleHold.On(SteadyMs()) && !DetClock::Enabled() && !LittleCoresTest().off;
+}
 
 #if defined(__ANDROID__)
 namespace {
@@ -35,9 +101,11 @@ constexpr int64_t kFrameTargetNanos = 16'666'667;
 // the rest is for the GX thread and the GPU, which come after the game thread, and for a sudden heavy frame.
 constexpr int64_t kSlowSceneTargetNanos = 25'000'000;
 
-long long MaxFreqKhz(int cpu) {
+// A clock of one core from its cpufreq folder in kHz: cpuinfo_max_freq (what it can do), scaling_max_freq (what the
+// system allows it now), scaling_cur_freq; -1 when the file is missing or closed to apps.
+long long CpuFreqKhz(int cpu, const char* name) {
     char path[96];
-    std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", cpu);
+    std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpufreq/%s", cpu, name);
     FILE* file = std::fopen(path, "r");
     if (file == nullptr) {
         return -1;
@@ -50,6 +118,10 @@ long long MaxFreqKhz(int cpu) {
     return khz;
 }
 
+long long MaxFreqKhz(int cpu) {
+    return CpuFreqKhz(cpu, "cpuinfo_max_freq");
+}
+
 // Phones mix core types (little, mid, prime). The scheduler starts a busy thread on a mid core and
 // may keep it there, which on a Snapdragon 8 Gen 2 is the difference between 60 fps and 35 in a
 // crowded battle. The game thread is the one that has to finish within the frame, so it is pinned to
@@ -57,6 +129,7 @@ long long MaxFreqKhz(int cpu) {
 // to every core but the slowest cluster. Everything else keeps the default placement.
 cpu_set_t g_pinMask;
 cpu_set_t g_wideMask;  // where it may run while the phone keeps those cores closed (PinWatch)
+cpu_set_t g_given;     // what the system made of the last mask set: less than asked for when it keeps some cores back
 PinWatch g_watch;
 int g_widened = 0;
 int64_t g_widenedAt = 0;
@@ -83,7 +156,7 @@ bool PinTo(const long long* freq, long long minKhz, int known) {
     }
     RT_LOGF(RT_TAG_RUNTIME, "cpu boost: game thread %d on %d of %d cores (%lld MHz and up)\n", gettid(),
             chosen, known, minKhz / 1000);
-    g_pinMask = set;
+    g_pinMask = g_given = set;
     // Closed cores: every core but the slowest cluster; with only two core types, every core.
     CPU_ZERO(&g_wideMask);
     long long slowest = -1;
@@ -243,7 +316,13 @@ void PinHelpers() {
 void UpdateHintThreads();
 
 bool Place(const cpu_set_t& mask) {
-    return sched_setaffinity(0, sizeof(mask), &mask) == 0;
+    if (sched_setaffinity(0, sizeof(mask), &mask) != 0) {
+        return false;
+    }
+    if (sched_getaffinity(0, sizeof(g_given), &g_given) != 0) {
+        g_given = mask;
+    }
+    return true;
 }
 
 // Every frame: whether the thread still runs on the pinned cores (PinWatch). BASARA_CPU_PIN=strict never lets go.
@@ -289,7 +368,9 @@ void FollowClosedCores() {
         return;
     }
     if (!Place(g_wideMask)) {
-        g_watch.Repinned();  // neither: the app is in the background and has the little cores only; KeepPinned waits for it
+        // Neither: the system leaves the app the little cores only, in the background or on a hot phone (a POCO F4, whose
+        // log says so through WatchCores). Asked again 20 frames later, so the first core that comes back is used at once.
+        g_watch.Repinned();
         return;
     }
     if (g_widenedAt == 0) {
@@ -335,10 +416,13 @@ void KeepPinned() {
     PinHelpers();
     const cpu_set_t& wanted = g_watch.wide() ? g_wideMask : g_pinMask;
     cpu_set_t current;
-    if (sched_getaffinity(0, sizeof(current), &current) != 0 || CPU_EQUAL(&current, &wanted)) {
+    // Or all of them the system gives: with some kept back the mask read never equals the one set, which looked like a
+    // reset every second.
+    if (sched_getaffinity(0, sizeof(current), &current) != 0 || CPU_EQUAL(&current, &wanted) ||
+        CPU_EQUAL(&current, &g_given)) {
         return;
     }
-    if (sched_setaffinity(0, sizeof(wanted), &wanted) != 0) {
+    if (!Place(wanted)) {
         return;
     }
     if (++g_repins <= 3 || g_repins % 100 == 0) {
@@ -562,6 +646,135 @@ void ClassifyCores() {
     }
 }
 
+uint32_t CoreMask(const cpu_set_t& set) {
+    uint32_t mask = 0;
+    for (int cpu = 0; cpu < kMaxCpus; ++cpu) {
+        if (CPU_ISSET(cpu, &set)) {
+            mask |= 1u << cpu;
+        }
+    }
+    return mask;
+}
+
+uint32_t CoresOfClass(int wanted) {
+    uint32_t mask = 0;
+    for (int cpu = 0; cpu < kMaxCpus; ++cpu) {
+        if (wanted < 0 ? g_coreClass[cpu] >= 0 : g_coreClass[cpu] == wanted) {
+            mask |= 1u << cpu;
+        }
+    }
+    return mask;
+}
+
+std::string FirstLine(const char* path) {
+    char line[128] = "";
+    if (FILE* file = std::fopen(path, "r")) {
+        if (std::fgets(line, sizeof(line), file) == nullptr) {
+            line[0] = '\0';
+        }
+        std::fclose(file);
+    }
+    line[std::strcspn(line, "\r\n")] = '\0';
+    return line[0] != '\0' ? line : "?";
+}
+
+// "0-3 1804/1804/1804, 4-6 710/1478/2419, 7 1305/1305/3187": each cluster's cores with their clock now, the one the system
+// allows now and the full one, in MHz.
+std::string ClusterText() {
+    std::string text;
+    const uint32_t all = CoresOfClass(-1);
+    for (int cpu = 0; cpu < kMaxCpus; ++cpu) {
+        const long long full = (all >> cpu & 1u) != 0 ? MaxFreqKhz(cpu) : -1;
+        if (full <= 0) {
+            continue;
+        }
+        uint32_t cluster = 1u << cpu;
+        while (cpu + 1 < kMaxCpus && (all >> (cpu + 1) & 1u) != 0 && MaxFreqKhz(cpu + 1) == full) {
+            cluster |= 1u << ++cpu;
+        }
+        char part[96];
+        std::snprintf(part, sizeof(part), "%s%s %lld/%lld/%lld", text.empty() ? "" : ", ", CoreList(cluster).c_str(),
+                      CpuFreqKhz(cpu, "scaling_cur_freq") / 1000, CpuFreqKhz(cpu, "scaling_max_freq") / 1000, full / 1000);
+        text += part;
+    }
+    return text;
+}
+
+// Once a second, whatever was pinned (BASARA_CPU_PIN=0 and Sustained Performance too): which cores the phone leaves the
+// game thread (cpu_core_state.h). A line at the start for comparison and one for every change, with all that tells the
+// cases apart; the files are read for those lines only, but for the one clock limit.
+void WatchCores(uint64_t workNanos, bool thirtyFps) {
+    static CoreStates s_states;
+    static CoreLook s_look;
+    static uint64_t s_work = 0;
+    static int64_t s_next = 0;
+    static int s_lines = 0;
+    static bool s_started = false;
+    if (const int cpu = sched_getcpu(); cpu >= 0 && cpu < kMaxCpus) {
+        s_look.onSlowest += g_coreClass[cpu] == 0;
+        s_look.onMiddle += g_coreClass[cpu] == 1;
+        s_look.onFastest += g_coreClass[cpu] == 2;
+    }
+    s_work += workNanos;
+    const int64_t now = SteadyMs();
+    if (now < s_next) {
+        return;
+    }
+    const bool gap = now > s_next + 2000;  // the first look, or the game stood still (paused, the background)
+    s_next = now + 1000;
+    const CoreLook seen = s_look;
+    const int frames = seen.onSlowest + seen.onMiddle + seen.onFastest;
+    const double workMs = frames > 0 ? s_work / 1e6 / frames : 0.0;
+    s_look = CoreLook();
+    s_work = 0;
+    cpu_set_t allowed;
+    if ((gap && s_started) || sched_getaffinity(0, sizeof(allowed), &allowed) != 0) {
+        return;
+    }
+    CoreLook look = seen;
+    look.all = CoresOfClass(-1);
+    look.fastest = CoresOfClass(2);
+    look.slowest = CoresOfClass(0);
+    look.allowed = CoreMask(allowed);
+    look.widened = g_pinned && g_watch.wide();
+    look.late = workMs > (thirtyFps ? 2.0 : 1.0) * kFrameTargetNanos / 1e6;
+    if (look.late) {
+        const uint32_t on = look.onFastest * 2 >= frames ? look.fastest
+                            : look.onSlowest * 2 >= frames ? look.slowest
+                                                           : look.all & ~look.fastest & ~look.slowest;
+        const int cpu = on != 0 ? __builtin_ctz(on) : -1;
+        const long long full = cpu >= 0 ? MaxFreqKhz(cpu) : -1;
+        const long long limit = cpu >= 0 ? CpuFreqKhz(cpu, "scaling_max_freq") : -1;
+        look.limitPercent = full > 0 && limit > 0 ? static_cast<int>(limit * 100 / full) : -1;
+    }
+    const bool first = !s_started;
+    s_started = true;
+    const CoreState state = JudgeCores(look);
+    const bool changed = s_states.Look(state, now);
+    // Late to begin with; after that as long as 60 pictures a second would be too much for them, or it came and went.
+    if (state == CoreState::LittleOnly && s_states.state() == state &&
+        (look.late || (LittleCoresHold() && workMs > kFrameTargetNanos / 1e6))) {
+        g_littleHold.Seen(now);
+        s_littleSeen.store(true, std::memory_order_relaxed);
+    }
+    if (!first && (!changed || (++s_lines > 40 && s_lines % 10 != 0))) {
+        return;
+    }
+    std::string text = first ? "at the start" : CoreStateName(s_states.state());
+    if (changed && s_states.before() != CoreState::Normal) {
+        text += std::string(", after ") + std::to_string(s_states.beforeMs() / 1000) + " s " + CoreStateName(s_states.before());
+    }
+    char battery[32] = "";
+    if (!first) {  // its first sample looks for the phone's thermal sensors: not at the start
+        std::snprintf(battery, sizeof(battery), ", battery %.1f C", SampleSystemStats().batteryTempC);
+    }
+    RT_LOGF(RT_TAG_RUNTIME, "cpu boost: cores %s: allowed %s of %s (group %s, online %s), %d/%d/%d frames on "
+            "fastest/middle/slowest, work %.1f ms a frame, MHz now/allowed/full %s%s%s\n", text.c_str(),
+            CoreList(look.allowed).c_str(), CoreList(look.all).c_str(), FirstLine("/proc/self/cpuset").c_str(),
+            FirstLine("/sys/devices/system/cpu/online").c_str(), look.onFastest, look.onMiddle, look.onSlowest, workMs,
+            ClusterText().c_str(), battery, g_pinned ? "" : ", not pinned");
+}
+
 void SampleCore() {
     const int cpu = sched_getcpu();
     if (cpu >= 0 && cpu < kMaxCpus && g_coreClass[cpu] >= 0) {
@@ -643,10 +856,12 @@ void ReportFrameWork(uint64_t workNanos, bool thirtyFps) {
         g_report(g_session, static_cast<int64_t>(workNanos));
     }
     SampleCore();
+    WatchCores(workNanos, thirtyFps);
+    FollowLittleHold();
 }
 #else
 void SetEnabled(bool) {}
-void ReportFrameWork(uint64_t, bool) {}
+void ReportFrameWork(uint64_t, bool) { FollowLittleHold(); }
 #endif
 
 } // namespace CpuBoost

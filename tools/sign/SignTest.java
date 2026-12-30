@@ -47,6 +47,14 @@ final class SignTest {
         }
     }
 
+    /** Whether the app takes it for one of the project's own: then it is taken from the Mod Library only. */
+    private static boolean ours(byte[] pkg) throws IOException {
+        final File f = file("o.sb3umod", pkg);
+        try (ModPackage p = ModPackage.open(f)) {
+            return ModSign.ours(p.manifest, f);
+        }
+    }
+
     private static void is(String want, byte[] pkg, String appVersion, String what) {
         final String got = said(pkg, appVersion);
         ok(got.contains(want), what + " in " + appVersion + ": " + got);
@@ -175,6 +183,27 @@ final class SignTest {
                 }
                 ok(taken == 0, "one byte changed, at each of the " + signed.length + " places in " + v + ": " + taken + " taken" + first);
             }
+            // characters still to come, one this app has never heard of, and what players make
+            for (String id : new String[] {"sakon", "matabei", "hideyoshi", "nohime", "musashi", "masayuki", "yd-masamune"}) {
+                final byte[] pkg = zip(id, "", null);
+                is(UNSIGNED, pkg, RELEASED, "unsigned, planned: " + id);
+                is("taken", sign(pkg, ours), RELEASED, "signed, planned: " + id);
+                ok(ours(pkg) && ours(sign(pkg, ours)), id + " is ours, signed or not");
+            }
+            for (String id : new String[] {"musashi-x4k2", "sakonji", "nohime_2", "sasuke-uchiha-jstars", "kamen-rider-zio-heisei"}) {
+                final byte[] pkg = zip(id, "", null);
+                is("taken", pkg, RELEASED, "a player's, unsigned: " + id);
+                ok(!ours(pkg), id + " is the player's own: it can be installed from a file");
+            }
+            final byte[] later = zip("somebody-new", "", null);
+            ok(!ours(later) && ours(sign(later, ours)), "a character this app has never heard of is ours by its signature");
+            ok(!ours(sign(later, theirs)) && !ours(sign(later, next)), "not by the signature of another key");
+            is("taken", sign(later, ours), RELEASED, "and it is taken");
+            final byte[] cut = sign(later, ours), broken = cut.clone();
+            broken[broken.length - 200] ^= 1;
+            ok(ours(broken) && said(broken, RELEASED).contains(CHANGED), "changed after it was signed: still ours, and refused");
+            ok(!ModSign.marked(file("short", new byte[5])) && !ModSign.marked(new File(work, "none")) && !ModSign.marked(file("text", new byte[5000])), "no package, no file: nobody's");
+
             trust(next, ours);
             is("taken", signed, RELEASED, "two keys in the app: signed with the older one");
             is("taken", sign(azai, next), RELEASED, "two keys in the app: signed with the newer one");
@@ -185,6 +214,7 @@ final class SignTest {
             final String none = layer(RELEASED, azai, skin, other);
             ok(none.startsWith("kept [other] refused {azai=Test azai has no signature") && none.contains("red="), "layer: an unsigned character is left out, and its skin: " + none);
             ok(layer(TEST, azai, skin).equals("kept [azai, red] refused {}"), "layer: a test build takes both");
+            ok(layer(RELEASED, zip("musashi", "", null)).equals("kept [musashi] refused {}"), "layer: a player's own mod from before its id was reserved still plays");
             System.out.println((all - bad) + "/" + all + " ok");
         } finally {
             ModLayer.deleteRecursively(work);

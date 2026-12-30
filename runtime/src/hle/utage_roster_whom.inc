@@ -9,10 +9,22 @@
 //   0x800E6F48               the mission's own list of generals (0x800CC918): enemies and allies, never a player
 //   0x8000B5E0               the weapons that list of the mission names (its records' +8), read ahead in the same step (0x800CC904)
 //   0x801B4248..0x801B7100, 0x800C864C < 0x801B4940  the actors of a scene and their weapons: whose scene it is
+//   0x800C842C < 0x800C86B8  the same request again, one function deeper (WeaponEffectFrame): as 0x800C864C
 //   0x800C842C < 0x8009956C  the effects of a motion: his records name his own collection (PatchMef), so this number is the game's
 //   0x802FCC58..0x802FF670, 0x80551378, 0x805513DC, 0x800C864C < 0x802FE358 / 0x802FE38C  a page's model: its slot (PreviewCharacter)
 //   0x800FDBDC..0x800FE200, 0x8001C57C..0x8001CBBC  the players' files: their slot (PreloadCharacter)
 // Everything else is told by the context (an actor's own calls) or by the tables of the records (PairAsks, AloneAsks).
+
+// The effects of a weapon: 0x800C8558 asks for their file itself (0x800C864C) and once more through 0x800C83A8 (0x800C842C). The
+// frame of the one who called 0x800C8558 (its return address at +4), 0: no such request. Until 26 Dec 2026 the second one was not
+// known: with an extra character and his general as the two players it got the general's file, and 宗茂's lightning played on
+// Azai's weapon in the preparation. As before in a co-op session with a 1.0.9.
+uint32_t WeaponEffectFrame(const CpuContext* ctx) {
+    const uint32_t lr = static_cast<uint32_t>(ctx->lr);
+    const uint32_t up = Guest32(static_cast<uint32_t>(ctx->gpr[1]));
+    if (lr == 0x800C864Cu) return up;
+    return lr == 0x800C842Cu && Guest32(up + 4u) == 0x800C86B8u && NetplayCompat::CourseMayDiffer() ? Guest32(up) : 0u;
+}
 
 // The one in a player slot, for a name he would bring under his own: else it is the game's.
 int SlotPlays(uint32_t slot) {
@@ -43,8 +55,7 @@ int ContentOf(const std::string& path) {
     const std::string key = AsArchive(path);
     if (key.compare(0, 7, "roster\\") == 0) {
         for (size_t n = 0; n < g_chars.size(); ++n) {
-            std::string dir = AsArchive(g_chars[n].dir) + "\\";
-            if (dir.compare(0, 11, "\\nativewii\\") == 0) dir = dir.substr(11);
+            const std::string dir = OwnPath(g_chars[n], "");
             if (key.compare(0, dir.size(), dir) == 0) return static_cast<int>(n);
         }
         return -1;
@@ -63,7 +74,9 @@ int ContentOf(const std::string& path) {
 }
 
 int ForWhom(const CpuContext* ctx, uint32_t lr, uint32_t caller, const char*& how) {
-    switch (lr) {
+    const uint32_t weapon = WeaponEffectFrame(ctx);
+    if (weapon != 0) caller = Guest32(weapon + 4u);
+    if (weapon == 0) switch (lr) {
         case 0x800836E8u: case 0x80083750u: case 0x806CBBFCu: case 0x806D573Cu: {
             const ArchiveLoad* load = CurrentArchive();
             how = "a name inside a file";
@@ -82,7 +95,7 @@ int ForWhom(const CpuContext* ctx, uint32_t lr, uint32_t caller, const char*& ho
             return kPlaysBase;
         default: break;
     }
-    if ((lr >= 0x801B4248u && lr <= 0x801B7100u) || (lr == 0x800C864Cu && caller == 0x801B4940u)) {
+    if ((lr >= 0x801B4248u && lr <= 0x801B7100u) || (weapon != 0 && caller == 0x801B4940u)) {
         how = "a scene";
         const int d = DemoOwnerNow();
         return d >= 0 ? d : kPlaysBase;
@@ -193,7 +206,7 @@ struct FileNote {
         std::snprintf(head, sizeof(head), "v=1 | mission=%d | mode=%d | general=%s", mediator != 0 ? static_cast<int>(Guest32(mediator + kMissionId)) : -1,
                       mediator != 0 ? static_cast<int>(Guest32(mediator + kMode)) : -1, general ? "yes" : "no");
         std::snprintf(at, sizeof(at), " | at=%08X<%08X | dti=%08X", lr, caller, dti);
-        const std::string line = std::string(head) + " | p1=" + PickName(g_pick[0]) + " | p2=" + (TwoPlayers(mediator) ? PickName(g_pick[1]) : "nobody") + " | asked=" + asked + at +
+        const std::string line = std::string(head) + " | p1=" + PickName(g_pick[0]) + " | p2=" + (TwoPlayers(mediator) || TagPlays(mediator) ? PickName(g_pick[1]) : "nobody") + " | asked=" + asked + at +
                                  " | whose=" + whose + " | rule=" + how + " | given=" + given + " | laid=" + laid + " | there=" + (ctx->gpr[3] != 0 ? "1" : "0");
         static std::unordered_set<std::string> s_seen;
         if (s_seen.size() < 60000 && s_seen.insert(line).second) RT_LOGF(RT_TAG_MOD, "roster-file: %s\n", line.c_str());

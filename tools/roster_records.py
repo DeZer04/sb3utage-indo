@@ -45,15 +45,16 @@ WORKING = {-0x5C54: 'Player', -0x5114: 'Equipment'}  # the same in the working c
 THROUGH = {0x800DA42C: 4}  # its number (r4, 0 when over 0x1D) stands in r22 where it asks: 800DA440, 800DA460
 ENTRY = 0x800DA158                       # asks for the record of the number in a weapon entry (+9): whoever asks it owns that
 # Not a record, but asked for a number the same way: {function: its parameter with the number}
-#   804A6514 the table of a general's moves with the levels they are learned at, 8010B5C0 the element of a weapon
-TABLES = {0x804A6514: 3, 0x8010B5C0: 4}
+#   804A6514 the table of a general's moves with the levels they are learned at, 8010B5C0 the element of a weapon,
+#   8010B538 how much his Basara gauge holds
+TABLES = {0x804A6514: 3, 0x8010B538: 4, 0x8010B5C0: 4}
 STATS = {0x8010AC80: 0x8010ACF4, 0x8010AEE0: 0x8010AF44, 0x8010B18C: 0x8010B1F0, 0x8010B430: 0x8010B494}
 #   health, attack and the like of the number r4: they read the working copy as whoever was there last left it, right after the
 #   place that asks for the general's parameters: {function: that place}
 # Places inside such functions that load a file by the number: {place: function}: a weapon's data, the parameters of the
-# status panel, the element of a weapon, the parameters of STATS, the highest health, attack and defence of the number r4 (the
+# status panel, the element of a weapon, the size of the Basara gauge, the parameters of STATS, the highest health, attack and defence of the number r4 (the
 # panels ask for them)
-ASKS = {0x800DA4A0: 0x800DA42C, 0x802AE644: 0x802AE5B8, 0x8010B658: 0x8010B5C0,
+ASKS = {0x800DA4A0: 0x800DA42C, 0x802AE644: 0x802AE5B8, 0x8010B658: 0x8010B5C0, 0x8010B58C: 0x8010B538,
         0x8010AE8C: 0x8010AE38, 0x8010B11C: 0x8010B0C8, 0x8010B3C0: 0x8010B36C, **{p: f for f, p in STATS.items()}}
 ACTOR = {0x800ECA28, 0x800F6EE0}         # sMediator: the fighter of player slot r4; his number is +0x1488
 MEDIATOR = (0x800EC000, 0x800FB000)      # sMediator's own methods: r3 is the object
@@ -111,6 +112,28 @@ ROWS = {
                                             'the game writes slot 0 and slot 1, each its set of the one record; here the page is of one of the two'),
     0x804DE58C: ('[r24+0x354]', 0x804DE4D4, 'the same'),
 }
+# A translated function writes a register back before a call only when the called one can read it, so the register a row names may
+# hold anybody's leftover when a function in between doesn't keep it (tools/roster_registers.py finds such rows in the translated
+# code; 34 on 2026-12-26). These rows take the player from somewhere else:
+# 'arg' = the argument the called function was given; it keeps it in a register of its own: {function: (argument, that register)}.
+#   0x800D9350 only hands it on to 0x8010C1D4 (0 = kept nowhere in between).
+ARGS = {0x800DB0AC: (5, 30), 0x800DAFB0: (5, 30), 0x800DB1A8: (5, 30), 0x800DB380: (5, 30), 0x8010C000: (5, 30), 0x80109D70: (5, 30),
+        0x8010C1D4: (6, 29), 0x800D9350: (7, 0)}
+# '{sp+N}+M' = the object whose method the place is in: its caller had it in a register that the method keeps in its frame at N (the
+#   place's own frame, or the one below), M: the player's field. {first place, end: (the calls down to the place's function, the
+#   outermost first; the object's register in the outermost caller)}.
+CALLERS = {(0x804DDE20, 0x804DEAA8): ((0x804DA2A4,), 30), (0x804E27D8, 0x804E30BC): ((0x804DA2A4, 0x804DE0F4), 30),
+           (0x802B8FB0, 0x802B923C): ((0x802BBBD8,), 31)}
+CURES = {a: 'arg' for a in (0x80011018, 0x800121A0, 0x800130A4, 0x800DAD44, 0x800DAD80, 0x8010BE1C, 0x8010BE58, 0x8010BE80, 0x8010BEB4,
+                            0x80171D00, 0x802BA304, 0x802BA31C, 0x80533F90, 0x8054392C, 0x805439A0, 0x805439B8, 0x805439DC)}
+CURES |= {a: '{sp+0x78}+0x354' for a in (0x804DE0A8, 0x804DE2A8, 0x804DE48C, 0x804DE4C0, 0x804DE4EC, 0x804DE564, 0x804DE58C, 0x804DE5B8, 0x804DE5E4)}
+CURES |= {a: '{sp+0x16e8}+0x354' for a in (0x804E2EB8, 0x804E2ED4, 0x804E2EF0, 0x804E2F0C)}
+CURES |= {a: '{sp+0x4c}+0x180' for a in (0x802B9050, 0x802B90F4, 0x802B91B4)}
+CURES[0x802FAC6C] = 'open'  # which skills are learned, in a text; the player is nowhere but in the lost register: the general's are shown
+# Where the argument isn't the row's own register: {place: why it is the same player}
+SAME = {0x800121A0: 'r23 is player 1 for a partner of Tag Mode, else r26', 0x800DAD44: 'the lists at 8(r1) and 0x10(r1) differ only for a partner of Tag Mode',
+        0x800DAD80: 'the same'}
+
 # Pictures asked for by a general's number (face, name, crest, army label, weapon), for a player whose slot is known there:
 # {place that asks: (who, evidence, why)}. The place is the call of the helper 0x80158ECC(view, name, pane, kind), which keeps
 # r30 and r31 in its frame, or the resource request itself (bctrl, or LOAD). utage_roster.cpp asks for them (OwnUiRequest and
@@ -180,8 +203,10 @@ BYSLOT = {0x804E1DA0: 4, 0x804DFA84: 4, 0x804E3C9C: 4}  # result screen: get the
 OURS = {  # where the port itself touches records (uses of their offsets and functions, comments left out)
     'cheats_extra.cpp': 3,   # level and weapon cheats: all generals in the save
     'utage_roster_own.inc': 11,  # the eleven functions by name, for the check of the return address
-    'utage_roster.cpp': 18}  # the extra characters' own records (kRecords), status of the select screen, log lines; the native
-                             # copies of the eight record and three flag functions (utage_roster_own.inc)
+    'utage_roster_item.inc': 8,  # native copies of the stock's functions: the calls they make, from the game's own return addresses and
+                                 # with its stack frames, so that the rows of 0x800D99E0-0x800D9CA8 hold as before
+    'utage_roster.cpp': 20}  # the extra characters' own records (kRecords), status of the select screen, log lines; the native
+                             # copies of the eight record and three flag functions (utage_roster_own.inc) and of two that rows go through (0x800D9A4C, 0x800D9CA8)
 KNOWN_ADDRESS = {  # function: why it is no new way
     0x8010526C: 'constructor', 0x80108054: 'property list', 0x80108474: 'copy of the whole object',
     0x80108648: 'destructor', 0x80109454: 'constructor of sSave', 0x80109854: 'new game',
@@ -577,7 +602,12 @@ class Finder:
         return size, first, kept.get(first, 0)
 
 
-WHO = re.compile(r'^(?:(run|base|pick|open)|#([01])|r(\d+)|\[r(\d+)([+-]0x[0-9a-f]+)\](?:\|\[r\4([+-]0x[0-9a-f]+)\])?)$')
+WHO = re.compile(r'^(?:(run|base|pick|open|arg)|#([01])|r(\d+)|\[r(\d+)([+-]0x[0-9a-f]+)\](?:\|\[r\4([+-]0x[0-9a-f]+)\])?|\{sp\+(0x[0-9a-f]+)\}\+(0x[0-9a-f]+))$')
+
+
+def cure(who):
+    m = WHO.match(who)
+    return f'kFrame, {int(m.group(8), 16):#x}, {int(m.group(7), 16):#x}' if m.group(7) else f'k{m.group(1).capitalize()}, 0, 0'
 
 
 def cell(who):
@@ -655,6 +685,43 @@ def main():
     for cl in CLASSES:
         if not F.holds(cl):
             wrong.append(f'class {cl[0]:08X} [{cl[2]:#x}]: evidence {cl[4]:08X} does not hold')
+    # the rows whose register isn't written back
+    for a, new in CURES.items():
+        if a not in rows:
+            wrong.append(f'{a:08X}: a cure without a row')
+            continue
+        g, t, rw, w, ev, how = rows[a]
+        old, st = WHO.match(w), c.states(c.fn(a)).get(a, {})
+        if not old or not (old.group(3) or old.group(4)):
+            wrong.append(f'{a:08X}: {w} needs no cure')
+        elif new == 'arg':
+            callee = int(c.text[a][3:], 16)
+            par, keeps = ARGS.get(callee, (0, 0))
+            body = [c.text[x] for x in c.body(callee)[:24]]
+            if not par or (keeps and f'mr r{keeps}, r{par}' not in body) or (not keeps and 'mr r6, r7' not in body):
+                wrong.append(f'{a:08X}: {callee:08X} does not keep r{par} in r{keeps}')
+            is_field, reg = old.group(4) is not None, 'r' + (old.group(3) or old.group(4))
+            given = next((x for x in (c.text[b] for b in reversed([b for b in c.body(c.fn(a)) if a - 0x30 <= b < a])) if re.match(rf'^(mr|lwz|li) r{par},', x)), '')
+            want = f'lwz r{par}, {int(old.group(5), 16):#x}({reg})' if is_field else f'mr r{par}, {reg}'
+            if given.replace(' 0(', ' 0x0(') != want.replace(' 0(', ' 0x0(') and a not in SAME:
+                wrong.append(f'{a:08X}: is given "{given}", the row says {w}')
+        elif new.startswith('{'):
+            m = WHO.match(new)
+            f = c.fn(a)
+            chain, reg = next((v for (lo, hi), v in CALLERS.items() if lo <= a < hi), ((), 0))
+            offset = int(m.group(7), 16)
+            first = [c.text[x] for x in c.body(f)[:24]]
+            if not chain or f'mr r{old.group(4)}, r3' not in first or old.group(5) != '+' + m.group(8) or int(c.text[chain[-1]][3:], 16) != f:
+                wrong.append(f'{a:08X}: the caller of {f:08X} is not the one of the cure')
+                continue
+            if any(c.calls.get(int(c.text[x][3:], 16), []) != [x] for x in chain):
+                wrong.append(f'{a:08X}: more than one way into {f:08X}')
+            for x in chain[1:]:
+                size = F.frame(int(c.text[x][3:], 16))[0]
+                offset -= size
+            size, kept, place = F.frame(int(c.text[chain[0]][3:], 16))
+            if offset != place + 4 * (reg - kept) or c.text[chain[0] - 4] != f'mr r3, r{reg}' and not any(c.text[chain[0] - 4 * i] == f'mr r3, r{reg}' for i in range(1, 6)):
+                wrong.append(f'{a:08X}: {new} is not r{reg} of the caller')
     # a row's register has to be there: in the hand rows too
     for a, (g, t, rw, w, ev, how) in rows.items():
         m = WHO.match(w)
@@ -723,17 +790,24 @@ def main():
            '// G(4DE134) is 0x804DE134: written out, tools/u_remap.py would take one that is also an address of Mario Kart Wii for',
            '// that and change it.',
            '#define G(x) (0x80##x##u)',
-           'enum RecordWho : uint8_t { kRun, kBase, kPick, kOpen, kSlot, kReg, kField };',
+           'enum RecordWho : uint8_t { kRun, kBase, kPick, kOpen, kSlot, kReg, kField, kArg, kFrame };',
            'struct RecordRow { uint32_t place; int16_t group; uint8_t writes; RecordWho who; uint8_t reg; int32_t offset, other;'
            ' uint32_t evidence; uint8_t how; };',
-           'struct RecordInner { uint32_t place, function; };',
+           'struct RecordCure { uint32_t place; RecordWho who; int32_t field, frame; };',
+           'struct RecordInner { uint32_t place, function; uint8_t arg; };',
            'struct RecordFrame { uint32_t function; uint16_t size; uint8_t first; uint16_t at; };',
            'static constexpr RecordRow kRecordRows[] = {']
     for a, (g, t, rw, w, ev, how) in sorted(rows.items()):
         out.append(f"    {{{at(a)}, {g}, {int(rw == 'W')}, {cell(w)}, {at(ev)}, {('found', 'class', 'hand').index(how) + 1}}},")
-    out += ['};', '// Calls inside the functions a number only goes through: {place, function}. The row is that of the function\'s caller.',
+    out += ['};', '// Rows whose register the translated code does not write back (tools/roster_registers.py): {place, who, field, frame}. kArg: the',
+            '// argument the called function was given (RecordInner::arg: the register it keeps it in). kFrame: the object whose address is',
+            '// at "frame" from the stack pointer of the place, its "field". kOpen: nowhere to be found.',
+            'static constexpr RecordCure kRecordCures[] = {']
+    out += [f'    {{{at(a)}, {cure(w)}}},' for a, w in sorted(CURES.items())]
+    out += ['};', '// Calls inside the functions a number only goes through: {place, function, the register that keeps the player it was given or 0}.',
+            '// The row is that of the function\'s caller.',
             'static constexpr RecordInner kRecordInner[] = {']
-    out += [f'    {{{at(a)}, {at(f)}}},' for a, f in sorted(inner.items())]
+    out += [f'    {{{at(a)}, {at(f)}, {ARGS.get(f, (0, 0))[1]}}},' for a, f in sorted(inner.items())]
     out += ['};', '// How those functions keep their caller\'s registers: {function, size of the frame, first register, its place}.',
             'static constexpr RecordFrame kRecordFrames[] = {']
     out += [f'    {{{at(f)}, 0x{x[0]:X}, {x[1]}, 0x{x[2]:X}}},' for f, x in frames.items() if x]

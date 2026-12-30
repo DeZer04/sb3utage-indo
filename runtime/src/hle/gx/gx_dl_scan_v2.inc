@@ -433,8 +433,12 @@ static bool ApplyAuroraArraysForUses(const DlScanUse* uses, uint32_t useCount, G
             const uint32_t packedBytes = count * elemSize;
             if (uint8_t* packed = AllocateDlArena(s_arena, packedBytes, s_appliedArrays[attr].data, s_gxThread)) {
                 ++g_gxHleCounters.arrayPacks;
-                for (uint32_t k = 0; k < count; ++k) {
-                    std::memcpy(packed + size_t{k} * elemSize, hostPtr + size_t{k} * arr.stride, elemSize);
+                if (arr.stride == elemSize) {  // most arrays: no gaps, one copy
+                    std::memcpy(packed, hostPtr, packedBytes);
+                } else {
+                    for (uint32_t k = 0; k < count; ++k) {
+                        std::memcpy(packed + size_t{k} * elemSize, hostPtr + size_t{k} * arr.stride, elemSize);
+                    }
                 }
                 ApplyAuroraArrayIfChanged(gxAttr, packed, packedBytes, static_cast<uint8_t>(elemSize));
                 continue;

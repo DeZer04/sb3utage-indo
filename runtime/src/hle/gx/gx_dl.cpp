@@ -3,6 +3,7 @@
 #include "gx_cp_decode.h"
 #include "isa/big_endian.h"
 
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -405,6 +406,7 @@ static void RestoreGxVertexState(const HleGxVertexStateSnapshot& snapshot) {
     // The wholesale desc/attr-fmt overwrite above bypasses the per-field change
     // checks that normally bump this, so mirrors must be told to resync.
     ++g_hleGxState.vtxStateGeneration;
+    g_hleGxState.MarkVtxRows(snapshot.vtxAttrFmtRows | (snapshot.hasVtxDesc ? HleGxState::kVtxRowDesc : 0u));
 }
 
 struct ScanAttrStep {
@@ -567,7 +569,78 @@ static size_t DlScanCacheSlot(uint64_t key) {
     return static_cast<size_t>((key * 0x9E3779B97F4A7C15ull) >> (64 - kDlScanCacheSlotBits));
 }
 
+// The game sets the vertex layout again for almost every object: a descriptor or one format row changes,
+// eight of nine rows don't. With the marks (HleGxState::vtxRowsHashOld, vtxRowsMirrorOld) only the changed
+// rows are hashed, compared with the applied mirror and copied to it; what is sent to aurora stays the same
+// call for call. BASARA_GX_LAYOUT_MARKS=0: all nine every time, as before; 2: every skipped row is compared
+// after all and a wrong mark is logged. Read on the first display list, after main() has applied env.txt.
+static int LayoutMarksMode() {
+    static const int s_mode = [] {
+        const char* env = std::getenv("BASARA_GX_LAYOUT_MARKS");
+        const int mode = env == nullptr ? 1 : env[0] == '0' ? 0 : env[0] == '2' ? 2 : 1;
+        RT_LOGF(RT_TAG_GX, "vertex layout: %s\n", mode == 0   ? "every row each time"
+                                                 : mode == 1 ? "changed rows only"
+                                                             : "changed rows only, checked");
+        return mode;
+    }();
+    return s_mode;
+}
+
+static bool LayoutMarksEnabled() { return LayoutMarksMode() != 0; }
+
+// The check of mode 2: how many skips were looked at, how many were wrong.
+static void NoteLayoutMarkCheck(bool right, const char* what, uint32_t row) {
+    static uint64_t s_checks = 0;
+    static uint64_t s_wrong = 0;
+    ++s_checks;
+    if (!right && ++s_wrong <= 20) {
+        RT_LOGF(RT_TAG_GX, "vertex layout marks WRONG: %s row %u (check %llu)\n", what, row,
+                static_cast<unsigned long long>(s_checks));
+    }
+    if (s_checks % (1u << 20) == 0) {
+        RT_LOGF(RT_TAG_GX, "vertex layout marks: %llu skips checked, %llu wrong\n",
+                static_cast<unsigned long long>(s_checks), static_cast<unsigned long long>(s_wrong));
+    }
+}
+
+static uint64_t HashLayoutRows(uint64_t (&rows)[9], uint32_t old) {
+    if ((old & HleGxState::kVtxRowDesc) != 0) {
+        rows[8] = static_cast<uint64_t>(XXH3_64bits(g_hleGxState.vtxDesc, sizeof(g_hleGxState.vtxDesc)));
+    }
+    for (int fmt = 0; fmt < 8; ++fmt) {
+        if ((old & (1u << fmt)) == 0) {
+            continue;
+        }
+        uint8_t packed[26 * 3];
+        size_t n = 0;
+        for (const auto& f : g_hleGxState.vtxAttrFmt[fmt]) {
+            packed[n++] = static_cast<uint8_t>(f.cnt);
+            packed[n++] = static_cast<uint8_t>(f.type);
+            packed[n++] = f.frac;
+        }
+        rows[fmt] = static_cast<uint64_t>(XXH3_64bits(packed, n));
+    }
+    return static_cast<uint64_t>(XXH3_64bits(rows, sizeof(rows)));
+}
+
+static uint64_t HashChangedLayoutRows() {
+    static uint64_t s_rows[9]{};
+    static uint64_t s_all = 0;
+    if (g_hleGxState.vtxRowsHashOld != 0) {
+        s_all = HashLayoutRows(s_rows, g_hleGxState.vtxRowsHashOld);
+        g_hleGxState.vtxRowsHashOld = 0;
+    }
+    if (LayoutMarksMode() == 2) {
+        uint64_t fresh[9]{};
+        NoteLayoutMarkCheck(HashLayoutRows(fresh, HleGxState::kVtxRowsAll) == s_all, "hash", 0);
+    }
+    return s_all;
+}
+
 static uint64_t HashScanLayoutState() {
+    if (LayoutMarksEnabled()) {
+        return HashChangedLayoutRows();
+    }
     if (!g_hleGxState.vtxLayoutHashDirty) {
         return g_hleGxState.vtxLayoutHash;
     }
@@ -1281,6 +1354,7 @@ static void InvalidateAppliedAuroraState() {
     s_appliedVtxDescValid = false;
     s_appliedVtxAttrFmtValid = false;
     s_appliedVtxStateMatchesHle = false;
+    g_hleGxState.vtxRowsMirrorOld = HleGxState::kVtxRowsAll;
     for (auto& array : s_appliedArrays) {
         array.valid = false;
     }
@@ -1301,6 +1375,21 @@ void GxSaveStateResetCaches() {
 
 namespace {
 
+// The attributes whose descriptor in the mirror is an index: only these are checked against aurora's own
+// registers (ApplyAuroraVtxDesc). Taken again whenever the mirror's descriptors change.
+static uint32_t s_appliedIndexedAttrs = 0;
+
+static void NoteAppliedIndexedAttrs() {
+    uint32_t bits = 0;
+    for (int attr = 0; attr <= GX_VA_TEX7; ++attr) {
+        const GXAttrType type = s_appliedVtxDesc[attr];
+        if (!IsMatrixIndexAttr(static_cast<GXAttr>(attr)) && (type == GX_INDEX8 || type == GX_INDEX16)) {
+            bits |= 1u << attr;
+        }
+    }
+    s_appliedIndexedAttrs = bits;
+}
+
 static void SyncAppliedVtxStateFromHleReal() {
     // skip the republish only when the mirror is already an exact copy of
     // HLE state
@@ -1314,6 +1403,23 @@ static void SyncAppliedVtxStateFromHleReal() {
     static_assert(sizeof(s_appliedVtxDesc) == sizeof(g_hleGxState.vtxDesc));
     static_assert(sizeof(s_appliedSourceVtxDesc) == sizeof(g_hleGxState.vtxDesc));
     static_assert(sizeof(s_appliedVtxAttrFmt) == sizeof(g_hleGxState.vtxAttrFmt));
+    if (LayoutMarksEnabled() && s_appliedVtxDescValid && s_appliedVtxAttrFmtValid) {
+        const uint32_t old = g_hleGxState.vtxRowsMirrorOld;
+        if ((old & HleGxState::kVtxRowDesc) != 0) {
+            std::memcpy(s_appliedVtxDesc.data(), g_hleGxState.vtxDesc, sizeof(g_hleGxState.vtxDesc));
+            std::memcpy(s_appliedSourceVtxDesc.data(), g_hleGxState.vtxDesc, sizeof(g_hleGxState.vtxDesc));
+            NoteAppliedIndexedAttrs();
+        }
+        for (int fmt = 0; fmt < 8; ++fmt) {
+            if ((old & (1u << fmt)) != 0) {
+                std::memcpy(s_appliedVtxAttrFmt[fmt], g_hleGxState.vtxAttrFmt[fmt], sizeof(s_appliedVtxAttrFmt[fmt]));
+            }
+        }
+        g_hleGxState.vtxRowsMirrorOld = 0;
+        s_appliedVtxStateMatchesHle = true;
+        s_appliedVtxStateGeneration = g_hleGxState.vtxStateGeneration;
+        return;
+    }
     std::memcpy(s_appliedVtxDesc.data(), g_hleGxState.vtxDesc, sizeof(g_hleGxState.vtxDesc));
     std::memcpy(s_appliedSourceVtxDesc.data(), g_hleGxState.vtxDesc, sizeof(g_hleGxState.vtxDesc));
     s_appliedVtxDescValid = true;
@@ -1321,6 +1427,8 @@ static void SyncAppliedVtxStateFromHleReal() {
     std::memcpy(s_appliedVtxAttrFmt, g_hleGxState.vtxAttrFmt, sizeof(g_hleGxState.vtxAttrFmt));
     s_appliedVtxAttrFmtValid = true;
 
+    NoteAppliedIndexedAttrs();
+    g_hleGxState.vtxRowsMirrorOld = 0;
     s_appliedVtxStateMatchesHle = true;
     s_appliedVtxStateGeneration = g_hleGxState.vtxStateGeneration;
 }
@@ -1360,6 +1468,35 @@ static void ApplyAuroraVtxDesc() {
         return on;
     }();
     const bool hadValidState = s_appliedVtxDescValid;
+    // The mirror equals the game's descriptors: nothing to compare but the indexed ones with aurora's own
+    // registers, as in the loop below (the game's GXSetVtxDesc of an indexed attribute sends GX_DIRECT).
+    if (LayoutMarksEnabled() && s_skipSourceDesc && hadValidState &&
+        (g_hleGxState.vtxRowsMirrorOld & HleGxState::kVtxRowDesc) == 0) {
+        if (LayoutMarksMode() == 2) {
+            bool same = true;
+            uint32_t indexed = 0;
+            for (int attr = 0; attr < 26; ++attr) {
+                const GXAttrType type = g_hleGxState.vtxDesc[attr];
+                same = same && (attr == GX_VA_NBT || s_appliedVtxDesc[attr] == type);
+                if (attr <= GX_VA_TEX7 && !IsMatrixIndexAttr(static_cast<GXAttr>(attr)) &&
+                    (type == GX_INDEX8 || type == GX_INDEX16)) {
+                    indexed |= 1u << attr;
+                }
+            }
+            NoteLayoutMarkCheck(same && indexed == s_appliedIndexedAttrs, "descriptors", 8);
+        }
+        bool sentAgain = false;
+        for (uint32_t left = s_appliedIndexedAttrs; left != 0; left &= left - 1) {
+            const GXAttr gxAttr = static_cast<GXAttr>(std::countr_zero(left));
+            const GXAttrType type = g_hleGxState.vtxDesc[gxAttr];
+            if (!AuroraVtxDescMatchesLive(gxAttr, type)) {
+                GXSetVtxDesc(gxAttr, type);
+                sentAgain = true;
+            }
+        }
+        ++(sentAgain ? g_gxHleCounters.vtxDescApplied : g_gxHleCounters.vtxDescSkipped);
+        return;
+    }
     if (!hadValidState) {
         s_appliedVtxStateMatchesHle = false;
     }
@@ -1388,6 +1525,8 @@ static void ApplyAuroraVtxDesc() {
         }
     }
     s_appliedVtxDescValid = true;
+    NoteAppliedIndexedAttrs();
+    g_hleGxState.vtxRowsMirrorOld &= ~HleGxState::kVtxRowDesc;  // (GX_VA_NBT left out: always GX_NONE)
     ++(sent ? g_gxHleCounters.vtxDescApplied : g_gxHleCounters.vtxDescSkipped);
 }
 
@@ -1402,6 +1541,18 @@ static uint32_t GetIndexedAttrElementSizeBytes(GXAttr attr, const VtxAttrFmt& fm
 
 static void ApplyAuroraVtxAttrFmt(GXVtxFmt fmt) {
     const bool hadValidState = s_appliedVtxAttrFmtValid;
+    if (LayoutMarksEnabled() && hadValidState && (g_hleGxState.vtxRowsMirrorOld & (1u << fmt)) == 0) {
+        if (LayoutMarksMode() == 2) {
+            bool same = true;
+            for (int attr = 0; attr < 26; ++attr) {
+                same = same && (attr == GX_VA_NBT || IsMatrixIndexAttr(static_cast<GXAttr>(attr)) ||
+                                SameVtxAttrFmt(s_appliedVtxAttrFmt[fmt][attr], g_hleGxState.vtxAttrFmt[fmt][attr]));
+            }
+            NoteLayoutMarkCheck(same, "format", fmt);
+        }
+        ++g_gxHleCounters.vtxFmtSkipped;
+        return;
+    }
     // Rows other than `fmt` keep their contents and every write below copies
     // g_hleGxState, so an already-matching mirror still matches. Only the rebuild
     // from an invalidated mirror leaves the untouched rows divergent.
@@ -1421,6 +1572,7 @@ static void ApplyAuroraVtxAttrFmt(GXVtxFmt fmt) {
         sent = true;
     }
     s_appliedVtxAttrFmtValid = true;
+    g_hleGxState.vtxRowsMirrorOld &= ~(1u << fmt);
     ++(sent ? g_gxHleCounters.vtxFmtApplied : g_gxHleCounters.vtxFmtSkipped);
 }
 

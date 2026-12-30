@@ -138,6 +138,8 @@ uint32_t aurora_get_queued_pipeline_count();
 // background: keep = false only fills the shader caches.
 uint32_t aurora_get_dormant_pipeline_count();
 uint32_t aurora_prewarm_cached_pipelines(bool keep);
+// Pipelines that have been building for at least so long are waited for no more and leave the cache; how many.
+uint32_t aurora_give_up_stuck_pipelines(uint32_t seconds);
 // The dormant list is no longer needed (a warm start builds each pipeline when drawn).
 void aurora_discard_cached_pipelines();
 // Writes the driver's pipeline cache to disk now, from any thread (the app leaving the screen).
@@ -165,6 +167,10 @@ bool aurora_gpu_is_powervr();
 // The same for Rogue on those drivers once its compiler has crashed on this phone (pipeline_cache.cpp's
 // crash guard, an OPPO A16): aurora_serial_pipeline_builds is true from then on. No effect elsewhere.
 void aurora_stop_background_pipeline_builds();
+// PowerVR: whether a render pass may compile in the driver beside a pipeline build (the default but on one driver,
+// lib/vulkan/pass_build_lock.hpp), and the end of that on a phone whose compiler crashed (the crash guard); false: nothing changed.
+bool aurora_render_passes_free();
+bool aurora_lock_render_passes();
 // The renderer drawing, for logs: "vulkan" (aurora's own backend), "dawn vulkan", "opengles", "opengl",
 // "null" or "other". AuroraInfo.backend stays the API asked for (Vulkan when the GPU falls back to GLES).
 const char* aurora_renderer_name();

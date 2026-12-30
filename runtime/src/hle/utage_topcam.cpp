@@ -5,9 +5,9 @@
 // (lookAt 0x8066CE4C at 0x80150F5C into camera +0xC0 from eye +0x30, target +0x50, up +0x40), and sCamera's update
 // takes it from getView (vt+0x3C, 0x80150FAC) for the viewport: drawing, culling and the HUD's world-to-screen
 // (enemy names, markers) all use that one. getView is this function: as the game (paused, sMain +0x60 == 0 with
-// +0x64 set, it builds the matrix again from the fields), and then, for player 1's battle camera in its follow mode
-// (+0x140 == 5) while viewport 0 shows it, the matrix again with the game's own lookAt from an eye above the
-// player: the player at the middle, the eye pulled back along the camera's heading and raised to the chosen pitch.
+// +0x64 set, it builds the matrix again from the fields), and then, for a player's battle camera in its follow mode
+// (+0x140 == 5) while that player's viewport shows it (two in split screen), the matrix again with the game's own lookAt from
+// an eye above the player: the player at the middle, the eye pulled back along the camera's heading and raised to the chosen pitch.
 // The camera's fields stay the game's (its logic, collision, LAN and save states see the usual camera); the matrix
 // at +0xC0 is rebuilt from them at every update. Cutscene and scripted cameras (other cameras, modes 6/8/9) are left
 // alone, and the change in and out eases over 0.3 s. Not in a LAN session (Cheats::Available).
@@ -34,6 +34,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 
 #ifdef __ANDROID__
 #include <jni.h>
@@ -42,8 +43,9 @@
 namespace {
 
 constexpr uint32_t kMainPtr = 0x808F3FD8u;           // sMain (getView's r13 - 0x6548)
-constexpr uint32_t kGamePtr = 0x808F3498u;           // the game: player 1's battle camera at +0x2DC
-constexpr uint32_t kCameraSystemPtr = 0x808F3FB0u;   // sCamera: viewport 0's camera at +0x34
+constexpr uint32_t kGamePtr = 0x808F3498u;           // the game: player 1's battle camera at +0x2DC, player 2's at +0x2E0
+constexpr uint32_t kCameraSystemPtr = 0x808F3FB0u;   // sCamera: viewport 0's camera at +0x34, the next one's kViewportSize on
+constexpr uint32_t kViewportSize = 0x190u;
 constexpr uint32_t kPlCameraVtable = 0x808AC8C8u;    // uPlCamera
 constexpr uint32_t kLookAt = 0x8066CE4Cu;            // MtMatrix::lookAt(out, eye, target, up), 16-byte vectors
 // The perspective (out, f1 near, f2 far, f3 fovY in radians, f4 aspect): GX's [-w, 0] depth, as C_MTXPerspective. The
@@ -68,12 +70,14 @@ std::atomic<int> g_pitch{0};
 std::atomic<int> g_distance{0};
 Level g_envLevel{};
 bool g_fromEnv = false;
-float g_blend = 0.0f;  // 0 = the game's camera, 1 = top-down
-uint32_t g_blendCamera = 0;
-std::chrono::steady_clock::time_point g_lastCall{};
-// getView's cutaway for getProjection: the near plane for g_cutCamera, 0 for none.
-float g_cutNear = 0.0f;
-uint32_t g_cutCamera = 0;
+// One for each player's viewport.
+struct View {
+    uint32_t camera = 0;
+    float blend = 0.0f;    // 0 = the game's camera, 1 = top-down
+    float cutNear = 0.0f;  // getView's cutaway for getProjection: the near plane, 0 for none
+    std::chrono::steady_clock::time_point last{};
+};
+View g_views[2];
 
 struct Vec {
     float x, y, z;
@@ -149,12 +153,21 @@ float CutNear(const Level& level, float t) {
     return std::max(0.0f, level.distance - height / sinPitch) * t * t;
 }
 
-// Player 1's battle camera, shown in viewport 0: the only camera this changes.
-bool PlayerCameraShown(uint32_t camera) {
-    uint32_t game = 0, mine = 0, vtable = 0, cameras = 0, shown = 0;
-    return Memory::TryRead32(kGamePtr, game) && game != 0 && Memory::TryRead32(game + 0x2DCu, mine) && mine == camera &&
-           Memory::TryRead32(camera, vtable) && vtable == kPlCameraVtable && Memory::TryRead32(kCameraSystemPtr, cameras) &&
-           cameras != 0 && Memory::TryRead32(cameras + 0x34u, shown) && shown == camera;
+// The player whose battle camera this is while the player's own viewport shows it (0 or 1), or -1: a camera this leaves alone.
+int PlayerCameraShown(uint32_t camera) {
+    uint32_t game = 0, vtable = 0, cameras = 0;
+    if (!Memory::TryRead32(camera, vtable) || vtable != kPlCameraVtable || !Memory::TryRead32(kGamePtr, game) || game == 0 ||
+        !Memory::TryRead32(kCameraSystemPtr, cameras) || cameras == 0) {
+        return -1;
+    }
+    for (uint32_t i = 0; i < 2u; ++i) {
+        uint32_t own = 0, shown = 0;
+        if (Memory::TryRead32(game + 0x2DCu + 4u * i, own) && own == camera &&
+            Memory::TryRead32(cameras + 0x34u + kViewportSize * i, shown) && shown == camera) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
 }
 
 // The eye and target from above, from the game camera's fields; false when they make no heading.
@@ -179,6 +192,9 @@ bool TopDownView(uint32_t camera, const Level& level, Vec& eye, Vec& target) {
 }
 
 }  // namespace
+
+// The view from above is chosen (for cheats_extra.cpp's fast dash, which leaves the game's camera alone then).
+bool UtageTopCamOn() { return CurrentLevel().distance > 0.0f; }
 
 // MtCamera::getView (uBasaraCamera vt+0x3C): r3 the Mtx44 out, r4 the camera.
 extern "C" void UtageTopCamGetView_HLE(CpuContext* ctx) {
@@ -205,20 +221,21 @@ extern "C" void UtageTopCamGetView_HLE(CpuContext* ctx) {
 
     const Level level = CurrentLevel();
     const auto now = std::chrono::steady_clock::now();
-    const float dt = std::clamp(std::chrono::duration<float>(now - g_lastCall).count(), 0.0f, 0.1f);
-    g_lastCall = now;
-    if (PlayerCameraShown(camera)) {
+    if (const int player = PlayerCameraShown(camera); player >= 0) {
+        View& view = g_views[player];
+        const float dt = std::clamp(std::chrono::duration<float>(now - view.last).count(), 0.0f, 0.1f);
+        view.last = now;
         uint32_t mode = 0;
         const bool want = level.distance > 0.0f && Cheats::Available() && Memory::TryRead32(camera + 0x140u, mode) &&
                           mode == kModeFollow;
-        if (camera != g_blendCamera) {
-            g_blendCamera = camera;
-            g_blend = 0.0f;
+        if (camera != view.camera) {
+            view.camera = camera;
+            view.blend = view.cutNear = 0.0f;
         }
-        g_blend = want ? std::min(1.0f, g_blend + dt / kBlendSeconds) : std::max(0.0f, g_blend - dt / kBlendSeconds);
+        view.blend = want ? std::min(1.0f, view.blend + dt / kBlendSeconds) : std::max(0.0f, view.blend - dt / kBlendSeconds);
         Vec eye, target;
-        if (g_blend > 0.0f && TopDownView(camera, level, eye, target)) {
-            const float t = g_blend * g_blend * (3.0f - 2.0f * g_blend);
+        if (view.blend > 0.0f && TopDownView(camera, level, eye, target)) {
+            const float t = view.blend * view.blend * (3.0f - 2.0f * view.blend);
             const Vec gameUp = ReadVec(camera + 0x40u);
             Vec up = Lerp(gameUp, {0.0f, 1.0f, 0.0f}, t);
             const float length = std::sqrt(up.x * up.x + up.y * up.y + up.z * up.z);
@@ -227,27 +244,30 @@ extern "C" void UtageTopCamGetView_HLE(CpuContext* ctx) {
             WriteVec(frame + 0x20u, Lerp(ReadVec(camera + 0x50u), target, t), Memory::Read32(camera + 0x5Cu));
             WriteVec(frame + 0x30u, up, Memory::Read32(camera + 0x4Cu));
             lookAt(frame + 0x10u, frame + 0x20u, frame + 0x30u);
-            g_cutNear = CutNear(level, t);
-            g_cutCamera = camera;
-            static bool s_logged = false;
-            if (!s_logged && g_blend >= 1.0f) {
-                s_logged = true;
+            view.cutNear = CutNear(level, t);
+            static bool s_logged[2] = {};
+            if (!s_logged[player] && view.blend >= 1.0f) {
+                s_logged[player] = true;
                 const Vec e = ReadVec(camera + 0x30u), g = ReadVec(camera + 0x50u);
                 const float dx = g.x - e.x, dy = g.y - e.y, dz = g.z - e.z;
                 RT_LOGF(RT_TAG_VI, "camera: top-down on (pitch %.0f, distance %.0f, cutaway near %.0f; the game's camera "
-                        "%.0f from its target, near %.1f, far %.0f)\n", level.pitch, level.distance, g_cutNear,
-                        std::sqrt(dx * dx + dy * dy + dz * dz), ReadF32(camera + 0x24u), ReadF32(camera + 0x20u));
+                        "%.0f from its target, near %.1f, far %.0f)%s\n", level.pitch, level.distance, view.cutNear,
+                        std::sqrt(dx * dx + dy * dy + dz * dz), ReadF32(camera + 0x24u), ReadF32(camera + 0x20u),
+                        player == 1 ? ", player 2" : "");
             }
-        } else if (camera == g_cutCamera) {
-            g_cutNear = 0.0f;
+        } else {
+            view.cutNear = 0.0f;
         }
-    } else if (camera == g_blendCamera) {
-        g_blend = 0.0f;  // a cutscene's camera took the screen: back to the game's at once
-        if (camera == g_cutCamera) g_cutNear = 0.0f;
+    } else {
+        for (View& view : g_views) {
+            view.last = now;
+            if (camera == view.camera) view.blend = view.cutNear = 0.0f;  // a cutscene's camera took the screen: back to the game's at once
+        }
     }
+    const auto fromAbove = [&] { return std::any_of(std::begin(g_views), std::end(g_views), [&](const View& v) { return v.camera == camera && v.blend > 0.0f; }); };
 
     // A roster character's skill camera (utage_roster.cpp): the view turned around the player, not under the top-down one.
-    if (Memory::Read32(camera) == kPlCameraVtable && !(camera == g_blendCamera && g_blend > 0.0f)) {
+    if (Memory::Read32(camera) == kPlCameraVtable && !fromAbove()) {
         Vec eye = ReadVec(camera + 0x30u), target = ReadVec(camera + 0x50u);
         if (UtageRosterCameraView(camera, Memory::Read32(main + 0x60u) == 0 && Memory::Read8(main + 0x64u) != 0, &eye.x, &target.x)) {
             WriteVec(frame + 0x10u, eye, Memory::Read32(camera + 0x3Cu));
@@ -287,7 +307,12 @@ extern "C" void UtageTopCamGetProjection_HLE(CpuContext* ctx) {
         perspective(nearGame);
         result = ctx->gpr[3];
     }
-    if (camera == g_cutCamera && g_cutNear > nearGame && g_cutNear < ReadF32(camera + 0x20u)) perspective(g_cutNear);
+    for (const View& view : g_views) {
+        if (camera == view.camera && view.cutNear > nearGame && view.cutNear < ReadF32(camera + 0x20u)) {
+            perspective(view.cutNear);
+            break;
+        }
+    }
 
     for (uint32_t i = 0; i < 64u; i += 4u) Memory::Write32(out + i, Memory::Read32(camera + 0x100u + i));
     ctx->gpr[3] = result;

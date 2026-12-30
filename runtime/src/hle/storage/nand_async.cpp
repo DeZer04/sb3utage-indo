@@ -5,6 +5,8 @@
 
 #include "nand_internal.h"
 
+#include "fiber_manager.h"
+
 // Guest callback dispatch: host NAND work completes synchronously, so an "async" call just
 // queues its guest completion callback here and an HLE pump dispatches it later.
 
@@ -35,6 +37,7 @@ static void DispatchNandCallback(CpuContext* cpu, uint32_t callbackPtr, int32_t 
         // transient LR/CTR/nonvolatile register changes do not corrupt the
         // interrupted thread that happened to pump the completion queue.
         CpuContext callbackCpu = *cpu;
+        Fiber::GuestFiberManager::KeepCurrentStack();
         if (callbackCpu.gpr[13] == 0) callbackCpu.gpr[13] = 0x808FA520; // Basara SDA base
         if (callbackCpu.gpr[2] == 0) callbackCpu.gpr[2] = 0x808FC1C0;   // Basara SDA2 base
         callbackCpu.gpr[3] = static_cast<uint32_t>(result);

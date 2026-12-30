@@ -15,19 +15,18 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 /**
- * A dialog as an ImGui window over the dimmed screen: a title bar, then text and content rows, then
- * the buttons. Short buttons sit side by side at the bottom right (the first one added on the right);
- * a button with a line under its name gets a full-width row of its own.
+ * A dialog over the dimmed screen: the title, then text and content rows, which scroll when they are long, then
+ * the buttons, always in view. Short buttons sit side by side at the bottom right (the first one added on the
+ * right), or under each other when they don't fit; a button with a line under its name gets a full-width row of
+ * its own at the end of the content.
  */
 final class Sheet {
     private final Activity activity;
     private final Dialog dialog;
-    private final LinearLayout body;
-    private final LinearLayout actions;
-    private LinearLayout bar;
-    private ScrollView scroll;
-    private final LinearLayout window;
-    private final LinearLayout inner;
+    private final LinearLayout body;     // what scrolls: the texts and views ...
+    private final LinearLayout actions;  // ... and the full-width buttons under them
+    private final LinearLayout foot;     // what stays in view
+    private Buttons bar;
 
     Sheet(Activity activity, String title, String subtitle) {
         this.activity = activity;
@@ -38,21 +37,33 @@ final class Sheet {
         actions = new LinearLayout(activity);
         actions.setOrientation(LinearLayout.VERTICAL);
 
-        inner = new LinearLayout(activity);
+        final LinearLayout inner = new LinearLayout(activity);
         inner.setOrientation(LinearLayout.VERTICAL);
-        inner.setPadding(dp(18), dp(4), dp(18), dp(16));
+        inner.setPadding(dp(18), dp(4), dp(18), dp(14));
         inner.addView(body);
         inner.addView(actions, matchWidth(0));
-        scroll = new ScrollView(activity);
+        final ScrollView scroll = new ScrollView(activity);
         scroll.setVerticalScrollBarEnabled(false);
+        scroll.setVerticalFadingEdgeEnabled(true);  // more under the edge: it fades out there
+        scroll.setFadingEdgeLength(dp(24));
         scroll.addView(inner);
+        foot = new LinearLayout(activity);
+        foot.setOrientation(LinearLayout.VERTICAL);
+        foot.setPadding(dp(18), 0, dp(18), dp(14));
+        foot.setVisibility(View.GONE);
 
-        window = new LinearLayout(activity);
+        final LinearLayout window = new LinearLayout(activity);
         window.setOrientation(LinearLayout.VERTICAL);
         window.setBackground(Ui.box(activity, Ui.WINDOW, Ui.BORDER, Ui.RADIUS_WINDOW));
         window.setClipToOutline(true);
-        window.addView(Ui.titleBar(activity, title, null), matchWidth(0));
-        window.addView(scroll, matchWidth(0));
+        final LinearLayout name = Ui.titleBar(activity, title, null);
+        final android.util.DisplayMetrics screen = activity.getResources().getDisplayMetrics();
+        // A phone held sideways is short: the content gets the room.
+        if (screen.heightPixels < dp(480)) name.setPadding(dp(18), dp(10), dp(18), dp(4));
+        window.addView(name, matchWidth(0));
+        window.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        window.addView(foot, matchWidth(0));
 
         dialog = new Box(activity);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -62,8 +73,7 @@ final class Sheet {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             w.setDimAmount(0.65f);
-            final int width = Math.min(dp(520),
-                    Math.round(activity.getResources().getDisplayMetrics().widthPixels * 0.9f));
+            final int width = Math.min(dp(520), Math.round(screen.widthPixels * 0.9f));
             w.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
         }
         dialog.setOnShowListener(d -> SystemBars.hide(w));
@@ -117,33 +127,40 @@ final class Sheet {
 
     static final int WARNING_TEXT = Ui.DANGER_TEXT;
 
-    /** Keeps the buttons in view under the content: only what is above them scrolls (a long list). */
-    Sheet pinActions() {
-        window.removeView(scroll);
-        scroll.removeView(inner);
-        inner.removeView(body);
-        inner.removeView(actions);
-        scroll = new ScrollView(activity);
-        scroll.setVerticalScrollBarEnabled(false);
-        scroll.addView(body);
-        inner.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        inner.addView(actions, matchWidth(0));
-        window.addView(inner, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+    /** The caller's own row of buttons under the content, kept in view while the content scrolls. */
+    Sheet footer(View view) {
+        foot().addView(view, matchWidth(0));
         return this;
     }
 
-    /** The caller's own row of buttons under the content, kept in view while the content scrolls. */
-    Sheet footer(View view) {
-        actions.addView(Ui.line(activity));
-        actions.addView(view, matchWidth(0));
-        return pinActions();
+    /** The part under the content, a separator at its top. */
+    private LinearLayout foot() {
+        if (foot.getVisibility() != View.VISIBLE) {
+            foot.setVisibility(View.VISIBLE);
+            foot.addView(Ui.line(activity));
+        }
+        return foot;
     }
 
     /** Any view in the body (a progress bar, a list). */
     Sheet view(View view) {
         body.addView(view, matchWidth(dp(6)));
+        return this;
+    }
+
+    /** A line that opens and closes `view` under it; closed at first. */
+    Sheet folded(String title, View view) {
+        final TextView head = text(title + "  ▸", 13, Ui.GOLD2);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setMinHeight(dp(44));
+        view.setVisibility(View.GONE);
+        head.setOnClickListener(v -> {
+            final boolean open = view.getVisibility() != View.VISIBLE;
+            view.setVisibility(open ? View.VISIBLE : View.GONE);
+            head.setText(title + (open ? "  ▾" : "  ▸"));
+        });
+        body.addView(head, matchWidth(dp(4)));
+        body.addView(view, matchWidth(0));
         return this;
     }
 
@@ -159,6 +176,15 @@ final class Sheet {
     Sheet cancelable(boolean cancelable) {
         dialog.setCancelable(cancelable);
         dialog.setCanceledOnTouchOutside(cancelable);
+        return this;
+    }
+
+    /** It has fields to type in: the keyboard takes its room from the sheet, not over it, and comes only once one is touched. */
+    Sheet typing() {
+        final Window window = dialog.getWindow();
+        if (window != null) {
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
+        }
         return this;
     }
 
@@ -195,7 +221,7 @@ final class Sheet {
         return this;
     }
 
-    /** A button: `primary` in the brighter blue, `danger` with red text. */
+    /** A button: `primary`, the one thing to do here, in the red plate; `danger` with red text. */
     Sheet action(String label, String about, boolean primary, boolean danger, Runnable run) {
         final View.OnClickListener click = v -> {
             dialog.dismiss();
@@ -205,19 +231,26 @@ final class Sheet {
             final TextView button = button(label, primary, danger);
             button.setOnClickListener(click);
             addToBar(button);
+            if (danger && !primary) {
+                bar.removeView(button);
+                bar.addView(button, 0);
+                ++dangers;
+            }
             return this;
         }
-        // With a line under it: a full-width button of its own, above the short ones.
+        // With a line under it: a full-width button of its own, at the end of the content.
         final LinearLayout button = new LinearLayout(activity);
         button.setOrientation(LinearLayout.VERTICAL);
-        button.setPadding(dp(10), dp(6), dp(10), dp(6));
-        button.setBackground(Ui.touchBox(activity, primary ? Ui.BUTTON_ON : Ui.BUTTON, 0, 0));
+        button.setPadding(dp(16), dp(9), dp(16), dp(10));
+        button.setBackground(Ui.plate(activity, primary ? Ui.PRIMARY : Ui.PLAIN, false));
         button.setClickable(true);
+        button.setFocusedByDefault(primary && !danger);
         button.setOnClickListener(click);
-        button.addView(text(label, 13, danger ? WARNING_TEXT : Ui.TEXT));
-        button.addView(text(about, 11, primary ? Color.argb(210, 255, 255, 255) : Ui.SECONDARY));
-        actions.addView(button, bar == null ? actions.getChildCount() : actions.indexOfChild(bar),
-                matchWidth(dp(4)));
+        final TextView name = text(label, 14, primary ? Ui.ON_PLATE : danger ? WARNING_TEXT : Ui.TEXT);
+        name.setTypeface(Ui.MEDIUM);
+        button.addView(name);
+        button.addView(text(about, 12, primary ? Color.argb(215, 248, 236, 210) : Ui.SECONDARY));
+        actions.addView(button, matchWidth(dp(8)));
         return this;
     }
 
@@ -277,7 +310,7 @@ final class Sheet {
      * in the Mods page). The system has taken the window down with the activity by then, and Dialog.dismiss throws over
      * the missing window, after it has done all of its own; the listener for the end still runs.
      */
-    private static final class Box extends Dialog {
+    private static final class Box extends PadDialog {
         Box(Activity activity) {
             super(activity);
         }
@@ -298,30 +331,66 @@ final class Sheet {
 
     // --- pieces --------------------------------------------------------------------------------
 
-    /** The row of short buttons at the bottom right, under a separator; the newest goes on the left. */
+    private int dangers;  // the bar's first buttons: what deletes, away from the thumb's corner
+
+    /** The short buttons, under a separator; the newest goes on the left, right of those that delete. */
     private void addToBar(View button) {
         if (bar == null) {
-            actions.addView(Ui.line(activity));
-            bar = new LinearLayout(activity);
-            bar.setOrientation(LinearLayout.HORIZONTAL);
-            bar.setGravity(Gravity.END);
-            actions.addView(bar, matchWidth(0));
+            bar = new Buttons(activity, dp(8));
+            foot().addView(bar, matchWidth(dp(4)));
         }
-        final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(30));
-        params.leftMargin = dp(4);
-        bar.addView(button, 0, params);
+        bar.addView(button, dangers);
     }
 
     private TextView button(String label, boolean primary, boolean danger) {
-        final TextView button = text(label.toUpperCase(java.util.Locale.ROOT), 13, danger ? WARNING_TEXT : Ui.TEXT);
-        button.setGravity(Gravity.CENTER);
-        button.setSingleLine(true);
-        button.setMinWidth(dp(80));
-        button.setPadding(dp(10), 0, dp(10), 0);
-        button.setBackground(Ui.touchBox(activity, primary ? Ui.BUTTON_ON : Ui.BUTTON, 0, 0));
-        button.setClickable(true);
+        final TextView button = Ui.textButton(activity, label, primary ? Ui.PRIMARY : danger ? Ui.DANGER : Ui.PLAIN, null);
+        // A gamepad's first press lands on it; never on one that deletes.
+        button.setFocusedByDefault(primary && !danger);
         return button;
+    }
+
+    /** Side by side from the right; under each other, full width and the last one on top, when they don't fit. */
+    private static final class Buttons extends android.view.ViewGroup {
+        private final int gap;
+        private boolean stacked;
+
+        Buttons(Activity activity, int gap) {
+            super(activity);
+            this.gap = gap;
+        }
+
+        @Override
+        protected void onMeasure(int widthSpec, int heightSpec) {
+            final int width = MeasureSpec.getSize(widthSpec), free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+            int across = -gap, tallest = 0, high = -gap;
+            for (int i = 0; i < getChildCount(); ++i) {
+                getChildAt(i).measure(free, free);
+                across += getChildAt(i).getMeasuredWidth() + gap;
+                tallest = Math.max(tallest, getChildAt(i).getMeasuredHeight());
+            }
+            stacked = across > width;
+            for (int i = 0; stacked && i < getChildCount(); ++i) {
+                getChildAt(i).measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), free);
+                high += getChildAt(i).getMeasuredHeight() + gap;
+            }
+            setMeasuredDimension(width, stacked ? high : tallest);
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            int right = r - l, top = 0;
+            for (int i = getChildCount() - 1; i >= 0; --i) {
+                final View button = getChildAt(i);
+                final int w = button.getMeasuredWidth(), h = button.getMeasuredHeight();
+                if (stacked) {
+                    button.layout(0, top, w, top + h);
+                    top += h + gap;
+                } else {
+                    button.layout(right - w, 0, right, h);
+                    right -= w + gap;
+                }
+            }
+        }
     }
 
     private TextView text(String value, int sp, int color) {

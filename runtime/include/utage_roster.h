@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 struct CpuContext;
 
@@ -18,6 +19,12 @@ void FrameHead(CpuContext* ctx);
 
 // Number of extra characters the active mods define (0 when none, or before the disc is ready).
 int Count();
+
+// dvd.cpp, when the game's file table is written: rooms take their number of it (NetplayCompat::NoteFileTable), then a character's folder gets short names in it if one of its paths is too long
+// for the game (utage_roster.cpp, ShortDirs).
+void FileTablePublished();
+// The same in a file table copied out of a saved state, before the two are compared: one from before has the long names.
+void ShortNamesIn(std::vector<uint8_t>& table);
 
 // For netplay's compatibility check: a digest of the active definitions and their files ("" when none).
 std::string Fingerprint();

@@ -74,6 +74,8 @@ final class ModLibrary {
                 conflicts = new ArrayList<>(), tags = new ArrayList<>(), characters = new ArrayList<>(),
                 touches = new ArrayList<>();
         final List<Version> versions = new ArrayList<>();
+        /** The newest version, when it asks for a newer app and this entry stands for an older one that plays here (older); else null. */
+        Version newest;
 
         /** What Mods.download takes: the same fields as the online list's mods. */
         PatchCatalog.OnlineMod online() {
@@ -102,9 +104,9 @@ final class ModLibrary {
         }
     }
 
-    static final class Version {
-        String version, date = "", notes = "", appMin = "";
-        long size;
+    static final class Version extends ModVersions.One {
+        String date = "", notes = "";
+        boolean fromApp;  // as Entry.fromApp
     }
 
     /** The list as read, with where it came from. */
@@ -458,8 +460,17 @@ final class ModLibrary {
                 ver.notes = vo.optString("notes", "");
                 ver.appMin = vo.optString("app_min", "");
                 ver.size = vo.optLong("size");
+                ver.sha256 = vo.optString("sha256", "").toLowerCase(Locale.ROOT);
+                ver.format = vo.optInt("package_format", 0);
+                ver.url = resolve(base, vo.isNull("url") ? "" : vo.optString("url", ""));
+                if (ver.url == null) {
+                    ver.url = resolve(base, vo.optString("app_url", ""));
+                    ver.fromApp = sameOrigin(base, ver.url);
+                    if (!ver.fromApp) ver.url = null;
+                }
                 if (!ver.version.isEmpty()) e.versions.add(ver);
             }
+            if (e.price == 0 && tooNew(e)) older(e);
             out.mods.add(e);
         }
         final JSONArray soon = root.optJSONArray("soon");
@@ -541,16 +552,14 @@ final class ModLibrary {
         }
     }
 
-    /** The mod id in a share link's path (/m/its-id), or null. */
-    static String sharedId(String path) {
-        if (path == null) return null;
-        final java.util.regex.Matcher m = java.util.regex.Pattern.compile("/m/([A-Za-z0-9_-]{1,40})/?").matcher(path);
-        return m.matches() ? m.group(1).toLowerCase(java.util.Locale.ROOT) : null;
-    }
-
-    /** The mod's page on the library's site, for a chat (FORMAT.md, "Share links"); null when it has none. */
+    /** The mod's page on the library's site, for a chat; null when it has none. Not for opening it from here: siteUrl (ModLinks). */
     static String shareUrl(String source, Entry e) {
         return source == null || e.early ? null : resolve(source, "/m/" + e.id);
+    }
+
+    /** The same page for this phone's browser; `part`: ModLinks.COMMENTS or "". */
+    static String siteUrl(String source, Entry e, String part) {
+        return source == null || e.early ? null : resolve(source, ModLinks.page(e.id, part));
     }
 
     private static boolean sameOrigin(String a, String b) {
@@ -602,8 +611,15 @@ final class ModLibrary {
         return true;
     }
 
+    /** The member's code, the purchase codes and this install's number: what no log may carry (ReportScrub). */
+    static java.util.List<String> secrets(Context context) {
+        final java.util.List<String> all = new java.util.ArrayList<>();
+        for (Object value : purchases(context).getAll().values()) if (value instanceof String) all.add((String) value);
+        return all;
+    }
+
     /** A random number of this install, so the library can count the devices a code is used on. Says nothing else. */
-    private static synchronized String device(Context context) {
+    static synchronized String device(Context context) {
         String id = purchases(context).getString("device", null);
         if (id == null) {
             id = java.util.UUID.randomUUID().toString();
@@ -697,19 +713,48 @@ final class ModLibrary {
 
     /** Whether the app can't play it at all (too old): then it is not offered for download. */
     static boolean tooNew(Entry e) {
-        return e.format > ModPackage.FORMAT_VERSION
-                || !e.appMin.isEmpty() && ModPackage.compareVersions(BuildConfig.VERSION_NAME, e.appMin) < 0;
+        return ModVersions.tooNew(BuildConfig.VERSION_NAME, ModPackage.FORMAT_VERSION, e.appMin, e.format);
     }
 
-    /** Installed mods (by id) with a newer version in `listing`: their count. */
-    static int updates(Listing listing, java.util.Map<String, Mods.Installed> installed) {
-        if (listing == null) return 0;
-        int n = 0;
+    /**
+     * The newest version asks for a newer app: `e` becomes the newest one that plays here, for installing and updating, and
+     * keeps the other in `newest`. Without one that the list gives an address for, it stays as it is. What the list says only
+     * of the newest (bases, requires, characters) is taken to hold; the package itself is judged as any other when it is there.
+     */
+    private static void older(Entry e) {
+        final Version v = ModVersions.playable(BuildConfig.VERSION_NAME, ModPackage.FORMAT_VERSION, e.format, e.versions);
+        if (v == null || ModPackage.compareVersions(v.version, e.version) >= 0) return;
+        final Version newest = new Version();
+        newest.version = e.version;
+        newest.appMin = e.appMin;
+        newest.format = e.format;
+        e.newest = newest;
+        e.version = v.version;
+        e.url = v.url;
+        e.size = v.size;
+        e.sha256 = v.sha256;
+        e.appMin = v.appMin;
+        e.fromApp = v.fromApp;
+        if (v.format > 0) e.format = v.format;
+    }
+
+    /** "Version 1.0.3 needs SB3Utage 1.1.0.", or null when `e` is the newest. */
+    static String newestLine(Entry e) {
+        if (e.newest == null) return null;
+        return ModPackage.compareVersions(BuildConfig.VERSION_NAME, e.newest.appMin.isEmpty() ? "0" : e.newest.appMin) < 0
+                ? String.format(Tr.t("Version %s needs SB3Utage %s."), e.newest.version, e.newest.appMin)
+                : String.format(Tr.t("Version %s needs a newer SB3Utage."), e.newest.version);
+    }
+
+    /** Installed mods (by id) with a newer version in `listing` that this app can play. */
+    static List<Entry> newer(Listing listing, java.util.Map<String, Mods.Installed> installed) {
+        final List<Entry> out = new ArrayList<>();
+        if (listing == null) return out;
         for (Entry e : listing.mods) {
             final Mods.Installed have = installed.get(e.id);
-            if (have != null && ModPackage.compareVersions(e.version, have.version()) > 0 && !tooNew(e)) ++n;
+            if (have != null && ModPackage.compareVersions(e.version, have.version()) > 0 && !tooNew(e)) out.add(e);
         }
-        return n;
+        return out;
     }
 
     // --- previews ----------------------------------------------------------------------------------------

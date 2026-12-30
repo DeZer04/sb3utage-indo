@@ -69,26 +69,82 @@ final class CoopWindow implements CoopView.Actions {
                 });
     }
 
-    /** Opens the window over the paused game; `closed` runs when it goes (resume the game). */
-    static void show(GameActivity activity, Runnable closed) {
+    /** Opens the window over the paused game; `closed` runs when it goes (resume the game). `wish`: what to do first (CoopRules). */
+    static void show(GameActivity activity, Runnable closed, String wish) {
         final CoopWindow window = new CoopWindow(activity, closed);
         window.poll();
         window.sheet.show();
-        window.backToRoom();
+        if (!window.backToRoom()) window.begin(CoopRules.wish(wish));
     }
 
-    /** The game was started again with player 1's patch and mods: back to their room. */
-    private void backToRoom() {
+    /** Chosen on the start screen, or the last room once more: done at once, as if it were tapped page by page. */
+    private void begin(String wish) {
+        if (wish.isEmpty()) return;
+        view.internet = CoopRules.internet(wish);
+        if (view.internet && relay.isEmpty()) {
+            changed();  // the page says that the internet isn't there for co-op
+        } else if (wish.equals(CoopRules.HOST)) {
+            host(false);
+        } else if (wish.equals(CoopRules.PRIVATE) || wish.equals(CoopRules.PUBLIC)) {
+            host(wish.equals(CoopRules.PUBLIC));
+        } else if (wish.equals(CoopRules.JOIN)) {
+            view.typingCode = true;
+        } else if (wish.startsWith(CoopRules.CODE)) {
+            joinCode(wish.substring(CoopRules.CODE.length()));
+        } else {
+            browse();
+            if (wish.startsWith(CoopRules.SEEK)) seeking = wish.substring(CoopRules.SEEK.length());
+        }
+        changed();
+    }
+
+    private String seeking = "";  // the player whose room on this Wi-Fi is joined as soon as it is there
+
+    /** The room of the player looked for: joined when it is there, free and like this phone; else it is tapped as any other. */
+    private void seek() {
+        final org.json.JSONArray found = lobby.optJSONArray("rooms");
+        for (int i = 0; found != null && i < found.length(); ++i) {
+            final JSONObject room = found.optJSONObject(i);
+            if (room == null || !seeking.equals(room.optString("host"))) continue;
+            final JSONObject difference = room.optJSONObject("difference");
+            final String id = room.optString("id");
+            seeking = "";
+            if (!room.optBoolean("full") && (difference == null || difference.optString("field").isEmpty())) joinRoom(id);
+            return;
+        }
+    }
+
+    /** The room this phone is in now, for one tap back into it (CoopSettings.last). */
+    private void rememberRoom(String phase) {
+        if ("restarting".equals(phase) && lobby.optInt("slot") != 0 && lobby.optBoolean("relay")) {
+            CoopSettings.setLast(activity, CoopRules.JOIN);  // its code ends with the session
+            return;
+        }
+        if (!"inroom".equals(phase)) return;
+        if (lobby.optBoolean("relay")) {
+            CoopSettings.setLast(activity, CoopRules.CODE + lobby.optString("code"));
+            return;
+        }
+        final org.json.JSONArray members = lobby.optJSONArray("members");
+        for (int i = 0; members != null && i < members.length(); ++i) {
+            final JSONObject m = members.optJSONObject(i);
+            if (m != null && m.optInt("slot") == 0) CoopSettings.setLast(activity, CoopRules.SEEK + m.optString("name"));
+        }
+    }
+
+    /** The game was started again with player 1's patch and mods: back to their room. False: it wasn't. */
+    private boolean backToRoom() {
         final CoopFollow follow = CoopFollow.read(activity);
         following = follow == null || !follow.changes() ? ""
                 : follow.mods == null ? Tr.t("Player 1's patch is on for this session; your own is back afterwards.")
                 : Tr.t("Player 1's mods are on for this session; your own are back afterwards.");
-        if (follow == null || !CoopFollow.JOIN.equals(follow.state)) return;
+        if (follow == null || !CoopFollow.JOIN.equals(follow.state)) return false;
         follow.state(activity, CoopFollow.LOBBY);
         view.internet = !follow.code.isEmpty();
         if (view.internet) joinCode(follow.code);
         else if (!follow.address.isEmpty()) joinAddress(follow.address);
         changed();
+        return true;
     }
 
     /** Closed without a session, with player 1's patch or mods still on: the own ones back now, or with the next start. */
@@ -131,6 +187,9 @@ final class CoopWindow implements CoopView.Actions {
         if (restarting) return;
         try {
             lobby = new JSONObject(GameActivity.nativeCoopStatus());
+            final String phase = lobby.optString("phase", "off");
+            rememberRoom(phase);
+            if (!seeking.isEmpty() && "browsing".equals(phase)) seek();
             // In a room over the internet the lobby measures the server itself.
             if (lobby.optBoolean("relay")) status.stop();
             else status.start(relay);
@@ -151,6 +210,10 @@ final class CoopWindow implements CoopView.Actions {
             phone.crossPlay = crossPlay();
             phone.nick = nick();
             phone.following = following;
+            phone.phone = phoneNow();
+            final String last = CoopRules.again(CoopSettings.last(activity), CoopSettings.lastAge(activity));
+            phone.again = last.isEmpty() || relay.isEmpty() && CoopRules.internet(last) ? "" : CoopSettings.wishName(last);
+            phone.seeking = seeking;
             view.update(lobby, phone);
         } catch (Exception | UnsatisfiedLinkError e) {
             android.util.Log.w("Basara", "co-op status", e);
@@ -168,12 +231,13 @@ final class CoopWindow implements CoopView.Actions {
     public void host(boolean isPublic) {
         again = () -> host(isPublic);
         remember();
+        CoopSettings.setLast(activity, !view.internet ? CoopRules.HOST : isPublic ? CoopRules.PUBLIC : CoopRules.PRIVATE);
         if (view.internet) {
             useInternet();
-            GameActivity.nativeCoopHostRelay(relay, view.delay, isPublic);
+            GameActivity.nativeCoopHostRelay(relay, CoopSettings.frames(activity, true), isPublic);
         } else {
             useWifi();
-            GameActivity.nativeCoopHost(view.delay);
+            GameActivity.nativeCoopHost(CoopSettings.frames(activity, false));
         }
     }
 
@@ -195,31 +259,25 @@ final class CoopWindow implements CoopView.Actions {
 
     @Override
     public void rename() {
-        final android.widget.EditText field = new android.widget.EditText(activity);
-        field.setSingleLine(true);
-        field.setText(nick());
-        field.setTextColor(Ui.TEXT);
-        field.setTextSize(16);
-        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        field.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(NICK_LENGTH)});
-        final int pad = Ui.dp(activity, 12);
-        field.setPadding(pad, pad, pad, pad);
-        field.setBackground(Ui.box(activity, Ui.BG, Ui.BORDER_STRONG, 10));
-        new Sheet(activity, Tr.t("Your name in the room"), Tr.t("The other player sees it, and in a public room everyone who "
-                + "looks at the list. Don't use your real name."))
-                .view(field)
-                .action(Tr.t("Save"), null, true, false, () -> {
-                    prefs().edit().putString("nick", field.getText().toString().trim()).apply();
-                    changed();
-                })
-                .action(Tr.t("Cancel"), null, false, false, null)
-                .pinActions()
-                .show();
+        CoopSettings.rename(activity, this::changed);
     }
 
     @Override
     public boolean canFollow(String patch) {
         return CoopFollow.possible(patch) != CoopFollow.NO;
+    }
+
+    private CoopRules.Phone phone;
+    private long phoneAt;
+
+    /** This phone as it is, looked at every three seconds. */
+    private CoopRules.Phone phoneNow() {
+        final long now = android.os.SystemClock.uptimeMillis();
+        if (phone == null || now - phoneAt > 3000) {
+            phone = CoopCheck.look(activity);
+            phoneAt = now;
+        }
+        return phone;
     }
 
     private String offered = "", following = "";
@@ -265,9 +323,15 @@ final class CoopWindow implements CoopView.Actions {
     @Override
     public void browse() {
         again = this::browse;
+        seeking = "";
         remember();
         useWifi();
         GameActivity.nativeCoopBrowse();
+    }
+
+    @Override
+    public void again() {
+        begin(CoopRules.again(CoopSettings.last(activity), CoopSettings.lastAge(activity)));
     }
 
     @Override
@@ -285,6 +349,7 @@ final class CoopWindow implements CoopView.Actions {
 
     @Override
     public void joinRoom(String id) {
+        seeking = "";
         askedCode = askedAddress = "";
         final org.json.JSONArray found = lobby.optJSONArray("rooms");
         for (int i = 0; found != null && i < found.length(); ++i) {
@@ -300,7 +365,7 @@ final class CoopWindow implements CoopView.Actions {
     @Override
     public void joinAddress(String address) {
         again = () -> joinAddress(address);
-        askedCode = "";
+        seeking = askedCode = "";
         askedAddress = address;
         useWifi();
         GameActivity.nativeCoopJoinAddress(address);
@@ -314,6 +379,7 @@ final class CoopWindow implements CoopView.Actions {
 
     @Override
     public void leave() {
+        seeking = "";
         GameActivity.nativeCoopStop();
     }
 
@@ -356,10 +422,23 @@ final class CoopWindow implements CoopView.Actions {
     }
 
     @Override
-    public void crossPlay(boolean on) {
-        prefs().edit().putBoolean("crossplay", on).apply();
-        applyCrossPlay();
-        status.setupChanged();  // what the server compares depends on it
+    public void settings() {
+        CoopSettings.show(activity, () -> {
+            activity.applyLiveSettings();
+            applyCrossPlay();
+            status.setupChanged();  // what the server compares depends on Play with a PC
+            changed();
+        }, () -> {
+            restarting = true;
+            GameActivity.nativeCoopStop();
+            activity.restartForRoom();
+        });
+    }
+
+    @Override
+    public void fix(CoopRules.Trouble what) {
+        phone = null;  // looked at again
+        if (CoopCheck.fix(activity, what)) activity.applyLiveSettings();
     }
 
     @Override
@@ -376,18 +455,9 @@ final class CoopWindow implements CoopView.Actions {
         prefs().edit().putBoolean("internet", view.internet).apply();
     }
 
-    private android.content.SharedPreferences prefs() {
-        return activity.getSharedPreferences("coop", android.content.Context.MODE_PRIVATE);
-    }
+    private android.content.SharedPreferences prefs() { return CoopSettings.prefs(activity); }
 
-    private static final int NICK_LENGTH = 16;
-
-    /** This player's name in internet rooms: their choice, else the phone's model (its own name may hold a real one). */
-    private String nick() {
-        final String chosen = prefs().getString("nick", "").trim();
-        final String name = chosen.isEmpty() ? android.os.Build.MODEL : chosen;
-        return name == null || name.isEmpty() ? "Player" : name.length() > NICK_LENGTH ? name.substring(0, NICK_LENGTH) : name;
-    }
+    private String nick() { return CoopSettings.nick(activity); }
 
     /** For rooms on the co-op server: the phone's default network, and the name strangers may see. */
     private void useInternet() {
@@ -417,9 +487,7 @@ final class CoopWindow implements CoopView.Actions {
         }
     }
 
-    private boolean crossPlay() {
-        return prefs().getBoolean("crossplay", false);
-    }
+    private boolean crossPlay() { return CoopSettings.crossPlay(activity); }
 
     /** How to play co-op: what both phones need, how to connect, how player 2 joins in Conquest. */
     static void help(android.app.Activity activity) {
@@ -435,10 +503,9 @@ final class CoopWindow implements CoopView.Actions {
                 .step("4", Tr.t("Player 1 taps Start"),
                         Tr.t("Both phones restart into co-op with player 1's save. Player 2's own save is not changed."))
                 .step("5", Tr.t("Player 2 enters the battle"),
-                        Tr.t("In Conquest (天下統一), at the officer select, player 2 presses + (Plus/Start). Then both pick an officer."))
+                        Tr.t("In Conquest, at the officer select, player 2 presses + (Plus/Start). Then both pick an officer."))
                 .note(Tr.t("To stop, open the menu and tap Leave Co-op. The progress is kept in player 1's save."))
-                .action(Tr.t("OK"), null, true, false, null)
-                .pinActions();
+                .action(Tr.t("OK"), null, true, false, null);
         sheet.show();
     }
 

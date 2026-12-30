@@ -174,7 +174,7 @@ final class SaveData {
         // Both early ends still run `done`: the launcher hides Play until it does.
         if (backup == null) {
             if (done != null) done.run();
-            LogShare.errorSheet(activity, Tr.t("Import failed"), Tr.t("Nothing to undo"), null, null).show();
+            LogShare.errorSheet(activity, Tr.t("Import failed"), Tr.t("Nothing to undo"), null, null, "save").show();
             return;
         }
         // Copied out first: the import's own backup must not count as the newest one being read.
@@ -184,7 +184,7 @@ final class SaveData {
         } catch (IOException e) {
             if (done != null) done.run();
             LogShare.errorSheet(activity, Tr.t("Import failed"), e.getMessage() != null ? e.getMessage() : e.toString(),
-                    backup.getPath(), e).show();
+                    backup.getPath(), e, "save").show();
             return;
         }
         //noinspection ResultOfMethodCallIgnored
@@ -227,7 +227,7 @@ final class SaveData {
             activity.runOnUiThread(() -> {
                 if (done != null) done.run();
                 if (failure != null) {
-                    LogShare.errorSheet(activity, Tr.t("New save failed"), failure, dir.getPath(), why).show();
+                    LogShare.errorSheet(activity, Tr.t("New save failed"), failure, dir.getPath(), why, "save").show();
                 } else {
                     new Sheet(activity, Tr.t("Ready for a new save"), Tr.t("Start the game: it begins from the start, "
                             + "as on a new Wii. Undo Last Import brings the old save back."))
@@ -273,7 +273,7 @@ final class SaveData {
                                 + "back with Undo Last Import.");
                 if (done != null) done.run();  // e.g. Settings > Save Data shows the new dates
                 // A failed backup or import goes into launcher.log with its trace, and gets Send Log to Telegram.
-                if (failure != null) LogShare.errorSheet(activity, title, about, uri.toString(), why).show();
+                if (failure != null) LogShare.errorSheet(activity, title, about, uri.toString(), why, "save").show();
                 else new Sheet(activity, title, about).action(Tr.t("OK"), null, true, false, null).show();
             });
         }, "save-data").start();

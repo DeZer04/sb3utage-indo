@@ -78,6 +78,7 @@ final class TouchControlsView extends View {
     private static final int MODE_STICK_L = 3;  // the finger holds the left stick until lifted
     private static final int MODE_STICK_R = 4;  // the same for the right stick
     private static final int MODE_CAMERA = 5;   // a drag on the empty right side turns the camera
+    private static final int MODE_FREE = 6;     // the finger presses nothing until lifted (showAgain)
 
     /** Camera drag: finger speed (screen heights a second) that gives a full right-stick tilt. */
     private static final float CAMERA_FULL_SPEED = 0.35f;
@@ -90,7 +91,7 @@ final class TouchControlsView extends View {
     /** Full tilt this far from the centre, as a fraction of the drawn radius: a short thumb move. */
     private static final float STICK_FULL_TILT = 0.7f;
     /** A control's size, as a multiple of its default: the player picks anything in between. */
-    static final float MIN_SCALE = 0.5f, MAX_SCALE = 2f;
+    static final float MIN_SCALE = TouchLayout.MIN_SCALE, MAX_SCALE = TouchLayout.MAX_SCALE;
 
     interface Listener {
         void onTouchInput(int buttons);
@@ -180,11 +181,11 @@ final class TouchControlsView extends View {
     private int dragId = -1;  // the finger the game's menus follow (onPointer), or -1
     private final android.util.SparseLongArray tapTimes = new android.util.SparseLongArray();
 
-    // The player's layout: element key -> {centre x / width, centre y / height, size multiplier}.
+    // The player's layout (TouchLayout): element key -> {centre x / width, centre y / height, size multiplier}, and the
+    // controls that are switched off: neither drawn nor touched while playing, ghosts in the layout editor.
     // "face" (all four face buttons together) is only read from older layouts.
-    static final String[] ELEMENTS = {"lstick", "rstick", "pad", "A", "B", "X", "Y", "L", "ZL", "R", "ZR",
-        "LX", "LB", "minus", "menu", "plus", "zoom", "lock", "rec",
-        "ougi_switch", "kai", "page_back", "page_next"};  // no "home": see onDraw
+    static final String[] ELEMENTS = TouchLayout.KEYS.toArray(new String[0]);  // no "home": see onDraw
+    private final java.util.Set<String> off = new java.util.LinkedHashSet<>();
     private final java.util.HashMap<String, float[]> custom = new java.util.HashMap<>();
     /**
      * Portrait (Screen Orientation): the controls are laid out below the picture, and arranged in the editor on
@@ -293,6 +294,80 @@ final class TouchControlsView extends View {
         };
     }
 
+    // --- the buttons' names -------------------------------------------------------------------------
+
+    private static final long NAMES_MS = 9000;
+    private boolean names;          // Settings > Controls > Button Names: always
+    private long namesUntil;        // shown by themselves until then (uptime)
+    private Runnable namesHint;     // the first battles show them: run each time they do, null: no more
+    private boolean namesHinted;    // done since the controls came up
+    private final Map<String, String> nameTexts = new java.util.HashMap<>();
+
+    void setNames(boolean on) {
+        names = on;
+        nameTexts.clear();  // the language may have changed with the settings
+        invalidate();
+    }
+
+    /** The names show for a few seconds when the player first moves the stick after the controls came up; `shown` counts it. */
+    void setNamesHint(Runnable shown) { namesHint = shown; }
+
+    private void hintNames() {
+        if (namesHinted || namesHint == null || editing || opacity < 0.1f) return;
+        namesHinted = true;
+        namesUntil = android.os.SystemClock.uptimeMillis() + NAMES_MS;
+        namesHint.run();
+        postInvalidateDelayed(NAMES_MS + 20);
+    }
+
+    /** What a button does in battle, short enough to stand on it; null: nothing to say. */
+    private String shortName(int bit) {
+        switch (bit) {
+            case A: return "BASARA";
+            case B: return Tr.t("Jump");
+            case X: return Tr.t("Skill 1");
+            case Y: return Tr.t("Attack");
+            case L: return Tr.t("Guard");
+            case ZL: return Tr.t("Boost / Drive");
+            case R: return Tr.t("Skill 3");
+            case ZR: return "Ougi";
+            case GUARD_SKILL: return Tr.t("Skill 4");
+            case SWITCH_CHAR: return Tr.t("Switch");
+            case MINUS: return Tr.t("Taunt");
+            case MENU: return Tr.t("Settings");
+            case PLUS: return Tr.t("Pause");
+            case ZOOM: return Tr.t("Zoom");
+            case LOCK: return Tr.t("Lock");
+            case OUGI_SWITCH: return Tr.t("Next Ougi");
+            case KAI: return Tr.t("Skill Kai");  // 固有技・改: few players read the characters
+            default: return null;
+        }
+    }
+
+    /** The name on the button's lower edge: a dark pill, readable over any picture. */
+    private void drawName(Canvas canvas, Button b) {
+        if (!shown(b.key)) return;
+        // Swapped ○ and ×: what the place does now.
+        final int bit = swapCircleCross && (b.bit == A || b.bit == B) ? (b.bit == A ? B : A) : b.bit;
+        String name = nameTexts.get(b.key + bit);
+        if (name == null) {
+            name = shortName(bit);
+            nameTexts.put(b.key + bit, name == null ? "" : name);
+        }
+        if (name == null || name.isEmpty()) return;
+        final float unit = Math.min(getWidth(), getHeight());
+        text.setTextSize(0.027f * unit);
+        text.setLetterSpacing(0f);
+        final float halfW = text.measureText(name) / 2f + 0.012f * unit, halfH = 0.019f * unit;
+        final float x = Math.max(halfW, Math.min(getWidth() - halfW, b.x)), y = Math.min(getHeight() - halfH, b.y + 0.86f * b.r);
+        rect.set(x - halfW, y - halfH, x + halfW, y + halfH);
+        fill.setStyle(Paint.Style.FILL);
+        fill.setColor(0xD9050810);
+        canvas.drawRoundRect(rect, halfH, halfH, fill);
+        text.setColor(Color.WHITE);
+        canvas.drawText(name, x, y - (text.descent() + text.ascent()) / 2f, text);
+    }
+
     // --- roster characters (mods) ------------------------------------------------------------------
 
     private int rosterFlags;  // nativeRosterTouch's ROSTER_SHOW_* bits now
@@ -326,6 +401,8 @@ final class TouchControlsView extends View {
     }
 
     private static boolean isRoster(int bit) { return (bit & RosterButtons.ALL) != 0; }
+    /** A control that only extra characters use. */
+    static boolean extra(String key) { return isRoster(bitOf(key)); }
 
     /** A roster button shows (and answers) now: always in the layout editor, else as the game says. */
     private boolean rosterShown(int bit) {
@@ -550,12 +627,23 @@ final class TouchControlsView extends View {
     }
 
     /**
+     * Shown again by a touch, after a gamepad had hidden them: the fingers that are down now go on as on an empty screen (a
+     * tap is the game's), so that none presses what has just appeared under it.
+     */
+    void showAgain() {
+        controlsVisible = true;
+        for (int i = 0; i < pointerModes.size(); ++i) pointerModes.setValueAt(i, MODE_FREE);
+        invalidate();
+    }
+
+    /**
      * Menu mode, while the game's own menus are up: the controller is hidden, and a tap on the game
      * is passed on as one.
      */
     void setMenuMode(boolean on) {
         if (menuMode == on) return;
         menuMode = on;
+        namesHinted = false;
         release();
         invalidate();
     }
@@ -564,21 +652,23 @@ final class TouchControlsView extends View {
 
     /** Restores a layout saved from the editor ("" or garbage: the default one). */
     void setLayout(String layout) {
+        final TouchLayout read = TouchLayout.parse(layout);
         custom.clear();
-        if (layout != null) {
-            for (String entry : layout.split(";")) {
-                final String[] kv = entry.split("=");
-                if (kv.length != 2) continue;
-                final String[] v = kv[1].split(",");
-                if (v.length != 3) continue;
-                try {
-                    custom.put(kv[0], new float[] {Float.parseFloat(v[0]), Float.parseFloat(v[1]),
-                        clampScale(Float.parseFloat(v[2]))});
-                } catch (NumberFormatException ignored) {
-                    // a damaged entry keeps its default place
-                }
-            }
-        }
+        custom.putAll(read.places);
+        off.clear();
+        off.addAll(read.off);
+        layoutControls(getWidth(), getHeight());
+    }
+
+    /** The control is there to be seen and touched; the editor shows all of them, to switch them on again. */
+    private boolean shown(String key) { return editing || !off.contains(key); }
+
+    boolean isOff(String key) { return off.contains(key); }
+
+    /** Switches one control on or off (the layout editor). */
+    void setOff(String key, boolean isOff) {
+        if (isOff) off.add(key);
+        else off.remove(key);
         layoutControls(getWidth(), getHeight());
     }
 
@@ -600,18 +690,9 @@ final class TouchControlsView extends View {
     }
 
     /** The layout as setLayout takes it ("" for the default one). */
-    String layout() {
-        final StringBuilder out = new StringBuilder();
-        for (java.util.Map.Entry<String, float[]> e : custom.entrySet()) {
-            final float[] v = e.getValue();
-            if (out.length() > 0) out.append(';');
-            out.append(e.getKey()).append('=').append(String.format(java.util.Locale.ROOT, "%.4f,%.4f,%.3f",
-                v[0], v[1], v[2]));
-        }
-        return out.toString();
-    }
+    String layout() { return TouchLayout.of(custom, off).text(); }
 
-    private static float clampScale(float s) { return Math.max(MIN_SCALE, Math.min(MAX_SCALE, s)); }
+    private static float clampScale(float s) { return TouchLayout.clampScale(s); }
 
     /** The layout editor: drag a control to move it, pinch it (or use the panel) to resize it. */
     void setEditMode(boolean on) {
@@ -813,10 +894,10 @@ final class TouchControlsView extends View {
         final float limit = 200f * getResources().getDisplayMetrics().density;
         final java.util.List<android.graphics.Rect> rects = new java.util.ArrayList<>();
         final float lh = Math.min(limit, leftStick.r * 3f) / 2f;
-        rects.add(new android.graphics.Rect(0, Math.round(leftStick.homeY - lh),
+        if (shown("lstick")) rects.add(new android.graphics.Rect(0, Math.round(leftStick.homeY - lh),
             Math.round(leftStick.homeX + leftStick.r * 1.4f), Math.round(leftStick.homeY + lh)));
         final float rh = Math.min(limit, faceSpread * 2.4f) / 2f;
-        rects.add(new android.graphics.Rect(Math.round(faceX - faceSpread * 1.6f), Math.round(faceY - rh),
+        if (shown("A") || shown("B") || shown("X") || shown("Y")) rects.add(new android.graphics.Rect(Math.round(faceX - faceSpread * 1.6f), Math.round(faceY - rh),
             getWidth(), Math.round(faceY + rh)));
         setSystemGestureExclusionRects(rects);
     }
@@ -868,6 +949,16 @@ final class TouchControlsView extends View {
         }
     }
 
+    /** What to know when this control is switched off, for the editor and the list in the settings. */
+    static String offNote(String key) {
+        switch (key) {
+            case "menu": return Tr.t("The menu still opens with the phone's Back, or with a finger held for a second where the gear was.");
+            case "rec": return Tr.t("Stop a recording from the menu then.");
+            case "lstick": return Tr.t("A thumb on the empty left side moves nothing then either.");
+            default: return Tr.t("Its place counts as empty screen. Switch it on again here, or in Controls > Controls Shown.");
+        }
+    }
+
     /** The name the editor shows for an element. */
     static String nameOf(String key) {
         switch (key) {
@@ -875,23 +966,23 @@ final class TouchControlsView extends View {
             case "rstick": return Tr.t("Right Stick");
             case "pad": return Tr.t("D-Pad");
             case "A": return "○ · BASARA";
-            case "B": return "× · Jump";
-            case "X": return "△ · Skill 1 (stick + △: Skill 2)";
-            case "Y": return "□ · Attack";
-            case "L": return "L1 · Guard";
-            case "ZL": return "L2 · Boost / Drive";
-            case "R": return "R1 · Skill 3 (□ + △)";
+            case "B": return "× · " + Tr.t("Jump");
+            case "X": return "△ · " + Tr.t("Skill 1") + " (" + Tr.t("stick + △: Skill 2") + ")";
+            case "Y": return "□ · " + Tr.t("Attack");
+            case "L": return "L1 · " + Tr.t("Guard");
+            case "ZL": return "L2 · " + Tr.t("Boost / Drive");
+            case "R": return "R1 · " + Tr.t("Skill 3") + " (□ + △)";
             case "ZR": return "R2 · Ougi";
-            case "LX": return "L1+△ · Skill 4";
+            case "LX": return "L1+△ · " + Tr.t("Skill 4");
             case "LB": return "L1+× · " + Tr.t("Switch character");
-            case "minus": return "SELECT · Taunt / Assist";
+            case "minus": return "SELECT · " + Tr.t("Taunt") + " / Assist";
             case "plus": return "START";
             case "home": return "HOME";
             case "zoom": return Tr.t("Camera zoom");
             case "lock": return Tr.t("Lock target");
             case "rec": return Tr.t("Recording badge");
-            case "ougi_switch": return "L1+R2 · " + Tr.t("Switch 固有奥義");
-            case "kai": return "L1+□ · 固有技・改";
+            case "ougi_switch": return "L1+R2 · " + Tr.t("Next Ougi");
+            case "kai": return "L1+□ · " + Tr.t("Skill Kai");
             case "page_back": return "L2 · " + Tr.t("Previous page");
             case "page_next": return "R2 · " + Tr.t("Next page");
             default: return Tr.t("Menu");
@@ -974,10 +1065,15 @@ final class TouchControlsView extends View {
         layoutControls(getWidth(), getHeight());
     }
 
-    /** Back to the default place and size: one element, or all of them (null). */
+    /** Back to the default place and size, and switched on: one element, or all of them (null). */
     void resetElement(String key) {
-        if (key == null) custom.clear();
-        else custom.remove(key);
+        if (key == null) {
+            custom.clear();
+            off.clear();
+        } else {
+            custom.remove(key);
+            off.remove(key);
+        }
         layoutControls(getWidth(), getHeight());
     }
 
@@ -1082,13 +1178,16 @@ final class TouchControlsView extends View {
             gearFinger = -1;
             zoomFinger = -1;
             lockFinger = -1;
+            hiddenGearFinger = -1;
+            removeCallbacks(hiddenGear);
             if (recFinger >= 0) endRec();
             release();
             return true;
         }
+        watchHiddenGear(e, action);
         // The gear works in every mode (game menus, controls hidden); its finger does nothing else.
         if ((action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) && gearFinger < 0
-                && button(MENU).hit(e.getX(e.getActionIndex()), e.getY(e.getActionIndex()))) {
+                && shown("menu") && button(MENU).hit(e.getX(e.getActionIndex()), e.getY(e.getActionIndex()))) {
             gearFinger = e.getPointerId(e.getActionIndex());
             if (haptics) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
             invalidate();
@@ -1106,7 +1205,7 @@ final class TouchControlsView extends View {
         // press, the badge follows the finger and stays where it is let go (saved with the layout), and
         // that lift is no tap. Its finger does nothing else.
         if ((action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) && recFinger < 0
-                && recordMs >= 0 && button(REC).hit(e.getX(e.getActionIndex()), e.getY(e.getActionIndex()))) {
+                && recordMs >= 0 && shown("rec") && button(REC).hit(e.getX(e.getActionIndex()), e.getY(e.getActionIndex()))) {
             final int i = e.getActionIndex();
             final Button b = button(REC);
             recFinger = e.getPointerId(i);
@@ -1134,14 +1233,14 @@ final class TouchControlsView extends View {
         }
         // The zoom button, while the controls show: its finger does nothing else either.
         if ((action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) && zoomFinger < 0
-                && showsControls() && button(ZOOM).hit(e.getX(e.getActionIndex()), e.getY(e.getActionIndex()))) {
+                && showsControls() && shown("zoom") && button(ZOOM).hit(e.getX(e.getActionIndex()), e.getY(e.getActionIndex()))) {
             zoomFinger = e.getPointerId(e.getActionIndex());
             if (haptics) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
             invalidate();
             return true;
         }
         if ((action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) && lockFinger < 0
-                && showsControls() && lockShown && button(LOCK).hit(e.getX(e.getActionIndex()), e.getY(e.getActionIndex()))) {
+                && showsControls() && lockShown && shown("lock") && button(LOCK).hit(e.getX(e.getActionIndex()), e.getY(e.getActionIndex()))) {
             lockFinger = e.getPointerId(e.getActionIndex());
             if (haptics) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
             invalidate();
@@ -1209,6 +1308,40 @@ final class TouchControlsView extends View {
         }
         update(combined);
         return true;
+    }
+
+    /** How long a finger rests on the switched-off gear's place to open the menu. */
+    private static final long HIDDEN_GEAR_MS = 1000;
+    private int hiddenGearFinger = -1;
+    private float hiddenGearX, hiddenGearY;
+    private final Runnable hiddenGear = () -> {
+        hiddenGearFinger = -1;
+        if (haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        if (listener != null) listener.onMenu();
+    };
+
+    /**
+     * The gear can be switched off, and never locks the player out: Android's Back opens the menu (GameActivity), and so
+     * does a finger that rests where the gear was. That finger does whatever it does on empty screen meanwhile.
+     */
+    private void watchHiddenGear(MotionEvent e, int action) {
+        if (shown("menu")) return;
+        if ((action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) && hiddenGearFinger < 0) {
+            final int i = e.getActionIndex();
+            if (!button(MENU).hit(e.getX(i), e.getY(i))) return;
+            hiddenGearFinger = e.getPointerId(i);
+            hiddenGearX = e.getX(i);
+            hiddenGearY = e.getY(i);
+            postDelayed(hiddenGear, HIDDEN_GEAR_MS);
+        } else if (hiddenGearFinger >= 0) {
+            final int i = e.findPointerIndex(hiddenGearFinger);
+            final boolean lifted = (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP)
+                    && e.getPointerId(e.getActionIndex()) == hiddenGearFinger;
+            if (i < 0 || lifted || Math.hypot(e.getX(i) - hiddenGearX, e.getY(i) - hiddenGearY) > touchSlop) {
+                hiddenGearFinger = -1;
+                removeCallbacks(hiddenGear);
+            }
+        }
     }
 
     private void sendPointer(float x, float y, boolean held) {
@@ -1285,7 +1418,7 @@ final class TouchControlsView extends View {
 
     /** The empty left side under the shoulder buttons, where a thumb grabs the left stick. */
     private boolean inLeftStickZone(float x, float y) {
-        return !fixedStick && showsControls() && leftStick.finger < 0 && x < getWidth() * 0.4f && y > getHeight() * 0.22f;
+        return !fixedStick && shown("lstick") && showsControls() && leftStick.finger < 0 && x < getWidth() * 0.4f && y > getHeight() * 0.22f;
     }
 
     /** The empty right side, where a drag turns the camera (the right stick when not held). */
@@ -1363,7 +1496,7 @@ final class TouchControlsView extends View {
     }
 
     private boolean onStick(Stick stick, float x, float y) {
-        if (!showsControls() || stick.finger >= 0) return false;
+        if (!showsControls() || stick.finger >= 0 || !shown(stick == leftStick ? "lstick" : "rstick")) return false;
         final float dx = x - stick.x, dy = y - stick.y, reach = stick.r * 1.35f;
         return dx * dx + dy * dy <= reach * reach;
     }
@@ -1388,6 +1521,7 @@ final class TouchControlsView extends View {
         stick.valueY = ny;
         sendSticks();
         invalidate();
+        if (stick == leftStick && nx != 0f) hintNames();
     }
 
     private void sendSticks() {
@@ -1401,7 +1535,7 @@ final class TouchControlsView extends View {
     }
 
     private boolean onPad(float x, float y) {
-        if (!showsControls()) return false;
+        if (!showsControls() || !shown("pad")) return false;
         final float dx = x - padX, dy = y - padY, reach = padR * 1.2f;
         return dx * dx + dy * dy <= reach * reach;
     }
@@ -1411,8 +1545,8 @@ final class TouchControlsView extends View {
         if (!showsControls()) return 0;
         int bits = 0;
         for (Button b : buttons) {
-            if (b.bit != MENU && b.bit != HOME && b.bit != ZOOM && b.bit != LOCK && b.bit != REC && b.hit(x, y)
-                    && (!isRoster(b.bit) || rosterShown(b.bit))) {
+            if (b.bit != MENU && b.bit != HOME && b.bit != ZOOM && b.bit != LOCK && b.bit != REC && shown(b.key)
+                    && b.hit(x, y) && (!isRoster(b.bit) || rosterShown(b.bit))) {
                 bits |= b.bit;
             }
         }
@@ -1479,22 +1613,24 @@ final class TouchControlsView extends View {
             // Only the gear, kept readable: the way back to the menu (and the REC badge while recording).
             drawOpacity = Math.max(opacity, 0.47f);
             icons.setOpacity(drawOpacity);
-            drawButton(canvas, button(MENU));
-            if (recordMs >= 0) drawRec(canvas);
+            if (shown("menu")) drawButton(canvas, button(MENU));
+            if (recordMs >= 0 && shown("rec")) drawRec(canvas);
             return;
         }
         if (editing) drawEditBackdrop(canvas);
         // 0% hides the controls but they still work; the editor shows them faintly so they can be placed.
         drawOpacity = editing ? Math.max(opacity, 0.35f) : opacity;
         icons.setOpacity(drawOpacity);
-        drawStick(canvas, leftStick, "lstick_base", "lstick_knob");
-        if (rightStickShown()) drawStick(canvas, rightStick, "rstick_base", "rstick_knob");
-        drawPad(canvas);
+        final float clear = drawOpacity;
+        if (dim("lstick", clear)) drawStick(canvas, leftStick, "lstick_base", "lstick_knob");
+        if (rightStickShown() && dim("rstick", clear)) drawStick(canvas, rightStick, "rstick_base", "rstick_knob");
+        if (dim("pad", clear)) drawPad(canvas);
         // No HOME: Utage's Wii HOME Menu is a module this port cannot run (the runtime drops HOME too).
         for (Button b : buttons) {
             if (b.bit == HOME || b.bit == REC || (b.bit == LOCK && !lockShown)) continue;
             if (isRoster(b.bit) && !rosterShown(b.bit)) continue;
-            if (b.bit == MENU && drawOpacity < MENU_MIN_OPACITY) {
+            if (!dim(b.key, clear)) continue;
+            if (b.bit == MENU && !off.contains("menu") && drawOpacity < MENU_MIN_OPACITY) {
                 // Under 25% the gear stays at 25%: the way to the menu (the phone's Back works as well).
                 final float was = drawOpacity;
                 drawOpacity = MENU_MIN_OPACITY;
@@ -1506,9 +1642,23 @@ final class TouchControlsView extends View {
             }
             drawButton(canvas, b);
         }
+        if (!editing && opacity >= 0.1f && (names || android.os.SystemClock.uptimeMillis() < namesUntil)) {
+            for (Button b : buttons) {  // after all of them: a neighbour never covers a name
+                if (b.bit == HOME || b.bit == REC || (b.bit == LOCK && !lockShown) || (isRoster(b.bit) && !rosterShown(b.bit))) continue;
+                drawName(canvas, b);
+            }
+        }
         // The REC badge in the editor too, so it can be placed before a recording.
-        if (recordMs >= 0 || editing) drawRec(canvas);
+        if (editing || recordMs >= 0 && shown("rec")) drawRec(canvas);
         if (editing) drawEditMarks(canvas);
+    }
+
+    /** Sets how clear the control `key` is drawn; a switched-off one is a ghost. False: not at all. */
+    private boolean dim(String key, float clear) {
+        if (!shown(key)) return false;
+        drawOpacity = off.contains(key) ? 0.4f * clear : clear;
+        icons.setOpacity(drawOpacity);
+        return true;
     }
 
     /**
@@ -1676,6 +1826,17 @@ final class TouchControlsView extends View {
             final float[] b = bounds(key);
             canvas.drawCircle(b[0], b[1], b[2] * 1.12f, stroke);
         }
+        // Switched off: a red stroke through the ghost.
+        stroke.setPathEffect(null);
+        stroke.setStrokeWidth(3f * density);
+        stroke.setColor(0xFFE5484D);
+        for (String key : off) {
+            if (bitOf(key) == 0 && !key.equals("lstick") && !key.equals("rstick") && !key.equals("pad")
+                    || (key.equals("rstick") && !rightStickShown()) || (key.equals("lock") && !lockShown)) continue;
+            final float[] b = bounds(key);
+            final float d = 0.71f * Math.min(b[2], button(L).r * 1.6f);
+            canvas.drawLine(b[0] - d, b[1] + d, b[0] + d, b[1] - d, stroke);
+        }
         stroke.setPathEffect(null);
         stroke.setColor(Color.argb(200, 255, 214, 102));
         stroke.setStrokeWidth(1.5f * density);
@@ -1687,7 +1848,7 @@ final class TouchControlsView extends View {
         stroke.setStrokeWidth(2.5f * density);
         canvas.drawCircle(b[0], b[1], b[2] * 1.12f, stroke);
         // Its name and size in a tag above it (below it when it sits at the top).
-        final String tag = nameOf(selected) + "  " + Math.round(scaleOf(selected) * 100) + "%";
+        final String tag = nameOf(selected) + "  " + (off.contains(selected) ? Tr.t("Off") : Math.round(scaleOf(selected) * 100) + "%");
         text.setTextSize(12f * density);
         final float tw = text.measureText(tag) + 16f * density, th = 22f * density;
         float ty = b[1] - b[2] * 1.12f - 8f * density - th;

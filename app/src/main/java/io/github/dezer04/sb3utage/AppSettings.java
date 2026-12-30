@@ -65,6 +65,14 @@ final class AppSettings {
     static final int XC_HP_P2 = 0, XC_KOBAN = 1, XC_COMBO = 2, XC_KOKUDAKA = 3, XC_KILLS = 4, XC_BOOST_NEVER_ENDS = 5,
             XC_GAUGE_KEPT = 6, XC_DRIVE_STOCKS = 7, XC_ATTACK = 8, XC_DEFENSE = 9, XC_HIGH_JUMP = 10, XC_BIG = 11,
             XC_FAST_DASH = 12, XC_HATENA = 13, XC_LOTTERY = 14, XC_MAX_LEVELS = 15, XC_MAX_WEAPONS = 16;
+    /** For the log's device.txt: the extra cheats that are on, by their keys ("kokudaka=4" is MAX; max_levels counts its uses). */
+    String extraCheatsLine() {
+        final StringBuilder on = new StringBuilder();
+        for (int i = 0; i < EXTRA_CHEAT_KEYS.length; ++i) {
+            if (extraCheat(i) != 0) on.append(on.length() > 0 ? ", " : "").append(EXTRA_CHEAT_KEYS[i].replaceFirst("^cheat_", "")).append('=').append(extraCheat(i));
+        }
+        return "extra cheats: " + (on.length() == 0 ? "none" : on);
+    }
     int extraCheat(int i) { return BuildConfig.CHEATS ? prefs.getInt(EXTRA_CHEAT_KEYS[i], 0) : 0; }
     void setExtraCheat(int i, int value) { prefs.edit().putInt(EXTRA_CHEAT_KEYS[i], value).commit(); }
     int[] extraCheats() {
@@ -103,11 +111,12 @@ final class AppSettings {
     /** Every setting a preset may change; what they were before is kept for Undo. */
     static final String[] LOW_END_KEYS = {"display_lines", "resolution_scale", "texture_filter", "fsr_on",
         "upscaler", "frameskip", "dynamic_resolution", "hd_textures", "show_fps", "overlay_items", "frame_graph",
-        "fps_lock_30", "fps_limit", "reduce_effects", "disable_fog", "gx_thread", "texture_scale", "real_widescreen"};
+        "fps_lock_30", "fps_limit", "reduce_effects", "disable_fog", "gx_thread", "texture_scale", "real_widescreen",
+        "camera_distance"};
     /** Preset keys the player may still change while it is on. */
     private static final java.util.Set<String> LOW_END_FREE = new java.util.HashSet<>(java.util.Arrays.asList(
             "resolution_scale", "fsr_on", "upscaler", "show_fps", "overlay_items", "frame_graph", "fps_lock_30", "fps_limit",
-            "texture_scale", "real_widescreen"));
+            "texture_scale", "real_widescreen", "camera_distance"));
 
     boolean lowEndApplied() { return prefs.contains("low_end_backup"); }
     /** Every preference as stored, for comparing with a preset (SettingsMenu.shownPreset). */
@@ -329,6 +338,9 @@ final class AppSettings {
     int renderFrameskip() { return Math.max(0, Math.min(4, prefs.getInt("render_frameskip", 0))); }
     void setRenderFrameskip(int skip) { prefs.edit().putInt("render_frameskip", skip).commit(); }
     void setCutscene60(boolean on) { prefs.edit().putBoolean("cutscene_60", on).commit(); }
+    /** 60 FPS with 2 Players (CoopSettings.TWO_PLAYER_60): 2-player battles drawn at up to 60 fps, off by default. */
+    boolean twoPlayer60() { return prefs.getBoolean("two_player_60", false); }
+    void setTwoPlayer60(boolean on) { prefs.edit().putBoolean("two_player_60", on).commit(); }
     /** Talk Box with 2 Players: the battle HUD's talk box left out of 2-player battles (the default). */
     boolean hideTalk2p() { return prefs.getBoolean("hide_talk_2p", true); }
     void setHideTalk2p(boolean hide) { prefs.edit().putBoolean("hide_talk_2p", hide).commit(); }
@@ -412,6 +424,10 @@ final class AppSettings {
     boolean touchControls() { return prefs.getBoolean("touch_controls", true); }
     void setTouchControls(boolean on) { prefs.edit().putBoolean("touch_controls", on).commit(); }
 
+    /** Hide with a Gamepad (TouchHide): the touch controls go while a gamepad is in use. */
+    boolean touchHide() { return prefs.getBoolean("touch_hide_with_pad", true); }
+    void setTouchHide(boolean on) { prefs.edit().putBoolean("touch_hide_with_pad", on).commit(); }
+
     float touchOpacity() { return prefs.getFloat("touch_opacity", 0.6f); }
     void setTouchOpacity(float opacity) { prefs.edit().putFloat("touch_opacity", opacity).commit(); }
 
@@ -433,8 +449,10 @@ final class AppSettings {
     }
     void setActivePatch(String id) { prefs.edit().putString("active_patch", id).commit(); }
     void setTouchPlusPad(boolean on) { prefs.edit().putBoolean("touch_plus_pad", on).commit(); }
-    /** The game's own generals carry every learned 固有奥義 into the battle and switch them (from the next start). */
-    boolean ownOugi() { return prefs.getBoolean("own_ougi", false); }
+    /** The game's own generals carry every learned 固有奥義 into the battle and switch them (from the next start). On since 1.1.0
+     *  for whoever never touched it: only the switch itself writes the key, so an off of the player's stays off. */
+    boolean ownOugi() { return prefs.getBoolean("own_ougi", true); }
+    boolean ownOugiChosen() { return prefs.contains("own_ougi"); }
     void setOwnOugi(boolean on) { prefs.edit().putBoolean("own_ougi", on).commit(); }
     /** A gamepad's D-pad switches a new character's 固有奥義 in battle instead of walking (virtual_remote.cpp). */
     boolean dpadSwitch() { return prefs.getBoolean("dpad_switch", false); }
@@ -485,12 +503,26 @@ final class AppSettings {
     /** Button Symbols (TouchControlsView.setSymbols): 0 Default, 1 PlayStation 3, 2 Xbox. */
     int touchSymbols() { return Math.max(0, Math.min(2, prefs.getInt("touch_symbols", 0))); }
     void setTouchSymbols(int symbols) { prefs.edit().putInt("touch_symbols", symbols).commit(); }
+    /** Button Names (TouchControlsView.setNames): what each touch button does, written on it. */
+    boolean touchNames() { return prefs.getBoolean("touch_names", false); }
+    void setTouchNames(boolean on) { prefs.edit().putBoolean("touch_names", on).commit(); }
+    /** How many battles have shown the names by themselves (GameActivity.applyControlSettings). */
+    int touchNameHints() { return prefs.getInt("touch_name_hints", 0); }
+    void addTouchNameHint() { prefs.edit().putInt("touch_name_hints", touchNameHints() + 1).commit(); }
     void setTouchSwapCircleCross(boolean on) { prefs.edit().putBoolean("touch_swap_circle_cross", on).commit(); }
     /** Settings > Controls > Gamepad Buttons (GamepadButtons): "a=b,b=a,...", "" = the default layout. */
     String gamepadMap() { return prefs.getString("gamepad_map", ""); }
     /** What the game gets: the player's map, else GamepadButtons.DEFAULT (the runtime's own default
      * layout puts L/R on the triggers; Basara 3 wants them on the bumpers). */
     String gamepadMapInUse() { final String map = gamepadMap(); return map.isEmpty() ? GamepadButtons.DEFAULT : map; }
+    /** A gamepad's Quick Save and Quick Load (PadQuick): "" SELECT held and R1 or L1, "off", or a button's SDL name. */
+    String quickSave() { return prefs.getString("pad_quick_save", PadQuick.COMBINATION); }
+    void setQuickSave(String button) { prefs.edit().putString("pad_quick_save", button).commit(); }
+    String quickLoad() { return prefs.getString("pad_quick_load", PadQuick.COMBINATION); }
+    void setQuickLoad(String button) { prefs.edit().putString("pad_quick_load", button).commit(); }
+    /** A real keyboard's keys (KeyboardKeys), "" the default. */
+    String keyboardKeys() { return prefs.getString("keyboard_keys", ""); }
+    void setKeyboardKeys(String keys) { prefs.edit().putString("keyboard_keys", keys).commit(); }
     void setGamepadMap(String map) { prefs.edit().putString("gamepad_map", map).commit(); }
     /** Off: a drag to the right turns the view to the right. On (default): the scene follows the finger. */
     boolean invertCamera() { return prefs.getBoolean("invert_camera", true); }
@@ -513,7 +545,7 @@ final class AppSettings {
     int screenOrientation() { return prefs.getInt("screen_orientation", ORIENTATION_LANDSCAPE); }
     void setScreenOrientation(int which) { prefs.edit().putInt("screen_orientation", which).commit(); }
 
-    /** Settings > Controls > Touch Skin: a folder in SB3Utage/TouchSkins (TouchSkins), "" for the built-in look. */
+    /** Settings > Controls > Button Skin: a folder in SB3Utage/TouchSkins (TouchSkins), "" for the built-in look. */
     String touchSkin() { return prefs.getString("touch_skin", ""); }
     void setTouchSkin(String name) { prefs.edit().putString("touch_skin", name == null ? "" : name).commit(); }
 
@@ -544,8 +576,41 @@ final class AppSettings {
     void setTouchLayout(String layout) { prefs.edit().putString("touch_layout", layout).commit(); }
     void setTouchLayoutPortrait(String layout) { prefs.edit().putString("touch_layout_portrait", layout).commit(); }
 
-    /** GX Thread: GX work on its own thread; read when the game starts. */
-    boolean gxThread() { return prefs.getBoolean("gx_thread", false); }
+    /** The layout as it can be shared with a skin (TouchSkinFile): both ways up, opacity, symbols, the stick. */
+    TouchSkinFile.Layout touchLayoutNow() {
+        final TouchSkinFile.Layout now = new TouchSkinFile.Layout();
+        now.landscape = touchLayout();
+        now.portrait = touchLayoutPortrait();
+        now.opacity = Math.round(100 * touchOpacity());
+        now.symbols = touchSymbols();
+        now.fixedStick = fixedStick();
+        return now;
+    }
+
+    /** The layout from before a shared one was put in use, or null: Controls > Previous Layout. */
+    TouchSkinFile.Layout touchLayoutBackup() {
+        final TouchSkinFile.Info kept = TouchSkinFile.read(prefs.getString("touch_layout_backup", "").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return kept == null ? null : kept.layout;
+    }
+
+    /** Puts `layout` in use and keeps the one there was, which the same call brings back. */
+    void swapTouchLayout(TouchSkinFile.Layout layout) {
+        final TouchSkinFile.Info kept = new TouchSkinFile.Info();
+        kept.layout = touchLayoutNow();
+        prefs.edit().putString("touch_layout_backup", TouchSkinFile.write(kept))
+                .putString("touch_layout", TouchLayout.parse(layout.landscape).text())
+                .putString("touch_layout_portrait", TouchLayout.parse(layout.portrait).text())
+                .putFloat("touch_opacity", Math.max(0, Math.min(100, layout.opacity)) / 100f)
+                .putInt("touch_symbols", Math.max(0, Math.min(2, layout.symbols)))
+                .putBoolean("touch_fixed_stick", layout.fixedStick)
+                .commit();
+    }
+
+    /**
+     * GX Thread: GX work on its own thread; read when the game starts. Nothing stored (a preset undone that found nothing,
+     * the settings cleared) is the device profile's own pick: off is only what the player turned off.
+     */
+    boolean gxThread() { return prefs.getBoolean("gx_thread", DeviceProfile.GX_THREAD); }
     /**
      * What the game starts with: Ultra Low under the 30 FPS Lock always runs GX Thread (Redmi bench: the
      * Lock alone saved 23% of the game thread's work a step, with GX Thread 36%, and steadier frames).

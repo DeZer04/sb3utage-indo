@@ -10,6 +10,9 @@ namespace aurora::webgpu::fsr {
 enum Mode : int { ModeOff = 0, ModeLite = 1, ModeFull = 2 };
 void set_mode(int mode) noexcept;
 int mode() noexcept;
+// Light in place of the heavier ones, SGSR too, for as long as it is on; drawn_mode is what comes of both.
+void set_light(bool light) noexcept;
+int drawn_mode() noexcept;
 // Full mode upscales `source` (bound with the copy bind group layout) into an internal texture the
 // size of `viewport`; light mode only latches `source`. Returns false when FSR is off or the image
 // is not being enlarged; then the caller draws with the plain copy pipeline as before.

@@ -47,6 +47,7 @@ struct GuestFiber {
     ThreadState state = ThreadState::READY;
     bool isSchedulerFiber = false;      // True for the main scheduler fiber
     bool terminated = false;            // Thread has exited
+    bool keepStack = false;             // Its host stack is never freed (KeepCurrentStack)
 };
 
 class GuestFiberManager {
@@ -70,6 +71,10 @@ public:
     // This marks the fiber as runnable
     static void ResumeGuestThread(uint32_t guestThreadAddr);
     
+    // Guest code is about to run on a CPU context that lives on the current host stack (a NAND callback's
+    // scratch copy). A guest thread it starts keeps that pointer, so this stack is never freed.
+    static void KeepCurrentStack();
+
     // Suspend a guest thread (called from OSSuspendThread HLE)
     static void SuspendGuestThread(uint32_t guestThreadAddr);
     
@@ -128,6 +133,7 @@ private:
     static thread_local CpuContext* s_cpuContext;
 
     static void PurgePendingFibers();
+    static void DestroyFiber(void* fiber);
 };
 
 // Global pending retrace count. GuestFiberManager::ProcessTimerEvents drains

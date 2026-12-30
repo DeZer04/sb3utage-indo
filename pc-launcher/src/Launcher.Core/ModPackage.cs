@@ -15,8 +15,25 @@ public sealed class ModPackage : IDisposable
 {
     public const string Game = "S3HJ08";
     public const int FormatVersion = 5;  // 2 (spec draft 3): `from` copies and `characters`; 3: `former_ids`; 4: `patch` in a skin; 5: `copy`
-    /// <summary>The project's own extra characters: a released launcher takes a mod of these ids from the Mod Library only (ModStore.Install), signed (ModSign).</summary>
-    public static readonly string[] Reserved = { "azai", "hanbei", "katsuie", "ashikaga" };
+    /// <summary>Of Reserved, those that 1.0.9 knows already: a folder of one of these in Mods was put there by hand (ModStore.ByHand).</summary>
+    public static readonly string[] Reserved109 = { "azai", "hanbei", "katsuie", "ashikaga" };
+    /// <summary>
+    /// The ids of the project's own extra characters, also of those still to come: a released launcher takes a mod of these ids
+    /// from the Mod Library only (ModStore.TakesFile), signed (ModSign). One that isn't in the list is ours by its signature all
+    /// the same (ModSign.Marked), so a new character needs no new launcher. The same list as in the app's ModPackage.java.
+    /// </summary>
+    public static readonly string[] Reserved =
+    {
+        "azai", "hanbei", "katsuie", "ashikaga",
+        // Basara 4 Sumeragi
+        "sakon", "matabei", "shikanosuke", "naotora", "maria", "mitsuhide", "rikyu", "hideyoshi",
+        // Basara 2 Heroes
+        "nohime", "ranmaru", "itsuki", "zabi", "yoshimoto", "musashi", "kennyo",
+        // Sanada Yukimura-den
+        "masayuki", "nobuyuki", "benmaru", "bontenmaru", "yd-yukimura", "yd-masamune", "ydyuki", "ydmasa",
+    };
+    /// <summary>The game's version (ModStore sets it), for a package that isn't understood because it is for a later one; empty: not known.</summary>
+    public static string App { get; set; } = "";
     /// <summary>The languages a file entry may bring its own ops for (`lang`); which one plays: ModLayer.Language.</summary>
     public static readonly string[] Languages = { "id", "en", "ja" };
     private static readonly Regex IdPattern = new("^[a-z0-9_-]{1,40}$", RegexOptions.CultureInvariant);
@@ -80,6 +97,10 @@ public sealed class ModPackage : IDisposable
         public string? Element;
         /// <summary>Its own level-1 HP, attack and defense (roster.toml stats), null = the base's.</summary>
         public double[]? Stats;
+        /// <summary>What the package asks for and only a later version has, null = nothing: its page (here "mod") and its element (here the base's).</summary>
+        public string? LaterGroup, LaterElement;
+        /// <summary>Its move file has words this version's game doesn't know (Look): it plays, but not as it is meant.</summary>
+        public bool LaterWords;
     }
 
     public sealed class Manifest
@@ -97,12 +118,20 @@ public sealed class ModPackage : IDisposable
         public readonly Dictionary<string, string> MadeFor = new();
         public readonly List<Target> Files = new();
         public readonly List<ExtraCharacter> Characters = new();
+        /// <summary>A character's move file is of a format this version's game doesn't take (Look): the mod stays off (ModLayer.Weigh).</summary>
+        public bool LaterMoves;
 
         /// <summary>The id the resource names of its characters are made from: the oldest one, so they never change (modpkg.names_id).</summary>
         public string NamesId => FormerIds.Count == 0 ? Id : FormerIds[0];
 
         /// <summary>Whether it calls itself one of Reserved, now or before: whoever takes such an id also gets that character's progress and skins.</summary>
         public bool IsReserved => FormerIds.Append(Id).Intersect(Reserved).Any();
+
+        /// <summary>The same of the ids 1.0.9 knows already.</summary>
+        public bool IsReserved109 => FormerIds.Append(Id).Intersect(Reserved109).Any();
+
+        /// <summary>Whether a character of it plays without a page or an element that only a later version has.</summary>
+        public bool AsksForLater => Characters.Any(c => c.LaterGroup != null || c.LaterElement != null);
 
         /// <summary>Whether the two are one mod with an old and a new id: they are never on together.</summary>
         public bool SameAs(Manifest other) => FormerIds.Append(Id).Intersect(other.FormerIds.Append(other.Id)).Any();
@@ -122,7 +151,7 @@ public sealed class ModPackage : IDisposable
         /// <summary>All of this but its files, the mods in `names` (old -> new) under their new ids.</summary>
         private Manifest Without(IReadOnlyDictionary<string, string> names)
         {
-            var m = new Manifest { Id = Id, Name = Name, Version = Version, Author = Author, Description = Description, License = License, AppMin = AppMin, BasesAny = BasesAny };
+            var m = new Manifest { Id = Id, Name = Name, Version = Version, Author = Author, Description = Description, License = License, AppMin = AppMin, BasesAny = BasesAny, LaterMoves = LaterMoves };
             m.TexturesBase.AddRange(TexturesBase);
             m.Tested.AddRange(Tested);
             m.Requires.AddRange(Requires.Select(r => names.TryGetValue(r, out var now) ? now : r));
@@ -376,7 +405,31 @@ public sealed class ModPackage : IDisposable
 
     private static PatchException Damaged(string what) => new(Tr.T("The mod package is damaged.") + " (mod.json: " + what + ")");
 
+    /// <summary>The manifest in `json`; throws (in the player's language) when it can't be used. One that is for a later version is said to be.</summary>
     public static Manifest Parse(string json)
+    {
+        try
+        {
+            return ReadManifest(json);
+        }
+        catch (PatchException)
+        {
+            var min = "";
+            try
+            {
+                using var document = JsonDocument.Parse(json.TrimStart('\uFEFF'), new JsonDocumentOptions { MaxDepth = 64 });
+                if (document.RootElement.ValueKind == JsonValueKind.Object && String(document.RootElement, "format") == "sb3umod") min = String(document.RootElement, "app_min") ?? "";
+            }
+            catch (JsonException)
+            {
+                // no JSON: damaged
+            }
+            if (min.Length > 0 && App.Length > 0 && CompareVersions(App, min) < 0) throw new PatchException(Tr.F("Needs SB3Utage %s or newer.", min));
+            throw;
+        }
+    }
+
+    private static Manifest ReadManifest(string json)
     {
         JsonDocument document;
         try
@@ -516,10 +569,12 @@ public sealed class ModPackage : IDisposable
             c.NameJa = String(names, "ja") ?? "";
         }
         if (c.NameEn.Trim().Length == 0) throw Damaged("character name " + c.Id);
-        c.Unlock = String(o, "unlock") ?? c.Unlock;
-        if (c.Unlock is not ("always" or "with_base")) throw Damaged("character unlock " + c.Id);
-        c.Group = String(o, "group") ?? c.Group;
-        if (ModLayer.RosterGroups.All(g => g.Id != c.Group)) throw Damaged("character group " + c.Id);
+        c.Unlock = String(o, "unlock") == "with_base" ? "with_base" : "always";  // (a later version's rule: open from the start, as the game takes it)
+        if (String(o, "group") is { } group)
+        {
+            if (ModLayer.RosterGroups.Any(g => g.Id == group)) c.Group = group;
+            else c.LaterGroup = group;
+        }
         if (o.TryGetProperty("own_names", out var own))
         {
             if (own.ValueKind is not (JsonValueKind.True or JsonValueKind.False or JsonValueKind.Null)) throw Damaged("character own_names " + c.Id);
@@ -539,8 +594,8 @@ public sealed class ModPackage : IDisposable
         }
         if (o.TryGetProperty("element", out _))
         {
-            c.Element = String(o, "element");
-            if (!ModLayer.RosterElements.Contains(c.Element)) throw Damaged("character element " + c.Id);
+            c.Element = String(o, "element") ?? throw Damaged("character element " + c.Id);
+            if (!ModLayer.RosterElements.Contains(c.Element)) (c.LaterElement, c.Element) = (c.Element, null);
         }
         if (o.TryGetProperty("stats", out var stats))
         {
@@ -550,6 +605,41 @@ public sealed class ModPackage : IDisposable
             c.Stats = new[] { hp, attack, defense };
         }
         return c;
+    }
+
+    /// <summary>
+    /// Looks into the move files of the characters in the package at `file` for what this version's game doesn't know:
+    /// LaterMoves, LaterWords. Returns the words, for the log ("kojiro: phase/drag"). `words` null: only the format counts.
+    /// </summary>
+    public static List<string> Look(Manifest m, string file, MoveWords? words)
+    {
+        var found = new List<string>();
+        if (m.Characters.Count == 0) return found;
+        using var zip = ZipFile.OpenRead(file);
+        foreach (var c in m.Characters)
+        {
+            var path = CharacterDir(m.Id, c.Id) + "/moveset.toml";
+            var payload = m.Files.FirstOrDefault(t => t.Path == path && !t.Arc && t.Ops.Count > 0)?.Ops[0].Payload;
+            if (payload == null || zip.GetEntry(payload) is not { } entry) continue;
+            string toml;
+            using (var input = entry.Open()) toml = Encoding.UTF8.GetString(ReadAll(input, 8 << 20));
+            if (MoveWords.Format(toml) > MoveWords.HighestFormat) m.LaterMoves = true;
+            var unknown = words?.Unknown(toml) ?? new List<string>();
+            if (unknown.Count == 0) continue;
+            c.LaterWords = true;
+            found.Add(c.Id + ": " + string.Join(", ", unknown));
+        }
+        return found;
+    }
+
+    /// <summary>What the player is told about a character that asks for something only a later version has; it plays without it.</summary>
+    public static List<string> Later(Manifest m)
+    {
+        var lines = new List<string>();
+        if (m.Characters.Any(c => c.LaterGroup != null)) lines.Add(Tr.T("Its page on the select screen needs a newer SB3Utage. For now it is on the page Mods."));
+        if (m.Characters.Any(c => c.LaterElement != null)) lines.Add(Tr.T("Its element needs a newer SB3Utage."));
+        if (m.Characters.Any(c => c.LaterWords)) lines.Add(Tr.T("Some of its moves need a newer SB3Utage."));
+        return lines;
     }
 
     /// <summary>The ops written in `o` for `target`: its "members" (kind "arc"), or `o` itself as the one op of a whole file.</summary>

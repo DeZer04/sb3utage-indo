@@ -643,7 +643,7 @@ internal sealed class ModsPage : Panel
         foreach (var (file, mf) in data.Local)
         {
             var have = installed.GetValueOrDefault(mf.Id);
-            if (!setup.Mods.TakesFile(mf)) continue;  // no row that can only end in an error
+            if (!setup.Mods.TakesFile(mf, file)) continue;  // no row that can only end in an error
             if (have != null && ModPackage.CompareVersions(mf.Version, have.Version) <= 0) continue;
             if (offered.TryGetValue(mf.Id, out var known) && ModPackage.CompareVersions(mf.Version, known) <= 0) continue;
             offered[mf.Id] = mf.Version;
@@ -918,7 +918,7 @@ internal sealed class ModsPage : Panel
     {
         if (row.Mod == null || host.GameInTheWay()) return;
         var mod = row.Mod;
-        if (!Ui.Confirm(FindForm(), Tr.T("Remove ") + mod.Name + "?", mod.Manifest.IsReserved
+        if (!Ui.Confirm(FindForm(), Tr.T("Remove ") + mod.Name + "?", setup.Mods.IsOurs(mod)
                     ? Tr.T("Its files are deleted from this PC. You can download it again from the Mod Library.")
                     : Tr.F("Its files are deleted from %s. You can install it again later.", setup.Mods.Home),
                 Tr.T("Remove"), danger: true))

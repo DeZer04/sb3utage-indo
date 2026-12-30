@@ -48,6 +48,8 @@ final class CoopView {
         /** The Library, at the mod `id` ("" its list): the game ends there. */
         void library(String id);
         void browse();
+        /** The last room once more (Info.again). */
+        void again();
         void joinCode(String code);
         void joinRoom(String id);
         void joinAddress(String address);
@@ -60,9 +62,12 @@ final class CoopView {
         void share(String code);
         /** The clipboard's text, "" without one. */
         String clipboard();
-        void crossPlay(boolean on);
+        /** Co-op Settings: what player 1 decides for both, the name, playing with a PC (CoopSettings). */
+        void settings();
         void help();
         void close();
+        /** What a line of the check offers (CoopCheck). */
+        void fix(CoopRules.Trouble what);
         /** Something was tapped: draw the page again now, not with the next look at the lobby. */
         void changed();
     }
@@ -78,6 +83,9 @@ final class CoopView {
         int serverMs = -1;         // the relay's round trip; -1 being asked, -2 no answer
         boolean crossPlay;
         String nick = "";          // this player's name in internet rooms
+        CoopRules.Phone phone = new CoopRules.Phone();  // what could make co-op stutter here
+        String again = "";         // the button to the last room ("Join Budi Again"), "" none
+        String seeking = "";       // on this Wi-Fi: this player's room is joined as soon as it shows up
         String following = "";     // player 1's patch and mods are on for this session: the sentence about it
 
         int modCount() {
@@ -89,8 +97,6 @@ final class CoopView {
     static final int CODE_LENGTH = 6;
     /** The relay's letters: no 0/O and no 1/I/L (tools/netplay-relay codeAlphabet). */
     private static final Pattern CODE = Pattern.compile("(?<![A-Za-z0-9])[A-HJKMNP-Z2-9]{6}(?![A-Za-z0-9])");
-    /** Input delay choices under Advanced: 0 is Auto (from the measured round trip). */
-    private static final int[] DELAYS = {0, 2, 3, 4, 5, 6, 8};
 
     private final Context context;
     private final Actions actions;
@@ -106,8 +112,7 @@ final class CoopView {
     boolean internet;        // the tab
     boolean typingCode;      // the page to join over the internet: a code, or a room from the list
     private boolean opening;  // the page to open a room over the internet: private or public
-    int delay = 0;
-    private boolean details, advanced, byAddress;
+    private boolean details, byAddress;
     private Info info = new Info();
     private CoopRooms.Snapshot rooms = new CoopRooms.Snapshot();
 
@@ -148,10 +153,7 @@ final class CoopView {
     View footer() { return footer; }
 
     /** The previews: everything that folds, open. */
-    void openAll(boolean second) {
-        details = byAddress = !second;
-        advanced = second;
-    }
+    void openAll() { details = byAddress = true; }
 
     /** The public rooms as last heard, for the page that lists them. */
     void rooms(CoopRooms.Snapshot now) { rooms = now; }
@@ -161,8 +163,8 @@ final class CoopView {
 
     /** Back: one page back. False on the first page (the window closes). */
     boolean back(JSONObject lobby) {
-        if ((typingCode || advanced || opening) && "off".equals(lobby.optString("phase", "off"))) {
-            typingCode = advanced = opening = false;
+        if ((typingCode || opening) && "off".equals(lobby.optString("phase", "off"))) {
+            typingCode = opening = false;
             return true;
         }
         if ("off".equals(lobby.optString("phase", "off"))) return false;
@@ -188,7 +190,6 @@ final class CoopView {
             default:
                 if (typingCode) typing();
                 else if (opening) opening();
-                else if (advanced) advanced();
                 else first();
         }
         if (serverText != null) {
@@ -209,7 +210,7 @@ final class CoopView {
     /** Where is the other player, and who hosts. */
     private void first() {
         final boolean online = info.relayKnown;
-        page("first:" + internet + ":" + online + ":" + info.relayTooNew + ":" + details + ":" + (info.serverMs == -2) + ":" + info.connection + info.nick + setupShape(), () -> {
+        page("first:" + internet + ":" + online + ":" + info.relayTooNew + ":" + details + ":" + (info.serverMs == -2) + ":" + info.connection + info.nick + info.again + setupShape(), () -> {
             final LinearLayout tabs = row();
             tabs.setBackground(Ui.box(context, Ui.RAISED, Ui.BORDER, Ui.RADIUS_PILL));
             tabs.setPadding(dp(3), dp(3), dp(3), dp(3));
@@ -230,6 +231,11 @@ final class CoopView {
                         Ui.WARNING), Ui.matchWidth(dp(6)));
             }
 
+            if (!info.again.isEmpty() && !wide) {
+                final LinearLayout.LayoutParams at = Ui.matchWidth(dp(8));
+                at.height = dp(46);
+                content.addView(primary(info.again, actions::again), at);
+            }
             final View host = card(R.drawable.ic_coop_host, Tr.t("Host a Room"), Tr.t("Player 1"),
                     Tr.t("Your save is played, and the progress is kept in it."), blocked ? null : () -> {
                         if (internet) opening = true;
@@ -242,11 +248,25 @@ final class CoopView {
                     });
             content.addView(pair(host, join), Ui.matchWidth(dp(8)));
 
-            setupCard(false);
-            if (internet && !blocked) content.addView(nameRow(), Ui.matchWidth(dp(8)));
-            buttons(plain(Tr.t("Close"), actions::close), plain(Tr.t("Advanced"), () -> advanced = true),
-                    plain(Tr.t("How to Play"), actions::help));
+            if ((internet && !blocked || !info.again.isEmpty()) && wide && !details) {
+                // Beside each other: under each other the second was below the edge of a phone held sideways. The name is
+                // in Co-op Settings too.
+                content.addView(pair(setupBox(false), info.again.isEmpty() ? nameRow() : primary(info.again, actions::again)), Ui.matchWidth(dp(8)));
+            } else {
+                setupCard(false);
+                if (internet && !blocked) content.addView(nameRow(), Ui.matchWidth(dp(8)));
+            }
+            buttons(plain(Tr.t("Close"), actions::close), plain(wide ? Tr.t("Co-op Settings") : Tr.t("Settings"), actions::settings),
+                    howToPlay());
         });
+    }
+
+    private View howToPlay() {
+        final boolean small = !wide && CoopStart.largeLetters(context);
+        final TextView button = plain(small ? "?" : Tr.t("How to Play"), actions::help);
+        if (small) button.setMinWidth(dp(44));
+        button.setContentDescription(Tr.t("How to Play"));
+        return button;
     }
 
     /** The name other players see in internet rooms (strangers too, in a public one). */
@@ -335,7 +355,10 @@ final class CoopView {
         final int more = rooms.total - rooms.rooms.size();
         if (more > 0) roomList.addView(line(Tr.t("{n} more rooms").replace("{n}", String.valueOf(more)), 12, Ui.MUTED));
         if (rooms.others > 0) {
-            roomList.addView(line(Tr.t("{n} rooms run another app version.").replace("{n}", String.valueOf(rooms.others)), 12, Ui.MUTED));
+            // A PC's room counts as another version as long as "Play with a PC" is off here.
+            roomList.addView(line((info.crossPlay ? Tr.t("{n} rooms run another app version.")
+                    : Tr.t("{n} rooms run another app version, or were made on a PC.")).replace("{n}", String.valueOf(rooms.others)),
+                    12, Ui.MUTED));
         }
         if (at >= 0 && at < roomList.getChildCount()) roomList.getChildAt(at).requestFocus();
     }
@@ -426,7 +449,8 @@ final class CoopView {
         final boolean turnedAway = !refusedName.isEmpty() && refused != null && !refused.optString("field").isEmpty();
         final String message = lobby.optString("message");
         final String addresses = addresses(lobby.optJSONArray("addresses"));
-        page("host:" + online + listed + ":" + room + ":" + who + ":" + refusedName + ":" + (turnedAway ? refused.toString() : "")
+        final java.util.List<CoopCheck.Line> check = CoopCheck.lines(info.phone, true);
+        page("host:" + checkShape(check) + online + listed + ":" + room + ":" + who + ":" + refusedName + ":" + (turnedAway ? refused.toString() : "")
                 + ":" + message + ":" + addresses + ":" + details + setupShape(), () -> {
             if (online && room.isEmpty()) {
                 busy(Tr.t("Making a room…"), Tr.t("The co-op server is preparing your code."));
@@ -471,7 +495,9 @@ final class CoopView {
             final LinearLayout second = player(2, lobby, false);
             if (who != null) second.addView(Ui.chip(context, Tr.t("Remove Player"), false, true, v -> actions.remove(who)));
             right.addView(second, Ui.matchWidth(dp(6)));
+            if (check.isEmpty() && who != null) right.addView(CoopCheck.box(context, info.phone, check, this::fix), Ui.matchWidth(dp(6)));
             content.addView(pair(left, right), Ui.matchWidth(dp(8)));
+            if (!check.isEmpty()) content.addView(CoopCheck.box(context, info.phone, check, this::fix), Ui.matchWidth(dp(8)));
 
             if (turnedAway) {
                 content.addView(notice(Tr.t("{name} can't join: {reason}").replace("{name}", refusedName)
@@ -490,7 +516,13 @@ final class CoopView {
             setupCard(turnedAway);
             final TextView start = primary(who == null ? Tr.t("Waiting for player 2…") : Tr.t("Start"), actions::start);
             enable(start, who != null);
-            buttons(plain(Tr.t("Close Room"), actions::leave), null, start);
+            final TextView settings = plain(Tr.t("Co-op Settings"), actions::settings);
+            if (!wide) {  // three buttons don't fit beside each other there
+                final LinearLayout.LayoutParams at = Ui.matchWidth(dp(8));
+                at.height = dp(44);
+                content.addView(settings, at);
+            }
+            buttons(plain(Tr.t("Close Room"), actions::leave), wide ? settings : null, start);
         });
     }
 
@@ -500,7 +532,7 @@ final class CoopView {
         final int count = rooms != null ? rooms.length() : 0;
         final boolean longer = lobby.optLong("browsingMs") > 8000;
         final String asking = lobby.optString("asking");
-        final StringBuilder key = new StringBuilder("browse:" + longer + ":" + asking + ":" + byAddress);
+        final StringBuilder key = new StringBuilder("browse:" + longer + ":" + asking + ":" + byAddress + info.seeking);
         for (int i = 0; i < count; ++i) {
             final JSONObject r = rooms.optJSONObject(i);
             if (r != null) key.append('|').append(r.optString("id")).append(r.optString("host")).append(r.optBoolean("full"))
@@ -508,8 +540,10 @@ final class CoopView {
         }
         page(key.toString(), () -> {
             if (count == 0) {
-                busy(asking.isEmpty() ? Tr.t("Looking for rooms…") : Tr.t("Asking {address}…").replace("{address}", asking),
-                        Tr.t("Player 1 taps Host a Room; the room then shows up here."));
+                busy(!info.seeking.isEmpty() ? Tr.t("Waiting for {name}'s room…").replace("{name}", info.seeking)
+                                : asking.isEmpty() ? Tr.t("Looking for rooms…") : Tr.t("Asking {address}…").replace("{address}", asking),
+                        info.seeking.isEmpty() ? Tr.t("Player 1 taps Host a Room; the room then shows up here.")
+                                : Tr.t("You go in automatically as soon as it is open."));
             } else {
                 content.addView(heading(Tr.t("Rooms on this Wi-Fi")));
             }
@@ -579,10 +613,12 @@ final class CoopView {
     /** Player 2 in the room: everything is done, player 1 starts. */
     private void inRoom(JSONObject lobby) {
         final JSONObject host = member(lobby, 0);
-        page("inroom:" + (host != null ? host.optString("name") : "") + info.following, () -> {
+        final java.util.List<CoopCheck.Line> check = CoopCheck.lines(info.phone, false);
+        page("inroom:" + checkShape(check) + (host != null ? host.optString("name") : "") + info.following, () -> {
             steps(2);
             content.addView(pair(player(1, lobby, false), player(2, lobby, true)), Ui.matchWidth(dp(8)));
             content.addView(notice(Tr.t("You're in. Waiting for player 1 to tap Start…"), Ui.SUCCESS), Ui.matchWidth(dp(8)));
+            content.addView(CoopCheck.box(context, info.phone, check, this::fix), Ui.matchWidth(dp(8)));
             if (!info.following.isEmpty()) content.addView(line(info.following, 12.5f, Ui.TEXT));
             content.addView(line(Tr.t("You play on the host's save. Your own save is not changed."), 12.5f, Ui.SECONDARY));
             buttons(plain(Tr.t("Leave"), actions::leave), null, null);
@@ -710,6 +746,17 @@ final class CoopView {
         return offer.lacks.size() == 1 && offer.lacks.get(0).why != CoopMods.Why.NEWER ? offer.lacks.get(0).theirs.id : "";
     }
 
+    private void fix(CoopRules.Trouble what) {
+        actions.fix(what);
+        actions.changed();
+    }
+
+    private String checkShape(java.util.List<CoopCheck.Line> lines) {
+        final StringBuilder s = new StringBuilder().append(info.phone.wifiMhz >= 5925 ? 6 : info.phone.wifiMhz >= 4900 ? 5 : 0).append(info.phone.heat >= 0);
+        for (CoopCheck.Line line : lines) s.append(line.what).append(line.text).append(line.fix).append('|');
+        return s.append(':').toString();
+    }
+
     // --- this phone ------------------------------------------------------------------------------
 
     private String setupShape() {
@@ -717,7 +764,9 @@ final class CoopView {
     }
 
     /** What must be the same on both phones: one line, opened to compare the phones line by line. */
-    private void setupCard(boolean open) {
+    private void setupCard(boolean open) { content.addView(setupBox(open), Ui.matchWidth(dp(8))); }
+
+    private View setupBox(boolean open) {
         final boolean all = details || open;
         final LinearLayout box = box();
         final LinearLayout head = row();
@@ -752,7 +801,7 @@ final class CoopView {
             box.setBackground(Ui.touchBox(context, Ui.CARD, Ui.BORDER, Ui.RADIUS_CARD));
             tap(box, () -> details = !details);
         }
-        content.addView(box, Ui.matchWidth(dp(8)));
+        return box;
     }
 
     private String serverLine() {
@@ -766,43 +815,6 @@ final class CoopView {
         row.addView(Ui.text(context, name, 12, Ui.MUTED), new LinearLayout.LayoutParams(dp(96), ViewGroup.LayoutParams.WRAP_CONTENT));
         row.addView(Ui.text(context, value, 12, color), weight(0));
         return row;
-    }
-
-    /** What few players need: the button delay for rooms this phone hosts, and playing with a PC. */
-    private void advanced() {
-        page("advanced:" + delay + ":" + info.crossPlay, () -> {
-            content.addView(heading(Tr.t("Advanced")));
-            final LinearLayout box = box();
-            box.addView(Ui.text(context, Tr.t("Button delay when you host"), 14, Ui.TEXT));
-            box.addView(line(Tr.t("Auto fits it to the connection. More hides stutter, but the buttons react later. "
-                    + "Over the internet it is 6 at least."), 12.5f, Ui.SECONDARY));
-            final LinearLayout chips = row();
-            for (int d : DELAYS) {
-                final LinearLayout.LayoutParams at = wrap();
-                at.rightMargin = dp(5);
-                chips.addView(Ui.chip(context, d == 0 ? Tr.t("Auto") : String.valueOf(d), d == delay, true, v -> {
-                    delay = d;
-                    actions.changed();
-                }), at);
-            }
-            // Narrow phones: the row can be pushed sideways.
-            final android.widget.HorizontalScrollView strip = new android.widget.HorizontalScrollView(context);
-            strip.setHorizontalScrollBarEnabled(false);
-            strip.addView(chips);
-            box.addView(strip, Ui.matchWidth(dp(6)));
-            content.addView(box, Ui.matchWidth(dp(8)));
-            final LinearLayout pc = row();
-            pc.setPadding(dp(14), dp(10), dp(14), dp(10));
-            pc.setBackground(Ui.touchBox(context, Ui.CARD, Ui.BORDER, Ui.RADIUS_CARD));
-            final LinearLayout words = column();
-            words.addView(Ui.text(context, Tr.t("Play with a PC (experimental)"), 14, Ui.TEXT));
-            words.addView(line(Tr.t("Turn it on on both devices."), 12.5f, Ui.SECONDARY));
-            pc.addView(words, weight(0));
-            pc.addView(Ui.toggle(context, info.crossPlay));
-            tap(pc, () -> actions.crossPlay(!info.crossPlay));
-            content.addView(pc, Ui.matchWidth(dp(8)));
-            buttons(plain(Tr.t("Back"), () -> advanced = false), null, null);
-        });
     }
 
     // --- texts -----------------------------------------------------------------------------------
@@ -886,12 +898,7 @@ final class CoopView {
             case "no_room": return Tr.t("Check the code with player 1. A code stops working when their room is closed.");
             case "full": return Tr.t("Someone else was faster. Choose another room, or ask player 1 to open a new one.");
             case "removed": return Tr.t("You can't go back to this room. Choose another one, or open your own.");
-            case "mismatch":
-                return detail == info.versionCode
-                        ? Tr.t("The app version is the same, but the patch, the mods or the game file differ. Compare these "
-                                + "lines with player 1's screen (Details):")
-                        : Tr.t("Player 1 has app version {theirs}, this phone {ours}. Install the same version on both.")
-                                .replace("{theirs}", String.valueOf(detail)).replace("{ours}", String.valueOf(info.versionCode));
+            case "mismatch": return versionAdvice(detail, info.versionCode, info.crossPlay);
             case "rate_limit": return Tr.t("Wait a minute, then try again.");
             case "old_version": return Tr.t("Update the app on both phones, then try again.");
             case "server_full": return Tr.t("Try again later, or play on the same Wi-Fi.");
@@ -899,6 +906,29 @@ final class CoopView {
             case "no_answer": return Tr.t("Ask player 1 whether their room is still open, then try again.");
             default: return Tr.t("Try again. If it keeps happening, update the app on both phones.");
         }
+    }
+
+    /**
+     * The room at the server has another version number than this phone sent. theirs: a version code, or below 0 (0x80000000
+     * and up) the number of the co-op version that a device with "Play with a PC" on sends instead, as every PC does (runtime
+     * NetplayCompat::RelayAppVersion); 0 when the server doesn't say. The same number but another game file doesn't come here
+     * (netplay_lobby.cpp makes that a difference of its own).
+     */
+    static String versionAdvice(int theirs, int ours, boolean crossPlay) {
+        if (theirs < 0) {
+            return crossPlay ? Tr.t("The two devices have different co-op versions. Install the newest SB3Utage on both, then try again.")
+                    : Tr.t("This room was made on a PC, or on a phone with \"Play with a PC (experimental)\" on. Turn it on here "
+                            + "too: Co-op Settings > Advanced, then join again.");
+        }
+        if (theirs == 0) return Tr.t("Compare the app, the patch and the mods on both phones.");
+        if (crossPlay) {
+            return Tr.t("Player 1 doesn't have \"Play with a PC (experimental)\" on. Turn it off here to join their room.");
+        }
+        return theirs == ours
+                ? Tr.t("The app version is the same, but the patch, the mods or the game file differ. Compare these "
+                        + "lines with player 1's screen (Details):")
+                : Tr.t("Player 1 has app version {theirs}, this phone {ours}. Install the same version on both.")
+                        .replace("{theirs}", String.valueOf(theirs)).replace("{ours}", String.valueOf(ours));
     }
 
     static String patchName(String value) {
@@ -977,6 +1007,15 @@ final class CoopView {
     private void buttons(View left, View middle, View right) {
         footer.removeAllViews();
         footer.addView(left, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)));
+        if (middle == null && right != null && !wide && CoopStart.largeLetters(context)) {
+            // Upright with large letters: the page's own step takes the room that is left, its text cut at the end.
+            ((TextView) right).setEllipsize(android.text.TextUtils.TruncateAt.END);
+            ((TextView) right).setMinWidth(0);
+            final LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(0, dp(44), 1f);
+            at.leftMargin = dp(8);
+            footer.addView(right, at);
+            return;
+        }
         footer.addView(new View(context), new LinearLayout.LayoutParams(0, 1, 1f));
         for (View view : new View[] {middle, right}) {
             if (view == null) continue;

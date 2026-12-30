@@ -147,7 +147,8 @@ is a subset of it; the launcher's titles use it.
 Noto Sans SC Bold by Google and Adobe, <https://fonts.google.com/noto/specimen/Noto+Sans+SC>, licensed under the SIL
 Open Font License 1.1 (copyright 2014-2021 Adobe, with Reserved Font Name 'Source'; the licence's text is in
 `app/src/main/assets/licenses/OFL-ShipporiMinchoB1.txt`). `runtime/src/hle/utage_own_ougi.inc` holds three of its
-characters (壱 弐 参) as 48x48 pictures; the game's display of the chosen 固有奥義 draws them. The font is not included.
+characters (the Japanese numerals one, two and three) as 48x48 pictures; the game's display of the chosen Secret Art draws them. The
+font is not included.
 
 ### Feather icons - MIT
 

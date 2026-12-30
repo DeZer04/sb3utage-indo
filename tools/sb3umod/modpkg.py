@@ -1075,6 +1075,50 @@ def find_xdelta():
     return None
 
 
+EFL, ECO, E2D, MEF = 0x6d5ae854, 0x76042fd2, 0x276de8b7, 0x052cce4e       # an effect, a character's list of them, a picture, their calls
+EAN, TEX, PLT, RMD = 0x4e397417, 0x241f5deb, 0x619cf7e7, 0x58a15856       # what an effect names
+NAMED = re.compile(rb'(?:effect|model|ui|stage)\\[\x20-\x7e]{3,90}')
+
+
+def _named(data):
+    return {x.decode('ascii') for x in NAMED.findall(data)}
+
+
+def _effects_along(ops, into, arc, eco, effects, added, effect):
+    """What the mod ADDS for its effects goes into the copy too (`into`, the ops of the character's file as an opponent, whose
+    original is `arc`): the effects its list (`eco`, None: the list is unchanged) names, and the pictures and models of the
+    changed and new effects. Without them the opponent crashes. Pictures stand before the ARC's first effect, effects before
+    the list, as in the game's own files. The same rule as buildPackage of the studio (docs/modstudio/js/sb3umod.js).
+    added(op) -> the bytes of an added member, effect(name) -> those of a changed effect. Returns what was put in."""
+    adds = [x for x in ops if x['op'] == 'add']
+    listed = [x for x in adds if eco is not None and x['member'].lower().startswith('effect\\')]
+    need = set()
+    for data in [effect(n) for n in effects] + [added(x) for x in listed if int(x['type'], 16) == EFL]:
+        need |= _named(data)
+    for x in adds:
+        if int(x['type'], 16) == RMD and x['member'] in need:
+            need |= _named(added(x))
+    out = []
+    order = [(m.name, m.type) for m in arc.members]
+    for x in adds:
+        th = int(x['type'], 16)
+        key = (x['member'], th)
+        if x not in listed and not (x['member'] in need and th in (EAN, TEX, PLT, RMD)):
+            continue
+        if key in order or any(y['member'] == key[0] and int(y['type'], 16) == th for y in into):
+            continue
+        before = [i for i, (n, t) in enumerate(order)
+                  if ((n, t) == (eco, ECO) if th in (EFL, E2D) else t in (EFL, E2D, ECO, MEF))]
+        at = before[0] if before else len(order)
+        c = {k: v for k, v in x.items() if k != 'after'}
+        if before and at > 0:
+            c['after'] = mtarc.key_str(*order[at - 1])
+        order.insert(at, key)
+        into.append(c)
+        out.append('+ ' + x['member'])
+    return out
+
+
 def build(mod_files, orig_root, meta, base_root=None, copies=True, index_cache=None, xdelta=None, log=print,
           sources=None, characters=None):
     """mod_files: {disc path: local file of the modified version}. Returns (manifest, {payload name: bytes}).
@@ -1104,6 +1148,7 @@ def build(mod_files, orig_root, meta, base_root=None, copies=True, index_cache=N
         return name
 
     member_ops = []          # (path, name, type_hex, op dict, src bytes) for the copies finder
+    mods = {}                # path: the modified ARC
     for path in mod_files:
         if not path.startswith('nativeWii/') or '\\' in path or any(x in ('', '.', '..') for x in path.split('/')):
             raise ModError(f'{path}: a mod path must be a disc path below nativeWii/ (forward slashes)')
@@ -1122,7 +1167,7 @@ def build(mod_files, orig_root, meta, base_root=None, copies=True, index_cache=N
             with open(disc_file(base_root, src), 'rb') as fh:
                 bd = fh.read()
         if mod[:4] == mtarc.MAGIC and od is not None and od[:4] == mtarc.MAGIC:
-            ma = mtarc.Arc.parse(mod)
+            ma = mods[path] = mtarc.Arc.parse(mod)
             oa = mtarc.Arc.parse(od)
             ba = mtarc.Arc.parse(bd) if bd is not None and bd[:4] == mtarc.MAGIC else None
             ops = []
@@ -1185,6 +1230,7 @@ def build(mod_files, orig_root, meta, base_root=None, copies=True, index_cache=N
                      'dst_size': len(mod), 'dst_sha1': sha1(mod), 'payload': put_payload(None, mod, 'add')}
             files[path] = f
     copies_found = []
+    fx = {}                  # (path, other): [its list of effects or None, the changed effects] of a copy
     if copies and member_ops:
         idx = DiscIndex(orig_root, index_cache or default_index_cache(orig_root), log)
         for path, name, th, o, src in member_ops:
@@ -1213,6 +1259,17 @@ def build(mod_files, orig_root, meta, base_root=None, copies=True, index_cache=N
                                 not any(y['member'] == x['member'] and y['type'] == x['type'] for y in f['members']):
                             f['members'].append(dict(x))
                             copies_found.append((other, '+ ' + x['member']))
+                if int(th, 16) in (ECO, EFL) and c['op'] == 'patch':
+                    of = fx.setdefault((path, other), [None, []])
+                    if int(th, 16) == ECO:
+                        of[0] = name
+                    else:
+                        of[1].append(name)
+        for (path, other), (eco, effects) in fx.items():
+            along = _effects_along(files[path]['members'], files[other]['members'], orig.arc(other), eco, effects,
+                                   added=lambda x: payloads[x['payload']],
+                                   effect=lambda n, p=path: mods[p].get(n, EFL).data)
+            copies_found += [(other, n) for n in along]
     draft3 = bool(characters) or any('from' in f for f in files.values())
     man = {'format': 'sb3umod', 'format_version': 3 if meta.get('former_ids') else 2 if draft3 else 1, 'game': GAME}
     man.update(meta)

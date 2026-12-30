@@ -1070,6 +1070,7 @@ bool LoadConfigFromEnvironment(Config& out) {
         std::clamp(static_cast<int>(std::strtol(Field(text, "cam").c_str(), nullptr, 10)), 100, kMaxCameraPercent));
     config.hideTalk = Field(text, "talk") == "1";
     config.ownOugi = Field(text, "own") == "1";
+    config.knows = static_cast<uint8_t>(std::strtoul(Field(text, "knows").c_str(), nullptr, 10));
     config.relay = Field(text, "relay");
     config.relayToken = std::strtoull(Field(text, "token").c_str(), nullptr, 10);
     config.relaySlot = static_cast<uint8_t>(std::strtoul(Field(text, "rslot").c_str(), nullptr, 10));
@@ -1161,9 +1162,9 @@ bool Start(const Config& config) {
             s->IsHost() ? "" : Netplay::ToString(s->hostAddress).c_str(), s->relay ? ", through the relay " : "",
             s->relay ? config.relay.c_str() : "");
     RT_LOGF(RT_TAG_RUNTIME,
-            "netplay: the host's settings for every device: frameskip mode %d, cutscene 60 %s, camera distance %d%%, talk box %s, own generals' skills %s\n",
+            "netplay: the host's settings for every device: frameskip mode %d, cutscene 60 %s, camera distance %d%%, talk box %s, own generals' skills %s; every app knows %02x\n",
             config.frameskip, config.cutscene60 ? "on" : "off", config.cameraPercent, config.hideTalk ? "hidden" : "shown",
-            config.ownOugi ? "switched" : "as chosen");
+            config.ownOugi ? "switched" : "as chosen", config.knows);
     return true;
 }
 
@@ -1185,6 +1186,10 @@ bool SessionHideTalk() {
 
 bool SessionOwnOugi() {
     return Active() && g_session->config.ownOugi;
+}
+
+bool AllKnow(uint8_t bits) {
+    return Active() && (g_session->config.knows & bits) == bits;
 }
 
 float SessionCameraDistance() {

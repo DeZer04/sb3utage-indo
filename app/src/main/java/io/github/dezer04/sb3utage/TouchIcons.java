@@ -147,6 +147,13 @@ final class TouchIcons {
         p.setAlpha(Math.round(255 * Math.max(0f, Math.min(1f, alpha * level(held)))));
     }
 
+    /** `tint` for what must be read: clear from 60 % opacity on, fading out with the controls below it. */
+    private void clear(Paint p, int rgb, float alpha) {
+        p.setShader(null);
+        p.setColor(rgb(rgb));
+        p.setAlpha(Math.round(255 * alpha * Math.min(1f, opacity * 1.6f)));
+    }
+
     private void shade(Paint p, Shader s, float alpha, boolean held) {
         p.setColor(0xFFFFFFFF);
         p.setShader(s);
@@ -253,12 +260,14 @@ final class TouchIcons {
         final float by = C - mainR; // 9.5f, sits right on top rim
         final boolean hasKey = key != null;
         final int symbol = psColor(key);
-        // Wider for "L2" or "START": the text's own width.
-        text.setTextSize(!hasKey || key.length() == 1 ? 11.5f : key.length() == 2 ? 9.5f : 7.5f);
+        // L1, L2, R1, R2, SELECT and START: the words a guide or a friend uses, and what players couldn't find. As large as
+        // the rim takes, on a dark ground of their own: L1 and L2 lie over the character's face in the corner.
+        final boolean word = hasKey && symbol == 0 && key.length() > 1;
+        text.setTextSize(!hasKey || key.length() == 1 ? 11.5f : key.length() == 2 ? 15f : 11.5f);
         text.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
         final float rx = !hasKey || symbol != 0 ? 8.0f
-                : Math.max(key.length() > 1 ? 10.5f : 8.0f, text.measureText(key) / 2f + 4f);
-        final float ry = 8.0f;
+                : Math.max(8.0f, text.measureText(key) / 2f + 4.5f);
+        final float ry = word ? (key.length() == 2 ? 10.5f : 8.5f) : 8.0f;
         final float gap = rx * 1.15f;
 
         // 1. Backing (Dark translucent glass fill)
@@ -266,6 +275,7 @@ final class TouchIcons {
         c.drawCircle(C, C, mainR, fill);
         if (hasKey) {
             cell.set(C - rx, by - ry, C + rx, by + ry);
+            if (word) clear(fill, 0x050810, 0.85f);
             c.drawRoundRect(cell, ry, ry, fill);
         }
 
@@ -309,6 +319,7 @@ final class TouchIcons {
                     tint(text, 0x080B12, 1.0f, true);
                 } else {
                     tint(text, 0xFFFFFF, 1.0f, false);
+                    if (word) clear(text, 0xFFFFFF, 1f);
                 }
                 c.drawText(key, C, by - (text.descent() + text.ascent()) / 2f + 0.5f, text);
             }

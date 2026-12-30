@@ -478,14 +478,19 @@ public:
     // native reverb (hle/audio/axfx_reverb_native.cpp). Install before guest code runs; checked
     // only on a memo miss, so it costs nothing per call. Direct calls are not redirected.
     static void SetRuntimeRedirect(const RawDispatchRecord* record) noexcept {
-        if (runtimeRedirectCount_ < kMaxRuntimeRedirects) {
-            runtimeRedirects_[runtimeRedirectCount_++] = record;
-            // The translated code's memo is shared, so an entry made before the redirect is dropped
-            // here; its miss path checks the redirects first as well.
-            g_translatedIndirectMemo[TranslatedIndirectMemoSlot(record->address)].store(
-                0, std::memory_order_relaxed);
+        if (runtimeRedirectCount_ >= kMaxRuntimeRedirects) {
+            RuntimeRedirectsFull(record->address);
+            return;
         }
+        runtimeRedirects_[runtimeRedirectCount_++] = record;
+        const uint32_t bit = RuntimeRedirectBit(record->address);
+        runtimeRedirectFilter_[bit >> 6] |= uint64_t{1} << (bit & 63u);
+        // The translated code's memo is shared, so an entry made before the redirect is dropped
+        // here; its miss path checks the redirects first as well.
+        g_translatedIndirectMemo[TranslatedIndirectMemoSlot(record->address)].store(
+            0, std::memory_order_relaxed);
     }
+    static size_t RuntimeRedirectCount() noexcept { return runtimeRedirectCount_; }
 
     // Indirect calls and jumps that missed the memo since start (the BASARA_LOG_FPS dispatch line).
     static uint64_t RawDispatchMissCount() noexcept {
@@ -509,12 +514,10 @@ private:
         // a rare miss elsewhere only blurs a statistic.
         rawDispatchMisses_.store(rawDispatchMisses_.load(std::memory_order_relaxed) + 1,
                                  std::memory_order_relaxed);
-        const RawDispatchRecord* record = nullptr;
-        for (size_t i = 0; i < runtimeRedirectCount_; ++i) {
-            if (runtimeRedirects_[i]->address == address) {
-                cached = {true, address, runtimeRedirects_[i]};
-                return runtimeRedirects_[i];
-            }
+        const RawDispatchRecord* record = FindRuntimeRedirect(address);
+        if (record != nullptr) {
+            cached = {true, address, record};
+            return record;
         }
         if (const auto* table =
                 g_publishedStaticIndirectDispatchTable.load(std::memory_order_acquire)) {
@@ -534,9 +537,25 @@ private:
     // dispatch storage. Header-inlined cache hits are enabled only after that
     // release publication, so a pre-finalization miss can never poison them.
     inline static std::atomic_bool lookupPublished_{false};
-    static constexpr size_t kMaxRuntimeRedirects = 128;  // the reverb's 2 + the roster class's trampolines and name hooks
+    // The reverb's 2 + the roster class's trampolines and name hooks. 128 until 1.0.9, and four extra characters in one session
+    // filled it: the next one's own function was missing ("Missing translated function 0x80001C38").
+    static constexpr size_t kMaxRuntimeRedirects = 1024;
+    static constexpr uint32_t kRuntimeRedirectBits = 4096;
     inline static const RawDispatchRecord* runtimeRedirects_[kMaxRuntimeRedirects]{};
     inline static size_t runtimeRedirectCount_ = 0;
+    // One bit per address, several addresses to a bit: a clear one says "not redirected" without the search. There are up to
+    // 2400 misses a frame in a battle, and nearly none of them is for a redirected address.
+    inline static uint64_t runtimeRedirectFilter_[kRuntimeRedirectBits / 64u]{};
+    static constexpr uint32_t RuntimeRedirectBit(uint32_t address) noexcept { return (address >> 2) & (kRuntimeRedirectBits - 1u); }
+    static const RawDispatchRecord* FindRuntimeRedirect(uint32_t address) noexcept {
+        const uint32_t bit = RuntimeRedirectBit(address);
+        if (((runtimeRedirectFilter_[bit >> 6] >> (bit & 63u)) & 1u) == 0) return nullptr;
+        for (size_t i = 0; i < runtimeRedirectCount_; ++i) {
+            if (runtimeRedirects_[i]->address == address) return runtimeRedirects_[i];
+        }
+        return nullptr;
+    }
+    static void RuntimeRedirectsFull(uint32_t address) noexcept;  // says it in the log; in indirect_dispatch_fast.cpp
     inline static std::atomic<uint64_t> rawDispatchMisses_{0};
 };
 

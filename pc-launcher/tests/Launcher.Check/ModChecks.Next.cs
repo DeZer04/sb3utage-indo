@@ -423,6 +423,35 @@ internal static partial class ModChecks
             Version("1.0.9-rc7");
             setup = Start();
             Check(setup.Mods.Install(unsigned).Id == "hanbei" && Own("hanbei") && !Shared("hanbei"), "storage: a test build takes one from a file, into the same place");
+
+            // Characters still to come, one nobody has heard of, and what players make.
+            var install = typeof(ModStore).GetMethod("Install", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            string sakon = Package("sakon", "1.0"), unheard = Signed(Package("somebody-new", "1.0")), made = Package("musashi-x4k2", "1.0"), before = Package("musashi", "0.1");
+            Version("1.1.0");
+            Clean();
+            setup = Start();
+            Check(Throws(() => setup.Mods.Install(sakon)) == "Name sakon only comes from the Mod Library. Install it there.", "ours: a planned one, not from a file");
+            Check(Throws(() => setup.Mods.Install(unheard)) == "Name somebody-new only comes from the Mod Library. Install it there.", "ours: one this version has never heard of, by its signature");
+            Check(setup.Mods.Install(made).Id == "musashi-x4k2" && Shared("musashi-x4k2") && !Own("musashi-x4k2"), "ours: a player's character installs from a file, among the player's mods");
+            Check(((ModStore.Installed)install.Invoke(setup.Mods, new object[] { unheard, true })!).Id == "somebody-new" && Own("somebody-new") && !Shared("somebody-new")
+                  && setup.Mods.IsOurs(setup.Mods.Find("somebody-new")!) && !setup.Mods.IsOurs(setup.Mods.Find("musashi-x4k2")!), "ours: from the library into the launcher's own storage");
+            Clean();
+            Before("somebody-new", unheard, true);
+            Before("musashi", before, true);
+            setup = Start();
+            Check(List(setup.Mods) == "musashi+" && setup.Mods.Refused.SequenceEqual(new[] { "Name somebody-new only comes from the Mod Library. Install it there." }),
+                "ours: a signed one put into Mods by hand isn't played; a player's own mod from before its id was reserved stays: " + List(setup.Mods));
+            Check(string.Join("|", setup.Mods.Warnings(setup.Mods.MakePlan(), null)["musashi"]) == "", "ours: and it says nothing wrong about it");
+
+            // A mod that the version before left out is looked at again.
+            var layer = new ModLayer.Result();
+            layer.Extra["version"] = "1.0.9";
+            Check(!ModLayer.LeftOut(layer, "1.1.0"), "update: nothing was left out: the layer stays");
+            layer.Refused["x"] = "Needs SB3Utage 1.1.0 or newer.";
+            Check(ModLayer.LeftOut(layer, "1.1.0") && !ModLayer.LeftOut(layer, "1.0.9"), "update: 1.0.9 left a mod for 1.1.0 out: made again");
+            layer.Refused.Clear();
+            layer.Extra["later"] = "yes";
+            Check(ModLayer.LeftOut(layer, "1.1.0"), "update: a character without his page then: made again");
         }
         finally
         {

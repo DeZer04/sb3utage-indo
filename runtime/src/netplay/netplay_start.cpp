@@ -407,6 +407,7 @@ Written WriteSession(const NetplayLobby::Plan& plan) {
     session << "cam=" << static_cast<int>(plan.cameraPercent) << "\n";
     session << "talk=" << (plan.hideTalk ? 1 : 0) << "\n";
     session << "own=" << (plan.ownOugi ? 1 : 0) << "\n";
+    session << "knows=" << static_cast<int>(plan.knows) << "\n";
     session << "host=" << plan.host << "\n";
     session << "file=" << plan.saveFile << "\n";
     if (!plan.relay.empty()) {
@@ -477,6 +478,7 @@ bool TakePendingSession(NetplaySession::Config& config, int& saveFile) {
     config.cameraPercent = static_cast<uint8_t>(std::clamp(std::atoi(values["cam"].c_str()), 100, NetplaySession::kMaxCameraPercent));
     config.hideTalk = values["talk"] == "1";
     config.ownOugi = values["own"] == "1";
+    config.knows = static_cast<uint8_t>(std::atoi(values["knows"].c_str()));
     config.host = values["host"];
     config.relay = values["relay"];
     config.relayToken = std::strtoull(values["token"].c_str(), nullptr, 10);

@@ -78,7 +78,10 @@ final class PatchCatalog {
         String appOnlyIndex;  // a mod only the app may fetch: the list that gives its link (ModLibrary.appLink)
         final Map<String, String> headers = new java.util.HashMap<>();  // sent with the download, to its own address only
         long size;
+        Renew renew;  // null, or gets a new `url` before the download is gone on with after a break
     }
+
+    interface Renew { void run() throws IOException; }
 
     private PatchCatalog() {}
 
@@ -228,9 +231,10 @@ final class PatchCatalog {
 
     /**
      * Downloads `choice`'s online patch to SB3Utage/Patch (going on from a stopped download), checks
-     * it and returns it read. Off the UI thread; returns null when `cancel` was set.
+     * it and returns it read. A broken connection is gone on from by itself (Download); `again` hears of it. Off the UI thread;
+     * returns null when `cancel` was set.
      */
-    static GamePatch.Info download(Choice choice, Updater.Progress progress, AtomicBoolean cancel) throws IOException {
+    static GamePatch.Info download(Choice choice, Updater.Progress progress, Download.Again again, AtomicBoolean cancel) throws IOException {
         final Online online = source(choice);
         final File dir = AppFiles.homeSub("Patch");
         if (dir == null) throw new IOException(Tr.t("Allow file access first."));
@@ -241,34 +245,13 @@ final class PatchCatalog {
             throw new IOException(String.format(Locale.ROOT, Tr.t("Not enough space: the download needs %.0f MB, %.0f MB is free."),
                     online.size / 1e6, dir.getUsableSpace() / 1e6));
         }
-        long have = part.isFile() ? part.length() : 0;
-        if (online.size > 0 && have > online.size) {
+        if (online.size > 0 && part.length() > online.size) {
             //noinspection ResultOfMethodCallIgnored
             part.delete();
-            have = 0;
         }
-        final HttpURLConnection connection = Updater.open(online.url);
-        try {
-            if (have > 0) connection.setRequestProperty("Range", "bytes=" + have + "-");
-            final int code = connection.getResponseCode();
-            if (code == HttpURLConnection.HTTP_OK) {
-                have = 0;  // the server sends it from the start
-            } else if (code != HttpURLConnection.HTTP_PARTIAL) {
-                throw new IOException(Tr.t("The download answered ") + code);
-            }
-            final long total = online.size > 0 ? online.size : have + connection.getContentLengthLong();
-            try (InputStream in = connection.getInputStream(); OutputStream out = new FileOutputStream(part, have > 0)) {
-                final byte[] buffer = new byte[1 << 16];
-                long done = have;
-                for (int n; (n = in.read(buffer)) > 0; ) {
-                    if (cancel.get()) return null;
-                    out.write(buffer, 0, n);
-                    done += n;
-                    progress.update(done, total);
-                }
-            }
-        } finally {
-            connection.disconnect();
+        try (Download.Part to = new Download.Part(part)) {
+            if (!Download.run(() -> Updater.open(online.url), to, online.size, online.size > 0 ? online.size : Long.MAX_VALUE,
+                    cancel::get, progress::update, again)) return null;
         }
         if (online.size > 0 && part.length() != online.size) throw new IOException(Tr.t("The download stopped. Try again."));
         if (online.sha256 != null && !online.sha256.isEmpty() && !online.sha256.equalsIgnoreCase(sha256(part))) {

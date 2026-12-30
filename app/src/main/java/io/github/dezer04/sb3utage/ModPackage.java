@@ -32,13 +32,28 @@ import java.util.zip.ZipFile;
 final class ModPackage implements Closeable {
     static final String GAME = "S3HJ08";
     static final int FORMAT_VERSION = 5;  // 2 (spec draft 3): `from` copies and `characters`; 3: `former_ids`; 4: `patch` in a skin; 5: `copy`
-    /** The project's own extra characters: a released app takes a mod of these ids from the Mod Library only (Mods.install), signed (ModSign). */
-    static final List<String> RESERVED = Arrays.asList("azai", "hanbei", "katsuie", "ashikaga");
+    /** Of RESERVED, those that 1.0.9 knows already: a folder of one of these in SB3Utage/Mods was put there by hand (Mods.byHand). */
+    static final List<String> RESERVED_109 = Arrays.asList("azai", "hanbei", "katsuie", "ashikaga");
+    /**
+     * The ids of the project's own extra characters, also of those still to come: a released app takes a mod of these ids from
+     * the Mod Library only (Mods.checkOrigin), signed (ModSign). One that isn't in the list is ours by its signature all the
+     * same (ModSign.marked), so a new character needs no new app. What players make has other ids: Mod Studio adds letters by
+     * chance to a name ("musashi-x4k2"). The same list as in the PC launcher's ModPackage.cs.
+     */
+    static final List<String> RESERVED = Arrays.asList("azai", "hanbei", "katsuie", "ashikaga",
+            // Basara 4 Sumeragi
+            "sakon", "matabei", "shikanosuke", "naotora", "maria", "mitsuhide", "rikyu", "hideyoshi",
+            // Basara 2 Heroes
+            "nohime", "ranmaru", "itsuki", "zabi", "yoshimoto", "musashi", "kennyo",
+            // Sanada Yukimura-den
+            "masayuki", "nobuyuki", "benmaru", "bontenmaru", "yd-yukimura", "yd-masamune", "ydyuki", "ydmasa");
     static final String ID = "[a-z0-9_-]{1,40}";
     /** The languages a file entry may bring its own ops for (`lang`); which one plays: ModLayer.language. */
     static final List<String> LANGS = Arrays.asList("id", "en", "ja");
     /** The player's language for the messages here (Mods sets it to Tr::t; English on the PC). */
     static volatile UnaryOperator<String> tr = s -> s;
+    /** This app's version (Mods sets it), for a package that isn't understood because it is for a later one; empty: not known. */
+    static volatile String app = "";
 
     static String t(String english) { return tr.apply(english); }
 
@@ -103,6 +118,10 @@ final class ModPackage implements Closeable {
         String element;
         /** Its own level-1 HP, attack and defense (roster.toml stats), null = the base's. */
         double[] stats;
+        /** What the package asks for and only a later app has, null = nothing: its page (here "mod") and its element (here the base's). */
+        String laterGroup, laterElement;
+        /** Its move file has words this app's game doesn't know (look): it plays, but not as it is meant. */
+        boolean laterWords;
     }
 
     static final class Manifest {
@@ -121,6 +140,8 @@ final class ModPackage implements Closeable {
         final List<ExtraCharacter> characters = new ArrayList<>();
         /** Read in full, not only its names (Mods.namedAll). */
         boolean whole;
+        /** A character's move file is of a format this app's game doesn't take (look): the mod stays off (ModLayer.weigh). */
+        boolean laterMoves;
 
         /** The id the resource names of its characters are made from: the oldest one, so they never change (modpkg.names_id). */
         String namesId() { return formerIds.isEmpty() ? id : formerIds.get(0); }
@@ -128,11 +149,20 @@ final class ModPackage implements Closeable {
         /** Whether it calls itself one of RESERVED, now or before: whoever takes such an id also gets that character's progress and skins. */
         boolean reserved() { return RESERVED.contains(id) || !Collections.disjoint(formerIds, RESERVED); }
 
+        /** The same of the ids 1.0.9 knows already. */
+        boolean reserved109() { return RESERVED_109.contains(id) || !Collections.disjoint(formerIds, RESERVED_109); }
+
         /** Whether the two are one mod with an old and a new id: they are never on together. */
         boolean sameAs(Manifest other) {
             final Set<String> ids = new HashSet<>(formerIds);
             ids.add(id);
             return ids.contains(other.id) || !Collections.disjoint(ids, other.formerIds);
+        }
+
+        /** Whether a character of it plays without a page or an element that only a later app has. */
+        boolean asksForLater() {
+            for (ExtraCharacter c : characters) if (c.laterGroup != null || c.laterElement != null) return true;
+            return false;
         }
 
         /** The mods whose characters its files change ("" : a file that is no skin's). */
@@ -170,6 +200,7 @@ final class ModPackage implements Closeable {
             m.formerIds.addAll(formerIds);
             for (Map.Entry<String, String> e : madeFor.entrySet()) m.madeFor.put(names.getOrDefault(e.getKey(), e.getKey()), e.getValue());
             m.characters.addAll(characters);
+            m.laterMoves = laterMoves;
             return m;
         }
 
@@ -457,7 +488,26 @@ final class ModPackage implements Closeable {
         return m.id == null || !m.id.matches(ID) || m.name == null || m.name.trim().isEmpty() || m.version == null ? null : m;
     }
 
+    /** The manifest in `json`; thrown (in the player's language) when it can't be used. One that is for a later app is said to be. */
     static Manifest parse(String json) throws IOException {
+        try {
+            return read(json);
+        } catch (IOException e) {
+            String min = "";
+            try {
+                final Object root = new Json(json).document();
+                if (root instanceof Map && "sb3umod".equals(((Map<?, ?>) root).get("format"))) min = orEmpty(((Map<?, ?>) root).get("app_min"));
+            } catch (IllegalArgumentException ignored) {
+                // no JSON: damaged
+            }
+            if (!min.isEmpty() && !app.isEmpty() && compareVersions(app, min) < 0) {
+                throw new IOException(String.format(t("Needs SB3Utage %s or newer."), min));
+            }
+            throw e;
+        }
+    }
+
+    private static Manifest read(String json) throws IOException {
         final Object root;
         try {
             root = new Json(json).document();
@@ -549,10 +599,10 @@ final class ModPackage implements Closeable {
             if (ch.nameEn.trim().isEmpty()) throw damaged("character name " + ch.id);
             final String unlock = string(co.get("unlock"));
             if (unlock != null) ch.unlock = unlock;
-            if (!ch.unlock.equals("always") && !ch.unlock.equals("with_base")) throw damaged("character unlock " + ch.id);
+            if (!ch.unlock.equals("with_base")) ch.unlock = "always";  // (a later app's rule: open from the start, as the game takes it)
             final String group = string(co.get("group"));
-            if (group != null) ch.group = group;
-            if (!ModLayer.ROSTER_GROUP_IDS.contains(ch.group)) throw damaged("character group " + ch.id);
+            if (group != null && ModLayer.ROSTER_GROUP_IDS.contains(group)) ch.group = group;
+            else if (group != null) ch.laterGroup = group;
             final Object own = co.get("own_names");
             if (own != null && !(own instanceof Boolean)) throw damaged("character own_names " + ch.id);
             ch.ownNames = Boolean.TRUE.equals(own);
@@ -568,7 +618,11 @@ final class ModPackage implements Closeable {
             }
             if (co.containsKey("element")) {
                 ch.element = string(co.get("element"));
-                if (!ModLayer.ROSTER_ELEMENTS.contains(ch.element)) throw damaged("character element " + ch.id);
+                if (ch.element == null) throw damaged("character element " + ch.id);
+                if (!ModLayer.ROSTER_ELEMENTS.contains(ch.element)) {
+                    ch.laterElement = ch.element;
+                    ch.element = null;
+                }
             }
             if (co.containsKey("stats")) {
                 final Object st = co.get("stats");
@@ -629,6 +683,50 @@ final class ModPackage implements Closeable {
     /** An extra character's folder on the disc: its files mirror its base's paths below it. */
     static String characterDir(String modId, String charId) {
         return "nativeWii/roster/" + modId + "/" + charId;
+    }
+
+    /**
+     * Looks into the move files of the characters in the package at `file` for what this app's game doesn't know: laterMoves,
+     * laterWords. Returns the words, for the log ("kojiro: phase/drag"). `words` null: the app has no list, only the format counts.
+     */
+    static List<String> look(Manifest m, File file, MoveWords words) throws IOException {
+        final List<String> found = new ArrayList<>();
+        if (m.characters.isEmpty()) return found;
+        try (ZipFile zip = new ZipFile(file)) {
+            for (ExtraCharacter c : m.characters) {
+                final String path = characterDir(m.id, c.id) + "/moveset.toml";
+                for (Target t : m.files) {
+                    if (!t.path.equals(path) || t.arc || t.ops.isEmpty() || t.ops.get(0).payload == null) continue;
+                    final ZipEntry entry = zip.getEntry(t.ops.get(0).payload);
+                    if (entry == null) continue;
+                    final String toml;
+                    try (InputStream in = zip.getInputStream(entry)) {
+                        toml = new String(readAll(in, 8 << 20), StandardCharsets.UTF_8);
+                    }
+                    if (MoveWords.format(toml) > MoveWords.FORMAT) m.laterMoves = true;
+                    final List<String> unknown = words != null ? words.unknown(toml) : Collections.emptyList();
+                    if (unknown.isEmpty()) continue;
+                    c.laterWords = true;
+                    found.add(c.id + ": " + String.join(", ", unknown));
+                }
+            }
+        }
+        return found;
+    }
+
+    /** What the player is told about a character that asks for something only a later app has; it plays without it. */
+    static List<String> later(Manifest m) {
+        final List<String> lines = new ArrayList<>();
+        boolean group = false, element = false, words = false;  // (each said once, also of a mod with several characters)
+        for (ExtraCharacter c : m.characters) {
+            group |= c.laterGroup != null;
+            element |= c.laterElement != null;
+            words |= c.laterWords;
+        }
+        if (group) lines.add(t("Its page on the select screen needs a newer SB3Utage. For now it is on the page Mods."));
+        if (element) lines.add(t("Its element needs a newer SB3Utage."));
+        if (words) lines.add(t("Some of its moves need a newer SB3Utage."));
+        return lines;
     }
 
     /** The ops written in `o` for `target`: its "members" (kind "arc"), or `o` itself as the one op of a whole file. */

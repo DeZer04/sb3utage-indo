@@ -11,7 +11,6 @@ import android.provider.OpenableColumns;
 import android.util.Log;
 import android.widget.Toast;
 
-import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -26,14 +25,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 
 /**
  * Touch skins: the player's own pictures for the touch controls. Each skin is a folder in
  * SB3Utage/TouchSkins (AppFiles.touchSkinDir) with one PNG, WebP or JPG per control named by its id
  * (IDS), and <id>_pressed for its look while held. A control without a picture keeps its vector icon
- * (TouchIcons), so a skin can change just the stick. Settings > Controls > Touch Skin picks one
+ * (TouchIcons), so a skin can change just the stick. Settings > Controls > Button Skin picks one
  * (AppSettings.touchSkin) or imports a .zip; the layout editor's Change image puts single pictures in
  * the Custom skin. TouchControlsView decodes the skin in use (load) and draws it.
  */
@@ -42,21 +39,15 @@ final class TouchSkins {
 
     private static final String TAG = "Basara";
 
-    /** Every picture a skin can hold, as TouchControlsView draws them (AppFiles' TouchSkins/README.txt lists them). */
-    static final String[] IDS = {"a", "b", "x", "y", "lx", "lb", "l", "zl", "r", "zr", "minus", "plus", "menu", "zoom",
-        "lock", "dpad", "dpad_up", "dpad_down", "dpad_left", "dpad_right", "stick_base", "stick_knob",
-        "lstick_base", "lstick_knob", "rstick_base", "rstick_knob", "record",
-        "ougi_switch", "kai", "page_back", "page_next"};
-    static final String PRESSED = "_pressed";
-    /** The skin the layout editor's Change image writes. */
+    static final String[] IDS = TouchSkinFile.IDS;
+    /** The skin that Change image makes, for the player's own pictures. */
     static final String CUSTOM = "Custom";
-    /** The longest side a picture is decoded at, however large its control is. */
+    /** A picture's longest side in memory, px: larger ones are shrunk to it as they load. */
     static final int MAX_SIDE = 512;
-    /** In order of preference, when one name comes in two types. */
-    private static final List<String> EXTENSIONS = Arrays.asList("png", "webp", "jpg", "jpeg");
-    /** A skin .zip: at most this much unpacked, in at most this many entries. */
-    private static final long MAX_ZIP_BYTES = 30L << 20;
-    private static final int MAX_ZIP_ENTRIES = 200;
+    /** A picture that says it is longer than this isn't opened: no control needs it, and reading it takes for ever. */
+    private static final int MAX_FILE_SIDE = 8192;
+    private static final String PRESSED = TouchSkinFile.PRESSED;
+    private static final List<String> EXTENSIONS = TouchSkinFile.EXTENSIONS;
     private static final int REQUEST_ZIP = 31, REQUEST_IMAGE = 32;
 
     /**
@@ -79,12 +70,6 @@ final class TouchSkins {
         return names;
     }
 
-    /** `name` (a file name without its type, lower case) is one of IDS or an id's _pressed picture. */
-    private static boolean isPictureName(String name) {
-        final String id = name.endsWith(PRESSED) ? name.substring(0, name.length() - PRESSED.length()) : name;
-        return Arrays.asList(IDS).contains(id);
-    }
-
     /** The pictures in `dir`: id or id_pressed (lower case) -> its file, a .png before a .webp or .jpg. */
     static Map<String, File> pictures(File dir) {
         final Map<String, File> found = new TreeMap<>();
@@ -97,7 +82,7 @@ final class TouchSkins {
             if (dot <= 0) continue;
             final String name = file.substring(0, dot);
             final int rank = EXTENSIONS.indexOf(file.substring(dot + 1));
-            if (rank < 0 || !isPictureName(name)) continue;
+            if (rank < 0 || !TouchSkinFile.isPictureName(name)) continue;
             final Integer had = ranks.get(name);
             if (had != null && had <= rank) continue;
             ranks.put(name, rank);
@@ -170,7 +155,7 @@ final class TouchSkins {
      * so a large file never comes into memory whole), or null when it has no size: not a picture.
      */
     private static BitmapFactory.Options sampled(BitmapFactory.Options bounds, int side) {
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0 || Math.max(bounds.outWidth, bounds.outHeight) > MAX_FILE_SIDE) return null;
         final int longest = Math.max(bounds.outWidth, bounds.outHeight);
         final BitmapFactory.Options options = new BitmapFactory.Options();
         options.inSampleSize = 1;
@@ -269,7 +254,7 @@ final class TouchSkins {
 
     // --- the layout editor's pictures ----------------------------------------------------------------
 
-    /** The pictures of a layout editor control (TouchControlsView.ELEMENTS): one, or a stick's or the D-pad's parts. */
+    /** The pictures of a layout editor control (TouchLayout.KEYS): one, or a stick's or the D-pad's parts. */
     static String[] parts(String key) {
         switch (key) {
             case "lstick": return new String[] {"lstick_base", "lstick_knob"};
@@ -392,13 +377,13 @@ final class TouchSkins {
 
     // --- the system's file picker --------------------------------------------------------------------
 
-    /** Settings > Touch Skin > Import: the system's picker for a .zip; onResult unpacks it. */
+    /** Button Skin > Import: the system's picker for a .zip; onResult hands it to TouchSkinSheet. */
     static void pickZip(Activity activity) {
         final Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("application/zip");
-        // Some file managers give a .zip its older Windows type.
-        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"application/zip", "application/x-zip-compressed"});
+        // Some file managers give a .zip its older Windows type, or none.
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"application/zip", "application/x-zip-compressed", "application/octet-stream"});
         start(activity, intent, REQUEST_ZIP);
     }
 
@@ -423,44 +408,38 @@ final class TouchSkins {
     }
 
     /**
-     * GameActivity's onActivityResult: unpacks the picked .zip or copies the picked picture off the UI
-     * thread, puts that skin in use, runs `changed` (the overlay and an open menu follow it) and says how
-     * it went. True when the request was one of these.
+     * The activities' onActivityResult: a picked .zip goes to TouchSkinSheet, which asks and puts it in use; a picked picture
+     * is copied into Custom off the UI thread, then `changed` runs (the overlay and an open menu follow it). True when the
+     * request was one of these.
      */
     static boolean onResult(Activity activity, int requestCode, int resultCode, Intent data, Runnable changed) {
         if (requestCode != REQUEST_ZIP && requestCode != REQUEST_IMAGE) return false;
         final String id = pendingId;
         pendingId = null;
         if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) return true;
-        if (requestCode == REQUEST_IMAGE && id == null) return true;
         final Uri uri = data.getData();
+        if (requestCode == REQUEST_ZIP) {
+            TouchSkinSheet.received(activity, uri, changed);
+            return true;
+        }
+        if (id == null) return true;
         final Context app = activity.getApplicationContext();
         new Thread(() -> {
             final AppSettings settings = new AppSettings(app);
-            Imported imported = null;
             String problem = null;
             try {
-                if (requestCode == REQUEST_ZIP) {
-                    imported = importZip(app, uri);
-                    settings.setTouchSkin(imported.name);
-                } else {
-                    setCustomPicture(app, settings.touchSkin(), id, uri);
-                    settings.setTouchSkin(CUSTOM);
-                }
+                setCustomPicture(app, settings.touchSkin(), id, uri);
+                settings.setTouchSkin(CUSTOM);
             } catch (IOException e) {
                 Log.w(TAG, "touch skin: " + e.getMessage());
                 problem = e.getMessage();
             }
-            final Imported done = imported;
             final String why = problem;
             activity.runOnUiThread(() -> {
                 if (activity.isFinishing() || activity.isDestroyed()) return;
                 changed.run();
                 if (why != null) {
-                    new Sheet(activity, requestCode == REQUEST_ZIP ? Tr.t("Skin not imported") : Tr.t("Image not changed"),
-                            why).action(Tr.t("OK"), null, true, false, null).show();
-                } else if (done != null) {
-                    showImported(activity, done);
+                    new Sheet(activity, Tr.t("Image not changed"), why).action(Tr.t("OK"), null, true, false, null).show();
                 } else {
                     Toast.makeText(activity, Tr.t("Image changed (Custom skin)."), Toast.LENGTH_SHORT).show();
                 }
@@ -469,141 +448,152 @@ final class TouchSkins {
         return true;
     }
 
-    private static void showImported(Activity activity, Imported skin) {
-        final Sheet sheet = new Sheet(activity, Tr.t("Skin imported"), skin.name);
-        sheet.paragraph(String.format(Locale.ROOT, Tr.t("It has pictures for %d of the %d controls; the others keep "
-                + "the default look. It is in use now."), skin.covered, IDS.length));
-        if (skin.unreadable > 0) {
-            sheet.warning(String.format(Locale.ROOT, Tr.t("%d pictures could not be read"), skin.unreadable),
-                    Tr.t("Save them again as PNG, WebP or JPG."));
-        }
-        if (skin.ignored > 0) {
-            sheet.note(String.format(Locale.ROOT, Tr.t("%d other files were left out: not pictures, or names "
-                    + "that are not in README.txt."), skin.ignored));
-        }
-        sheet.action(Tr.t("OK"), null, true, false, null).show();
-    }
-
     // --- importing a .zip ----------------------------------------------------------------------------
 
-    /** What importZip made: the skin's folder name, and what it found. */
-    static final class Imported {
-        final String name;
+    /** A skin taken out of its .zip into a folder of its own, not in use yet: TouchSkinSheet asks first. */
+    static final class Received {
+        final File dir;
+        final String name, author;
         final int covered, unreadable, ignored;
+        final TouchSkinFile.Layout layout;  // null: it brings none
 
-        Imported(String name, int covered, int unreadable, int ignored) {
+        Received(File dir, String name, String author, int covered, int unreadable, int ignored, TouchSkinFile.Layout layout) {
+            this.dir = dir;
             this.name = name;
+            this.author = author;
             this.covered = covered;
             this.unreadable = unreadable;
             this.ignored = ignored;
+            this.layout = layout;
         }
     }
 
     /**
-     * Unpacks the skin .zip at `uri` into TouchSkins/<its name>, replacing an older one of that name. Only
-     * the controls' pictures are taken, at the zip's root or in one folder; the IOException's message says
-     * what is wrong with the file.
+     * Takes the skin out of the .zip at `uri` (TouchSkinFile.unzip: only the controls' pictures, within the limits), each
+     * picture's size looked at. The IOException's message says what is wrong with the file. Off the UI thread.
      */
-    static Imported importZip(Context context, Uri uri) throws IOException {
+    static Received receive(Context context, Uri uri) throws IOException {
         final File root = AppFiles.touchSkinDir();
         if (root == null) throw new IOException(noAccess());
-        final String name = skinName(displayName(context, uri));
-        final File temp = new File(root, ".importing");
-        AppFiles.deleteRecursively(temp);
+        if (!"content".equals(uri.getScheme())) throw new IOException(Tr.t("The file could not be opened."));
+        // A folder of its own each time: one may still be asked about while the next comes in. Old ones were never answered.
+        final File[] left = root.listFiles(f -> f.getName().startsWith(".importing") && System.currentTimeMillis() - f.lastModified() > 3600_000L);
+        if (left != null) for (File f : left) AppFiles.deleteRecursively(f);
+        final File temp = new File(root, ".importing" + System.nanoTime());
         if (!temp.mkdirs()) throw new IOException(Tr.t("Could not make the skin's folder."));
-        try {
-            final int ignored = unzip(context, uri, temp);
+        boolean kept = false;
+        try (InputStream raw = context.getContentResolver().openInputStream(uri)) {
+            if (raw == null) throw new IOException(Tr.t("The file could not be opened."));
+            final String inside = temp.getCanonicalPath() + File.separator;
+            final TouchSkinFile.Unzipped found = TouchSkinFile.unzip(raw, name -> {
+                final File file = new File(temp, name);
+                // Zip slip: the name comes from the known ones, never the entry's path, and must stay inside the folder.
+                if (!file.getCanonicalPath().startsWith(inside)) throw new IOException(Tr.t("It has a file that points outside its folder."));
+                return new FileOutputStream(file);
+            });
             int unreadable = 0;
             for (File f : pictures(temp).values()) {
                 final BitmapFactory.Options bounds = new BitmapFactory.Options();
                 bounds.inJustDecodeBounds = true;
                 BitmapFactory.decodeFile(f.getPath(), bounds);
-                if (bounds.outWidth > 0 && bounds.outHeight > 0) continue;
-                Log.w(TAG, "touch skin: not a picture the app can read, left out: " + name + "/" + f.getName());
+                if (sampled(bounds, MAX_SIDE) != null) continue;
+                Log.w(TAG, "touch skin: not a picture the app can read, left out: " + f.getName());
                 //noinspection ResultOfMethodCallIgnored
                 f.delete();
                 ++unreadable;
             }
+            final TouchSkinFile.Info info = TouchSkinFile.read(found.info);
             final int covered = covered(pictures(temp));
-            if (covered == 0) {
+            if (covered == 0 && (info == null || info.layout == null)) {
                 throw new IOException(Tr.t("It has no pictures named for the controls (a.png, stick_base.png …): "
                         + "the names are in README.txt in ") + AppFiles.HOME + "/TouchSkins.");
             }
-            final File dir = new File(root, name);
-            AppFiles.deleteRecursively(dir);
-            if (!temp.renameTo(dir)) throw new IOException(Tr.t("Could not make the skin's folder."));
-            Log.i(TAG, "touch skin imported: " + name + " (" + covered + " controls)");
-            return new Imported(name, covered, unreadable, ignored);
+            final String name = info != null && !info.name.isEmpty() ? TouchSkinFile.folderName(info.name)
+                    : TouchSkinFile.skinName(displayName(context, uri));
+            kept = true;
+            return new Received(temp, name, info != null ? info.author : "", covered, unreadable, found.ignored,
+                    info != null ? info.layout : null);
+        } catch (SecurityException e) {
+            throw new IOException(Tr.t("The file could not be opened."));  // the app that sent it took it back
         } finally {
-            AppFiles.deleteRecursively(temp);  // only still there when something went wrong
+            if (!kept) AppFiles.deleteRecursively(temp);
         }
     }
 
-    /** The controls' pictures of the zip at `uri` into `dir`, within the limits; returns how many files were left out. */
-    private static int unzip(Context context, Uri uri, File dir) throws IOException {
-        final String inside = dir.getCanonicalPath() + File.separator;
-        final byte[] buffer = new byte[1 << 16];
-        int entries = 0, ignored = 0;
-        long total = 0;
-        try (InputStream raw = context.getContentResolver().openInputStream(uri)) {
-            if (raw == null) throw new IOException(Tr.t("The file could not be opened."));
-            final ZipInputStream in = new ZipInputStream(new BufferedInputStream(raw));
-            ZipEntry entry;
-            while ((entry = in.getNextEntry()) != null) {
-                if (++entries > MAX_ZIP_ENTRIES) {
-                    throw new IOException(String.format(Locale.ROOT, Tr.t("It has more than %d files: a skin "
-                            + "needs one picture per control."), MAX_ZIP_ENTRIES));
-                }
-                final String target = entry.isDirectory() ? null : target(entry.getName());
-                if (target == null && !entry.isDirectory()) ++ignored;
-                OutputStream out = null;
-                if (target != null) {
-                    final File file = new File(dir, target);
-                    // Zip slip: the name comes from IDS, never the entry's path, and must stay inside `dir`.
-                    if (!file.getCanonicalPath().startsWith(inside)) {
-                        throw new IOException(Tr.t("It has a file that points outside its folder."));
-                    }
-                    out = new FileOutputStream(file);
-                }
-                try {
-                    int read;
-                    while ((read = in.read(buffer)) > 0) {
-                        total += read;  // every entry counts, pictures or not, so no zip bomb gets through
-                        if (total > MAX_ZIP_BYTES) {
-                            throw new IOException(Tr.t("It is larger than 30 MB unpacked: make the pictures smaller "
-                                    + "(512 px is plenty)."));
-                        }
-                        if (out != null) out.write(buffer, 0, read);
-                    }
-                } finally {
-                    if (out != null) out.close();
-                }
-            }
-            if (entries == 0) throw new IOException(Tr.t("It is not a .zip file that can be read."));
-        } catch (java.util.zip.ZipException | IllegalArgumentException e) {
-            throw new IOException(Tr.t("It is not a .zip file that can be read."));
-        }
-        return ignored;
+    /** The skin called `name` whatever its case (the phone's storage makes no difference), or null. */
+    static String existing(String name) {
+        for (String n : names()) if (n.equalsIgnoreCase(name)) return n;
+        return null;
     }
+
+    /** "Name 2", "Name 3" ...: the first that no skin has. */
+    static String freeName(String name) {
+        for (int i = 2; ; ++i) {
+            final String next = (name.length() > TouchSkinFile.MAX_NAME - 4 ? name.substring(0, TouchSkinFile.MAX_NAME - 4).trim() : name) + " " + i;
+            if (existing(next) == null) return next;
+        }
+    }
+
+    /** The received skin becomes TouchSkins/<name>, in place of one that has the name. */
+    static void keep(Received skin, String name) throws IOException {
+        final File root = AppFiles.touchSkinDir();
+        if (root == null) throw new IOException(noAccess());
+        // The old one goes last: whatever fails, one of the two is there.
+        final String had = existing(name);
+        final File old = had == null ? null : new File(root, had), aside = new File(root, ".replaced");
+        AppFiles.deleteRecursively(aside);
+        if (old != null && !old.renameTo(aside)) throw new IOException(Tr.t("Could not make the skin's folder."));
+        if (!skin.dir.renameTo(new File(root, name))) {
+            //noinspection ResultOfMethodCallIgnored
+            if (old != null) aside.renameTo(old);
+            throw new IOException(Tr.t("Could not make the skin's folder."));
+        }
+        AppFiles.deleteRecursively(aside);
+        Log.i(TAG, "touch skin imported: " + name + " (" + skin.covered + " controls)");
+    }
+
+    static void drop(Received skin) { AppFiles.deleteRecursively(skin.dir); }
+
+    // --- sharing -------------------------------------------------------------------------------------
 
     /**
-     * Where a zip entry goes: "<id>.<type>" in lower case for a control's picture at the zip's root or in
-     * one folder, else null (left out). The name is checked against IDS, so it can never hold a path.
+     * The skin `name` ("": the built-in look, whose icons are not files: only the layout goes) as a .zip in `dir`. The
+     * pictures are written anew, MAX_SIDE at most, so nothing but the picture itself goes out (a photo's place, its camera).
      */
-    private static String target(String entryName) {
-        final String[] parts = entryName.replace('\\', '/').split("/", -1);
-        if (parts.length > 2) return null;
-        for (String part : parts) {
-            // Also leaves out "..", hidden files and the ._ copies macOS adds.
-            if (part.isEmpty() || part.startsWith(".")) return null;
+    static File export(String name, TouchSkinFile.Info info, File dir) throws IOException {
+        final Map<String, byte[]> pictures = new TreeMap<>();
+        for (Map.Entry<String, File> e : pictures(dir(name)).entrySet()) {
+            final Bitmap bitmap = decode(e.getValue(), MAX_SIDE);
+            if (bitmap == null) continue;
+            final java.io.ByteArrayOutputStream png = new java.io.ByteArrayOutputStream();
+            final boolean written = bitmap.compress(Bitmap.CompressFormat.PNG, 100, png);
+            bitmap.recycle();
+            if (written) pictures.put(e.getKey() + ".png", png.toByteArray());
         }
-        if (parts.length == 2 && parts[0].equalsIgnoreCase("__MACOSX")) return null;
-        final String file = parts[parts.length - 1].toLowerCase(Locale.ROOT);
-        final int dot = file.lastIndexOf('.');
-        if (dot <= 0 || !EXTENSIONS.contains(file.substring(dot + 1)) || !isPictureName(file.substring(0, dot))) {
-            return null;
+        if (pictures.isEmpty() && info.layout == null) throw new IOException(Tr.t("This skin has no pictures to share."));
+        final String base = TouchSkinFile.folderName(info.name);
+        File file = new File(dir, base + TouchSkinFile.SUFFIX);
+        for (int i = 2; file.exists(); ++i) file = new File(dir, base + " " + i + TouchSkinFile.SUFFIX);
+        final File temp = new File(dir, ".skin.tmp");
+        try (OutputStream out = new java.io.BufferedOutputStream(new FileOutputStream(temp))) {
+            TouchSkinFile.zip(out, info, pictures);
         }
+        if (!temp.renameTo(file)) throw new IOException(Tr.t("Could not save the file."));
         return file;
+    }
+
+    /** Up to `most` of the skin's pictures, small, for the list: the ones players know first. Off the UI thread. */
+    static List<Bitmap> preview(String name, int most, int side) {
+        final Map<String, File> all = pictures(dir(name));
+        final List<Bitmap> out = new ArrayList<>();
+        final List<String> order = new ArrayList<>(Arrays.asList("a", "stick_base", "lstick_base", "l", "dpad", "y", "zr"));
+        for (String id : all.keySet()) if (!order.contains(id) && !id.endsWith(PRESSED)) order.add(id);
+        for (String id : order) {
+            if (out.size() >= most) break;
+            final Bitmap b = all.containsKey(id) ? decode(all.get(id), side) : null;
+            if (b != null) out.add(b);
+        }
+        return out;
     }
 
     /** The picked file's name, as its app shows it ("" when it gives none). */
@@ -616,17 +606,5 @@ final class TouchSkins {
         }
         final String last = uri.getLastPathSegment();
         return last != null ? last : "";
-    }
-
-    /** A skin's folder name from its .zip's name: without ".zip" and what a folder name cannot hold. */
-    static String skinName(String file) {
-        String name = file;
-        final int cut = Math.max(name.lastIndexOf('/'), name.lastIndexOf(':'));
-        if (cut >= 0) name = name.substring(cut + 1);
-        if (name.toLowerCase(Locale.ROOT).endsWith(".zip")) name = name.substring(0, name.length() - 4);
-        name = name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]+", "_").trim();
-        while (name.startsWith(".")) name = name.substring(1);
-        if (name.length() > 48) name = name.substring(0, 48).trim();
-        return name.isEmpty() ? "Skin" : name;
     }
 }

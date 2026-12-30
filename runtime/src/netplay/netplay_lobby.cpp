@@ -208,6 +208,7 @@ struct HostMember {
     Clock::time_point lastHeard{};
     uint32_t rttMs = 0;
     bool rttMeasured = false;  // rttMs holds a measurement (0 ms is one on a LAN)
+    uint8_t knows = 0;         // NetplayCompat::Knows of its app
     // Start: which chunks it has, and whether it stored everything.
     std::vector<bool> chunks;
     std::vector<Clock::time_point> chunkSent;  // relay mode: when each chunk last went out
@@ -570,6 +571,7 @@ std::vector<uint8_t> StartBody(const State& s, const HostMember& member) {
     w.U8(s.plan.cutscene60 ? 1 : 0);
     w.U8(s.plan.cameraPercent);
     w.U8((s.plan.hideTalk ? 1 : 0) | (s.plan.ownOugi ? 2 : 0));
+    w.U8(s.plan.knows);  // and an app of 1.0.9 before this one
     return w.data;
 }
 
@@ -645,6 +647,9 @@ void HostPacketLocked(State& s, const Netplay::Address& from, uint8_t type, uint
         const std::string name = ReadName(r);
         const uint32_t nonce = r.U32();
         const NetplayCompat::Info theirs = ReadCompat(r);
+        const uint8_t says = !r.bad && r.pos < r.n ? r.U8() : uint8_t{0};  // an app of 1.0.9 sends none
+        const uint16_t course = !r.bad && r.pos + 2 <= r.n ? r.U16() : uint16_t{0};  // nor does a test build before rc12
+        const uint8_t knows = NetplayCompat::KnownWith(says, course);
         Writer reply;
         // A device that runs something else would desync at once: refused, with the first difference.
         if (const NetplayCompat::Difference diff = NetplayCompat::Compare(s.compat, theirs);
@@ -683,11 +688,14 @@ void HostPacketLocked(State& s, const Netplay::Address& from, uint8_t type, uint
             added.name = name;
             added.address = from;
             added.nonce = nonce;
+            added.knows = knows;
             added.lastHeard = Clock::now();
             s.members.push_back(added);
             member = std::prev(s.members.end());
             RT_LOGF(RT_TAG_RUNTIME, "netplay: %s joined the room as player %u (%s)\n", added.name.c_str(), slot + 1,
                     Netplay::ToString(from).c_str());
+            RT_LOGF(RT_TAG_RUNTIME, "netplay: courses %u / %u: %s\n", NetplayCompat::kCourse110, course,
+                    course == NetplayCompat::kCourse110 ? "the same" : "played as 1.0.9");
             RememberHost(from);  // so this device also finds that one's rooms later
         }
         reply.U8(0);
@@ -1024,6 +1032,7 @@ void MemberPacketLocked(State& s, const Netplay::Address& from, uint8_t type, ui
         const uint8_t choices = r.U8();
         plan.hideTalk = (choices & 1) != 0;
         plan.ownOugi = (choices & 2) != 0;
+        plan.knows = !r.bad && r.pos < r.n ? r.U8() : uint8_t{0};
         if (r.bad || !known || total > kMaxChunks * kChunk || plan.sessionId == 0 || plan.players < 2 ||
             plan.players > NetplaySession::kMaxSlots || plan.localSlot == 0 || plan.localSlot >= plan.players ||
             names > plan.players || plan.inputDelay < 1 || plan.inputDelay > 30 || plan.saveFile > 2) {
@@ -1106,6 +1115,8 @@ void MemberTickLocked(State& s) {
         w.Str(Netplay::DeviceName());
         w.U32(s.nonce);
         WriteCompat(w, s.compat);
+        w.U8(NetplayCompat::KnownHere());  // a host of 1.0.9 stops reading before it
+        w.U16(NetplayCompat::kCourse110);  // and one before rc12 before this
         Send(s, s.hostAddress, kJoin, s.joinRoomId, w.data);
         if (now - s.startedAt > kTimeout) {
             s.phase = Phase::Failed;
@@ -1728,6 +1739,17 @@ void StartLocked(State& s) {
         static_cast<uint8_t>(std::clamp(Cheats::ChosenCameraPercent(), 100, NetplaySession::kMaxCameraPercent));
     plan.hideTalk = UtageTalkBox::Chosen();
     plan.ownOugi = UtageRosterOwnOugiChosen();
+    const uint8_t ownKnows = NetplayCompat::KnownHere();
+    plan.knows = ownKnows;
+    for (const HostMember& m : s.members) {
+        plan.knows &= m.knows;
+    }
+    if (plan.knows != ownKnows) {
+        RT_LOGF(RT_TAG_RUNTIME, "netplay: another player's app is not this version, or a PC: the session goes by what all know (%02x of %02x)\n",
+                plan.knows, ownKnows);
+        // With a 1.0.9 the game goes as between two of them, where that switch is off until a player sets it.
+        if (plan.ownOugi && (plan.knows & NetplayCompat::kKnowsCourse110) == 0 && !RuntimeConfigFile::OwnOugiPicked()) plan.ownOugi = false;
+    }
     plan.names = {Netplay::DeviceName()};
     for (const auto& m : s.members) {
         plan.names.push_back(m.name);

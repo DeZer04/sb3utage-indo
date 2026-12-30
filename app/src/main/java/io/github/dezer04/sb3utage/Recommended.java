@@ -20,13 +20,14 @@ import java.util.Set;
  *
  * <p>Why: in 172 player logs (2026-12-02) the weakest phones' players had raised settings above the device profile
  * (Camera Distance 2x, 1.5x 3D Resolution, Dynamic Resolution and the FPS Limit off), and an OPPO A54's battles ran
- * at 18-29 fps.
+ * at 18-29 fps. GX Thread is recommended on every phone: an OPPO A16 ran 1.0.9 with it off, and nothing said so.
  */
 final class Recommended {
     private Recommended() {}
 
     static final String KEY_RESOLUTION = "resolution_scale", KEY_FPS_LIMIT = "fps_limit",
-            KEY_DYNAMIC = "dynamic_resolution", KEY_CAMERA = "camera_distance", KEY_WIDER = "real_widescreen";
+            KEY_DYNAMIC = "dynamic_resolution", KEY_CAMERA = "camera_distance", KEY_WIDER = "real_widescreen",
+            KEY_GX_THREAD = "gx_thread";
 
     private static int cachedCpuMhz = -1;
     private static long cachedRamMb;
@@ -115,12 +116,15 @@ final class Recommended {
             case KEY_WIDER:
                 // Only Fill Screen widens the view.
                 return plan.widerViewOff && settings.aspectMode() == AppSettings.ASPECT_FILL && settings.realWidescreen();
+            case KEY_GX_THREAD:
+                return DeviceProfile.GX_THREAD && !settings.gxThread();
             default:
                 return false;
         }
     }
 
-    private static final String[] KEYS = {KEY_RESOLUTION, KEY_FPS_LIMIT, KEY_DYNAMIC, KEY_CAMERA, KEY_WIDER};
+    private static final String[] KEYS = {KEY_GX_THREAD, KEY_RESOLUTION, KEY_FPS_LIMIT, KEY_DYNAMIC, KEY_CAMERA,
+            KEY_WIDER};
 
     static String title(String key) {
         switch (key) {
@@ -128,6 +132,7 @@ final class Recommended {
             case KEY_FPS_LIMIT: return Tr.t("FPS Limit");
             case KEY_DYNAMIC: return Tr.t("Dynamic Resolution");
             case KEY_CAMERA: return Tr.t("Camera Distance");
+            case KEY_GX_THREAD: return Tr.t("GX Thread (Graphics on Another Core)");  // as its row in Performance
             default: return Tr.t("Wider View (Hor+)");
         }
     }
@@ -138,6 +143,7 @@ final class Recommended {
             case KEY_FPS_LIMIT: return fpsLabel(settings.fpsLimit());
             case KEY_DYNAMIC: return onOff(settings.dynamicResolution());
             case KEY_CAMERA: return AppSettings.cameraDistanceLabel(settings.cameraDistance());
+            case KEY_GX_THREAD: return onOff(settings.gxThread());
             default: return onOff(settings.realWidescreen());
         }
     }
@@ -148,6 +154,7 @@ final class Recommended {
             case KEY_FPS_LIMIT: return fpsLabel(plan.fpsLimit);
             case KEY_DYNAMIC: return onOff(true);
             case KEY_CAMERA: return AppSettings.cameraDistanceLabel(plan.cameraDistance);
+            case KEY_GX_THREAD: return onOff(DeviceProfile.GX_THREAD);
             default: return onOff(false);
         }
     }
@@ -183,6 +190,7 @@ final class Recommended {
             case KEY_FPS_LIMIT: settings.setFpsLimit(plan.fpsLimit); break;
             case KEY_DYNAMIC: settings.setDynamicResolution(true); break;
             case KEY_CAMERA: settings.setCameraDistance(plan.cameraDistance); break;
+            case KEY_GX_THREAD: settings.setGxThread(DeviceProfile.GX_THREAD); break;
             default: settings.setRealWidescreen(false); break;
         }
     }
@@ -199,6 +207,7 @@ final class Recommended {
                 case KEY_FPS_LIMIT: backup.append(settings.fpsLimit()); break;
                 case KEY_DYNAMIC: backup.append(settings.dynamicResolution()); break;
                 case KEY_CAMERA: backup.append(settings.cameraDistance()); break;
+                case KEY_GX_THREAD: backup.append(settings.gxThread()); break;
                 default: backup.append(settings.realWidescreen()); break;
             }
             backup.append('\n');
@@ -223,6 +232,7 @@ final class Recommended {
                     case KEY_DYNAMIC: settings.setDynamicResolution(Boolean.parseBoolean(value)); break;
                     case KEY_CAMERA: settings.setCameraDistance(Integer.parseInt(value)); break;
                     case KEY_WIDER: settings.setRealWidescreen(Boolean.parseBoolean(value)); break;
+                    case KEY_GX_THREAD: settings.setGxThread(Boolean.parseBoolean(value)); break;
                     default: break;
                 }
             } catch (NumberFormatException ignored) {
@@ -236,15 +246,17 @@ final class Recommended {
     static void row(Activity activity, SettingsMenu menu, AppSettings settings) {
         final Plan plan = new Plan(activity, settings);
         final List<Item> items = aboveItems(plan, settings);
+        // Used from the next start of the game: the menu's foot counts it, though its own row is on another tab.
+        menu.restartValue(title(KEY_GX_THREAD), nowLabel(settings, KEY_GX_THREAD));
         final StringBuilder about = new StringBuilder();
         if (!items.isEmpty()) {
-            about.append(Tr.t("Above it now:")).append(' ');
-            for (int i = 0; i < items.size(); ++i) {
-                final Item item = items.get(i);
-                if (i > 0) about.append(", ");
-                about.append(item.title).append(' ').append(item.now).append(" (").append(item.recommended).append(')');
-            }
+            // The names fit the card; the values are behind its ⓘ.
+            about.append(Tr.t("Not as recommended now:")).append(' ');
+            for (int i = 0; i < items.size(); ++i) about.append(i > 0 ? ", " : "").append(items.get(i).title);
             about.append('.');
+            for (Item item : items) {
+                about.append("\n• ").append(item.title).append(": ").append(item.now).append(" → ").append(item.recommended);
+            }
         } else {
             about.append(Tr.t("Your settings are at or below it."));
         }
@@ -254,7 +266,7 @@ final class Recommended {
                         ? Tr.t("Crowded battles on this kind of phone are held back by its CPU and GPU: settings above "
                                 + "these cost frames there and warm the phone up.")
                         : Tr.t("Settings above these cost frames in the most crowded battles."))
-                .append(' ').append(Tr.t("Use Recommended changes only the settings above it; Undo puts back what "
+                .append(' ').append(Tr.t("Use Recommended leaves lighter settings as they are; Undo puts back what "
                         + "you had."));
         final String label;
         final Runnable action;
@@ -262,10 +274,14 @@ final class Recommended {
             label = Tr.t("Use Recommended");
             action = () -> {
                 final List<Item> changed = apply(plan, settings);
-                boolean wider = false;
-                for (Item item : changed) wider |= item.key.equals(KEY_WIDER);
+                boolean wider = false, gxThread = false;
+                for (Item item : changed) {
+                    wider |= item.key.equals(KEY_WIDER);
+                    gxThread |= item.key.equals(KEY_GX_THREAD);
+                }
                 Toast.makeText(activity, Tr.t("Recommended settings in use. Undo puts back what you had.")
-                        + (wider ? " " + Tr.t("Wider View changes from the next start of the game.") : ""),
+                        + (wider ? " " + Tr.t("Wider View changes from the next start of the game.") : "")
+                        + (gxThread ? " " + Tr.t("GX Thread changes from the next start of the game.") : ""),
                         Toast.LENGTH_LONG).show();
             };
         } else if (canUndo(settings)) {
@@ -315,6 +331,10 @@ final class Recommended {
             case KEY_CAMERA:
                 cost = Tr.t("A farther camera shows more of the field, so the game draws more soldiers and scenery at "
                         + "once: more work for the CPU and GPU in every crowded battle.");
+                break;
+            case KEY_GX_THREAD:
+                cost = Tr.t("Without GX Thread the graphics work runs on the same CPU core as the game itself, so "
+                        + "crowded battles can have fewer frames.");
                 break;
             default:
                 cost = Tr.t("Wider View shows more of the battlefield at the sides, and the game then also wakes and "

@@ -9,6 +9,12 @@
 #include <cstring>
 #include <ctime>
 #include <iostream>
+#include <thread>
+#include <utility>
+
+#if defined(__ANDROID__)
+#include <pthread.h>
+#endif
 
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_timer.h>
@@ -37,6 +43,8 @@ bool StretchWanted() {
 // Android AAudio reports AAUDIO_ERROR_DISCONNECTED on a route change and may stay silent).
 constexpr uint64_t kStalledPullMs = 1500;
 constexpr uint64_t kReopenIntervalMs = 3000;
+// Nobody takes the sound (the output is gone): no more than this is kept for when it is back, and that is dropped then.
+constexpr float kMostBacklogMs = 1000.0f;
 
 #if defined(__ANDROID__)
 // BASARA_AUDIO_API=sdl: the stretched output goes through SDL's AAudio backend (the old path).
@@ -49,6 +57,33 @@ bool DirectAAudioWanted() {
 bool DeviceRateWanted() {
     const char* value = std::getenv("BASARA_AUDIO_DEVICE_RATE");
     return value == nullptr || std::strcmp(value, "0") != 0;
+}
+
+// BASARA_AUDIO_RECONNECT=0: a lost output is opened again on the game thread, as before 1.1.1.
+bool ReconnectAway() {
+    static const bool s_away = [] {
+        const char* value = std::getenv("BASARA_AUDIO_RECONNECT");
+        return value == nullptr || std::strcmp(value, "0") != 0;
+    }();
+    return s_away;
+}
+
+// BASARA_AUDIO_LOSE_EVERY=<seconds>: the output counts as lost that often (testing without a headset).
+uint64_t LoseEveryMs() {
+    static const uint64_t s_ms = [] {
+        const char* value = std::getenv("BASARA_AUDIO_LOSE_EVERY");
+        return value != nullptr ? static_cast<uint64_t>(std::max(std::atoi(value), 0)) * 1000u : uint64_t{0};
+    }();
+    return s_ms;
+}
+
+// `call` without `lock` when there is one.
+template <typename Call>
+auto Away(std::unique_lock<std::mutex>* lock, Call&& call) {
+    if (lock != nullptr) lock->unlock();
+    const auto result = call();
+    if (lock != nullptr) lock->lock();
+    return result;
 }
 
 const char* PerfModeName(aaudio_performance_mode_t mode) {
@@ -154,8 +189,8 @@ aaudio_data_callback_result_t AudioBackend::AAudioData(AAudioStream*, void* user
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
 
-// Runs on an AAudio thread, where the stream must not be closed: the game thread's next push reopens
-// it (a disconnect is a route change: headphones, Bluetooth, or the device taken back by the system).
+// Runs on an AAudio thread, where the stream must not be closed: the game thread's next push has it reopened
+// (a disconnect is a route change: headphones, Bluetooth, or the device taken back by the system).
 void AudioBackend::AAudioError(AAudioStream*, void* userdata, aaudio_result_t error) {
     auto* self = static_cast<AudioBackend*>(userdata);
     if (error == AAUDIO_ERROR_DISCONNECTED) {
@@ -163,7 +198,7 @@ void AudioBackend::AAudioError(AAudioStream*, void* userdata, aaudio_result_t er
     }
 }
 
-bool AudioBackend::TryOpenAAudioLocked(aaudio_performance_mode_t mode, bool deviceRate) {
+bool AudioBackend::TryOpenAAudioLocked(aaudio_performance_mode_t mode, bool deviceRate, AwayLock* lock) {
     AAudioStreamBuilder* builder = nullptr;
     if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK || builder == nullptr) {
         return false;
@@ -184,7 +219,7 @@ bool AudioBackend::TryOpenAAudioLocked(aaudio_performance_mode_t mode, bool devi
     AAudioStreamBuilder_setDataCallback(builder, &AudioBackend::AAudioData, this);
     AAudioStreamBuilder_setErrorCallback(builder, &AudioBackend::AAudioError, this);
     AAudioStream* stream = nullptr;
-    aaudio_result_t res = AAudioStreamBuilder_openStream(builder, &stream);
+    aaudio_result_t res = Away(lock, [&] { return AAudioStreamBuilder_openStream(builder, &stream); });
     AAudioStreamBuilder_delete(builder);
     if (res != AAUDIO_OK || stream == nullptr) {
         RT_LOGF(RT_TAG_AUDIO, "AAudio open (%s) failed: %s\n", PerfModeName(mode), AAudio_convertResultToText(res));
@@ -204,6 +239,10 @@ bool AudioBackend::TryOpenAAudioLocked(aaudio_performance_mode_t mode, bool devi
         m_deviceRateRefused = true;
         return false;
     }
+    if (lock != nullptr && m_reconnectStop.load(std::memory_order_acquire)) {
+        AAudioStream_close(stream);
+        return false;
+    }
     // Set before the stream starts: the data callback reads it without a lock.
     m_deviceRate = rate != static_cast<int32_t>(m_sampleRate) ? rate : 0;
     if (m_deviceRate != 0) {
@@ -214,11 +253,11 @@ bool AudioBackend::TryOpenAAudioLocked(aaudio_performance_mode_t mode, bool devi
     m_aaudioLost.store(false, std::memory_order_release);
     m_lastPullMs.store(SDL_GetTicks(), std::memory_order_relaxed);
     if (!m_background) {
-        res = AAudioStream_requestStart(stream);
+        res = Away(lock, [&] { return AAudioStream_requestStart(stream); });
         if (res != AAUDIO_OK) {
             RT_LOGF(RT_TAG_AUDIO, "AAudio start (%s) failed: %s\n", PerfModeName(mode),
                     AAudio_convertResultToText(res));
-            CloseAAudioLocked();
+            CloseAAudioLocked(lock);
             return false;
         }
     }
@@ -245,7 +284,9 @@ bool AudioBackend::TryOpenAAudioLocked(aaudio_performance_mode_t mode, bool devi
 // Low latency first; some devices refuse the fast path at start (ARMSX2 saw Adreno phones fail the
 // start with a disconnect), so retry once, then fall back to the shared slow path. A reopen keeps the
 // mode that worked.
-bool AudioBackend::OpenAAudioLocked() {
+bool AudioBackend::OpenAAudioLocked(AwayLock* lock) {
+    const auto stop = [&] { return lock != nullptr && m_reconnectStop.load(std::memory_order_acquire); };
+    const auto wait = [&] { Away(lock, [] { SDL_Delay(60); return 0; }); };
     // The device's own rate first (1.0.7): at the game's 32 kHz every phone so far was refused the
     // low-latency path ("none (asked low latency)") and played through the normal mixer, its sound
     // well behind the picture. Opened but refused again: the 32 kHz path below, as before.
@@ -253,13 +294,16 @@ bool AudioBackend::OpenAAudioLocked() {
     if (m_aaudioMode == AAUDIO_PERFORMANCE_MODE_LOW_LATENCY && DeviceRateWanted()) {
         for (int attempt = 0; attempt < 2; ++attempt) {
             m_deviceRateRefused = false;
-            if (TryOpenAAudioLocked(AAUDIO_PERFORMANCE_MODE_LOW_LATENCY, true)) {
+            if (TryOpenAAudioLocked(AAUDIO_PERFORMANCE_MODE_LOW_LATENCY, true, lock)) {
                 return true;
+            }
+            if (stop()) {
+                return false;
             }
             if (m_deviceRateRefused) {
                 break;
             }
-            SDL_Delay(60);
+            wait();
         }
         m_deviceRate = 0;
     }
@@ -269,11 +313,14 @@ bool AudioBackend::OpenAAudioLocked() {
             continue;
         }
         for (int attempt = 0; attempt < 2; ++attempt) {
-            if (TryOpenAAudioLocked(mode)) {
+            if (TryOpenAAudioLocked(mode, false, lock)) {
                 m_aaudioMode = mode;
                 return true;
             }
-            SDL_Delay(60);
+            if (stop()) {
+                return false;
+            }
+            wait();
         }
     }
     RT_LOG(RT_TAG_AUDIO) << "AAudio: every open failed, audio is silent" << std::endl;
@@ -316,12 +363,65 @@ void AudioBackend::LogLatencyLocked() {
             PerfModeName(AAudioStream_getPerformanceMode(m_aaudio)), rate, AAudioStream_getBufferSizeInFrames(m_aaudio));
 }
 
-void AudioBackend::CloseAAudioLocked() {
-    if (m_aaudio != nullptr) {
-        AAudioStream_requestStop(m_aaudio);
-        AAudioStream_close(m_aaudio);
-        m_aaudio = nullptr;
+void AudioBackend::CloseAAudioLocked(AwayLock* lock) {
+    if (AAudioStream* stream = std::exchange(m_aaudio, nullptr); stream != nullptr) {
+        Away(lock, [&] {
+            AAudioStream_requestStop(stream);
+            return AAudioStream_close(stream);
+        });
     }
+}
+
+// Half a second after the first try that failed, then twice as long each time, at most ten seconds.
+uint64_t AudioBackend::ReconnectDelayMs() const {
+    return m_failedReconnects == 0 ? 500u : std::min<uint64_t>(500u << std::min(m_failedReconnects - 1, 8u), 10000u);
+}
+
+void AudioBackend::ReconnectLocked(const char* why) {
+    ++m_statReopens;
+    if (m_failedReconnects < 3) {
+        RT_LOGF(RT_TAG_AUDIO, "AAudio %s: reopening%s\n", why, ReconnectAway() ? "" : " (on the game thread)");
+    }
+    if (!ReconnectAway()) {
+        m_lastReopenMs = SDL_GetTicks();
+        CloseAAudioLocked();
+        OpenAAudioLocked();
+        return;
+    }
+    m_longestPushNs = 0;
+    m_reconnectStop.store(false, std::memory_order_relaxed);
+    m_reconnecting.store(true, std::memory_order_release);
+    std::thread([this] { Reconnect(); }).detach();
+}
+
+void AudioBackend::Reconnect() {
+    pthread_setname_np(pthread_self(), "AudioReconnect");
+    AwayLock lock(m_mutex);
+    const uint64_t start = SDL_GetTicks();
+    CloseAAudioLocked(&lock);
+    // In the background nothing is opened: coming back asks again (SetBackgroundLocked).
+    const bool wanted = !m_reconnectStop.load(std::memory_order_acquire) && !m_background;
+    const bool open = wanted && OpenAAudioLocked(&lock);
+    if (open) {
+        m_failedReconnects = 0;
+        {
+            std::lock_guard<std::mutex> stretch(m_stretchMutex);
+            m_stretcher.Reset(m_sampleRate);  // what waited is old by now: the sound goes on with the picture
+        }
+        if (m_background) {  // the app left the screen meanwhile
+            Away(&lock, [stream = m_aaudio] { return AAudioStream_requestPause(stream); });
+        }
+        RT_LOGF(RT_TAG_AUDIO, "AAudio: the sound is back after %llu ms; the game waited %.1f ms for it at most\n",
+                static_cast<unsigned long long>(SDL_GetTicks() - start), m_longestPushNs / 1e6);
+    } else if (wanted && !m_reconnectStop.load(std::memory_order_acquire)) {
+        ++m_failedReconnects;
+        if (m_failedReconnects <= 3 || m_failedReconnects % 30 == 0) {
+            RT_LOGF(RT_TAG_AUDIO, "AAudio: no output after %llu ms (%u tries); the next in %.1f s\n",
+                    static_cast<unsigned long long>(SDL_GetTicks() - start), m_failedReconnects, ReconnectDelayMs() / 1000.0);
+        }
+    }
+    m_lastReopenMs = SDL_GetTicks();
+    m_reconnecting.store(false, std::memory_order_release);
 }
 #endif
 
@@ -341,6 +441,14 @@ bool AudioBackend::OpenOutputLocked() {
 
 void AudioBackend::CloseOutputLocked() {
 #if defined(__ANDROID__)
+    // The reconnecting thread first: it lets go of m_mutex around its long calls, and here nobody is in a hurry (the end, or
+    // the sound opened anew at another rate).
+    m_reconnectStop.store(true, std::memory_order_release);
+    while (m_reconnecting.load(std::memory_order_acquire)) {
+        m_mutex.unlock();
+        SDL_Delay(2);
+        m_mutex.lock();
+    }
     CloseAAudioLocked();
 #endif
     if (m_stream) {
@@ -358,8 +466,8 @@ void AudioBackend::SetBackgroundLocked(bool background) {
     }
     m_background = background;
 #if defined(__ANDROID__)
-    if (!m_useAAudio) {
-        return;
+    if (!m_useAAudio || m_reconnecting.load(std::memory_order_acquire)) {
+        return;  // the reconnecting thread looks at m_background itself
     }
     if (background) {
         if (m_aaudio != nullptr && AAudioStream_requestPause(m_aaudio) != AAUDIO_OK) {
@@ -370,9 +478,7 @@ void AudioBackend::SetBackgroundLocked(bool background) {
     m_lastPullMs.store(SDL_GetTicks(), std::memory_order_relaxed);
     if (m_aaudio == nullptr || m_aaudioLost.load(std::memory_order_acquire) ||
         AAudioStream_requestStart(m_aaudio) != AAUDIO_OK) {
-        RT_LOG(RT_TAG_AUDIO) << "AAudio: restart after background failed, reopening" << std::endl;
-        CloseAAudioLocked();
-        OpenAAudioLocked();
+        ReconnectLocked("restart after the background failed");
     }
 #endif
 }
@@ -526,12 +632,17 @@ void AudioBackend::ReopenIfStalledLocked() {
     }
     const uint64_t now = SDL_GetTicks();
 #if defined(__ANDROID__)
-    if (m_useAAudio && m_aaudioLost.load(std::memory_order_acquire) && now - m_lastReopenMs >= 500) {
-        m_lastReopenMs = now;
-        ++m_statReopens;
-        RT_LOG(RT_TAG_AUDIO) << "AAudio output disconnected: reopening" << std::endl;
-        CloseAAudioLocked();
-        OpenAAudioLocked();
+    if (m_reconnecting.load(std::memory_order_acquire)) {
+        return;
+    }
+    if (const uint64_t every = LoseEveryMs(); every != 0 && m_useAAudio && now - m_lastReopenMs >= every) {
+        m_aaudioLost.store(true, std::memory_order_release);
+    }
+    // Lost, or never opened again (a try that failed leaves none).
+    if (m_useAAudio && (m_aaudio == nullptr || m_aaudioLost.load(std::memory_order_acquire))) {
+        if (now - m_lastReopenMs >= ReconnectDelayMs()) {
+            ReconnectLocked("output disconnected");
+        }
         return;
     }
 #endif
@@ -540,6 +651,12 @@ void AudioBackend::ReopenIfStalledLocked() {
     if (now <= lastPull || now - lastPull < kStalledPullMs || now - m_lastReopenMs < kReopenIntervalMs) {
         return;
     }
+#if defined(__ANDROID__)
+    if (m_useAAudio) {
+        ReconnectLocked("output stalled");
+        return;
+    }
+#endif
     m_lastReopenMs = now;
     ++m_statReopens;
     RT_LOGF(RT_TAG_AUDIO, "output stalled (no pull for %llu ms): reopening the audio device\n",
@@ -557,7 +674,9 @@ bool AudioBackend::PushFramesLocked(const int16_t* frames, size_t frameCount) {
 #endif
         std::lock_guard<std::mutex> lock(m_stretchMutex);
         m_stretcher.SetLockstep(LockstepSound());
-        m_stretcher.Push(frames, frameCount);
+        if (m_stretcher.BufferedMs() < kMostBacklogMs) {
+            m_stretcher.Push(frames, frameCount);
+        }
         ++m_statPushes;
         m_statPushedBytes += static_cast<uint64_t>(lenBytes);
         return true;
@@ -621,12 +740,25 @@ AudioBackend::Stats AudioBackend::TakeStats() {
     return stats;
 }
 
+// m_mutex for a push of the game thread; while the output is being reopened, how long that took.
+std::unique_lock<std::mutex> AudioBackend::LockForPush() {
+#if defined(__ANDROID__)
+    if (m_reconnecting.load(std::memory_order_relaxed)) {
+        const uint64_t asked = SDL_GetTicksNS();
+        std::unique_lock<std::mutex> lock(m_mutex);
+        m_longestPushNs = std::max(m_longestPushNs, SDL_GetTicksNS() - asked);
+        return lock;
+    }
+#endif
+    return std::unique_lock<std::mutex>(m_mutex);
+}
+
 bool AudioBackend::PushWiiAiSamplesBE16(const uint8_t* data, size_t bytes) {
     if (!data || bytes == 0) {
         return false;
     }
 
-    std::lock_guard<std::mutex> lock(m_mutex);
+    const std::unique_lock<std::mutex> lock = LockForPush();
     if (!m_initialized) {
         return false;
     }
@@ -660,7 +792,7 @@ bool AudioBackend::PushSamplesLE16(const int16_t* samples, size_t sampleCount) {
         return false;
     }
 
-    std::lock_guard<std::mutex> lock(m_mutex);
+    const std::unique_lock<std::mutex> lock = LockForPush();
     if (!m_initialized) {
         return false;
     }

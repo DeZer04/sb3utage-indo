@@ -16,4 +16,13 @@ void ReportFrameWork(uint64_t workNanos, bool thirtyFps);
 // session; true pins and hints again. Applied on the game thread at its next frame.
 void SetEnabled(bool enabled);
 
+// The phone leaves the app only its little cores and the game comes late on them, now or less than a minute ago: at most
+// 30 pictures a second (basara_frameskip.cpp) and 80 % of the resolution (display_settings.cpp) until it is over. Lower
+// values of the player's own stay, his settings are never written, and never in a session with others (DetClock). Any
+// thread. BASARA_LITTLE_CORES=0 leaves the rule out; =S:N pretends the case from second S for N seconds (a PC too).
+bool LittleCoresHold();
+// Whether the phone was found so since the last call (the real case, never the pretended one): for the heat guard, which
+// remembers such a phone (heat_guard.h).
+bool TakeLittleCoresSeen();
+
 } // namespace CpuBoost

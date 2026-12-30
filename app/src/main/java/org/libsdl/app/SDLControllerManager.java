@@ -128,46 +128,65 @@ public class SDLControllerManager
         if ((device == null) || (deviceId < 0)) {
             return false;
         }
-        int sources = device.getSources();
-
-        /* This is called for every button press, so let's not spam the logs */
-        /*
-        if ((sources & InputDevice.SOURCE_CLASS_JOYSTICK) != 0) {
-            Log.v(TAG, "Input device " + device.getName() + " has class joystick.");
-        }
-        if ((sources & InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD) {
-            Log.v(TAG, "Input device " + device.getName() + " is a dpad.");
-        }
-        if ((sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD) {
-            Log.v(TAG, "Input device " + device.getName() + " is a gamepad.");
-        }
-        */
-
-        // SB3Utage: a joystick needs sticks, gamepad buttons, or a keyboard-mode pad's buttons; a D-pad source
-        // alone no longer counts. The media-key part of a pad or of earphones ("GamePadPlus V3 Consumer
-        // Control", "Glass5+ Consumer Control" in Infinix logs) has menu arrows and a select key, which SDL made
-        // a gamepad: it sat in player 1's port, so the real pad worked in Gamepad Buttons but not in the game.
-        // Such a part has no sticks. Some pads are one device under that name, sticks and all ("Gamepad
-        // Consumer Control", 1949:0402, eight axes, on an OPPO A16): 1.0.7.1 left those out and the game never
-        // saw them. Inside the phone it is things like a fingerprint sensor's swipe keys. Their keys still
-        // reach the game as keyboard keys.
-        final String name = device.getName();
-        if (name != null && (name.endsWith("Consumer Control") || name.endsWith("System Control"))
-                && (sources & InputDevice.SOURCE_CLASS_JOYSTICK) == 0) {
-            return false;
-        }
-        return ((sources & InputDevice.SOURCE_CLASS_JOYSTICK) != 0 ||
-                ((sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD) ||
-                isKeyboardOnlyPad(device)
-        );
+        return PadRule.gamepad(new Asked(device));
     }
 
-    // SB3Utage: pads that Android lists only as a keyboard (cheap Bluetooth pads and PS3 clones in their
-    // "Android" or keyboard mode) reached SDL as key presses, so the game never saw them. One is taken as a
-    // joystick when it is external, not a typing keyboard, and has the gamepad face buttons (A/B) or the
-    // generic BUTTON_1/2. hasKeys asks the system, and this runs for every key press, so the answer is kept
-    // per device id (Android gives a reconnected device a new id).
-    private static final android.util.SparseBooleanArray sKeyboardPads = new android.util.SparseBooleanArray();
+    // SB3Utage: the device for PadRule, which has the rule and why. hasKeys asks the system, and isDeviceSDLJoystick runs for
+    // every key press, so its answers are kept per device id (Android gives a reconnected device a new id).
+    private static final android.util.SparseArray<boolean[]> sKeys = new android.util.SparseArray<>();
+
+    private static final class Asked implements PadRule.Device {
+        private final InputDevice device;
+
+        Asked(InputDevice device) { this.device = device; }
+
+        @Override public String name() { return device.getName(); }
+        @Override public int sources() { return device.getSources(); }
+        @Override public boolean external() { return device.isExternal(); }
+        @Override public boolean alphabetic() { return device.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC; }
+        @Override public boolean stick() { return axis(MotionEvent.AXIS_X) && axis(MotionEvent.AXIS_Y); }
+        @Override public boolean hasAB() { return keys()[0]; }
+        @Override public boolean has12() { return keys()[1]; }
+
+        private boolean axis(int which) {
+            final InputDevice.MotionRange range = device.getMotionRange(which, InputDevice.SOURCE_JOYSTICK);
+            return range != null && PadRule.stickAxis(range.getMin(), range.getMax());
+        }
+
+        private boolean[] keys() {
+            final int id = device.getId();
+            synchronized (sKeys) {
+                final boolean[] kept = sKeys.get(id);
+                if (kept != null) return kept;
+            }
+            final boolean[] has = device.hasKeys(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B,
+                    KeyEvent.KEYCODE_BUTTON_1, KeyEvent.KEYCODE_BUTTON_2);
+            final boolean[] keys = {has[0] && has[1], has[2] && has[3]};
+            synchronized (sKeys) {
+                sKeys.put(id, keys);
+            }
+            return keys;
+        }
+    }
+
+    /** A mouse or a keyboard that only says it is a joystick too (PadRule.pretender): its input stays what it is. */
+    public static boolean isPretender(InputDevice device) {
+        return device != null && device.getId() >= 0 && PadRule.pretender(new Asked(device));
+    }
+
+    /** SB3Utage: a gamepad beyond doubt (PadRule.sure), and one whose arrows and sticks a player moves (PadRule.used). */
+    public static boolean isSurePad(InputDevice device) {
+        return device != null && device.getId() >= 0 && PadRule.sure(new Asked(device));
+    }
+
+    public static boolean isUsablePad(InputDevice device) {
+        return device != null && device.getId() >= 0 && PadRule.used(new Asked(device));
+    }
+
+    /** A pad Android lists only as a keyboard (PadRule.keyboardPad): read as a joystick. */
+    public static boolean isKeyboardOnlyPad(InputDevice device) {
+        return !isPretender(device) && PadRule.keyboardPad(new Asked(device));
+    }
 
     // SB3Utage: SDL drops a joystick whose name has one of its words for keyboards, mice, touchpads and laptops
     // (SDL_gamepad_blacklist_words) before it reaches the game. Linux splits a pad's HID collections into
@@ -192,27 +211,6 @@ public class SDLControllerManager
         out = out.replace(" Keyboard", " keyboard").replace(" Laptop ", " laptop ").replace(" LED ", " led ");
         if (out.startsWith("Mouse ")) out = "mouse " + out.substring(6);
         return out;
-    }
-
-    public static boolean isKeyboardOnlyPad(InputDevice device) {
-        final int id = device.getId();
-        synchronized (sKeyboardPads) {
-            final int at = sKeyboardPads.indexOfKey(id);
-            if (at >= 0) return sKeyboardPads.valueAt(at);
-        }
-        boolean pad = false;
-        if (device.isExternal()
-                && (device.getSources() & InputDevice.SOURCE_KEYBOARD) == InputDevice.SOURCE_KEYBOARD
-                && device.getKeyboardType() != InputDevice.KEYBOARD_TYPE_ALPHABETIC) {
-            final boolean[] keys = device.hasKeys(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B,
-                    KeyEvent.KEYCODE_BUTTON_1, KeyEvent.KEYCODE_BUTTON_2);
-            pad = (keys[0] && keys[1]) || (keys[2] && keys[3]);
-        }
-        synchronized (sKeyboardPads) {
-            sKeyboardPads.put(id, pad);
-        }
-        if (pad) Log.i(TAG, "Input device " + device.getName() + " is a keyboard-mode gamepad: read as a joystick");
-        return pad;
     }
 
     // SB3Utage: the stand-in gamepad. Android can hand over gamepad buttons and sticks from a device SDL
@@ -294,8 +292,8 @@ public class SDLControllerManager
     // SB3Utage: a device Android changed (a pad's second HID part merged into it, keys remapped) is asked
     // again on its next check, and a removed one leaves the cache.
     static void forgetKeyboardPad(int deviceId) {
-        synchronized (sKeyboardPads) {
-            sKeyboardPads.delete(deviceId);
+        synchronized (sKeys) {
+            sKeys.delete(deviceId);
         }
     }
 
@@ -952,8 +950,11 @@ class SDLJoystickHandler {
             0xFFFFFFFF,  // 16 -> ??
         };
         boolean[] has_keys = joystickDevice.hasKeys(keys);
+        // SB3Utage: every bit set means "BUTTON_13 to 16, and A to Y may be missing" to the runtime (pad_automap.h EveryBitSet). A
+        // device with A and B of its own keeps its true mask, and with it SDL's own layout and its right stick.
+        final boolean namedPad = has_keys[0] && has_keys[1];
         for (int i = 0; i < keys.length; ++i) {
-            if (has_keys[i]) {
+            if (has_keys[i] && !(namedPad && masks[i] == 0xFFFFFFFF)) {
                 button_mask |= masks[i];
             }
         }

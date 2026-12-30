@@ -153,7 +153,7 @@ void GuardEarned(uint32_t save, uint32_t id, uint32_t slot) {
     const auto s = std::find_if(g_stash.begin(), g_stash.end(), [&](const Stash& x) { return static_cast<uint32_t>(x.base) == id && x.n >= 0; });
     const uint32_t mediator = Guest32(kMediatorPtr);
     if (s == g_stash.end() || slot > 1u || mediator == 0 || Guest32(mediator + kPlayerId + 4u * slot) != id) return;
-    if (slot == 1u && !TwoPlayers(mediator) && Guest32(mediator + kMode) != 3u) return;
+    if (slot == 1u && !SecondPlays(mediator)) return;
     const int pick = g_pick[slot] >= 0 ? g_pick[slot] : g_heldPick[slot];
     const int n = pick >= 0 && static_cast<uint32_t>(g_chars[static_cast<size_t>(pick)].base) == id ? pick : -1;
     const auto mark = GuardMark(GuardKey(n, static_cast<int>(id)));

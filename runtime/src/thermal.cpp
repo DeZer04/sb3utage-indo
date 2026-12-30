@@ -1,6 +1,8 @@
 #include <cstdio>
 #include "thermal.h"
 
+#include "heat_guard.h"
+
 #include "runtime_log.h"
 #include "system_stats.h"
 
@@ -25,6 +27,7 @@ namespace {
 
 std::atomic<float> g_headroom{-1.0f};
 std::atomic<int> g_status{-1};
+std::atomic<float> g_batteryC{-1.0f};
 std::atomic<bool> g_hot{false};
 std::atomic<bool> g_warm{false};
 std::atomic<bool> g_enabled{true};
@@ -65,6 +68,7 @@ void Poll(void* manager, HeadroomFn headroom, StatusFn status) {
     Clock::time_point lastAsk{};
     Clock::time_point lastValid = start;
     Clock::time_point lastReport = start;
+    Clock::time_point lastBattery{};
     bool haveValid = false;
     bool usingBattery = false;
     for (;;) {
@@ -115,6 +119,11 @@ void Poll(void* manager, HeadroomFn headroom, StatusFn status) {
                           "battery C", c);
             }
         }
+        // For the heat guard, whether or not the headroom is valid here.
+        if (lastBattery == Clock::time_point{} || now - lastBattery >= std::chrono::seconds(10)) {
+            lastBattery = now;
+            g_batteryC.store(SampleSystemStats().batteryTempC, std::memory_order_relaxed);
+        }
         // Once a minute, so that a log shows whether the phone got warm and which clocks it still gave.
         if (now - lastReport >= std::chrono::seconds(60)) {
             lastReport = now;
@@ -123,10 +132,17 @@ void Poll(void* manager, HeadroomFn headroom, StatusFn status) {
             for (const int mhz : sys.clusterMHz) {
                 clusters += (clusters.empty() ? "" : "/") + std::to_string(mhz);
             }
-            RT_LOGF(RT_TAG_RUNTIME, "thermal: %d s: headroom %.2f, status %d, battery %.1f C, clusters %s MHz\n",
+            // What makes the heat, too: the battery's voltage and mean current of the minute as Android gives them
+            // (its sign and unit differ between makers), and the graphics chip's clock and load where it can be read.
+            const HostPower power = TakeHostPower();
+            RT_LOGF(RT_TAG_RUNTIME,
+                    "thermal: %d s: headroom %.2f, status %d, battery %.1f C, clusters %s MHz; battery %d%%, %s, %d mV, "
+                    "current %lld, gpu %d MHz %d%%, heat guard %d\n",
                     static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(now - start).count()),
                     g_headroom.load(std::memory_order_relaxed), g_status.load(std::memory_order_relaxed), sys.batteryTempC,
-                    clusters.c_str());
+                    clusters.c_str(), sys.batteryPercent,
+                    power.plugged < 0 ? "charger unknown" : power.plugged == 0 ? "not plugged in" : "PLUGGED IN",
+                    power.milliVolt, static_cast<long long>(power.current), sys.gpuMHz, sys.gpuBusyPercent, HeatGuard::Stage());
         }
         std::this_thread::sleep_for(std::chrono::seconds(2));
     }
@@ -160,6 +176,7 @@ void Start() {
 
 float Headroom() { return g_headroom.load(std::memory_order_relaxed); }
 int Status() { return g_status.load(std::memory_order_relaxed); }
+float BatteryC() { return g_batteryC.load(std::memory_order_relaxed); }
 bool Hot() { return g_enabled.load(std::memory_order_relaxed) && g_hot.load(std::memory_order_relaxed); }
 bool Warm() { return g_enabled.load(std::memory_order_relaxed) && g_warm.load(std::memory_order_relaxed); }
 

@@ -2344,6 +2344,7 @@ DrawTint g_drawTint;
 SoftEdge g_softEdge;
 static std::atomic<int> g_softEdgeWanted{-1};  // -1: by GPU, else SoftEdgeMode
 static std::atomic<float> g_softEdgeUnit{10.f};  // world units (cm) of fade per softness step
+static std::atomic<bool> g_softEdgeCm{false};    // steps 52..63 are lengths of their own (aurora_gx_soft_edge_cm)
 static std::atomic<bool> g_softEdgeSmooth{false};
 
 SoftEdgeMode soft_edge_mode() noexcept {
@@ -2388,7 +2389,10 @@ u8 soft_edge_kind() noexcept {
 
 SoftUniform soft_edge_uniform(const Mat4x4<float>& proj) noexcept {
   SoftUniform out{};
-  const float length = static_cast<float>(g_softEdge.softness) * g_softEdgeUnit.load(std::memory_order_relaxed);
+  static constexpr float kCm[12] = {1.f, 2.f, 3.f, 4.f, 5.f, 6.f, 8.f, 10.f, 15.f, 20.f, 30.f, 50.f};
+  const bool own = g_softEdge.softness >= 52u && g_softEdge.softness < 64u && g_softEdgeCm.load(std::memory_order_relaxed);
+  const float length = own ? kCm[g_softEdge.softness - 52u]
+                           : static_cast<float>(g_softEdge.softness) * g_softEdgeUnit.load(std::memory_order_relaxed);
   // The layers' corners are in the world, so the position matrix is the camera: p = R^T * (v - t), and the height over the
   // floor is p.y - floor.
   const auto& m = g_gxState.pnMtx[g_gxState.currentPnMtx].pos;
@@ -3061,6 +3065,8 @@ extern "C" void aurora_gx_soft_edge_config(int mode, float unit, bool smooth) {
   aurora::gx::g_softEdgeUnit.store(unit, std::memory_order_relaxed);
   aurora::gx::g_softEdgeSmooth.store(smooth, std::memory_order_relaxed);
 }
+// Effects of Sanada Yukimura-den carry their fade in centimetres (1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 50 = steps 52..63).
+extern "C" void aurora_gx_soft_edge_cm(bool on) { aurora::gx::g_softEdgeCm.store(on, std::memory_order_relaxed); }
 extern "C" int aurora_gx_soft_edge_mode() { return static_cast<int>(aurora::gx::soft_edge_mode()); }
 
 extern "C" void aurora_set_disable_fog(bool disabled) {

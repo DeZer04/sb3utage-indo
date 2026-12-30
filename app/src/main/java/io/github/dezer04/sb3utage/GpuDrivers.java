@@ -74,6 +74,12 @@ final class GpuDrivers {
     /** Left by the Vulkan renderer when the GPU stopped responding (VK_ERROR_DEVICE_LOST). */
     static File gpuLostFile(Context context) { return new File(context.getFilesDir(), "gpu_lost"); }
 
+    /** Written by the renderer when neither Vulkan nor OpenGL ES starts on this phone (AURORA_NO_GPU_FILE). */
+    static File noGpuFile(Context context) { return new File(context.getFilesDir(), "no_gpu"); }
+
+    /** The last game found no graphics to start on: the note is removed. */
+    static boolean takeNoGpu(Context context) { return noGpuFile(context).delete(); }
+
     /** Written by the Vulkan renderer when the GPU ran out of memory with nothing left to free (AURORA_GPU_OOM_FILE). */
     static File gpuOomFile(Context context) { return new File(context.getFilesDir(), "gpu_oom"); }
 
@@ -371,6 +377,15 @@ final class GpuDrivers {
                         20_000);
             } catch (Exception e) {
                 Log.e(TAG, "could not mark the renderer start", e);
+            }
+        }
+        if (renderer == 0 && settings.gpuDriver().isEmpty() && Os.getenv("BASARA_RENDERER") == null) {
+            // Auto on the phone's own driver: OpenGL ES when Vulkan finds no GPU at all (webgpu/gpu.cpp initialize).
+            // A Renderer the player chose stays as it was.
+            try {
+                Os.setenv("BASARA_GLES_FALLBACK", "1", true);
+            } catch (Exception e) {
+                Log.e(TAG, "could not allow OpenGL ES", e);
             }
         }
         if (renderer >= 1 && renderer <= 3) {

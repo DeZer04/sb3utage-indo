@@ -1,5 +1,6 @@
 #include "input.hpp"
 #include "internal.hpp"
+#include "pad_order.hpp"
 
 #include "magic_enum.hpp"
 
@@ -12,6 +13,7 @@
 #include <absl/container/flat_hash_map.h>
 #include <algorithm>
 #include <array>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -423,6 +425,103 @@ void ensure_player_index(GameController& controller) noexcept {
 }
 } // namespace
 
+namespace {
+// A, B and a stick. SDL makes an "A" of a remote's OK key and a "B" of its Back key: those two alone say little.
+bool is_real_pad(const GameController& controller) {
+  SDL_Gamepad* pad = controller.m_controller;
+  return SDL_GamepadHasButton(pad, SDL_GAMEPAD_BUTTON_SOUTH) && SDL_GamepadHasButton(pad, SDL_GAMEPAD_BUTTON_EAST) &&
+         SDL_GamepadHasAxis(pad, SDL_GAMEPAD_AXIS_LEFTX) && SDL_GamepadHasAxis(pad, SDL_GAMEPAD_AXIS_LEFTY);
+}
+
+std::vector<PortEntry> port_entries() {
+  std::vector<PortEntry> pads;
+  for (const auto& [instance, controller] : g_GameControllers) {
+    PortEntry pad{.id = instance, .port = effective_player_index(controller), .real = is_real_pad(controller),
+                  .pressed = controller.m_pressed};
+    pad.fixed = pad.port >= 0 && pad.port < PAD_MAX_CONTROLLERS &&
+                g_portPreferences[pad.port].state != PortPreferenceState::Unset;
+    pads.push_back(pad);
+  }
+  return pads;
+}
+
+// What the app tells the player: a controller came, went, or has another port. The last word for each counts.
+std::mutex g_newsMutex;
+std::vector<ControllerNews> g_news;
+
+void take_ports(const std::vector<PortEntry>& pads) {
+  std::vector<const PortEntry*> moved;
+  for (const PortEntry& pad : pads) {
+    if (effective_player_index(g_GameControllers[pad.id]) != pad.port) {
+      moved.push_back(&pad);
+      assign_player_index(g_GameControllers[pad.id], -1);  // all let go first: SDL moves whoever holds an index asked for
+    }
+  }
+  for (const PortEntry* pad : moved) {
+    auto& controller = g_GameControllers[pad->id];
+    assign_player_index(controller, pad->port);
+    controller.m_mappingLoaded = false;  // the bindings belong to the port
+    Log.info("{} on port {}", gamepad_name(controller), pad->port + 1);
+    // One that nobody was told of yet is told with the port it has now: two came at once, and both would be player 1.
+    std::lock_guard lock{g_newsMutex};
+    for (ControllerNews& news : g_news) {
+      if (news.instance == pad->id && !news.gone) {
+        news.port = pad->port;
+      }
+    }
+  }
+}
+
+// Real pads first (pad_order.hpp).
+void order_controllers() {
+  auto pads = port_entries();
+  if (order_ports(pads)) {
+    take_ports(pads);
+  }
+}
+
+void tell(Uint32 instance, const GameController& controller, bool gone) {
+  std::lock_guard lock{g_newsMutex};
+  const auto before = std::find_if(g_news.begin(), g_news.end(), [&](const auto& news) { return news.instance == instance; });
+  if (before != g_news.end()) {
+    g_news.erase(before);
+    if (gone) {
+      return;  // it came and went before anyone was told
+    }
+  }
+  if (g_news.size() >= 8) {
+    g_news.erase(g_news.begin());
+  }
+  g_news.push_back({instance, gamepad_name(controller), effective_player_index(controller), gone});
+}
+} // namespace
+
+bool take_controller_news(ControllerNews& news) noexcept {
+  std::lock_guard lock{g_newsMutex};
+  if (g_news.empty()) {
+    return false;
+  }
+  news = std::move(g_news.front());
+  g_news.erase(g_news.begin());
+  return true;
+}
+
+void note_press(SDL_JoystickID which) noexcept {
+  const auto it = g_GameControllers.find(which);
+  if (it == g_GameControllers.end() || it->second.m_pressed) {
+    return;
+  }
+  static bool s_two = false;
+  auto pads = port_entries();
+  const bool changed = press_ports(pads, which, s_two);
+  it->second.m_pressed = true;
+  if (changed) {
+    Log.info("a button was pressed on {}, and none on port 1 so far", gamepad_name(it->second));
+    take_ports(pads);
+    tell(which, it->second, false);
+  }
+}
+
 GameController* get_controller_for_player(uint32_t player) noexcept {
   for (auto& [which, controller] : g_GameControllers) {
     if (player_index(which) == player) {
@@ -473,6 +572,8 @@ SDL_JoystickID add_controller(SDL_JoystickID which) noexcept {
     g_GameControllers[instance] = controller;
     ensure_player_index(g_GameControllers[instance]);
     apply_port_preferences();
+    order_controllers();
+    tell(instance, g_GameControllers[instance], false);
     Log.info("controller connected: {} (vendor {:04x}, product {:04x}, {} connected), port {}",
              gamepad_name(g_GameControllers[instance]), controller.m_vid, controller.m_pid, g_GameControllers.size(),
              effective_player_index(g_GameControllers[instance]) + 1);
@@ -515,12 +616,14 @@ bool refresh_controller(SDL_JoystickID instance) noexcept {
   it->second.m_mappingLoaded = false;
   ensure_player_index(it->second);
   apply_port_preferences();
+  order_controllers();
   return true;
 }
 
 void remove_controller(Uint32 instance) noexcept {
   if (auto it = g_GameControllers.find(instance); it != g_GameControllers.end()) {
     Log.info("controller disconnected: {} (port {})", gamepad_name(it->second), effective_player_index(it->second) + 1);
+    tell(instance, it->second, true);
     SDL_CloseGamepad(it->second.m_controller);
     g_GameControllers.erase(it);
     apply_port_preferences();

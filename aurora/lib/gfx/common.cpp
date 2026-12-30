@@ -1990,6 +1990,26 @@ static bool clear_only_pass(const RenderPass& pass) noexcept {
   return true;
 }
 
+// Whether the frame's last pass is left out (render_impl says why). Asked once a frame: a depth peek that comes in between
+// waits for the next one.
+static bool last_pass_left_out(const std::vector<RenderPass>& passes, bool frameEnd, bool finalize) noexcept {
+  return frameEnd && !passes.empty() && passes.back().afterDisplayCopy && passes.back().msaaSamples <= 1 &&
+         skip_final_clear_enabled() && clear_only_pass(passes.back()) && !(finalize && depth_peek::snapshot_wanted());
+}
+
+// AURORA_EFB_END_DEPTH: 1 writes the depth of the frame's last picture back as before, 0 never. By default it is dropped
+// (7.8 MiB a frame at 2x), but not on PowerVR, whose passes keep fixed load and store ops.
+static bool drop_end_depth_enabled() noexcept {
+  static const bool enabled = [] {
+    const char* v = std::getenv("AURORA_EFB_END_DEPTH");
+    if (v != nullptr && v[0] != '\0') {
+      return v[0] == '0';
+    }
+    return !webgpu::g_powervrVulkan;
+  }();
+  return enabled;
+}
+
 static void render_impl(std::vector<RenderPass>& renderPasses, wgpu::CommandEncoder& cmd, int32_t interpolatedFrame,
                         bool finalize, DebugFrameData& debugFrame, const depth_peek::FrameMapping& depthMapping,
                         bool frameEnd) {
@@ -2009,6 +2029,7 @@ static void render_impl(std::vector<RenderPass>& renderPasses, wgpu::CommandEnco
     const char* v = std::getenv("AURORA_EFB_DISCARD");
     return v == nullptr || v[0] != '0';
   }();
+  const bool lastLeftOut = last_pass_left_out(renderPasses, frameEnd, finalize);
   for (u32 i = 0; i < renderPasses.size(); ++i) {
     const auto& passInfo = renderPasses[i];
     if (encodeTextureBakes) {
@@ -2038,6 +2059,17 @@ static void render_impl(std::vector<RenderPass>& renderPasses, wgpu::CommandEnco
         const bool copyReadsColor = passInfo.resolveTarget && !copyReadsDepth;
         if (next.clearDepth && next.depthView.Get() == passInfo.depthView.Get() && !copyReadsDepth) {
           depthStore = wgpu::StoreOp::Discard;
+        }
+        // The frame's last pass, when it is left out (below): the next frame clears the depth before anything reads it.
+        // The rule above never sees it: a display copy that takes less than the whole EFB (Utage's 448 of 528 lines)
+        // clears with a scissored draw, not with the attachment.
+        if (lastLeftOut && j == renderPasses.size() - 1 && drop_end_depth_enabled() && !copyReadsDepth &&
+            passInfo.msaaSamples <= 1 && next.depthView.Get() == passInfo.depthView.Get()) {
+          depthStore = wgpu::StoreOp::Discard;
+          static std::atomic<bool> s_logged{false};
+          if (!s_logged.exchange(true, std::memory_order_relaxed)) {
+            Log.info("EFB: the depth of the frame's last picture is not written back (AURORA_EFB_END_DEPTH=1 keeps it)");
+          }
         }
         if (next.clearColor && next.colorView.Get() == passInfo.colorView.Get() && !copyReadsColor) {
           colorStore = wgpu::StoreOp::Discard;
@@ -2098,8 +2130,7 @@ static void render_impl(std::vector<RenderPass>& renderPasses, wgpu::CommandEnco
     // pass; a request that arrives meanwhile waits for the next frame), with MSAA, and in mid-frame
     // batches (frameEnd false, where the pass goes on). AURORA_EFB_SKIP_FINAL_CLEAR=0 runs it, =1
     // leaves it out on every GPU (default: tier 0 Vulkan, render passes and fences).
-    if (frameEnd && i == renderPasses.size() - 1 && passInfo.afterDisplayCopy && passInfo.msaaSamples <= 1 &&
-        skip_final_clear_enabled() && clear_only_pass(passInfo) && !(finalize && depth_peek::snapshot_wanted())) {
+    if (lastLeftOut && i == renderPasses.size() - 1) {
       static std::atomic<bool> s_logged{false};
       if (!s_logged.exchange(true, std::memory_order_relaxed)) {
         Log.info("EFB: the frame's last pass (the display copy's clear, nothing drawn) is left out; the next "

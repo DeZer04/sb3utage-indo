@@ -24,6 +24,7 @@
 #include "host_suspend.h"
 #include "guest_profiler.h"
 #include "cpu_boost.h"
+#include "heat_guard.h"
 #include "thermal.h"
 #include "audio_backend.h"
 #include "audio/ax_dsp.h"
@@ -1399,6 +1400,8 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
             // Per game frame: with render frameskip a picture spans 1 + N of them.
             CpuBoost::ReportFrameWork(work > 0 ? static_cast<uint64_t>(work) / (1u + BasaraRenderSkip_Effective()) : 0,
                                       BasaraFrameskip_ThirtyFpsScene());
+            const double displayMs = VI_HLE_LockedDisplayPeriodMs();
+            HeatGuard::Frame(CpuBoost::TakeLittleCoresSeen(), displayMs > 0.0 ? static_cast<int>(std::lround(1000.0 / displayMs)) : 0);
         }
         s_boostLastEnd = Clock::now();
         s_boostLastIdle = idle;
@@ -1449,6 +1452,12 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
         s_lastFaults = faults;
         s_lastUser = user;
         s_lastKernel = kernel;
+        // Of the frame, the time in which no thread of the game had anything to run (they waited for a retrace, a timer, a reply):
+        // a slow frame without it, and without CPU time, was waiting for another of them or taken away by the system.
+        static uint64_t s_lastIdle = 0;
+        const uint64_t idleNow = g_schedulerIdleNanos.load(std::memory_order_relaxed);
+        const double frameIdle = (idleNow - s_lastIdle) / 1e6;
+        s_lastIdle = idleNow;
         const Clock::time_point now = Clock::now();
         if (s_lastEnd != Clock::time_point{}) {
             // Time paused in the background (HostSuspend) is not the game's: left out of the frame it
@@ -1467,7 +1476,8 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
             // averages, frames over 20 ms.
             {
                 static Clock::time_point s_sumStart{};
-                static uint32_t s_sumFrames = 0, s_sumSlow = 0;
+                static uint32_t s_sumFrames = 0, s_sumSlow = 0, s_sumLate = 0;
+                static double s_sumLongest = 0;
                 static double s_sumMs = 0, s_sumCpu = 0;
                 static uint64_t s_sumPausedBase = 0;
                 static uint64_t s_sumIdleBase = 0;  // the scheduler's waits: the retrace, and in co-op the others' input
@@ -1477,6 +1487,8 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
                 }
                 ++s_sumFrames;
                 s_sumSlow += frame > 20.0 * (1 + BasaraRenderSkip_Effective()) ? 1u : 0u;  // per picture
+                s_sumLate += frame > 33.4 * (1 + BasaraRenderSkip_Effective()) ? 1u : 0u;  // two retraces and more
+                s_sumLongest = std::max(s_sumLongest, frame);
                 s_sumMs += std::min(frame, 2000.0);
                 s_sumCpu += frameUser + frameKernel;
                 const double pausedSpan = (pausedTotal - s_sumPausedBase) / 1e9;
@@ -1487,23 +1499,25 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
                     const uint64_t idleTotal = g_schedulerIdleNanos.load(std::memory_order_relaxed);
                     RT_LOGF(RT_TAG_VI,
                             "summary %.0f s: %.1f fps shown, frame %.1f ms, "
-                            "thread cpu %.1f ms, idle %.1f ms, %u frames over 20 ms%s\n",
+                            "thread cpu %.1f ms, idle %.1f ms, %u frames over 20 ms, %u over 33, longest %.0f ms%s\n",
                             span, s_sumFrames / span, s_sumMs / s_sumFrames,
-                            s_sumCpu / s_sumFrames, (idleTotal - s_sumIdleBase) / 1e6 / s_sumFrames, s_sumSlow, paused);
+                            s_sumCpu / s_sumFrames, (idleTotal - s_sumIdleBase) / 1e6 / s_sumFrames, s_sumSlow, s_sumLate,
+                            s_sumLongest, paused);
                     s_sumIdleBase = idleTotal;
                     s_sumStart = now;
                     s_sumPausedBase = pausedTotal;
-                    s_sumFrames = s_sumSlow = 0;
+                    s_sumFrames = s_sumSlow = s_sumLate = 0;
+                    s_sumLongest = 0;
                     s_sumMs = s_sumCpu = 0;
                 }
             }
             if (frame > 20.0 * (1 + BasaraRenderSkip_Effective()) && frame < 2000.0 && s_logged++ < 30) {
                 RT_LOGF(RT_TAG_VI,
                         "slow frame %.1f ms: game %.2f (gx %.2f, disc %.2f in %u reads), present %.2f, "
-                        "end_frame %.2f, pace %.2f; thread cpu %.1f user + %.1f kernel, %u page faults\n",
+                        "end_frame %.2f, pace %.2f; thread cpu %.1f user + %.1f kernel, %u page faults, idle %.1f\n",
                         frame, ms(presentStart - s_lastEnd), gxMs, dvdMs, frameReads,
                         ms(endFrameStart - presentStart),
-                        ms(paceStart - endFrameStart), ms(now - paceStart), frameUser, frameKernel, frameFaults);
+                        ms(paceStart - endFrameStart), ms(now - paceStart), frameUser, frameKernel, frameFaults, frameIdle);
             }
         }
         s_lastEnd = now;
@@ -1712,8 +1726,8 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
                     // generated table, with cache misses on the way (FindRawByAddressPtrMiss).
                     static uint64_t s_lastDispatchMisses = 0;
                     const uint64_t dispatchMisses = TranslatedFunctionRegistry::RawDispatchMissCount();
-                    RT_LOGF(RT_TAG_VI, "dispatch: %.0f indirect-call memo misses a frame\n",
-                            (dispatchMisses - s_lastDispatchMisses) / n);
+                    RT_LOGF(RT_TAG_VI, "dispatch: %.0f indirect-call memo misses a frame, %zu runtime redirects\n",
+                            (dispatchMisses - s_lastDispatchMisses) / n, TranslatedFunctionRegistry::RuntimeRedirectCount());
                     s_lastDispatchMisses = dispatchMisses;
                 }
                 const SystemStats sys = SampleSystemStats();
@@ -2150,20 +2164,31 @@ extern "C" void UtageSaveBusy_HLE_8010ea8c(CpuContext* ctx)
     if (busy && (caller == 0x8010E77Cu || caller == 0x8010E7DCu)) {
         VIWaitForRetrace_HLE_801b99ec(cpu);  // the spin loops: give the worker a frame
     }
-    // The save page's step that waits for the save (uSaveMain 0x804EC234, r29 = the page, r30 = 1: it shows the step's message
-    // itself). When the job ended with an error (a full storage, a refused save) the game leaves the page's +0x2C (0 saved, 1 not
-    // saved, else stay here for good) as it was, -1 on a new page: "saving" for ever. Now it does what it does for a save that
-    // can't even start: 1 and its message 0x1A, and the page goes on to its own "not saved" and back to the menu.
-    if (!busy && caller == 0x804EC318u) {
+    // The save page's two steps that wait for a save: 0x804EC234 (r29 = the page, r30 = 1: it shows the step's message itself) and
+    // 0x804EBDCC, the very first save, "creating new save data" (r30 = the page, every caller lets it show its message). When the job
+    // ended with an error (a full storage, a refused save) the game leaves the page's +0x2C (0 saved, 1 not saved, else stay here
+    // for good) as it was, -1 on a new page: "saving" for ever. Now it does what it does for a save that can't even start: 1 and
+    // the message 0x1A, and the page goes on to its own "not saved" and back to the menu.
+    // A player whose first save failed may go on without one: the game keeps that answer (sSave +0x21DFC, 0x804E97EC) as if a broken
+    // save lay on the disk. A new save made later in the menu goes through, but the game would call it broken until the next start:
+    // no save and no auto save any more, and it offers to delete it. A new save that is there ends that answer.
+    if (!busy && (caller == 0x804EC318u || caller == 0x804EBEE0u)) {
+        const bool create = caller == 0x804EBEE0u;
         const int32_t result = static_cast<int32_t>(::Memory::Read32(::Memory::Read32(0x808F40D4u) + 0xF310u));  // the job's (0x807F18F4)
-        const uint32_t page = static_cast<uint32_t>(cpu->gpr[29]);
+        const uint32_t page = static_cast<uint32_t>(cpu->gpr[create ? 30 : 29]);
         if (result != 0 && ::Memory::Read32(page) == 0x808AD6B4u) {
-            RT_LOGF(RT_TAG_NAND, "the game's save failed (%d): its page says so and goes back\n", result);
+            RT_LOGF(RT_TAG_NAND, "the game's %s failed (%d): its page says so and goes back\n", create ? "first save" : "save", result);
             ::Memory::Write32(page + 0x2Cu, 1u);
-            if (cpu->gpr[30] == 1u) {
+            if (create || cpu->gpr[30] == 1u) {
                 cpu->gpr[3] = page;
                 cpu->gpr[4] = 0x1Au;
                 InvokeIndirectCpu(0x804EB36Cu, cpu);
+            }
+        } else if (create && result == 0 && ::Memory::Read32(page) == 0x808AD6B4u && ::Memory::Read32(page + 0xB4u) == 0) {
+            const uint32_t without = ::Memory::Read32(0x808F34C0u) + 0x21DFCu;
+            if (::Memory::Read8(without) != 0) {
+                RT_LOGF(RT_TAG_NAND, "a new save is there: the game saves again\n");
+                ::Memory::Write8(without, 0);
             }
         }
     }

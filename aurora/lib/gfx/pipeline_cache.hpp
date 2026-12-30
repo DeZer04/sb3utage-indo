@@ -3,6 +3,7 @@
 #include "common.hpp"
 
 #include <functional>
+#include <string_view>
 
 namespace aurora::gfx::clear {
 struct PipelineConfig;
@@ -47,5 +48,12 @@ uint32_t prewarm_cached_pipelines(bool keep);
 // Waits indefinitely for a draw about to be committed to a persistent texture with no re-issue
 // path. Separate from wait_pipeline so skip-unready mode never becomes blocking for other passes.
 bool wait_pipeline_for_persistent_pass(PipelineRef ref, wgpu::RenderPipeline& pipeline);
+// For the renderer's error callback, which runs on the thread that made the error: true if that thread is
+// building a pipeline here. Then only this pipeline is lost, not the program.
+bool note_pipeline_build_error(std::string_view message) noexcept;
+// Whether the pipeline this thread is building has had such an error.
+bool pipeline_build_failed() noexcept;
+// Pipelines that have been building for so long: they count as done and leave the shader cache.
+uint32_t give_up_stuck_pipelines(uint32_t seconds);
 
 } // namespace aurora::gfx

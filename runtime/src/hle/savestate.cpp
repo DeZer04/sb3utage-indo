@@ -76,6 +76,7 @@ void StateLoaded(const uint8_t* p, size_t n);
 // the game's own generals' switching (utage_own_ougi.inc), chunk "OWNZ": only while one has his packs
 void OwnOugiStateWrite(std::vector<uint8_t>& out);
 void OwnOugiStateLoaded(const uint8_t* p, size_t n);
+void ShortNamesIn(std::vector<uint8_t>& table);  // utage_roster.h: a long folder name of a mod as this app has it in its own table
 }
 bool VI_SaveStateWords(bool restore, uint32_t* w, size_t n);
 bool Audio_SaveStateWords(bool restore, uint32_t* w, size_t n);
@@ -575,6 +576,35 @@ bool CheckRam(const uint8_t* p, size_t n, std::string& why) {
     return true;
 }
 
+// A piece of a state's memory image (zeros where a block was left out); false when it is not in it.
+bool RamPiece(const uint8_t* p, size_t n, uint32_t addr, uint32_t len, std::vector<uint8_t>& out) {
+    Reader rd{p, n};
+    uint32_t regions = 0;
+    rd.Pod(regions);
+    for (uint32_t k = 0; k < regions && rd.ok; ++k) {
+        uint32_t base = 0, size = 0, block = 0, count = 0;
+        rd.Pod(base);
+        rd.Pod(size);
+        rd.Pod(block);
+        rd.Pod(count);
+        const uint8_t* bitmap = rd.Skip((count + 7) / 8);
+        if (bitmap == nullptr || block == 0) break;
+        const bool here = addr >= base && addr - base <= size && len <= size - (addr - base);
+        if (here) out.assign(len, 0);
+        for (uint32_t i = 0; i < count; ++i) {
+            if ((bitmap[i / 8] & (1u << (i % 8))) == 0) continue;
+            const uint32_t at = i * block, bytes = std::min(block, size - at);
+            const uint8_t* data = rd.Skip(bytes);
+            if (data == nullptr) return false;
+            if (!here) continue;
+            const uint32_t from = std::max(at, addr - base), to = std::min(at + bytes, addr - base + len);
+            if (from < to) std::memcpy(out.data() + (from - (addr - base)), data + (from - at), to - from);
+        }
+        if (here) return true;
+    }
+    return false;
+}
+
 // One big-endian word of a state's memory image (0: not in it, or a block left out because it was all zero).
 uint32_t RamWord(const uint8_t* p, size_t n, uint32_t addr) {
     Reader rd{p, n};
@@ -931,6 +961,45 @@ struct State {
 };
 
 // "1.0.8.1": digits and dots, as app/build.gradle tells a release from a test build.
+// The disc's table of files as the runtime published it (address at 0x80000038, size at 0x8000003C: dvd.cpp), in the memory now
+// and in the state's. The game keeps the sizes and places of its files from there, so a state goes on only with the files it was
+// made with. The patch's name doesn't say that when the disc itself holds the patch: a state of a patched disc, loaded on the
+// Japanese one, read a scene's archive with the other disc's size and ended the game when the scene came (2026-12-27).
+// The places are left out, as in netplay_compat.cpp: those of added files follow the order the phone lists them in.
+// An extra character who is played has his files laid over the general's: place and size of two entries change with each other
+// (SwapEntries, utage_roster.cpp), and back when he is left. So a battle saved with him has them the other way round than the main
+// menu after a new start, and sizes that only stand in each other's places are the same files (rc11 and rc12 refused such a battle).
+bool OtherGameFiles(const State& s) {
+    if (Text(s.header.patch).find("+live") != std::string::npos) return false;  // Mod Studio's live reload: its files change on purpose
+    uint32_t address = 0, size = 0;
+    if (!Memory::TryRead32(0x80000038u, address) || !Memory::TryRead32(0x8000003Cu, size) || address == 0 || size < 12 ||
+        size > (16u << 20) || !Memory::Contains(address, size)) {
+        return false;
+    }
+    const uint32_t was = RamWord(s.ram, s.ramSize, 0x80000038u), wasSize = RamWord(s.ram, s.ramSize, 0x8000003Cu);
+    if (was == 0 || wasSize == 0) return false;
+    if (wasSize != size) return true;
+    std::vector<uint8_t> old;
+    if (!RamPiece(s.ram, s.ramSize, was, wasSize, old)) return false;
+    UtageRoster::ShortNamesIn(old);
+    const uint8_t* now = Memory::GetPointer(address, size);
+    const uint32_t entries = uint32_t(now[8]) << 24 | uint32_t(now[9]) << 16 | uint32_t(now[10]) << 8 | now[11];
+    if (entries == 0 || uint64_t(entries) * 12u > size) return false;
+    const auto word = [](const uint8_t* b) { return uint32_t(b[0]) << 24 | uint32_t(b[1]) << 16 | uint32_t(b[2]) << 8 | b[3]; };
+    std::vector<uint32_t> sizesNow, sizesThen;  // of the files whose size isn't the one it was
+    for (uint32_t at = 0; at < entries * 12u; at += 12) {  // kind and name, place, size (a folder's end)
+        if (std::memcmp(now + at, old.data() + at, 4) != 0) return true;
+        if (std::memcmp(now + at + 8, old.data() + at + 8, 4) == 0) continue;
+        if (now[at] != 0) return true;  // a folder
+        sizesNow.push_back(word(now + at + 8));
+        sizesThen.push_back(word(old.data() + at + 8));
+    }
+    std::sort(sizesNow.begin(), sizesNow.end());
+    std::sort(sizesThen.begin(), sizesThen.end());
+    if (sizesNow != sizesThen) return true;
+    return std::memcmp(now + entries * 12u, old.data() + entries * 12u, size - entries * 12u) != 0;  // the names
+}
+
 bool ReleaseVersion(const std::string& v) {
     return !v.empty() && v.find_first_not_of("0123456789.") == std::string::npos;
 }
@@ -1019,6 +1088,14 @@ bool ParsePayload(State& s, std::string& why) {
     // such a state is refused. No release without the mark above had the characters.
     if (s.roster == nullptr && s.header.rosterKept == 0 && !ReleaseVersion(Text(s.header.appVersion))) {
         why = "the state is from an older test version and could put wrong progress into the save|roster-unsafe";
+        return false;
+    }
+    static const bool s_checkFiles = [] {  // BASARA_STATE_FILES=0: not looked at, as in 1.0.9 (for tests)
+        const char* env = std::getenv("BASARA_STATE_FILES");
+        return env == nullptr || env[0] != '0';
+    }();
+    if (s_checkFiles && OtherGameFiles(s)) {  // the app says it as for another patch (pc_menu.cpp, StateMessage.java: by the first words)
+        why = "the state belongs to patch \"" + Text(s.header.patch) + "\" on a disc with other files";
         return false;
     }
     return UtageRoster::StateCheck(s.roster, s.rosterSize, [&](uint32_t addr) { return RamWord(s.ram, s.ramSize, addr); }, why);

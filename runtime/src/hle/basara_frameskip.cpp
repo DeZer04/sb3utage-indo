@@ -8,13 +8,17 @@
 #include "runtime_config.h"
 #include "runtime_log.h"
 #include "thermal.h"
+#include "cpu_boost.h"
+#include "heat_guard.h"
 #include "cheats.h"
 #include "gecko.h"
 #include "host_suspend.h"
+#include "keyboard_menu.h"
 #include "live_preview.h"
 #include "det_clock.h"
 #include "netplay_session.h"
 #include "utage_talk_box.h"
+#include "utage_view_guard.h"
 
 extern "C" void AuroraSetOwnView(int half);  // aurora GXAurora.h
 
@@ -128,6 +132,8 @@ namespace {
 constexpr uint32_t kUtageMainPtr = 0x808F3FD8u;
 int g_utageMode = -1;     // the mode last applied: the player's, or 30 FPS Lock while warm
 bool g_utageThermalLock = false;
+bool g_utageCoreLock = false;  // CpuBoost::LittleCoresHold, asked every frame
+int g_utageHeatCap = 0;        // HeatGuard::FpsCap, likewise
 // Game Speed in percent (Settings > Performance, UtageSetGameSpeed), and as last applied.
 std::atomic<int> g_utageSpeedPercent{100};
 bool g_utageSpeedFromEnv = false;
@@ -245,7 +251,8 @@ void UtageSpeedStats(uint32_t main) {
             "render frameskip %d: %u drawn, %u skipped\n",
             g_utageGameSeconds / seconds, g_utageFrames / seconds, fps,
             Memory::Read8(main + 0x40u) != 0 ? " frame wait" : "", ModeName(Mode()),
-            g_utageThermalLock ? " (30 fps: warm)" : "", static_cast<int>(g_utageSpeedApplied * 100.0f + 0.5f),
+            g_utageCoreLock ? " (30 fps: little cores)" : g_utageThermalLock ? " (30 fps: warm)"
+            : g_utageHeatCap != 0 ? " (heat guard)" : "", static_cast<int>(g_utageSpeedApplied * 100.0f + 0.5f),
             g_renderSkipNow.load(std::memory_order_relaxed), g_renderShown, g_renderLeftOut);
     g_renderShown = 0;
     g_renderLeftOut = 0;
@@ -276,10 +283,21 @@ int ThermalMode(int mode) {
     return cap > 0 && cap < 30 ? mode : 2;
 }
 
+// The mode with everything that holds it down now; the heat guard's limit (heat_guard.h) never lifts a lower one.
+// In a session with others nothing does, also when it held before the session: every device takes the same steps.
+int HeldMode(int mode) {
+    if (DetClock::Enabled()) return mode;
+    if (g_utageThermalLock || g_utageCoreLock) mode = ThermalMode(mode);
+    const int own = CapOf(mode);
+    return g_utageHeatCap == 0 || (own > 0 && own <= g_utageHeatCap) ? mode : ValidMode(g_utageHeatCap);
+}
+
 int UtageThermalMode(int mode) {
     // Deterministic mode: one warm phone switching its mode would step the game differently from the
     // other devices. The session's mode stays.
     if (DetClock::Enabled()) return mode;
+    g_utageCoreLock = CpuBoost::LittleCoresHold();  // it ends by itself, wherever the game is then
+    g_utageHeatCap = HeatGuard::FpsCap();
     if (++g_utageThermalFrames % kThermalCheckFrames == 0) {
         const Clock::time_point now = Clock::now();
         const bool warm = Thermal::Warm();
@@ -296,13 +314,13 @@ int UtageThermalMode(int mode) {
                     Thermal::Headroom());
         }
     }
-    return g_utageThermalLock ? ThermalMode(mode) : mode;
+    return HeldMode(mode);
 }
 
-// The mode in use: the player's, or 30 FPS Lock while Thermal Control holds it there (dynamic
+// The mode in use: the player's, or 30 FPS Lock while Thermal Control or the little cores hold it there (dynamic
 // resolution's budget, which kept the 60 fps thresholds through a thermal lock).
 int BasaraFrameskip_Mode() {
-    return g_utageThermalLock ? ThermalMode(Mode()) : Mode();
+    return HeldMode(Mode());
 }
 
 namespace PcMenu {
@@ -1019,6 +1037,18 @@ void UtageLockOnPlayerStick(float x) { g_playerStickX.store(x, std::memory_order
 // Two players share the picture, player 1 above (each device may show its own half only): the roster's HUD (game thread).
 bool UtageSplitScreen() { return g_utageTwoPlayers; }
 
+// Where a keyboard's arrows and Enter are used: a KeyboardMenu::Place. sMain +0x60 / +0x64 as utage_roster.cpp BattlePaused reads
+// them. The guest thread, where the pads are read.
+int UtageKeyPlace() {
+    uint32_t mediator = 0, main = 0, phase = 0, runs = 1, stop = 0;
+    if (Memory::TryRead32(0x808F3498u, mediator) && mediator != 0) Memory::TryRead32(mediator + 0x19Cu, phase);
+    if (Memory::TryRead32(kUtageMainPtr, main) && main != 0) {
+        Memory::TryRead32(main + 0x60u, runs);
+        Memory::TryRead32(main + 0x64u, stop);  // its first byte
+    }
+    return KeyboardMenu::PlaceOf(g_utageInBattle, phase, runs == 0 && (stop >> 24) != 0);
+}
+
 // Once a frame (UtageFpsApply_HLE, game thread).
 void UtageLockOnUpdate() {
     static const bool s_forced = std::getenv("BASARA_LOCKON") != nullptr;
@@ -1031,6 +1061,7 @@ void UtageLockOnUpdate() {
         if (camera != 0) ForEachUnit(sys, kLineCamera, [&](uint32_t u) { views += UnitClass(u) == "uPlCamera" ? 1 : 0; });
         g_utageTwoPlayers = views >= 2;
         UtageTalkBox::Update(g_utageTwoPlayers);
+        UtageViewGuard::Update(g_utageInBattle ? camera : 0u);
         // Co-op: each device draws its own player's half of the split screen over the whole screen (player 1's is the
         // upper one), about half the drawing. Host only: the game still draws both halves the same on every device.
         // BASARA_OWN_VIEW=0/1 picks the half without a session (a replay), off keeps the split screen.
@@ -1049,9 +1080,9 @@ void UtageLockOnUpdate() {
         // culling and every screen position the game derives from it (enemy names, markers) follow,
         // where widening only the GX projection left the names behind. A value that differs from
         // the one written here is the game's own new one.
-        // In a co-op battle both players' cameras, on every device alike: its 30 fps are the game's own there. A
-        // cutscene also asks for the frame wait, which the battle doesn't.
-        const bool coopBattle = g_utageTwoPlayers && NetplaySession::Active();
+        // In a 2-player battle both players' cameras, on one device and in co-op (there on every device alike): its 30 fps
+        // are the game's own there. A cutscene also asks for the frame wait, which the battle doesn't.
+        const bool two = g_utageTwoPlayers;
         const float k = Cheats::CameraDistance();
         const auto widen = [&](uint32_t unit, WidenedCamera& c) {
             const float current = ReadF32(unit + 0x2Cu);
@@ -1061,7 +1092,7 @@ void UtageLockOnUpdate() {
             } else if (current != c.written) {
                 c.base = current;
             }
-            const bool wide = k > 1.0f && (g_utageFps != 30.0f || (coopBattle && g_utageWait == 0)) && c.base > 1.0f && c.base < 150.0f;
+            const bool wide = k > 1.0f && (g_utageFps != 30.0f || (two && g_utageWait == 0)) && c.base > 1.0f && c.base < 150.0f;
             const float want = wide ? WiderFieldOfView(c.base, k) : c.base;
             if (want != current) {
                 uint32_t bits;
@@ -1071,18 +1102,21 @@ void UtageLockOnUpdate() {
                 if (s_logged != want) {
                     s_logged = want;
                     RT_LOGF(RT_TAG_VI, "camera: battle field of view %.1f -> %.1f (distance %.2f%s)\n", c.base, want, k,
-                            coopBattle ? ", both players" : "");
+                            two ? ", both players" : "");
                 }
             }
             c.written = want;
         };
         uint32_t cameras[2] = {g_utageInBattle ? camera : 0u, 0u};
-        if (coopBattle) {
+        if (two) {
             int n = 0;
             ForEachUnit(sys, kLineCamera, [&](uint32_t u) {
                 if (n < 2 && UnitClass(u) == "uPlCamera") cameras[n++] = u;
             });
         }
+        // The second one may become the first while it is wide: what is known of it goes with it, or it would be widened twice. In a
+        // session the places count as in 1.0.9, for the other device's sake.
+        if (cameras[0] != 0 && cameras[0] == g_fovCameras[1].camera && !NetplaySession::Active()) std::swap(g_fovCameras[0], g_fovCameras[1]);
         for (int i = 0; i < 2; ++i) {
             if (cameras[i] != 0) widen(cameras[i], g_fovCameras[i]);
             else g_fovCameras[i] = {};

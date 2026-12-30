@@ -20,7 +20,8 @@ import java.util.regex.Pattern;
  * The signature of the project's own characters (docs/sb3umod-spec.md "Signed packages"). It is the archive comment of the
  * package's zip, over every byte before it, so to everything else a signed package is a package like any other. A mod that
  * calls itself one of ModPackage.RESERVED must have it. All others are taken as they are, signed or not; only one that says a key
- * of this app signed it is held to that (one of ours, changed so that it has another id). tools/sign makes the signatures.
+ * of this app signed it is held to that. Such a one is ours whatever its id (marked): it only comes from the Mod Library and is
+ * kept in the app's own storage, as the reserved ones are. tools/sign makes the signatures.
  *
  * What it can't do: keep somebody from copying what is in a package into one with another id.
  */
@@ -51,13 +52,36 @@ final class ModSign {
         return s.toString();
     }
 
+    /** Whether the package at `file` is one of the project's own characters, by its id or by its signature. */
+    static boolean ours(ModPackage.Manifest manifest, File file) { return manifest.reserved() || marked(file); }
+
+    /** Whether `file` says that a key of this app signed it: one of the project's own characters. Quick; check() proves it. */
+    static boolean marked(File file) {
+        try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
+            final long size = in.length();
+            if (size < END + LENGTH || !end(in, size, LENGTH)) return false;
+            final byte[] comment = new byte[LENGTH];
+            in.readFully(comment);
+            final Matcher said = FORM.matcher(new String(comment, StandardCharsets.ISO_8859_1));
+            if (!said.matches()) return false;
+            for (String key : keys) if (signer(Base64.getDecoder().decode(key)).equals(said.group(1))) return true;
+            return false;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
     /**
      * Thrown (in the player's language) when `file` may not be the mod `manifest` says it is. A test build also takes a package
      * without a signature, so that a character can be tried before it is signed; a wrong signature is refused there too.
      */
     static void check(File file, ModPackage.Manifest manifest, String appVersion) throws IOException {
+        check(file, manifest, appVersion, manifest.reserved());
+    }
+
+    /** `must`: a package without a signature is not taken. */
+    static void check(File file, ModPackage.Manifest manifest, String appVersion, boolean must) throws IOException {
         if (keys.isEmpty()) return;
-        final boolean must = manifest.reserved();
         try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
             final long size = in.length();
             if (size >= END && end(in, size, 0)) {

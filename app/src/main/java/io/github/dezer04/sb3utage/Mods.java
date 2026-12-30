@@ -31,12 +31,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * when the key (patch, mods, order, packages) changes; Config.toml then lays it over the patch (overlay_roots =
  * [layer, patch]). A mod that fails its checks stays off and its row says why.
  * <p>
- * The project's own characters (ModPackage.RESERVED) are only to be had by download, so they aren't kept where a file
- * manager gets at them: they and every layer with one of them are in this app's own storage (ownHome), laid out alike.
+ * The project's own characters (ModPackage.RESERVED, and whatever the project signed: ModSign.marked) are only to be had by
+ * download, so they aren't kept where a file manager gets at them: they and every layer with one of them are in this app's
+ * own storage (ownHome), laid out alike.
  */
 final class Mods {
     static {
         ModPackage.tr = Tr::t;
+        ModPackage.app = BuildConfig.VERSION_NAME;
     }
 
     static final String PACKAGE = "package.sb3umod", MANIFEST = "mod.json", INSTALLED = "installed.json",
@@ -140,8 +142,17 @@ final class Mods {
         return true;
     }
 
-    /** Where a mod of this id is installed, or null without file access. */
-    private static File homeOf(ModPackage.Manifest manifest) { return manifest.reserved() ? ownHome : home(); }
+    /** Where the package at `file` is installed, or null without file access. */
+    private static File homeOf(ModPackage.Manifest manifest, File file) { return ModSign.ours(manifest, file) ? ownHome : home(); }
+
+    /** Whether it is one of the project's own characters, installed from the Mod Library. */
+    static boolean ours(Installed mod) { return own(mod.dir); }
+
+    /**
+     * Whether the package in `dir` is one of ours in SB3Utage/Mods, which only a hand can have put there. Not a mod that a
+     * player installed before 1.1.0 under an id that is reserved since: it stays what it was.
+     */
+    private static boolean byHand(File dir, boolean reserved109) { return !own(dir) && (reserved109 || ModSign.marked(new File(dir, PACKAGE))); }
 
     /**
      * The installed mods' folders: those in SB3Utage/Mods and those in this app's own storage. One of the project's own
@@ -171,7 +182,7 @@ final class Mods {
         File home = home();
         if (home == null) return null;
         for (ModLayer.Mod m : plan.applyOrder) {
-            if (ownHome != null && (ModPackage.RESERVED.contains(m.id) || own(m.packageFile.getParentFile()))) home = ownHome;
+            if (ownHome != null && (ModPackage.RESERVED_109.contains(m.id) || own(m.packageFile.getParentFile()))) home = ownHome;
         }
         return new File(home, ".layer");
     }
@@ -187,7 +198,7 @@ final class Mods {
 
     /** Whether this app itself installed character `id` in SB3Utage/Mods and hasn't moved it yet: it plays from there until then. */
     private static boolean toMove(String id) {
-        if (app == null || !ModPackage.RESERVED.contains(id) || new File(ownHome, id).isDirectory()) return false;
+        if (app == null || !ModPackage.RESERVED_109.contains(id) || new File(ownHome, id).isDirectory()) return false;
         final AppSettings settings = new AppSettings(app);
         return !settings.ownModsMoved() && listed(settings, id);
     }
@@ -207,7 +218,7 @@ final class Mods {
         final AppSettings settings = new AppSettings(app);
         if (settings.ownModsMoved() || !gameIsOff()) return;
         boolean all = true;
-        for (String id : ModPackage.RESERVED) {
+        for (String id : ModPackage.RESERVED_109) {
             final File from = new File(home, id), file = new File(from, PACKAGE);
             if (new File(ownHome, id).isDirectory()) {  // the app was closed before the old one was gone, or it was downloaded again
                 if (listed(settings, id)) ModLayer.deleteRecursively(from);
@@ -233,7 +244,7 @@ final class Mods {
         ModLayer.deleteRecursively(new File(home, ".layer"));
         final File[] downloads = new File(home, ".download").listFiles();
         if (downloads != null) for (File file : downloads) {
-            for (String id : ModPackage.RESERVED) if (file.getName().startsWith(id + "-")) ModLayer.deleteRecursively(file);
+            for (String id : ModPackage.RESERVED_109) if (file.getName().startsWith(id + "-")) ModLayer.deleteRecursively(file);
         }
         settings.setOwnModsMoved();
     }
@@ -361,13 +372,14 @@ final class Mods {
     private static Installed named(File dir) {
         final File marker = new File(dir, INSTALLED);
         if (!marker.isFile() || !new File(dir, PACKAGE).isFile()) return null;
-        if (ModPackage.RESERVED.contains(dir.getName()) && !own(dir) && !toMove(dir.getName())) return null;
+        if (ModPackage.RESERVED_109.contains(dir.getName()) && !own(dir) && !toMove(dir.getName())) return null;
         final String stamp = stamp(dir);
         synchronized (cache) {
             final Installed known = cache.containsKey(stamp) ? cache.get(stamp) : names.get(stamp);
             if (known != null) return known;
             if (refusals.containsKey(stamp)) return null;
         }
+        if (byHand(dir, false) && !toMove(dir.getName())) return installed(dir);  // refused there, with a reason
         final Installed brief = brief(dir, stamp);
         if (brief != null) return brief;
         synchronized (cache) {
@@ -478,6 +490,33 @@ final class Mods {
         }
     }
 
+    private static MoveWords words;
+    private static boolean wordsRead;
+
+    /** The words this app's game knows (assets/roster_words.txt), or null when the app has no list. */
+    private static synchronized MoveWords words() {
+        if (!wordsRead && app != null) {
+            wordsRead = true;
+            try {
+                words = MoveWords.read(app.getAssets().open("roster_words.txt"));
+            } catch (IOException e) {
+                android.util.Log.w("Basara", "no list of the move files' words", e);
+            }
+        }
+        return words;
+    }
+
+    /** Notes in `manifest` what its characters' move files ask for and only a later app's game has. */
+    private static void lookAtMoves(ModPackage.Manifest manifest, File dir) {
+        try {
+            for (String line : ModPackage.look(manifest, new File(dir, PACKAGE), words())) {
+                android.util.Log.w("Basara", "mod " + manifest.id + ": words this app doesn't know: " + line);
+            }
+        } catch (IOException | RuntimeException e) {
+            android.util.Log.w("Basara", "mod " + manifest.id + ": its move file", e);
+        }
+    }
+
     /** The mod in `dir`, from its files; READING held. */
     private static Installed read(File dir, File marker, String stamp) {
         synchronized (cache) {
@@ -502,7 +541,8 @@ final class Mods {
                 return null;
             }
             if (!manifest.id.equals(dir.getName()) || !(sha instanceof String)) return null;
-            if (manifest.reserved() && !own(dir)) {
+            lookAtMoves(manifest, dir);
+            if (byHand(dir, manifest.reserved109())) {
                 if (!toMove(manifest.id)) {  // put there by hand
                     synchronized (cache) {
                         refusals.put(stamp, String.format(Tr.t("%s only comes from the Mod Library. Install it there."), manifest.name));
@@ -651,15 +691,17 @@ final class Mods {
 
     /**
      * What the layer of `plan` is made from besides the mods and the patch, noted in layer.json: the game file (another dump
-     * may differ), and this app's rule of signed mods when one of the mods must be signed (ModLayer.changed compares them).
+     * may differ), the app's version, and its rule of signed mods when one of the mods must be signed (ModLayer.changed
+     * compares them).
      */
     private static Map<String, String> madeFrom(Context context, Plan plan) {
         final Map<String, String> from = new LinkedHashMap<>();
         final Uri source = AppFiles.gameSource(context);
         from.put("game", source != null ? source.toString() : "unpacked");
         from.put("disc", AppFiles.gameStamp(context));
+        from.put("app", BuildConfig.VERSION_NAME);
         for (ModLayer.Mod m : plan.applyOrder) {
-            if (m.manifest.reserved()) from.put("signed", ModSign.rule(BuildConfig.VERSION_NAME));
+            if (m.manifest.reserved109() || own(m.packageFile.getParentFile())) from.put("signed", ModSign.rule(BuildConfig.VERSION_NAME));
         }
         return from;
     }
@@ -693,6 +735,22 @@ final class Mods {
         if (home() == null) return false;
         final Plan plan = named(context, settings);
         return plan.key != null && readyLayer(context, plan) == null;
+    }
+
+    /** Why needsBuild says so, in ModLayer.whyAnew's words for the log (PrepareReason has the player's); "": it doesn't. */
+    static String whyAnew(Context context, AppSettings settings) {
+        final Plan plan = named(context, settings);
+        final File layers = layerDir(plan);
+        if (plan.key == null || layers == null) return "";
+        final Map<String, String> now = madeFrom(context, plan);
+        String why = ModLayer.whyAnew(layers, plan.key, plan.baseTag, plan.applyOrder, now);
+        // The first of the project's own characters, or the last one switched off: the layer before is in the other place.
+        for (File other : layerDirs()) {
+            if (why.equals("there was none") && !other.equals(layers)) {
+                why = ModLayer.whyAnew(other, plan.key, plan.baseTag, plan.applyOrder, now);
+            }
+        }
+        return why;
     }
 
     /** Config.toml's first overlay root: the layer, when it is ready and holds files; else null. */
@@ -805,7 +863,7 @@ final class Mods {
         if (!AppFiles.gameReady(context)) throw new IOException(Tr.t("Choose your game file first."));
         final Map<String, String> now = madeFrom(context, plan), extra = new LinkedHashMap<>(now);
         extra.put("signed", ModSign.rule(BuildConfig.VERSION_NAME));
-        extra.put("app", BuildConfig.VERSION_NAME);
+        for (ModLayer.Mod m : plan.applyOrder) if (m.manifest.asksForLater()) extra.put(ModLayer.LATER, "yes");
         extra.put("mods", ModLayer.names(plan.applyOrder));
         // One line in the log each time, with the reason: a player says the mods are prepared again and again (2026-12-25).
         final String why = "because " + ModLayer.whyAnew(layers, plan.key, plan.baseTag, plan.applyOrder, now)
@@ -894,7 +952,7 @@ final class Mods {
             for (Installed mod : installedAll()) installed.put(mod.id, mod.version());
             final List<ModIndex.Pack> offers = index.offers(packageFiles(), installed);
             // checkOrigin refuses these: no row that can only end in an error.
-            if (ModSign.released(BuildConfig.VERSION_NAME)) offers.removeIf(p -> ModPackage.RESERVED.contains(p.id));
+            if (ModSign.released(BuildConfig.VERSION_NAME)) offers.removeIf(p -> ModPackage.RESERVED.contains(p.id) || ModSign.marked(p.file));
             LauncherTimes.packages(index);
             return offers;
         }
@@ -907,9 +965,12 @@ final class Mods {
         }
     }
 
-    /** Thrown when a mod that is no download of the Mod Library calls itself one of the project's characters; a test build takes it. */
-    static void checkOrigin(ModPackage.Manifest manifest, boolean fromLibrary, String appVersion) throws IOException {
-        if (!fromLibrary && manifest.reserved() && ModSign.released(appVersion)) {
+    /**
+     * Thrown when the package at `file` is no download of the Mod Library and one of the project's characters, by its id or by
+     * its signature; a test build takes it.
+     */
+    static void checkOrigin(ModPackage.Manifest manifest, File file, boolean fromLibrary, String appVersion) throws IOException {
+        if (!fromLibrary && ModSign.released(appVersion) && ModSign.ours(manifest, file)) {
             throw new IOException(String.format(Tr.t("%s only comes from the Mod Library. Install it there."), manifest.name));
         }
     }
@@ -924,8 +985,8 @@ final class Mods {
     private static Installed install(File file, boolean fromLibrary) throws IOException {
         if (home() == null || ownHome == null) throw new IOException(Tr.t("Allow file access first."));
         final ModPackage.Manifest manifest = read(file);
-        checkOrigin(manifest, fromLibrary, BuildConfig.VERSION_NAME);
-        final File home = homeOf(manifest);
+        checkOrigin(manifest, file, fromLibrary, BuildConfig.VERSION_NAME);
+        final File home = homeOf(manifest, file);
         final File dir = new File(home, manifest.id);
         final File part = new File(home, "." + manifest.id + ".installing");
         ModLayer.deleteRecursively(part);
@@ -1049,11 +1110,14 @@ final class Mods {
 
     /**
      * Downloads `online` into .download beside where it will be installed (going on from a stopped download), checks its size
-     * and SHA-256, installs it and deletes the download. Off the UI thread; null when `cancel` was set.
+     * and SHA-256, installs it and deletes the download. A broken connection is gone on from by itself (Download); `again` hears
+     * of it. Off the UI thread; null when `cancel` was set.
      */
-    static Installed download(PatchCatalog.OnlineMod online, Updater.Progress progress, AtomicBoolean cancel) throws IOException {
+    static Installed download(PatchCatalog.OnlineMod online, Updater.Progress progress, Download.Again again, AtomicBoolean cancel)
+            throws IOException {
         if (home() == null || ownHome == null) throw new IOException(Tr.t("Allow file access first."));
-        final File dir = new File(ModPackage.RESERVED.contains(online.id) ? ownHome : home(), ".download");
+        // (one that only the app may fetch is one of ours, or a member's: not where a file manager gets at it)
+        final File dir = new File(ModPackage.RESERVED.contains(online.id) || !online.headers.isEmpty() ? ownHome : home(), ".download");
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException(Tr.t("Couldn't write ") + dir);
         final File file = new File(dir, online.id + "-" + online.version.replaceAll("[^0-9A-Za-z._-]", "_") + EXTENSION);
         final File part = new File(dir, file.getName() + ".part");
@@ -1061,49 +1125,20 @@ final class Mods {
             throw new IOException(String.format(Locale.ROOT, Tr.t("Not enough space: the download needs %.0f MB, %.0f MB is free."),
                     online.size / 1e6, dir.getUsableSpace() / 1e6));
         }
-        long have = part.isFile() ? part.length() : 0;
-        if (online.size > 0 && have > online.size) {
+        if (online.size > 0 && part.length() > online.size) {
             //noinspection ResultOfMethodCallIgnored
             part.delete();
-            have = 0;
         }
-        // All of it is there already (the app was closed before the check below): asking for more than the end would
-        // get a 416, at every try.
-        final boolean whole = online.size > 0 && have == online.size;
-        final java.net.HttpURLConnection connection = whole ? null : Updater.open(online.url);
-        if (connection != null) try {
-            for (Map.Entry<String, String> h : online.headers.entrySet()) connection.setRequestProperty(h.getKey(), h.getValue());
-            if (!online.headers.isEmpty()) connection.setInstanceFollowRedirects(false);
-            if (have > 0) connection.setRequestProperty("Range", "bytes=" + have + "-");
-            final int code = connection.getResponseCode();
-            if (code == java.net.HttpURLConnection.HTTP_OK) {
-                have = 0;
-            } else if (code != java.net.HttpURLConnection.HTTP_PARTIAL) {
-                if (code == 416) {
-                    //noinspection ResultOfMethodCallIgnored
-                    part.delete();  // of another file than the server has now: from the start next time
-                }
-                throw new IOException(Tr.t("The download answered ") + code);
-            }
-            final long total = online.size > 0 ? online.size : have + connection.getContentLengthLong();
-            final long limit = online.size > 0 ? online.size : DOWNLOAD_LIMIT;
-            try (InputStream in = connection.getInputStream(); OutputStream out = new FileOutputStream(part, have > 0)) {
-                final byte[] buffer = new byte[1 << 16];
-                long done = have;
-                for (int n; (n = in.read(buffer)) > 0; ) {
-                    if (cancel.get()) return null;
-                    if (done + n > limit) {
-                        //noinspection ResultOfMethodCallIgnored
-                        part.delete();
-                        throw new IOException(Tr.t("The download is damaged. Try again."));
-                    }
-                    out.write(buffer, 0, n);
-                    done += n;
-                    progress.update(done, total);
-                }
-            }
-        } finally {
-            connection.disconnect();
+        final boolean[] opened = new boolean[1];
+        try (Download.Part to = new Download.Part(part)) {
+            if (!Download.run(() -> {
+                if (opened[0] && online.renew != null) online.renew.run();  // its link is good for minutes only
+                opened[0] = true;
+                final java.net.HttpURLConnection connection = Updater.open(online.url);
+                for (Map.Entry<String, String> h : online.headers.entrySet()) connection.setRequestProperty(h.getKey(), h.getValue());
+                if (!online.headers.isEmpty()) connection.setInstanceFollowRedirects(false);
+                return connection;
+            }, to, online.size, online.size > 0 ? online.size : DOWNLOAD_LIMIT, cancel::get, progress::update, again)) return null;
         }
         if (online.size > 0 && part.length() != online.size) throw new IOException(Tr.t("The download stopped. Try again."));
         if (online.sha256 != null && !online.sha256.isEmpty() && !online.sha256.equalsIgnoreCase(sha256(part))) {
@@ -1192,6 +1227,7 @@ final class Mods {
             } else if (e.on && refused.containsKey(e.mod.id)) {
                 lines.add(Tr.t("Off: ") + refused.get(e.mod.id));
             }
+            lines.addAll(ModPackage.later(mf));
             // Its texture pack made for the other base (the Japanese game, or a patch: TextureBase).
             final File textures = e.on ? e.mod.textures() : null;
             final String base = textures != null ? TexturePacks.modBaseWarning(mf.texturesBase, textures) : null;

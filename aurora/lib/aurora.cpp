@@ -1520,7 +1520,7 @@ wgpu::BindGroup encode_presentation_snapshot(wgpu::CommandEncoder& encoder,
   } else if (auto upscaled = upscale_presentation(encoder, presentSource, viewport, metalfxEnabled)) {
     presentBindGroup = std::move(upscaled);
     newMetalFXOutput = presentBindGroup;
-  } else if (webgpu::fsr::mode() == 3) {
+  } else if (webgpu::fsr::drawn_mode() == 3) {
     sgsrUpscaled = webgpu::sgsr::encode_upscale(encoder, presentSource, viewport);
   } else {
     fsrUpscaled = webgpu::fsr::encode_upscale(encoder, presentSource.bindGroup, presentSource.size, viewport);
@@ -2508,5 +2508,6 @@ void aurora_set_texture_filter(int mode) { aurora::gx::g_textureFilterMode = std
 int aurora_get_texture_filter() { return aurora::gx::g_textureFilterMode; }
 void aurora_set_fsr(int mode) { aurora::webgpu::fsr::set_mode(mode); }
 int aurora_get_fsr() { return aurora::webgpu::fsr::mode(); }
+void aurora_set_upscaler_light(bool light) { aurora::webgpu::fsr::set_light(light); }
 bool aurora_is_metalfx_spatial_supported() { return aurora::g_metalfxSupported.load(); }
 AuroraMetalFXStatus aurora_get_metalfx_status() { return aurora::g_metalfxStatus.load(); }

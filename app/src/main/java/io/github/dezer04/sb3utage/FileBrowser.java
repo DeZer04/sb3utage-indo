@@ -77,22 +77,20 @@ final class FileBrowser {
 
         final LinearLayout window = new LinearLayout(activity);
         window.setOrientation(LinearLayout.VERTICAL);
-        window.setBackground(Ui.box(activity, Ui.BG, Ui.BORDER, 0));
-        window.setPadding(1, 1, 1, 1);
+        window.setBackground(Ui.box(activity, Ui.BG, Ui.BORDER, Ui.RADIUS_WINDOW));
+        window.setClipToOutline(true);
         window.addView(Ui.titleBar(activity, title, null), Ui.matchWidth(0));
         final LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(10), dp(6), dp(10), dp(8));
+        root.setPadding(dp(14), dp(2), dp(14), dp(12));
         window.addView(root, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         path = Ui.text(activity, "", 13, Ui.TEXT);
         path.setSingleLine(true);
         path.setEllipsize(TextUtils.TruncateAt.START);
-        path.setPadding(dp(8), dp(4), dp(8), dp(4));
-        path.setBackgroundColor(Ui.FRAME);
+        path.setTextColor(Ui.SECONDARY);
+        path.setPadding(dp(4), 0, dp(4), dp(6));
         root.addView(path, Ui.matchWidth(0));
-        root.addView(columns(Tr.t("Type"), Tr.t("Name").toUpperCase(Locale.ROOT), Tr.t("Size"), Ui.MUTED, 11), Ui.matchWidth(dp(4)));
-        root.addView(Ui.line(activity));
         list = new LinearLayout(activity);
         list.setOrientation(LinearLayout.VERTICAL);
         scroll = new ScrollView(activity);
@@ -107,12 +105,12 @@ final class FileBrowser {
         picked.setSingleLine(true);
         picked.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         footer.addView(picked, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        footer.addView(button(Tr.t("Cancel"), false, v -> this.dialog.dismiss()), buttonParams());
-        go = button(folderMode ? Tr.t("Save Here") : Tr.t("Open"), true, v -> choose());
+        footer.addView(Ui.textButton(activity, Tr.t("Cancel"), Ui.PLAIN, v -> this.dialog.dismiss()), buttonParams());
+        go = Ui.textButton(activity, folderMode ? Tr.t("Save Here") : Tr.t("Open"), Ui.PRIMARY, v -> choose());
         footer.addView(go, buttonParams());
         root.addView(footer, Ui.matchWidth(dp(2)));
 
-        dialog = new Dialog(activity);
+        dialog = new PadDialog(activity);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dialog.setContentView(window);
         final Window w = dialog.getWindow();
@@ -165,11 +163,11 @@ final class FileBrowser {
         scroll.scrollTo(0, 0);
         if (dir == null) {
             path.setText(Tr.t("Storage"));
-            for (File root : roots) row("[DIR]", volumeName(root), "", false, v -> open(root));
+            for (File root : roots) row(R.drawable.ic_folder, volumeName(root), "", v -> open(root));
             return;
         }
-        path.setText(dir.getPath());
-        row("[DIR]", "..", "", false, v -> open(isRoot(dir) ? null : dir.getParentFile()));
+        path.setText(shown(dir));
+        row(R.drawable.ic_up, Tr.t("Up one folder"), "", v -> open(isRoot(dir) ? null : dir.getParentFile()));
         final File[] children = dir.listFiles();
         final List<File> folders = new ArrayList<>(), files = new ArrayList<>();
         if (children != null) {
@@ -180,26 +178,32 @@ final class FileBrowser {
                 else if (!folderMode && accept.test(child)) files.add(child);
             }
         }
-        for (File folder : folders) row("[DIR]", folder.getName(), "", false, v -> open(folder));
+        // The files first: in a Download with many folders they were at the very end.
         for (File file : files) {
-            row("", file.getName(), size(file.length()), true, v -> {
+            row(R.drawable.ic_save, file.getName(), size(file.length()), v -> {
                 if (file.equals(selected)) {
                     choose();  // a second tap opens it
                     return;
                 }
                 select(file);
-                for (int i = 0; i < list.getChildCount(); ++i) {
-                    final View r = list.getChildAt(i);
-                    r.setBackground(file.equals(r.getTag()) ? Ui.box(activity, Ui.SELECTED, 0, 0)
-                            : Ui.touchBox(activity, Color.TRANSPARENT, 0, 0));
-                }
             }).setTag(file);
         }
-        if (folders.isEmpty() && files.isEmpty()) {
-            final TextView empty = Ui.text(activity, emptyText, 13, Ui.MUTED);
-            empty.setPadding(dp(4), dp(8), dp(4), dp(8));
+        if (files.isEmpty() && (!folderMode || folders.isEmpty())) {
+            final TextView empty = Ui.text(activity, folders.isEmpty() ? emptyText : Tr.t("No file to choose in this folder."), 13, Ui.MUTED);
+            empty.setPadding(dp(12), dp(8), dp(4), dp(8));
             list.addView(empty);
         }
+        for (File folder : folders) row(R.drawable.ic_folder, folder.getName(), "", v -> open(folder));
+        if (files.size() == 1) select(files.get(0));  // nothing else to choose: Open is ready
+    }
+
+    /** "Phone storage › Download": the folder as the player knows it. */
+    private String shown(File dir) {
+        for (File root : roots) {
+            final String top = root.getPath(), at = dir.getPath();
+            if (at.equals(top) || at.startsWith(top + "/")) return volumeName(root) + at.substring(top.length()).replace("/", "  ›  ");
+        }
+        return dir.getPath();
     }
 
     /** The file OPEN takes (null: none yet, OPEN dimmed); in folder mode SAVE HERE needs a folder. */
@@ -209,6 +213,12 @@ final class FileBrowser {
         final boolean ready = folderMode ? current != null : file != null;
         go.setEnabled(ready);
         go.setAlpha(ready ? 1f : 0.4f);
+        for (int i = 0; i < list.getChildCount(); ++i) {
+            final View row = list.getChildAt(i);
+            if (row.getTag() == null) continue;
+            final boolean chosen = file != null && file.equals(row.getTag());
+            row.setBackground(Ui.touchBox(activity, chosen ? Ui.SELECTED : 0, chosen ? Ui.ACCENT : 0, Ui.RADIUS_CONTROL));
+        }
     }
 
     private boolean isRoot(File dir) {
@@ -227,45 +237,35 @@ final class FileBrowser {
         return name.endsWith(".iso") || name.endsWith(".rvz") || name.endsWith(".wbfs");
     }
 
-    /** A table row: [DIR] (amber) or nothing, the name, the size on the right. */
-    private View row(String type, String name, String size, boolean file, View.OnClickListener onClick) {
-        final LinearLayout row = columns(type, name, size, Ui.TEXT, 13);
-        ((TextView) row.getChildAt(0)).setTextColor(Ui.WARNING);
-        ((TextView) row.getChildAt(2)).setTextColor(Ui.MUTED);
-        row.setPadding(dp(4), dp(7), dp(4), dp(7));
-        row.setBackground(Ui.touchBox(activity, Color.TRANSPARENT, 0, 0));
+    /** One line of the list: what it is, its name, a file's size on the right. */
+    private View row(int icon, String name, String size, View.OnClickListener onClick) {
+        final LinearLayout row = new LinearLayout(activity);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12), dp(4), dp(12), dp(4));
+        row.setMinimumHeight(dp(48));
+        row.addView(Ui.icon(activity, icon, icon == R.drawable.ic_folder ? Ui.GOLD : Ui.TEXT, 22));
+        final TextView label = Ui.text(activity, name, 14, Ui.TEXT);
+        label.setMaxLines(2);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        final LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        at.leftMargin = dp(12);
+        row.addView(label, at);
+        if (!size.isEmpty()) {
+            final TextView big = Ui.text(activity, size, 12, Ui.SECONDARY);
+            big.setPadding(dp(10), 0, 0, 0);
+            row.addView(big);
+        }
+        row.setBackground(Ui.touchBox(activity, 0, 0, Ui.RADIUS_CONTROL));
         row.setClickable(true);
         row.setOnClickListener(onClick);
         list.addView(row, Ui.matchWidth(0));
         return row;
     }
 
-    /** Type, name and size in the table's three columns. */
-    private LinearLayout columns(String type, String name, String size, int color, float sp) {
-        final LinearLayout row = new LinearLayout(activity);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(4), 0, dp(4), 0);
-        final TextView t = Ui.text(activity, type.toUpperCase(Locale.ROOT), sp, color);
-        row.addView(t, new LinearLayout.LayoutParams(dp(48), LinearLayout.LayoutParams.WRAP_CONTENT));
-        final TextView n = Ui.text(activity, name, sp, color);
-        n.setSingleLine(true);
-        n.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        row.addView(n, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        final TextView s = Ui.text(activity, size.toUpperCase(Locale.ROOT), sp, color);
-        s.setGravity(Gravity.END);
-        row.addView(s, new LinearLayout.LayoutParams(dp(80), LinearLayout.LayoutParams.WRAP_CONTENT));
-        return row;
-    }
-
-    private TextView button(String label, boolean primary, View.OnClickListener onClick) {
-        final TextView button = Ui.chip(activity, label.toUpperCase(Locale.ROOT), primary, true, onClick);
-        button.setPadding(dp(8), 0, dp(8), 0);
-        return button;
-    }
-
     private LinearLayout.LayoutParams buttonParams() {
-        final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(90), dp(30));
-        params.leftMargin = dp(4);
+        final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        params.leftMargin = dp(8);
         return params;
     }
 

@@ -31,6 +31,7 @@ namespace {
 constexpr char kMagic[8] = {'S', 'B', '3', 'U', 'R', 'E', 'P', '1'};
 constexpr uint8_t kConnected = 0x01;
 constexpr uint8_t kSame = 0x80;  // the same as this channel's previous frame
+constexpr int kKnowsShift = 4;    // the flags' high four bits: Config::knows, 0 in older files (as 1.0.9)
 constexpr uint32_t kHashEvery = 60;
 constexpr uint32_t kMem1Bytes = 24u << 20;
 constexpr uint32_t kMem2Bytes = 64u << 20;
@@ -202,7 +203,7 @@ void BeginRecording(const NetplaySession::Config& config) {
     o.Raw(kMagic, sizeof(kMagic));
     o.U8(config.playerCount);
     o.U8(static_cast<uint8_t>(config.frameskip));
-    o.U8((config.cutscene60 ? 1 : 0) | (config.hideTalk ? 2 : 0) | (config.ownOugi ? 4 : 0));  // older files: 0 or 1
+    o.U8((config.cutscene60 ? 1 : 0) | (config.hideTalk ? 2 : 0) | (config.ownOugi ? 4 : 0) | ((config.knows & 0x0F) << kKnowsShift));  // older files: 0 or 1
     o.U8(config.cameraPercent);  // 0 in older files: 100
     // What this device runs (for the replay's log; the replay itself doesn't check it).
     const std::string with = std::string(std::getenv("BASARA_APP_VERSION") ? std::getenv("BASARA_APP_VERSION") : "?") +
@@ -276,6 +277,14 @@ bool Prepare(NetplaySession::Config& config) {
     const int frameskip = static_cast<int8_t>(r.U8());
     const uint8_t flags = r.U8();
     const bool c60 = (flags & 1) != 0, hideTalk = (flags & 2) != 0, ownOugi = (flags & 4) != 0;
+    uint8_t knows = flags >> kKnowsShift;
+    // BASARA_REPLAY_KNOWS=<bits> (tests), a decimal number: as if every app of the recording had known these, NetplayCompat::Knows.
+    // The game's memory may then differ from the recording's. A recording of rc7 to rc11 says 2 or 6: it plays the course of 1.0.9
+    // now, and that of 1.1.0 with 8 for 2, 12 for 6.
+    if (const char* set = std::getenv("BASARA_REPLAY_KNOWS"); set != nullptr && *set != '\0') {
+        knows = static_cast<uint8_t>(std::strtoul(set, nullptr, 10) & 0x0F);
+        RT_LOGF(RT_TAG_RUNTIME, "replay: every app knows %02x (BASARA_REPLAY_KNOWS)\n", knows);
+    }
     const uint8_t camera = static_cast<uint8_t>(std::clamp<int>(r.U8(), 100, NetplaySession::kMaxCameraPercent));
     const uint16_t withLength = r.U16();
     if (r.pos + withLength <= data.size()) {
@@ -346,6 +355,7 @@ bool Prepare(NetplaySession::Config& config) {
     config.cameraPercent = camera;
     config.hideTalk = hideTalk;
     config.ownOugi = ownOugi;
+    config.knows = knows;
     config.replay = path;
     const auto log = RuntimeRunLogDirectory() / "replay-hashes.txt";
     g_hashes = std::fopen(RuntimeConfigFile::PathToUtf8(log).c_str(), "w");

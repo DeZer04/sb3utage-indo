@@ -232,6 +232,9 @@ AuroraMetalFXStatus aurora_get_metalfx_status();
 // 0 off, 1 light (bilinear + RCAS sharpen, one pass), 2 full (EASU upscale + RCAS).
 void aurora_set_fsr(int mode);
 int aurora_get_fsr();
+// While on, a heavier upscaler (2 full, 3 SGSR) is drawn as 1, light: a hot phone (runtime heat_guard.cpp). The mode above, the
+// player's, stays what it was.
+void aurora_set_upscaler_light(bool light);
 // Texture Detail for mipmapped (3D world) textures: 0 as the game asks, 1 sharp (the Wii's mip
 // level even when rendering below its resolution + 4x anisotropic), 2 sharpest (+ 16x anisotropic).
 void aurora_set_texture_filter(int mode);

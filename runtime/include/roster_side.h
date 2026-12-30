@@ -25,7 +25,8 @@
 
 namespace RosterSide {
 
-// "<key>" -> its records, "<key>#equip" / "<key>#costume" -> its marks, "quest#<n>" -> whose run 日本遊戯 n is, "last#pick" -> who was chosen last.
+// "<key>" -> its records, "<key>#equip" / "<key>#costume" -> its marks, "quest#<n>" -> whose run 日本遊戯 n is, "last#pick" -> who was chosen last
+// (for a load), "last#player1" / "last#player2" -> the same for each player (for the select).
 using Entries = std::map<std::string, std::vector<uint8_t>>;
 
 // A character's progress is kept under "<mod id>/<character id>". The packages of the closed tests have "-local" at the end

@@ -1,16 +1,18 @@
 // utage_own_ougi.inc - part of utage_roster.cpp (inside its unnamed namespace).
 //
 // The game's own generals carry every learned 固有奥義 into the battle and switch between them, as the extra characters
-// do (OugiCycle): guard held + 固有奥義, the touch button "Ganti 固有奥義", or the D-pad with that option. Off unless the
-// player's option is on (BASARA_OWN_OUGI=1): then nothing here is installed and the game is what it was.
+// do (OugiCycle): guard held + 固有奥義, the touch button "Ganti 固有奥義", or the D-pad with that option. With the
+// player's option off (Config.toml own_ougi, BASARA_OWN_OUGI=0) nothing here is installed and the game is what it was.
 //
 // The game's class gets one number, +0x133C (0..2), from the prep's choice, and loads that number's pack in its init:
 // archive rom\player\plNNN\plNNN_zab<k> (named by 0x800FD3C8), the body's motion list into +0xFAC, its camera list into
 // +0xFC8, the sound bank into the slot 4 + k, on some a weapon's motion list into the weapon's +0x82C (0x80553540).
-// uPl014 (Honda) changes the number in the battle by himself (0x803F6F38): the same places are written again there. This
-// does the same for the others, with the packs loaded once after the init, so a switch loads nothing.
-// Every general with three of them was run in 決戦: each 固有奥義 taken by a switch has the motions, weapon motions, sounds and
-// effects it has when it is the equipped one. A sound of another one's bank that a class asks for at the start of a move is
+// uPl014 (Honda) as a mission's enemy changes the number in the battle (0x803F6F38): the same places are written again there. This
+// does the same for the players' generals, with the packs loaded once after the init, so a switch loads nothing.
+// What a class's init does besides by that number is in OwnClassStart: of the thirty, Keiji (6), Honda (14), 17, 19, Kojuro (23)
+// and 29 do something. The runs in 決戦 before 1.0.9 missed Kojuro's: his first one, taken by a switch, ended in its first frame
+// until 2026-12-27. So a run has to begin with another one equipped, and to look at the skill itself, not only at the switch.
+// A sound of another one's bank that a class asks for at the start of a move is
 // its order to end a loop of its own (request entry +8: 1 plays, 2 stops): it must go through.
 
 constexpr uint32_t kPadWordsFn = 0x804AAB30u;                 // slot 126 of uPlayer, no class has its own
@@ -26,8 +28,9 @@ constexpr uint32_t kOwnInit[kBaseCount] = {
     0x803AD118u, 0x803B624Cu, 0x803BE49Cu, 0x803CE3B4u, 0x803D2898u, 0x803E0358u, 0x803ED098u, 0x803FF108u,
     0x80412B8Cu, 0x80419C80u, 0x8042ACBCu, 0x80430D58u, 0x8043ABB0u, 0x8043FA28u, 0x804478C0u, 0x804592E8u,
     0x8045F050u, 0x8046E17Cu, 0x80473E08u, 0x80479F30u, 0x8048444Cu, 0x8048D6C0u};
-// Never: Honda switches by himself (14); one skill only: Kenshin, Kasuga, Matsu, Toshiie, Ujimasa, Shingen.
-constexpr uint32_t kOwnOugiNever = 1u << 14 | 1u << 20 | 1u << 21 | 1u << 24 | 1u << 25 | 1u << 26 | 1u << 27;
+// One skill only: Kenshin, Kasuga, Matsu, Toshiie, Ujimasa, Shingen. For these the HUD names it, and nothing else is done.
+constexpr uint32_t kOwnOugiSingle = 1u << 20 | 1u << 21 | 1u << 24 | 1u << 25 | 1u << 26 | 1u << 27;
+constexpr int kHonda = 14;  // he changes his form with a skill, and the form goes on after it; a 1.0.9 doesn't switch his
 
 struct OwnOugi {
     uint32_t actor = 0, vtable = 0;
@@ -51,7 +54,7 @@ const RawDispatchRecord* g_ownWeaponOriginal = nullptr;
 const RawDispatchRecord* g_ownPadOriginal = nullptr;
 
 bool OwnOugiAllowed(int id) {
-    return id >= 0 && id < kBaseCount && ((kOwnOugiNever >> id) & 1u) == 0;
+    return id >= 0 && id < kBaseCount && ((kOwnOugiSingle >> id) & 1u) == 0 && (id != kHonda || NetplayCompat::CourseMayDiffer());
 }
 std::string OwnName(const OwnOugi& o) {
     char name[8];
@@ -76,6 +79,11 @@ void OwnPut(CpuContext* ctx, uint32_t place, uint32_t resource) {
 }
 bool OwnPlaying(const OwnOugi& o) {  // OugiPlaying, with the game's own rows
     const uint32_t state = Guest8(o.actor + kStateByte);
+    if (o.id == kHonda) {  // the time left of each of his forms
+        for (uint32_t at : {0x14F0u, 0x14F4u, 0x14F8u, 0x14FCu}) {
+            if (GuestF32(o.actor + at) > 0.0f) return true;
+        }
+    }
     if (state < 150u || o.zab < 0) return false;
     const uint32_t list = Guest32(o.actor + kZabList);
     if ((list != 0 && Guest32(o.actor + 0x2F4u + 16u) == list) || Guest32(o.actor + 0x1490u) == 5u) return true;
@@ -98,13 +106,27 @@ void OwnUse(CpuContext* ctx, OwnOugi& o, int z) {
         for (uint32_t k = 0; k < 12u && !his; ++k) his = w != 0 && Guest32(self + 0x880u + 4u * k) == w;
         if (his && Guest32(Guest32(w) + 0x88u) == kPlWepLoadMotions) OwnPut(ctx, w + kWeaponZabList, o.wep[i].list[z]);
     }
+    if (o.id == kHonda && o.list[z] != 0) {  // 0x803F7148: the skills play from bank 5, his and his weapons'
+        CallVt(ctx, self, kVtSetBank, {self, o.list[z], 5u});
+        for (uint32_t at : {0x884u, 0x888u}) {
+            const uint32_t weapon = Guest32(self + at);
+            if (weapon != 0 && (at == 0x884u || z == 0)) CallVt(ctx, weapon, 0x8Cu, {weapon, 5u, 5u});
+        }
+    }
     RT_LOGF(RT_TAG_MOD, "own skills: %s %s 固有奥義 %d taken in state %u (motion list %08X, camera %08X)\n", OwnName(o).c_str(),
             Stamp().c_str(), z, Guest8(self + kStateByte), o.list[z], o.cam[z]);
 }
+void OwnOrder(const OwnOugi& o, uint8_t (&order)[3]) {
+    int levels[3];
+    for (int k = 0; k < 3; ++k) levels[k] = static_cast<int>(Guest32(o.rows[k] + 4u));
+    PageOrder(levels, order);
+}
 void OwnStep(CpuContext* ctx, OwnOugi& o, int dir) {
     const int shown = OwnShown(o);
+    uint8_t order[3];
+    OwnOrder(o, order);
     for (int k = 1; k <= 2; ++k) {
-        const int z = ((shown + dir * k) % 3 + 3) % 3;
+        const int z = PageStep(order, shown, dir * k);
         if (((o.learned >> z) & 1u) == 0 || o.list[z] == 0) continue;
         OugiChosen(static_cast<uint32_t>(&o - g_ownOugi), kOwnChoice + o.id, z);
         if (!OwnPlaying(o)) {
@@ -212,8 +234,9 @@ void OwnMakeArt(CpuContext* ctx, int id) {
         RT_LOGF(RT_TAG_MOD, "own skills: %s is not there: no names in the HUD\n", arcName);
         return;
     }
-    const uint32_t tex = OwnMember(CallWithString(ctx, kFindResource, name, {resource, kDtiTexture}, {}), 0x54455830u);
-    const uint32_t pal = OwnMember(CallWithString(ctx, kFindResource, name, {resource, kDtiPalette}, {}), 0x504C5430u);
+    const uint32_t texture = CallWithString(ctx, kFindResource, name, {resource, kDtiTexture}, {});
+    const uint32_t palette = CallWithString(ctx, kFindResource, name, {resource, kDtiPalette}, {});
+    const uint32_t tex = OwnMember(texture, 0x54455830u), pal = OwnMember(palette, 0x504C5430u);
     const uint32_t w = tex != 0 ? Guest16(tex + 0x1Cu) : 0u, h = tex != 0 ? Guest16(tex + 0x1Eu) : 0u;
     const uint32_t format = tex != 0 ? Guest32(tex + 0x20u) : 0u, colours = pal != 0 ? Guest16(pal + 0x1Cu) : 0u;
     const uint32_t data = tex != 0 ? tex + Guest32(tex + 0x10u) : 0u, entries = pal != 0 ? pal + Guest32(pal + 0x10u) : 0u;
@@ -290,6 +313,12 @@ void OwnMakeArt(CpuContext* ctx, int id) {
         g_ownArtReady.fetch_or(1u << id, std::memory_order_release);
     }
     RT_LOGF(RT_TAG_MOD, "own skills: pl%03d names %s (%ux%u format %u, %u colours)\n", id, ok ? "made" : "not made: other picture", w, h, format, colours);
+    // The references of the two searches (0x800D0D88). Kept, his names stayed in the memory under this name for good, and the pause
+    // page of an extra character with his number, who brings a picture of the same name, showed them as his (seen 29 Dec 2026: Azai with
+    // the moves of the general before him). A 1.0.9 beside us keeps them.
+    for (const uint32_t r : {palette, texture}) {
+        if (r != 0 && NetplayCompat::CourseMayDiffer()) Call(ctx, kRelease, {r});
+    }
     Call(ctx, kRelease, {arc});
 }
 
@@ -312,6 +341,22 @@ void OwnClassStart(CpuContext* ctx, const OwnOugi& o, uint32_t equipped) {
             CallVt(ctx, weapon, 0x8Cu, {weapon, 5u, 5u});
             Memory::Write32(weapon + kWeaponZabList, was);
             break;
+        }
+    }
+    // Kojuro 0x804595F4: the first skill plays from the body's bank 5 (his own item puts it there too, 0x804596F0). A 1.0.9 leaves it empty
+    if (o.id == 23 && added(0) && o.list[0] != 0 && Guest32(self + 0x2F4u + 4u * 5u) == 0 && NetplayCompat::CourseMayDiffer()) {
+        CallVt(ctx, self, kVtSetBank, {self, o.list[0], 5u});
+    }
+    if (o.id == kHonda && added(0) && Guest32(self + 0x888u) == 0) {  // 0x803ED310: the first skill's own weapon
+        const StackBytes out(ctx, 0x20u);
+        for (uint32_t i = 0; i < 3u; ++i) Memory::Write32(out.at + 4u * i, 0xFFFFFFFFu);
+        const uint32_t name = Call(ctx, 0x803ECE08u, {2u, Guest32(self + 0x1340u), out.at, out.at + 4u, out.at + 8u});
+        CallStack(ctx, 0x80115D4Cu, {self, name, 0x809247E0u, 2u, 1u, Guest32(out.at), 0u, 0u}, {1u});
+        if (const uint32_t weapon = Guest32(self + 0x888u); weapon != 0) {
+            CallVt(ctx, weapon, 0x88u, {weapon, 0x8084C93Bu, 0u});  // motion\pl014\wp014_08, the first skill's
+            CallVt(ctx, weapon, 0x8Cu, {weapon, 5u, 5u});
+            Memory::Write32(weapon + 4u, Guest32(weapon + 4u) & ~0x00020000u);
+            if (const uint32_t player = Call(ctx, 0x8015C478u, {self}); player != 0) Call(ctx, 0x80098A30u, {player, weapon, 3u});
         }
     }
     if (o.id == 6 && added(0) && Guest32(self + 0x888u) == 0) {  // Keiji 0x80394E80: the first skill's own weapon
@@ -342,6 +387,7 @@ void OwnLoad(CpuContext* ctx, OwnOugi& o, uint32_t self, int id) {
     const uint32_t equipped = Guest32(self + kZabWazaNo);
     for (int k = 0; k < 3; ++k) {
         o.rows[k] = table + 0x4Cu * static_cast<uint32_t>(5 + k);
+        if (k > 0 && ((kOwnOugiSingle >> id) & 1u) != 0) continue;  // his other two rows are empty or the first one again
         if (level >= static_cast<int>(Guest32(o.rows[k] + 4u))) o.learned |= static_cast<uint8_t>(1u << k);
     }
     if (equipped <= 2u) o.learned |= static_cast<uint8_t>(1u << equipped);
@@ -349,7 +395,8 @@ void OwnLoad(CpuContext* ctx, OwnOugi& o, uint32_t self, int id) {
             "%u weapon lists\n", OwnName(o).c_str(), Stamp().c_str(), Guest32(self + kActorSlot) + 1u, level, static_cast<int>(equipped),
             o.learned, o.rows[0], Guest32(o.rows[0] + 4u), Guest32(o.rows[1] + 4u), Guest32(o.rows[2] + 4u),
             Guest32(self + kTree + 4u + 4u * 5u), o.weps);
-    if ((o.learned & (o.learned - 1u)) == 0) {  // one or none: nothing to switch
+    // none: nothing to show. One: nothing to switch, only the HUD names it (a 1.0.9 beside us leaves him alone)
+    if (o.learned == 0 || ((o.learned & (o.learned - 1u)) == 0 && !NetplayCompat::CourseMayDiffer())) {
         o = {};
         return;
     }
@@ -358,6 +405,10 @@ void OwnLoad(CpuContext* ctx, OwnOugi& o, uint32_t self, int id) {
         char face[64];
         std::snprintf(face, sizeof(face), "id\\texture\\jpn\\cp_face\\cp_face_%03d_ID_HQ", id);
         o.face = CallWithString(ctx, kFindResource, face, {resource, kDtiTexture}, {});
+    }
+    if (!OwnOugiAllowed(id)) {
+        o.zab = 0;  // the frame asks for a number; the HUD takes his own word
+        return;
     }
     LogHeaps("before the own skills' packs");
     const uint32_t namer = Guest32(kPackNamer), costume = Guest32(self + kActorCostume);
@@ -419,7 +470,10 @@ void OwnLoad(CpuContext* ctx, OwnOugi& o, uint32_t self, int id) {
     OwnClassStart(ctx, o, equipped);
     o.zab = equipped <= 2u ? static_cast<int>(equipped) : -1;
     if (o.zab < 0) {  // none equipped: the first learned one, as for the extra characters
-        for (int k = 0; k < 3 && o.zab < 0; ++k) {
+        uint8_t order[3] = {0, 1, 2};
+        if (NetplayCompat::CourseMayDiffer()) OwnOrder(o, order);
+        for (int i = 0; i < 3 && o.zab < 0; ++i) {
+            const int k = order[i];
             if (((o.learned >> k) & 1u) != 0 && o.list[k] != 0) OwnUse(ctx, o, k);
         }
     }
@@ -431,14 +485,15 @@ void OwnInitHook(CpuContext* ctx) {
     const uint32_t self = static_cast<uint32_t>(ctx->gpr[3]);
     const uint32_t slot = Guest32(self + kActorSlot);
     // an extra character on this base has his own switching; the other fighters of a class are the game's
-    const bool player = slot < 2u && FindRosterObject(self) == nullptr && (Call(ctx, kIsPlayer, {self}) & 0xFFu) != 0;
+    const bool player = (OwnOugiAllowed(Id) || NetplayCompat::CourseMayDiffer()) && slot < 2u && FindRosterObject(self) == nullptr &&
+                        (Call(ctx, kIsPlayer, {self}) & 0xFFu) != 0;
     if (player) {
         OwnRelease(ctx, g_ownOugi[slot]);
-        g_ownIniting = static_cast<int>(slot);
+        if (OwnOugiAllowed(Id)) g_ownIniting = static_cast<int>(slot);
     }
     ctx->gpr[3] = self;
     {
-        const OugiInitChoice choice(player ? slot : 2u, kOwnChoice + Id);
+        const OugiInitChoice choice(player && OwnOugiAllowed(Id) ? slot : 2u, kOwnChoice + Id);
         CallRecord(g_ownInitOriginal[Id], ctx);
     }
     g_ownIniting = -1;
@@ -474,8 +529,13 @@ const RawDispatchRecord kOwnWeaponRecord{kPlWepLoadMotions, &OwnWeaponHook, kPpc
 
 // Guard held + a fresh 固有奥義 press (OugiInput): read at each frame head and again when his button words are made.
 void OwnInput(CpuContext* ctx, OwnOugi& o) {
-    const uint32_t pad = Guest32(kPadPtr), player = static_cast<uint32_t>(&o - g_ownOugi);
-    if (pad == 0 || o.zab < 0) return;
+    const uint32_t pad = Guest32(kPadPtr), player = PadOf(o.actor, static_cast<uint32_t>(&o - g_ownOugi));
+    if (pad == 0 || o.zab < 0 || !OwnOugiAllowed(o.id) || (o.learned & (o.learned - 1u)) == 0) return;
+    if (WaitsOffField(o.actor)) {  // as OugiInput
+        o.muted = false;
+        o.held = true;
+        return;
+    }
     const auto held = [&](uint32_t action) { return (Call(ctx, kPadHeld, {pad, player, action}) & 0xFFu) != 0; };
     const bool ougi = held(kPadOugi);
     if (!ougi) {
@@ -536,12 +596,14 @@ void OwnOugiFrame(CpuContext* ctx) {
         o.seen = true;
         if (!g_ownOugiOn) continue;  // he keeps the skill he had in the state; only his packs are let go at the end
         OwnTrace(o);
+        if (!OwnOugiAllowed(o.id)) continue;
         OwnInput(ctx, o);
         constexpr uint32_t kArrows[2] = {0x8001u, 0x4002u};  // right / up the next one, left / down the one before
-        const uint32_t arrows = KPAD_HLE_RosterArrows(slot);
+        const uint32_t arrows = KPAD_HLE_RosterArrows(PadOf(o.actor, slot));
+        const bool resting = WaitsOffField(o.actor);
         for (int i = 0; i < 2; ++i) {
-            const bool held = (arrows & kArrows[i]) != 0;
-            if (held && !g_ownArrowHeld[slot][i] && TakesSwitch()) OwnStep(ctx, o, i == 0 ? 1 : -1);
+            const bool held = resting || (arrows & kArrows[i]) != 0;
+            if (held && !resting && !g_ownArrowHeld[slot][i] && TakesSwitch()) OwnStep(ctx, o, i == 0 ? 1 : -1);
             g_ownArrowHeld[slot][i] = held;
         }
     }
@@ -598,7 +660,6 @@ void InstallOwnOugi() {
     if (g_ownWeaponOriginal == nullptr || g_ownPadOriginal == nullptr) return;
     int n = 0;
     for (int id = 0; id < kBaseCount; ++id) {
-        if (!OwnOugiAllowed(id)) continue;
         g_ownInitOriginal[id] = FindStaticIndirectDispatchEntryFast(table, kOwnInit[id]);
         if (g_ownInitOriginal[id] == nullptr) continue;
         Redirect(&kOwnInitRecords[static_cast<size_t>(id)]);

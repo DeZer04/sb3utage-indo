@@ -238,6 +238,7 @@ void UtageWaitForBootShaders() {
         std::this_thread::sleep_for(std::chrono::milliseconds(33));
         EnsureAuroraFrameActive();
         aurora_wait_for_frame_worker();
+        aurora_give_up_stuck_pipelines(60);  // one takes milliseconds, a second or two on the slowest phone
     }
     settings_overlay::SetBootShaderProgress(0);
     if (cacheDir != nullptr && aurora_get_queued_pipeline_count() == 0) {

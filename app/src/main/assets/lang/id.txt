@@ -8,12 +8,11 @@ Installed: 	Terpasang:
 What's New	Yang Baru
 Play	Main
 Allow file access first	Izinkan akses file dulu
-The game writes its log to the 	Game menulis log ke folder 
- folder on your phone's storage, so problems can be reported.	 di penyimpanan HP, supaya masalah bisa dilaporkan.
+To open your game file, and to keep patches, mods and save backups in the SB3Utage folder.	Untuk membuka file game-mu, dan menyimpan patch, mod, serta cadangan save di folder SB3Utage.
+The next step opens by itself.	Langkah berikutnya terbuka dengan sendirinya.
 Open Settings	Buka Pengaturan
 Turn on "Allow access to manage all files" for this app.	Nyalakan "Izinkan akses untuk mengelola semua file" untuk aplikasi ini.
 Come back	Kembali ke sini
-The game starts by itself.	Game mulai dengan sendirinya.
 Open Settings > Apps > special access > All files access	Buka Setelan > Aplikasi > akses khusus > Akses semua file
 Cancel	Batal
 OK	OK
@@ -42,7 +41,8 @@ Sharp	Tajam
 Sharpest	Paling Tajam
 30 FPS Lock	Kunci 30 FPS
 Cutscene 60 FPS	Cutscene 60 FPS
-As in Dolphin: the game keeps moving every frame and only draws one frame in 2, 3, 4 or 5, so a phone whose GPU cannot keep up stays at full game speed with fewer pictures. Movies are never skipped and cutscenes keep at least 30 pictures a second. Off: every frame is drawn.	Seperti di Dolphin: game tetap bergerak setiap frame dan hanya menggambar satu dari 2, 3, 4, atau 5 frame, jadi HP yang GPU-nya tidak kuat tetap berjalan di kecepatan penuh dengan gambar lebih sedikit. Video tidak pernah dilewati dan cutscene tetap minimal 30 gambar per detik. Mati: semua frame digambar.
+60 needs two strong phones; too slow, it goes back to 30 by itself.	60 perlu dua HP yang kuat; kalau tidak kuat, kembali ke 30 sendiri.
+Draws only one frame in 2, 3, 4 or 5, while the game keeps its full speed. For a phone whose GPU cannot keep up: fewer pictures instead of a slower game, as in Dolphin. Movies are never skipped and cutscenes keep at least 30 pictures a second. Off: every frame is drawn.	Hanya satu dari 2, 3, 4, atau 5 frame yang digambar; kecepatan game tetap penuh. Untuk HP yang GPU-nya tidak kuat: gambar lebih sedikit, bukan game yang melambat, seperti di Dolphin. Video tidak pernah dilewati dan cutscene tetap minimal 30 gambar per detik. Mati: semua frame digambar.
 The game itself draws its 3D cutscenes at 30 FPS: on the Wii those close-ups (detailed faces, more lights and characters) were too heavy for 60, so Capcom timed every animation, camera cut and voice to steady 1/30 s steps. On: they are drawn at up to 60 FPS in half steps, at the same speed and with the voices still in time. Only while the 30 FPS Lock is off; movies stay at 30. From the next start of the game.	Game aslinya menggambar cutscene 3D di 30 FPS: di Wii, adegan close-up itu (wajah detail, lebih banyak cahaya dan karakter) terlalu berat untuk 60, jadi Capcom menyusun semua animasi, perpindahan kamera, dan suara dalam langkah tetap 1/30 detik. Nyala: cutscene digambar sampai 60 FPS dengan setengah langkah, kecepatannya sama dan suara tetap pas. Hanya saat Kunci 30 FPS mati; video tetap 30. Berlaku mulai game dibuka lagi.
 Auto	Otomatis
 Off	Mati
@@ -89,7 +89,7 @@ Turn Performance Overlay on to choose.	Nyalakan Overlay Performa untuk memilih.
 Texture Detail	Detail Tekstur
 Keeps the ground, walls and characters sharp at low Render Resolution and when seen at an angle. Sharpest costs a little more on a small phone GPU.	Menjaga tanah, dinding, dan karakter tetap tajam di Resolusi Render rendah dan saat dilihat miring. Paling Tajam sedikit lebih berat di GPU HP kecil.
 Graphics Compatibility	Kompatibilitas Grafis
-Fixes for phone GPUs whose drivers break the 3D models (scrambled textures, stretched characters). Auto uses them where needed.	Perbaikan untuk GPU HP yang driver-nya merusak model 3D (tekstur acak, karakter melar). Otomatis memakainya bila perlu.
+Repairs 3D models that some phones break: scrambled textures, stretched characters. Auto uses them where needed.	Memperbaiki model 3D yang rusak di sebagian HP: tekstur acak, karakter melar. Otomatis memakainya bila perlu.
 Frames go out in step with the display: smoother motion.	Frame dikirim seirama dengan layar: gerakan lebih halus.
 At most 30 frames a second, evenly paced, while the game and sound keep full speed. For phones that cannot hold 60. Includes Frameskip Auto while on.	Paling banyak 30 frame per detik dengan jeda rata, sementara game dan suara tetap kecepatan penuh. Untuk HP yang tidak kuat 60. Sudah termasuk Frameskip Otomatis selama nyala.
 Thermal Control	Kontrol Termal
@@ -97,8 +97,23 @@ When the phone warms up, draws at 30 fps (the game itself keeps full speed) for 
 Not available: needs Android 12 or newer with a thermal sensor report.	Tidak tersedia: perlu Android 12 ke atas dengan laporan sensor termal.
 Touch Controls	Kontrol Sentuh
 The on-screen Classic Controller.	Classic Controller di layar.
+Hide with a Gamepad	Sembunyi Saat Ada Gamepad
+The touch controls go away while a gamepad is in use. Touch the screen to bring them back. Not while Gamepad Plays Player 2 is on.	Kontrol sentuh hilang selama gamepad dipakai. Sentuh layar untuk memunculkannya lagi. Tidak berlaku saat Gamepad Jadi Pemain 2 menyala.
 Touch Control Opacity	Transparansi Kontrol Sentuh
 Touch Control Layout	Tata Letak Kontrol Sentuh
+Controls Shown	Tombol yang Tampil
+Switch off the touch controls you don't use, one by one.	Matikan tombol sentuh yang tidak kamu pakai, satu per satu.
+1 touch control is off.	1 tombol sentuh mati.
+%d touch controls are off.	%d tombol sentuh mati.
+Only with extra characters.	Hanya dengan karakter tambahan.
+With the phone upright; sideways it has its own list.	Untuk HP tegak; posisi mendatar punya daftarnya sendiri.
+With the phone sideways; upright it has its own list.	Untuk HP mendatar; posisi tegak punya daftarnya sendiri.
+Show All	Tampilkan Semua
+Shown	Tampil
+The menu still opens with the phone's Back, or with a finger held for a second where the gear was.	Menu tetap terbuka dengan tombol Kembali HP, atau dengan menahan jari satu detik di tempat gir.
+Stop a recording from the menu then.	Hentikan rekaman lewat menu.
+A thumb on the empty left side moves nothing then either.	Jempol di sisi kiri yang kosong juga tidak menggerakkan karakter.
+Its place counts as empty screen. Switch it on again here, or in Controls > Controls Shown.	Tempatnya dianggap layar kosong. Nyalakan lagi di sini, atau di Kontrol > Tombol yang Tampil.
 Move and resize the controls while playing: Back > Layout.	Pindah dan ubah ukuran kontrol saat main: Kembali > Tata Letak.
 Arranged by you. Change it while playing: Back > Layout.	Diatur olehmu. Ubah saat main: Kembali > Tata Letak.
 Reset	Reset
@@ -127,6 +142,8 @@ Clear HD Texture Cache?	Hapus Cache Tekstur HD?
 The sharper textures are made again while you play.	Tekstur tajam akan dibuat lagi selama main.
 Choose your game file	Pilih file game
 Storage	Penyimpanan
+Up one folder	Naik satu folder
+No file to choose in this folder.	Tidak ada file yang bisa dipilih di folder ini.
 No folders or ISO / RVZ / WBFS files here.	Tidak ada folder atau file ISO / RVZ / WBFS di sini.
 Phone storage	Memori HP
 SD card (	Kartu SD (
@@ -135,7 +152,7 @@ Bahasa Indonesia	Bahasa Indonesia
 Updates are sent by hand for now	Update sementara dikirim manual
 New versions come straight from the developer. Install the new APK over this one; your settings and saves stay.	Versi baru dikirim langsung oleh pengembang. Pasang APK baru di atas yang ini; setelan dan save tetap aman.
 Updated by RecompLauncher	Diupdate lewat RecompLauncher
-RecompLauncher installs each new version of the app itself. Update it there; your settings and saves stay.	RecompLauncher memasang sendiri setiap versi baru aplikasi ini. Update lewat RecompLauncher; setelan dan save tetap aman.
+RecompLauncher installs each new version of the app itself. Update it there; your settings and saves stay.	RecompLauncher memasang sendiri setiap versi baru aplikasi ini. Perbarui lewat RecompLauncher; setelan dan save tetap aman.
 Added	Baru
 Fixed	Diperbaiki
 Known issues	Masalah yang diketahui
@@ -192,6 +209,8 @@ Tap Save Here to keep it in 	Ketuk Simpan di Sini untuk menyimpannya di
 Save restored	Save sudah dipulihkan
 The save from before the last import is back. Start the game to play from it.	Save sebelum impor terakhir sudah kembali. Mulai game untuk bermain dari save itu.
 GPU Driver	Driver GPU
+This driver is for {kind} GPUs. Your phone has {gpu}.	Driver ini untuk GPU {kind}. HP kamu memakai {gpu}.
+Custom Driver	Driver Custom
 System	Sistem
 Install GPU Driver	Pasang Driver GPU
 Choose a driver .zip (it has a meta.json inside), for example from Download.	Pilih .zip driver (berisi meta.json), misalnya dari Download.
@@ -233,20 +252,20 @@ Leave LAN	Keluar LAN
 Quit	Keluar
 On: the scene follows the finger (drag right, the view turns left), and the right touch stick is reversed both ways. Off: the game's own directions.	On: layar mengikuti jari (geser ke kanan, pandangan berputar ke kiri), dan stik sentuh kanan dibalik dua arah. Off: arah bawaan game.
 Textures	Tekstur
-Makes the game's textures twice as sharp: each one is upscaled in the background the first time it appears (blurry, then sharp) and kept for next time. Uses more RAM and storage.	Membuat tekstur game dua kali lebih tajam: tiap tekstur di-upscale di latar saat pertama muncul (buram, lalu tajam) dan disimpan untuk berikutnya. Memakai lebih banyak RAM dan penyimpanan.
+Makes the game's textures twice as sharp. Each one is upscaled in the background the first time it appears (blurry, then sharp) and kept for next time. Uses more RAM and storage.	Membuat tekstur game dua kali lebih tajam. Tiap tekstur di-upscale di latar saat pertama muncul (buram, lalu tajam) dan disimpan untuk berikutnya. Memakai lebih banyak RAM dan penyimpanan.
  This phone has little RAM or renders below 1x: the gain is small.	 HP ini RAM-nya kecil atau render di bawah 1x: manfaatnya kecil.
 . Slows loading and fills storage: turn it off when done.	. Memperlambat loading dan memenuhi penyimpanan: matikan bila sudah selesai.
 Share Log	Bagikan Log
-Sends the log of the game runs you pick (the one that crashed first) with the device info, as one zip: to Discord, Telegram, WhatsApp or anywhere else.	Mengirim log dari run game yang kamu pilih (yang crash lebih dulu) beserta info perangkat dalam satu zip: ke Discord, Telegram, WhatsApp atau ke mana saja.
+Sends the log of the times you played that you pick. As one zip with the device info, to Discord, Telegram, WhatsApp or anywhere else; the last crash is picked already.	Mengirim log dari waktu main yang kamu pilih. Dalam satu zip dengan info perangkat, ke Discord, Telegram, WhatsApp, atau ke mana saja; crash terakhir sudah terpilih.
 Needs "All files access" for this app, to read the logs.	Butuh "Akses semua file" untuk aplikasi ini, untuk membaca log.
 Share	Bagikan
 Device Info	Info Perangkat
 Copy	Salin
 Copied.	Tersalin.
-No game runs in Logs yet. Play once, then come back.	Belum ada run game di Logs. Main sekali dulu, lalu kembali ke sini.
-Pick at least one run.	Pilih minimal satu run.
+No game runs in Logs yet. Play once, then come back.	Belum ada catatan game. Main sekali dulu, lalu kembali ke sini.
+Pick at least one run.	Pilih minimal satu waktu main.
 Preparing the log...	Menyiapkan log...
-The log is %.1f MB, over Discord's 10 MB: pick fewer runs for Discord.	Log %.1f MB, melebihi batas Discord 10 MB: pilih lebih sedikit run untuk Discord.
+The log is %.1f MB, over Discord's 10 MB: pick fewer runs for Discord.	Log %.1f MB, melebihi batas Discord 10 MB: pilih lebih sedikit untuk Discord.
 Could not make the log: 	Gagal membuat log: 
 Today	Hari ini
 Yesterday	Kemarin
@@ -258,7 +277,7 @@ No crash recorded	Tidak tercatat crash
 Each one is a time you played. The newest is picked, and the last crash too. For a freeze, pick the time it froze. Then send it to Discord or any app.	Tiap baris adalah satu kali kamu main. Yang terbaru sudah terpilih, begitu juga crash terakhir. Kalau game freeze, pilih jam saat freeze. Lalu kirim ke Discord atau aplikasi lain.
 Edit env.txt	Edit env.txt
 Reset and Clear	Reset dan Bersihkan
-Reset all settings, clear the HD texture and shader caches, the testing options or the logs, in one place.	Reset semua pengaturan, hapus cache tekstur HD dan shader, opsi uji atau log, di satu tempat.
+Puts the settings back, or clears caches and logs. You choose which: all settings, the HD texture cache, the shader cache, the testing options, the logs.	Mengembalikan pengaturan, atau menghapus cache dan log. Pilih yang mana: semua pengaturan, cache tekstur HD, cache shader, opsi uji, log.
 One NAME=value a line, # starts a comment. Read when the game starts. For testing only: a wrong value can make the game slow or close.	Satu NAMA=nilai per baris, # untuk komentar. Dibaca saat game dimulai. Hanya untuk pengujian: nilai yang salah bisa membuat game lambat atau tertutup.
 Could not save env.txt.	Gagal menyimpan env.txt.
 Reset all settings	Reset semua pengaturan
@@ -308,7 +327,7 @@ Turnip driver debug	Debug driver Turnip
 A debug switch for the Turnip GPU driver.	Saklar debug untuk driver GPU Turnip.
 Developer option	Opsi developer
 Not in the app's list: from the developer.	Tidak ada di daftar app: dari developer.
-None on. Copy the code the developer sends you on Telegram, then tap Paste Code.	Belum ada yang aktif. Salin kode yang dikirim developer di Telegram, lalu tap Tempel Kode.
+None on. Copy the code the developer sends you on Telegram, then tap Paste Code.	Belum ada yang nyala. Salin kode yang dikirim developer di Telegram, lalu tap Tempel Kode.
 Testing options are on	Opsi uji aktif
 They turn off by themselves after %d more game starts.	Akan mati sendiri setelah %d kali game dimulai lagi.
 Testing Options	Opsi Uji
@@ -341,7 +360,7 @@ Right Stick	Stik Kanan
 Edit Layout	Edit Tata Letak
 Drag to move · Pinch to resize	Seret untuk memindah · Cubit untuk ubah ukuran
 Size	Ukuran
-Opacity	Transparansi
+Opacity	Kejelasan
 Reset Control	Reset Kontrol
 Reset All	Reset Semua
 All Controls	Semua Kontrol
@@ -350,7 +369,7 @@ Left Stick: Floating	Stik Kiri: Mengambang
 Move panel	Pindahkan panel
 Update required	Update wajib
  to keep playing; your saves and settings stay.	 untuk terus bermain; save dan pengaturanmu tetap aman.
-Update	Update
+Update	Perbarui
 Allow access to files (storage) for this app.	Izinkan akses ke file (penyimpanan) untuk aplikasi ini.
 Play Anyway	Tetap Main
 This GPU isn't supported	GPU ini tidak didukung
@@ -358,12 +377,37 @@ This GPU isn't supported	GPU ini tidak didukung
 Camera Distance	Jarak Kamera
 Default	Bawaan
 Gamepad Buttons	Tombol Gamepad
-Default: by position, like a Wii Classic Controller (A right, B bottom, X top, Y left).	Bawaan: menurut posisi, seperti Classic Controller Wii (A kanan, B bawah, X atas, Y kiri).
+Keyboard Keys	Tombol Keyboard
+Move	Gerak
+WASD walks, J K L U I O fight, Space jumps, Shift guards, arrows turn the camera.	WASD gerak, J K L U I O bertarung, Spasi lompat, Shift guard, panah kamera.
+Tap a button, then press the key you want for it.	Ketuk satu tombol, lalu tekan tombol keyboard yang kamu mau.
+Press a key	Tekan tombol keyboard
+Not on the keyboard	Tidak ada di keyboard
+In the game's menus the arrows choose, Enter confirms and Backspace goes back. Esc opens this menu.	Di menu game, panah untuk memilih, Enter untuk memastikan, Backspace untuk kembali. Esc membuka menu ini.
+Keyboard: {name}	Keyboard: {name}
+L Stick Up	Stik Kiri ke Atas
+L Stick Down	Stik Kiri ke Bawah
+L Stick Left	Stik Kiri ke Kiri
+L Stick Right	Stik Kiri ke Kanan
+R Stick Up	Stik Kanan ke Atas
+R Stick Down	Stik Kanan ke Bawah
+R Stick Left	Stik Kanan ke Kiri
+R Stick Right	Stik Kanan ke Kanan
+Gamepad: {name}, player {n}	Gamepad: {name}, pemain {n}
+Gamepad: {name}	Gamepad: {name}
+Gamepad disconnected: {name}	Gamepad terputus: {name}
+Default: by position, like a Wii Classic Controller. A right, B bottom, X top, Y left.	Bawaan: menurut posisi, seperti Classic Controller Wii. A kanan, B bawah, X atas, Y kiri.
 Set by you.	Diatur olehmu.
 Tap a button, then press the gamepad button you want for it.	Ketuk satu tombol, lalu tekan tombol gamepad yang kamu mau untuknya.
 Not on the gamepad	Tidak dipakai di gamepad
 Reset to Default	Kembalikan ke Bawaan
 Press a gamepad button	Tekan tombol gamepad
+Quick Save	Quick Save
+Quick Load	Quick Load
+Hold SELECT, press R1	Tahan SELECT, tekan R1
+Hold SELECT and L1	Tahan SELECT dan L1
+Hold it for half a second to load.	Tahan setengah detik untuk memuat.
+SELECT plays another button. Choose one here.	SELECT dipakai untuk tombol lain. Pilih satu tombol di sini.
 Choose another game file?	Pilih file game lain?
 The game closes without saving; it starts again from the new file.	Game ditutup tanpa menyimpan; lalu dimulai lagi dari file baru.
 What each version brought.	Isi tiap versi.
@@ -373,8 +417,6 @@ This phone now uses the Low-End preset: steadier, a bit blurrier. Undo it in the
 The menus' language. Auto follows the phone's region: Indonesian in Indonesia, English elsewhere.	Bahasa menu. Otomatis mengikuti wilayah HP: Indonesia di Indonesia, Inggris di tempat lain.
 Quit the game? Progress since your last save is lost.	Keluar dari game? Progres sejak save terakhir hilang.
 Cheats change your save: back it up first (Save Data). Off in LAN play.	Cheat mengubah save: backup dulu (Save Data). Mati saat main LAN.
-Type	Jenis
-Name	Nama
 Resume	Lanjut
 No save yet	Belum ada save
 Nothing to undo	Tidak ada yang dibatalkan
@@ -396,7 +438,7 @@ Untick all	Hapus centang
 Checking the mods…	Memeriksa mod…
 Off: the game uses its own textures.	Mati: game memakai tekstur aslinya.
 No mod ticked: the game uses its own textures.	Tidak ada mod dicentang: game memakai tekstur aslinya.
-%d mods on, %d textures, %s	%d mod aktif, %d tekstur, %s
+%d mods on, %d textures, %s	%d mod nyala, %d tekstur, %s
  is still packed: unpack it into its own folder in 	 masih terkompres: ekstrak ke foldernya sendiri di 
 , then Rescan.	, lalu Pindai Ulang.
 ⚠ A ticked mod has no texture the game can use: tap i on it.	⚠ Ada mod dicentang tanpa tekstur yang bisa dipakai game: ketuk i di mod itu.
@@ -416,12 +458,12 @@ None of its names are in Dump. Maybe it is made for another game or version (thi
 On a GPU without BC textures (most Mali) the .dds files are unpacked while loading: they work, with more loading time.	Di GPU tanpa tekstur BC (kebanyakan Mali) file .dds dibuka saat dimuat: tetap jalan, loading lebih lama.
 Texture Creator	Pembuat Tekstur
 Save On-Screen Textures	Simpan Tekstur di Layar
-Closes the menu and saves every texture of the next frames as a PNG, with an index.txt (most used first), to Textures/Dump/Snapshot_<date>. Pause on your hero first.	Menutup menu dan menyimpan semua tekstur di beberapa frame berikutnya sebagai PNG, dengan index.txt (yang paling sering dipakai di atas), ke Textures/Dump/Snapshot_<tanggal>. Jeda di hero-mu dulu.
+Saves every texture of the next frames as a PNG. The menu closes for it; they go to Textures/Dump/Snapshot_<date> with an index.txt (most used first). Pause on your hero first.	Menyimpan semua tekstur di beberapa frame berikutnya sebagai PNG. Menu ditutup dulu; hasilnya di Textures/Dump/Snapshot_<tanggal> dengan index.txt (yang paling sering dipakai di atas). Jeda di hero-mu dulu.
 Reload Textures	Muat Ulang Tekstur
-Reads the ticked mods again, ticks changed below too, so an edited PNG shows without a restart.	Membaca ulang mod yang dicentang, termasuk centang yang diubah di bawah, jadi PNG yang diedit langsung tampil tanpa restart.
+Reads the ticked mods again, ticks changed below too, so an edited PNG shows without a restart.	Membaca ulang mod yang dicentang, termasuk centang yang diubah di bawah, jadi PNG yang diedit langsung tampil tanpa mulai ulang.
 Reload	Muat Ulang
 Import Mod (.zip)	Impor Mod (.zip)
-A texture mod shared as a .zip: unpacked into its own folder here, then shown above, not ticked.	Mod tekstur yang dibagikan sebagai .zip: diekstrak ke foldernya sendiri di sini, lalu tampil di atas, belum dicentang.
+Installs a texture mod from a .zip file. It gets its own folder here and shows above, not ticked.	Memasang mod tekstur dari file .zip. Ia mendapat foldernya sendiri di sini dan tampil di atas, belum dicentang.
 Session Folders	Folder per Sesi
 Each start of the game dumps into its own folder, 	Tiap kali game dibuka, dump masuk ke foldernya sendiri, 
 /Dump/Session_<date>: it holds only what that session showed (one hero in Free Battle, for example).	/Dump/Session_<tanggal>: isinya hanya yang tampil di sesi itu (misalnya satu hero di Free Battle).
@@ -450,6 +492,7 @@ More than %d files in the .zip.	Lebih dari %d file di dalam .zip.
 The .zip has a file that would land outside its folder: 	Ada file di .zip yang akan keluar dari foldernya: 
 The .zip unpacks to more than a texture mod can be.	Isi .zip terlalu besar untuk sebuah mod tekstur.
 The phone's storage is almost full.	Penyimpanan HP hampir penuh.
+The phone is getting hot: resolution and FPS are lowered for a while.	HP mulai panas: resolusi dan FPS diturunkan sementara.
 Free up some storage, then try again.	Kosongkan sedikit ruang penyimpanan, lalu coba lagi.
 The file is empty or not a .zip.	File kosong atau bukan .zip.
 Credits	Kredit
@@ -497,17 +540,17 @@ The GPU stopped responding and the game closed. Render Resolution lowered to 	GP
 The GPU ran out of memory and the game closed. Render Resolution lowered to 	Memori GPU habis dan game tertutup. Render Resolution diturunkan ke 
 The GPU ran out of memory and the game closed. HD Textures is now off.	Memori GPU habis dan game tertutup. Tekstur HD sekarang mati.
 The GPU ran out of memory and the game closed. Close other apps before playing, or turn Custom Textures off.	Memori GPU habis dan game tertutup. Tutup aplikasi lain sebelum bermain, atau matikan Tekstur Custom.
-Changes are saved as you make them. ⟳ Restart = applies after Restart.	Perubahan langsung tersimpan. ⟳ Restart = berlaku setelah Mulai Ulang.
 Restart the game? Progress since your last save is lost.	Mulai ulang game? Progres sejak save terakhir hilang.
 Will change:	Yang akan berubah:
 1 change waiting for Restart	1 perubahan menunggu Mulai Ulang
+Saved automatically	Tersimpan otomatis
  changes waiting for Restart	 perubahan menunggu Mulai Ulang
 Your save was restored from SB3Utage/Saves/Auto.	Save kamu dipulihkan dari SB3Utage/Saves/Auto.
 Updating to 	Memperbarui ke 
 Installing 	Memasang 
 This version can't be played any more. Install 	Versi ini tidak bisa dimainkan lagi. Pasang 
-To install updates, let SB3Utage install apps.	Untuk memasang pembaruan, izinkan SB3Utage memasang aplikasi.
-Installing… SB3Utage closes when the update is in.	Memasang… SB3Utage menutup sendiri saat pembaruan terpasang.
+To install updates, let SB3Utage install apps.	Untuk memasang update, izinkan SB3Utage memasang aplikasi.
+Installing… SB3Utage closes when the update is in.	Memasang… SB3Utage menutup sendiri saat update terpasang.
 New name and look: SB3 UTAGE:INDO, with its own icon. It installs as a new app next to the old one: the save comes back by itself from Saves/Auto (with "All files access"); choose the game file once more.	Nama dan tampilan baru: SB3 UTAGE:INDO, dengan ikonnya sendiri. Terpasang sebagai aplikasi baru di samping yang lama: save kembali sendiri dari Saves/Auto (dengan "Akses semua file"); pilih file game sekali lagi.
 Full game speed on slower phones: with Frameskip Auto the game moves by the real time each frame took, so battles and cutscenes no longer play in slow motion (down to about 15 FPS).	Kecepatan game penuh di HP yang lebih lambat: dengan Frameskip Otomatis game bergerak sesuai waktu nyata tiap frame, jadi battle dan cutscene tidak lagi gerak lambat (sampai sekitar 15 FPS).
 Far fewer shaders built while playing: the game's fades and dissolves no longer each need a shader of their own, so the list shrinks to about a sixth and the first start prepares them faster.	Jauh lebih sedikit shader dibuat saat bermain: efek fade dan dissolve game tidak lagi butuh shader sendiri-sendiri, jadi daftarnya menyusut jadi sekitar seperenam dan start pertama menyiapkannya lebih cepat.
@@ -528,8 +571,8 @@ The Skill 4 button (L+X) often gave only a guard: it now holds guard a moment be
 Button names match the game's own Classic Controller screen: R is Skill 3 (Y + X).	Nama tombol sama dengan layar Classic Controller milik game: R adalah Skill 3 (Y + X).
 Custom	Custom
 Extreme Low	Extreme Low
-Low	Low
-Medium	Medium
+Low	Rendah
+Medium	Sedang
 High	Tinggi
 Render	Render
 screen resolution	resolusi layar
@@ -551,14 +594,14 @@ Preparing shaders ran at every start. It now runs only on the first start after 
 The first start after a new install stays longer on Preparing shaders (3 to 4 minutes on a mid-range phone). It happens once.	Pembukaan pertama setelah instal baru lebih lama di Preparing shaders (3 sampai 4 menit di HP kelas menengah). Hanya sekali.
 Camera zoom: Settings > Display > Camera Distance (Default, 1.25x, 1.5x, 2x) or the new zoom button right of + (L3 on a gamepad) shows more of the battlefield. Cutscenes keep their framing. Things at the edges of a wide view can appear a moment late.	Zoom kamera: Settings > Display > Camera Distance (Bawaan, 1.25x, 1.5x, 2x) atau tombol zoom baru di kanan + (L3 di gamepad) menampilkan medan battle lebih luas. Cutscene tetap seperti aslinya. Objek di pinggir pandangan lebar bisa muncul sedikit terlambat.
 Zooms the battle camera out so more of the field is on screen. Cutscenes keep their framing. The zoom button right of + and L3 on a gamepad step through these too.	Menjauhkan kamera battle supaya medan yang terlihat lebih luas. Cutscene tetap seperti aslinya. Tombol zoom di kanan + dan L3 di gamepad juga mengganti pilihan ini.
-In co-op the host's choice counts on both phones, 1.5x at most, from the start of the session.	Saat mabar, pilihan host berlaku di kedua HP, paling jauh 1,5x, sejak sesi dimulai.
-Co-op: the camera distance is the host's, set before the session starts.	Mabar: jarak kamera mengikuti host, diatur sebelum sesi dimulai.
+In co-op player 1's choice counts on both phones, 1.5x at most, from the start of the session.	Saat mabar, pilihan pemain 1 berlaku di kedua HP, paling jauh 1,5x, sejak sesi dimulai.
+Co-op: the camera distance is player 1's, set before the session starts.	Mabar: jarak kamera mengikuti pemain 1, diatur sebelum sesi dimulai.
 Camera zoom	Zoom kamera
 Faster battles: the game no longer naps 1 ms at a time while the GPU draws (about 6 ms of every battle frame on a Poco X6), and the graphics bookkeeping for each draw is lighter.	Battle lebih cepat: game tidak lagi tidur 1 ms berulang kali saat GPU menggambar (sekitar 6 ms di setiap frame battle di Poco X6), dan pembukuan grafis untuk setiap gambar lebih ringan.
 The built-in shader list grows from 1212 to 7218 shaders, recorded while playing Free Battle and story stages: far fewer shaders build in the middle of a battle.	Daftar shader bawaan bertambah dari 1212 menjadi 7218 shader, direkam saat memainkan Free Battle dan stage cerita: jauh lebih sedikit shader yang dibuat di tengah battle.
 After Graphics Compatibility was changed, the game could stop answering buttons for minutes while every shader rebuilt. Shader building now gives the game the CPU first.	Setelah Graphics Compatibility diganti, game bisa berhenti menanggapi tombol selama beberapa menit saat semua shader dibuat ulang. Pembuatan shader sekarang mendahulukan game.
 Lock target	Kunci target
-Lock target: on	Kunci target: aktif
+Lock target: on	Kunci target: nyala
 Lock target: off	Kunci target: mati
 Lock target: R3 on a gamepad or the new LOCK button (up and left of the right stick) turns the camera toward the nearest enemy general, else the nearest enemy, and moves on to the next one when the target falls. Press again to let go; your own right stick always wins.	Kunci target: R3 di gamepad atau tombol LOCK baru (kiri atas stick kanan) memutar kamera ke jenderal musuh terdekat, atau musuh terdekat, dan pindah ke musuh berikutnya saat target kalah. Tekan lagi untuk melepas; stick kanan milikmu sendiri selalu didahulukan.
 Lock target, faster battles, camera zoom, shaders ready sooner	Kunci target, battle lebih cepat, zoom kamera, shader siap lebih cepat
@@ -570,7 +613,7 @@ With Disable Fog on, Preparing shaders built thousands of shaders the game never
 Every start copied the whole built-in shader list into the phone's own again (about 30 MB of writing). It is now merged once per update, so starts are quicker.	Setiap start menyalin ulang seluruh daftar shader bawaan ke daftar milik HP (sekitar 30 MB tulisan). Sekarang hanya digabung sekali setiap update, jadi start lebih cepat.
 Lock target spun the camera around when several named enemies were near, or when an enemy circled the player up close.	Kunci target memutar-mutar kamera saat banyak musuh bernama di dekat pemain, atau saat musuh berputar di sekitar pemain dari jarak dekat.
 The first start after this update stays on Preparing shaders a little longer while the new shaders build. It happens once.	Start pertama setelah update ini sedikit lebih lama di Preparing shaders selama shader baru dibangun. Hanya sekali.
-Adds a LOCK button beside the right stick (R3 on a gamepad): the camera turns toward an enemy general or named officer, never a plain soldier or your own side.	Menambah tombol LOCK di samping stick kanan (R3 di gamepad): kamera berputar ke arah jenderal atau perwira bernama musuh, tidak pernah prajurit biasa atau pihak sendiri.
+Adds a LOCK button beside the right stick (R3 on a gamepad). It turns the camera toward an enemy general or named officer, never a plain soldier or your own side.	Menambah tombol LOCK di samping stik kanan (R3 di gamepad). Kamera berputar ke arah jenderal atau perwira bernama musuh, tidak pernah prajurit biasa atau pihak sendiri.
 Pick what to reset or clear. The game closes first (progress since your last save is lost). This cannot be undone.	Pilih yang ingin direset atau dihapus. Game ditutup lebih dulu (progres sejak save terakhir hilang). Tidak bisa dibatalkan.
 No more Preparing shaders screen: the game starts at once and builds its shaders in the background on the phone's small cores while you play. A small counter in the corner shows how far it is, and the buttons work the whole time. A shader that is not ready yet is left out for a moment instead of freezing the game.	Tidak ada lagi layar Preparing shaders: game langsung mulai dan membangun shader di latar belakang memakai core kecil HP selama kamu bermain. Penghitung kecil di pojok menunjukkan progresnya, dan tombol tetap berfungsi sepanjang waktu. Shader yang belum siap dilewati sesaat, bukan membuat game macet.
 Far fewer shaders to build: shaders that differed only in the fog style or the vertex precision are now one (the built-in list goes from 7683 to 2498, then 2850 with the shaders found while testing 1.0.0). On a Poco X6 the first build takes about 4.5 minutes in the background instead of over 9.	Shader yang harus dibangun jauh lebih sedikit: shader yang hanya berbeda gaya kabut atau presisi vertex kini jadi satu (daftar bawaan turun dari 7683 ke 2498, lalu 2850 dengan shader yang ditemukan saat uji 1.0.0). Di Poco X6, build pertama sekitar 4,5 menit di latar belakang, bukan lebih dari 9.
@@ -582,7 +625,7 @@ The first start after this update builds the shaders again in the background (a 
 Closing the game by swiping it out of Recents (HyperOS, MIUI) showed "The game closed unexpectedly" at the next start. Only real crashes are reported now.	Menutup game dengan swipe dari Recent (HyperOS, MIUI) memunculkan "The game closed unexpectedly" saat dibuka lagi. Kini hanya crash sungguhan yang dilaporkan.
 Game Speed	Kecepatan Game
 Normal	Normal
-Runs battles and menus faster than normal; cutscenes keep their speed and the music plays as usual. The phone has to hold the frame rate: on a slow one, high speeds look jumpy.	Menjalankan battle dan menu lebih cepat dari normal; cutscene tetap pada kecepatannya dan musik berjalan seperti biasa. HP harus kuat menahan frame rate: di HP lambat, kecepatan tinggi terlihat patah-patah.
+Runs battles and menus faster than normal. Cutscenes keep their speed and the music plays as usual. The phone has to hold the frame rate: on a slow one, high speeds look jumpy.	Menjalankan battle dan menu lebih cepat dari normal. Cutscene tetap pada kecepatannya dan musik berjalan seperti biasa. HP harus kuat menahan frame rate: di HP lambat, kecepatan tinggi terlihat patah-patah.
 Game Speed (Settings > Performance): battles and menus at 110% up to 200% of normal. Cutscenes keep their speed and the music plays as usual; the phone has to hold the frame rate for a smooth result.	Kecepatan Game (Pengaturan > Performa): battle dan menu 110% hingga 200% dari normal. Cutscene tetap pada kecepatannya dan musik berjalan seperti biasa; HP harus kuat menahan frame rate agar tetap mulus.
 Game Speed, no more Preparing shaders, Thermal Control	Kecepatan Game, tanpa Preparing shaders, Kontrol Termal
 Thermal Control is back (Settings > Performance, off at first). On phones that report a temperature forecast (most on Android 12 and newer), the game draws at 30 FPS for at least a minute when the phone warms up while it keeps full speed; elsewhere it only lowers the resolution when the battery runs hot.	Kontrol Termal kembali (Pengaturan > Performa, mati di awal). Di HP yang melaporkan ramalan suhu (kebanyakan Android 12 ke atas), game menggambar di 30 FPS minimal satu menit saat HP mulai panas dengan kecepatan tetap penuh; di HP lain fitur ini hanya menurunkan resolusi saat baterai panas.
@@ -605,7 +648,7 @@ Two Players (Touch + Gamepad)	Dua Pemain (Sentuh + Gamepad)
 The touch controls play player 1 and a Bluetooth gamepad plays player 2, for the game's two-player mode. Its split screen is heavier: the 30 FPS Lock helps. Off: a gamepad plays player 1 with the touch controls.	Kontrol sentuh memainkan pemain 1 dan gamepad Bluetooth memainkan pemain 2, untuk mode dua pemain di game. Layar terbaginya lebih berat: Kunci 30 FPS membantu. Mati: gamepad memainkan pemain 1 bersama kontrol sentuh.
 Two Players (Settings > Controls): the touch controls play player 1 and a Bluetooth gamepad player 2, for the game's two-player mode.	Dua Pemain (Pengaturan > Kontrol): kontrol sentuh untuk pemain 1 dan gamepad Bluetooth untuk pemain 2, untuk mode dua pemain di game.
 Translation Patch	Patch Terjemahan
-Laid over your game file; a change applies after Restart.	Dipasang di atas file game-mu; perubahan berlaku setelah Restart.
+Laid over your game file; a change applies after Restart.	Dipasang di atas file game-mu; perubahan berlaku setelah Mulai Ulang.
 Not a patch for SB3Utage.	Ini bukan patch untuk SB3Utage.
 The patch is damaged.	File patch rusak.
 The patch is incomplete. Download it again.	File patch tidak lengkap. Unduh ulang.
@@ -623,6 +666,14 @@ The patch list answered 	Daftar patch menjawab
 Not enough space: the download needs %.0f MB, %.0f MB is free.	Ruang tidak cukup: unduhan butuh %.0f MB, yang kosong %.0f MB.
 The download answered 	Unduhan menjawab 
 The download stopped. Try again.	Unduhan terhenti. Coba lagi.
+Connection lost, going on…	Koneksi putus, melanjutkan…
+The connection was lost	Koneksi terputus
+The server can't be reached	Server tidak bisa dihubungi
+What is downloaded is kept. Tap Continue Download to go on from there.	Yang sudah terunduh disimpan. Ketuk Lanjutkan Unduhan untuk meneruskannya.
+Check the internet connection, then try again.	Periksa koneksi internet, lalu coba lagi.
+Continue Download	Lanjutkan Unduhan
+The connection was lost.	Koneksi terputus.
+The server can't be reached. Check the internet connection.	Server tidak bisa dihubungi. Periksa koneksi internet.
 The download is damaged. Try again.	Unduhan rusak. Coba lagi.
 Game	Game
 Disc	Disc
@@ -640,6 +691,7 @@ Installed	Terpasang
 On this phone: 	Ada di HP: 
 Not on this phone; the online list can't be reached	Tidak ada di HP; daftar online tidak terjangkau
 Checking the online list…	Mengecek daftar online…
+The patches online can't be reached. Check the internet connection, or choose a .patch file you have.	Daftar patch online tidak bisa dihubungi. Periksa koneksi internet, atau pilih file .patch yang sudah kamu punya.
 Not available yet	Belum tersedia
 Use the Original Game	Pakai Game Asli (Jepang)
 Choose your game file first: the patch is made from it.	Pilih file game dulu: patch dibuat dari file itu.
@@ -682,7 +734,7 @@ The Upscaler could not be changed while a Preset was on. It is free now, as Rend
 Record	Rekam
 Stop Recording	Stop Rekam
 Recording Quality	Kualitas Rekaman
-Record (at the bottom of this menu) saves the game's own picture and sound to Movies/SB3Utage, without the touch buttons. 60 FPS and 1080p make bigger files.	Rekam (di bawah menu ini) menyimpan gambar dan suara game ke Movies/SB3Utage, tanpa tombol sentuh. 60 FPS dan 1080p membuat file lebih besar.
+Record saves the game's picture and sound, without the touch buttons. It is at the bottom of this menu; the files go to Movies/SB3Utage. 60 FPS and 1080p make bigger files.	Rekam menyimpan gambar dan suara game, tanpa tombol sentuh. Tombolnya di bawah menu ini; hasilnya di Movies/SB3Utage. 60 FPS dan 1080p membuat file lebih besar.
 Recording saved: 	Rekaman disimpan: 
 The recording was empty.	Rekaman kosong.
 This phone has no video encoder for 	HP ini tidak punya encoder video untuk 
@@ -721,7 +773,7 @@ On PowerVR GPUs (an OPPO A54), ultimates and Basara mode flashed yellow on some 
 Right after an update a slow phone builds its shaders again for a few minutes: the game can stutter and a line of dialogue can repeat until Shaders reaches 100%.	Setelah update, HP yang lambat menyusun ulang shader selama beberapa menit: game bisa tersendat dan dialog bisa terulang sampai Shaders mencapai 100%.
 Texture Size	Ukuran Tekstur
 Full	Penuh
-For the textures of mods and of Full Indo + Sin-Nohara Textures: smaller ones take less GPU memory (RAM on a phone) and upload faster; reading the files takes as long. 2x stays sharp, 1x is the game's own size.	Untuk tekstur mod dan Full Indo + Tekstur Sin-Nohara: makin kecil, makin hemat memori GPU (RAM di HP) dan makin cepat diunggah ke GPU; waktu membaca filenya tetap sama. 2x tetap tajam, 1x sama dengan ukuran asli game.
+Smaller mod textures take less GPU memory (RAM on a phone). They also upload faster; reading the files takes as long. Counts for mods and for Full Indo + Sin-Nohara Textures. 2x stays sharp, 1x is the game's own size.	Tekstur mod yang lebih kecil lebih hemat memori GPU (RAM di HP). Juga lebih cepat diunggah ke GPU; waktu membaca file-nya tetap sama. Berlaku untuk mod dan Full Indo + Tekstur Sin-Nohara. 2x tetap tajam, 1x sama dengan ukuran asli game.
 Texture Size in Settings › Textures: the textures of mods and of Full Indo + Sin-Nohara Textures can be shrunk as they load, to 2x or to the game's own size (1x), for less RAM and faster loading on a weak phone.	Ukuran Tekstur di Pengaturan › Tekstur: tekstur mod dan Full Indo + Tekstur Sin-Nohara bisa diperkecil saat dimuat, ke 2x atau ke ukuran asli game (1x), agar hemat RAM dan lebih cepat dimuat di HP lemah.
 Full Indo + Sin-Nohara Textures 1.3 is lighter: its few textures at 4x to 16x are now 2x, and every image is compressed better.	Full Indo + Tekstur Sin-Nohara 1.3 lebih ringan: tekstur yang tadinya 4x sampai 16x kini 2x, dan semua gambar dikompres lebih baik.
 Support the project on Saweria	Dukung project ini di Saweria
@@ -759,21 +811,67 @@ Widescreen 3D (Hor+)	Widescreen 3D (Hor+)
 Fill Screen shows more of the battlefield at the sides instead of stretching the 3D picture, as Dolphin's widescreen does. From the next start of the game.	Penuhi Layar menampilkan medan perang lebih luas ke samping alih-alih menarik gambar 3D, seperti widescreen di Dolphin. Berlaku mulai game dibuka lagi.
 Choose Fill Screen to use it.	Pilih Penuhi Layar untuk memakainya.
 Proportional HUD (Experimental)	HUD Proporsional (Eksperimental)
-Fill Screen keeps the HUD, text, menus and movies in their own shape instead of stretching them; bars, fades and screen effects still reach the edges. Off: everything 2D stretches to the screen, as in Dolphin. From the next start of the game.	Penuhi Layar menjaga HUD, teks, menu, dan video dalam bentuk aslinya, tidak ditarik melebar; bar, efek gelap-terang, dan efek layar tetap sampai ke tepi. Mati: semua 2D ditarik ke seluruh layar, seperti di Dolphin. Berlaku mulai game dibuka lagi.
+Fill Screen keeps the HUD, text, menus and movies in their own shape instead of stretching them. Bars, fades and screen effects still reach the edges. Off: everything 2D stretches to the screen, as in Dolphin. From the next start of the game.	Penuhi Layar menjaga HUD, teks, menu, dan video dalam bentuk aslinya, tidak ditarik melebar. Bar, efek gelap-terang, dan efek layar tetap sampai ke tepi. Mati: semua 2D ditarik ke seluruh layar, seperti di Dolphin. Berlaku mulai game dibuka lagi.
 
 Swap ○ and ×	Tukar ○ dan ×
-The touch × becomes OK in the menus and BASARA in battle, and ○ becomes Back and Jump, as PlayStation players confirm with ×. Gamepads: Gamepad Buttons.	× sentuh menjadi OK di menu dan BASARA di battle, dan ○ menjadi Kembali dan Lompat, seperti pemain PlayStation yang konfirmasi dengan ×. Untuk gamepad: Gamepad Buttons.
+Button Names	Nama di Tombol
+Writes on each touch button what it does. The first battles show it by themselves for a few seconds.	Menulis kegunaan di tiap tombol sentuh. Di battle pertama muncul sendiri beberapa detik.
+Jump	Jump
+Attack	Attack
+Skill 1	Skill 1
+stick + △: Skill 2	stik + △: Skill 2
+Skill 3	Skill 3
+Skill 4	Skill 4
+Guard	Guard
+Boost / Drive	Boost / Drive
+Switch	Ganti
+Taunt	Ejek
+Pause	Jeda
+Zoom	Kamera
+Lock	Kunci
+Next Ougi	Ganti Ougi
+Skill Kai	Skill Kai
+The touch × becomes OK in the menus and BASARA in battle, and ○ becomes Back and Jump, as PlayStation players confirm with ×. Gamepads: Gamepad Buttons.	× sentuh menjadi OK di menu dan BASARA di battle, dan ○ menjadi Kembali dan Jump, seperti pemain PlayStation yang konfirmasi dengan ×. Untuk gamepad: Gamepad Buttons.
 Touch Camera Sensitivity	Sensitivitas Kamera Sentuh
 The app's data folder is missing	Folder data aplikasi hilang
 Android/data/io.github.dezer04.sb3utage, where the settings, saves and caches live, is gone and Android did not make it again. A cleaner app (Phone Master, for example) or a file manager may have deleted it. Restart the phone and try again. If it is still missing, clear this app's storage in Android's settings (Apps > SB3Utage > Storage) or reinstall it; a save backed up in SB3Utage/Saves can be imported afterwards. Keep this app out of cleaner apps.	Android/data/io.github.dezer04.sb3utage, tempat pengaturan, save, dan cache disimpan, hilang dan Android tidak membuatnya lagi. Kemungkinan terhapus oleh aplikasi pembersih (misalnya Phone Master) atau file manager. Restart HP lalu coba lagi. Kalau masih hilang, hapus penyimpanan aplikasi ini di pengaturan Android (Aplikasi > SB3Utage > Penyimpanan) atau pasang ulang; save yang dicadangkan di SB3Utage/Saves bisa diimpor setelahnya. Kecualikan aplikasi ini dari aplikasi pembersih.
 Try Again	Coba Lagi
-Touch Skin	Skin Kontrol Sentuh
-Your own pictures for the touch buttons and sticks, from 	Gambar buatanmu untuk tombol dan stik sentuh, dari 
+Your own pictures for the touch buttons and sticks. They come from 	Gambar buatanmu untuk tombol dan stik sentuh. Diambil dari 
  (how: README.txt there). Applies at once.	 (caranya: README.txt di sana). Langsung berlaku.
 The built-in icons.	Ikon bawaan.
-Pictures for %d of %d controls; the rest look as by default.	Gambar untuk %d dari %d kontrol; sisanya tampil seperti bawaan.
-Import skin (.zip)…	Impor skin (.zip)…
-A .zip of pictures named as in README.txt, from Download or anywhere: it becomes a skin of its own.	File .zip berisi gambar yang dinamai seperti di README.txt, dari Download atau di mana saja: jadi skin tersendiri.
+Pictures for %d of %d controls	Gambar untuk %d dari %d kontrol
+Pictures for %d of %d controls; the others keep the default look.	Berisi gambar untuk %d dari %d kontrol; sisanya tetap tampilan bawaan.
+Import a Skin	Impor Skin
+Share This Skin	Bagikan Skin Ini
+Share My Layout	Bagikan Tata Letakku
+My Layout	Tata Letakku
+Name of the skin	Nama skin
+Your name (may stay empty)	Namamu (boleh kosong)
+The built-in icons stay in the app: what goes out is where your controls are, their size and opacity, and which are off.	Ikon bawaan tidak ikut. Yang dibagikan: posisi tombolmu, ukurannya, kejelasannya, dan mana yang mati.
+One .zip with the pictures, the name and the app's version. Whoever gets it opens it in SB3Utage: Button Skin > Import a Skin.	Satu file .zip berisi gambar, nama, dan versi aplikasi. Penerimanya membukanya di SB3Utage: Skin Tombol > Impor Skin.
+My layout too	Sertakan tata letakku
+Places, sizes, opacity and which controls are off.	Posisi, ukuran, kejelasan, dan tombol yang mati.
+Save to Download	Simpan ke Download
+Saved in Download: 	Tersimpan di Download: 
+The skin couldn't be shared	Skin tidak bisa dibagikan
+This skin has no pictures to share.	Skin ini tidak punya gambar untuk dibagikan.
+Could not save the file.	File tidak bisa disimpan.
+A layout without pictures: places, sizes, opacity and which controls are off.	Tata letak tanpa gambar: posisi, ukuran, kejelasan, dan tombol yang mati.
+Use This Skin	Pakai Skin Ini
+Use This Layout	Pakai Tata Letak Ini
+Keep Mine	Tetap Punyaku
+You already have a skin called %s	Kamu sudah punya skin bernama %s
+Keep Both: "%s"	Simpan Keduanya: "%s"
+Replace It	Ganti yang Lama
+The skin %s is in use.	Skin %s sekarang dipakai.
+It also brings its maker's layout: places, sizes, opacity and which controls are off. Yours is kept: Controls > Previous Layout brings it back.	Skin ini juga membawa tata letak pembuatnya: posisi, ukuran, kejelasan, dan tombol yang mati. Punyamu disimpan: Kontrol > Tata Letak Sebelumnya mengembalikannya.
+The new layout is in use. Controls > Previous Layout brings yours back.	Tata letak baru dipakai. Kontrol > Tata Letak Sebelumnya mengembalikan punyamu.
+Previous Layout	Tata Letak Sebelumnya
+The layout from before you used a shared one. Once more puts that one back.	Tata letakmu sebelum memakai yang dibagikan. Ditekan sekali lagi, yang dibagikan kembali.
+Bring Back	Kembalikan
+Choose, import or share pictures for the touch buttons and sticks. They are kept in 	Pilih, impor, atau bagikan gambar untuk tombol dan stik sentuh. Tersimpan di 
+Choose, import or share pictures for the touch buttons.	Pilih, impor, atau bagikan gambar tombol sentuh.
+The game is running. In its menu: Controls > Button Skin > Import a Skin.	Game sedang berjalan. Di menunya: Kontrol > Skin Tombol > Impor Skin.
 Make or edit your own…	Buat atau edit skin sendiri…
 In the layout editor, tap a control, then Change image: your pictures go into the Custom skin.	Di editor tata letak, ketuk sebuah kontrol, lalu Ganti gambar: gambarmu masuk ke skin Custom.
 While playing: Back > Layout, tap a control, Change image.	Saat bermain: Kembali > Tata Letak, ketuk sebuah kontrol, Ganti gambar.
@@ -799,8 +897,6 @@ Needs "All files access" for this app, to write 	Perlu "Akses semua file" untuk 
 Skin not imported	Skin tidak diimpor
 Image not changed	Gambar tidak diganti
 Image changed (Custom skin).	Gambar diganti (skin Custom).
-Skin imported	Skin diimpor
-It has pictures for %d of the %d controls; the others keep the default look. It is in use now.	Berisi gambar untuk %d dari %d kontrol; sisanya tetap memakai tampilan bawaan. Skin ini sekarang dipakai.
 %d pictures could not be read	%d gambar tidak bisa dibaca
 Save them again as PNG, WebP or JPG.	Simpan ulang sebagai PNG, WebP, atau JPG.
 %d other files were left out: not pictures, or names that are not in README.txt.	%d file lain dilewati: bukan gambar, atau namanya tidak ada di README.txt.
@@ -839,7 +935,7 @@ Button Symbols	Simbol Tombol
 How the touch buttons look. Default shows what each button does; PlayStation 3 shows ○ × △ □ and L1-R2, Xbox shows A B X Y and LB-RT, each in its own colours.	Tampilan tombol sentuh. Bawaan menampilkan fungsi tiap tombol; PlayStation 3 menampilkan ○ × △ □ dan L1-R2, Xbox menampilkan A B X Y dan LB-RT, masing-masing dengan warnanya sendiri.
 Button Symbols for the touch controls in Settings › Controls: Default, PlayStation 3 (○ × △ □) or Xbox (A B X Y), each in its own colours.	Simbol Tombol untuk kontrol sentuh di Pengaturan › Kontrol: Bawaan, PlayStation 3 (○ × △ □), atau Xbox (A B X Y), masing-masing dengan warnanya sendiri.
 What the Numbers Mean	Arti Angka-angka
-CPU near 100% is normal; FPS and MAX tell whether the game runs well.	CPU mendekati 100% itu normal; FPS dan MAX yang menunjukkan game berjalan baik atau tidak.
+CPU near 100% is normal. FPS and MAX tell whether the game runs well.	CPU mendekati 100% itu normal. FPS dan MAX yang menunjukkan game berjalan baik atau tidak.
 Read	Baca
 Tap to show or hide each one. FPS is the game's speed (game/drawn with Frameskip). CPU 80-100% is normal: What the Numbers Mean, below.	Ketuk untuk menampilkan atau menyembunyikan. FPS adalah kecepatan game (game/digambar dengan Frameskip). CPU 80-100% itu normal: lihat Arti Angka-angka di bawah.
 FPS: frames a second at the game's own speed; 30 or 60, as set, is full speed. With Frameskip on it reads game/drawn, such as 30/15: the game runs at 30 and draws 15 pictures.\n\nMAX: the longest gap between two pictures in that second; under about 40 ms it plays smoothly.\n\nCPU: how busy the game's own thread is, on one core of the phone, not the whole processor. The Wii game waits for its next frame by checking the clock over and over, so 80-100% is normal even when everything runs well. Only when FPS stays under its target does a high CPU mean the phone is the limit.\n\nGPU: how busy the graphics chip is; with ~ it is an estimate from the renderer, as some phones do not let apps read the chip.\n\n°C: temperature. A hot phone slows itself down; a cooler room or a lower resolution helps.	FPS: frame per detik sesuai kecepatan game; 30 atau 60, sesuai setelan, berarti kecepatan penuh. Dengan Frameskip menyala tampil game/digambar, misalnya 30/15: game berjalan 30 dan menggambar 15 gambar.\n\nMAX: jeda terlama antara dua gambar dalam detik itu; di bawah sekitar 40 ms terasa mulus.\n\nCPU: seberapa sibuk thread game itu sendiri, di satu inti HP, bukan seluruh prosesor. Game Wii menunggu frame berikutnya dengan terus-menerus mengecek jam, jadi 80-100% itu normal walaupun semuanya lancar. Baru kalau FPS terus di bawah targetnya, CPU tinggi berarti HP-nya yang menjadi batas.\n\nGPU: seberapa sibuk chip grafis; dengan ~ berarti perkiraan dari renderer, karena sebagian HP tidak mengizinkan aplikasi membaca chip-nya.\n\n°C: suhu. HP yang panas akan memperlambat dirinya sendiri; ruangan yang lebih sejuk atau resolusi yang lebih rendah membantu.
@@ -847,13 +943,74 @@ Performance overlay: with Frameskip on, FPS shows the game's speed and the pictu
 The app is now called SB3Utage, and so is its phone folder (Logs, Saves, Patch, Riivolution, Textures, TouchSkins): the SB3UtageINDO folder moves there by itself at the first start. New recordings go to Movies/SB3Utage.	Aplikasi kini bernama SB3Utage, begitu juga foldernya di HP (Logs, Saves, Patch, Riivolution, Textures, TouchSkins): folder SB3UtageINDO pindah ke sana dengan sendirinya saat pertama dibuka. Rekaman baru masuk ke Movies/SB3Utage.
 The main menu was slow on some phones (14 to 20 FPS on an OPPO A54 right after it opens): its colours are now blended with lighter math on every GPU, and a drawing pass whose result nothing used is skipped.	Menu utama lambat di beberapa HP (14 sampai 20 FPS di OPPO A54 tepat setelah dibuka): pencampuran warnanya kini memakai perhitungan yang lebih ringan di semua GPU, dan satu tahap gambar yang hasilnya tidak dipakai dilewati.
 Send Log to Telegram	Kirim Log ke Telegram
+Report a Problem	Lapor Masalah
+Straight to the developer, with the log of your last game.	Langsung ke developer, lengkap dengan log game terakhirmu.
+Straight to the developer, with the log.	Langsung ke developer, lengkap dengan log.
+What is the problem?	Apa masalahnya?
+Game closed by itself	Game tertutup sendiri
+Black or wrong picture	Gambar hitam atau rusak
+Slow or hot	Lambat atau panas
+Sound	Suara
+Character or mod	Karakter atau mod
+Something else	Lainnya
+What happened?	Apa yang terjadi?
+When does it happen, and what did you do just before?	Kapan terjadinya, dan apa yang kamu lakukan sebelumnya?
+Screenshots (optional)	Screenshot (tidak wajib)
+Contact (optional)	Kontak (tidak wajib)
+Telegram name or e-mail	Nama Telegram atau e-mail
+Only if you want an answer.	Isi hanya kalau ingin dijawab.
+Sent with it: phone model, app version, settings, installed mods, and the last game logs.	Ikut terkirim: model HP, versi aplikasi, pengaturan, mod yang terpasang, dan log game terakhir.
+Not sent: your saves, your account code, and game files.	Tidak ikut: save, kode akun, dan file game.
+Show Contents	Lihat Isinya
+What Is Sent	Yang Dikirim
+Addresses, e-mails and codes in the logs are blacked out.	Alamat internet, e-mail, dan kode di dalam log sudah disamarkan.
+Choose what the problem is.	Pilih dulu masalahnya.
+Write a few more words.	Tulis sedikit lebih banyak.
+This picture can't be read.	Gambar ini tidak bisa dibaca.
+Sending the Report	Mengirim Laporan
+%.1f of %.1f MB	%.1f dari %.1f MB
+Report Sent	Laporan Terkirim
+Thank you. This is your report number:	Terima kasih. Ini nomor laporanmu:
+Copy Number	Salin Nomor
+My Reports	Laporan Saya
+%d not sent yet	%d belum terkirim
+Not sent yet	Belum terkirim
+Read by us	Dibaca
+Saves	Save
+Solved	Beres
+Sent	Terkirim
+Delete	Hapus
+No connection. The report is kept on this phone: My Reports sends it later.	Tidak ada koneksi. Laporannya disimpan di HP ini. Kirim lagi nanti dari Laporan Saya.
+The server doesn't answer right now. The report is kept on this phone: My Reports sends it later.	Server sedang tidak menjawab. Laporannya disimpan di HP ini. Kirim lagi nanti dari Laporan Saya.
+Too many reports in a short time. This one is kept on this phone: try again later from My Reports.	Terlalu banyak laporan dalam waktu singkat. Yang ini disimpan di HP ini. Coba lagi nanti dari Laporan Saya.
+Reports are closed for now. You can send the log by Telegram instead.	Laporan sedang ditutup. Kamu bisa mengirim log lewat Telegram.
+The server can't take this report. You can send the log by Telegram instead.	Server tidak bisa menerima laporan ini. Kamu bisa mengirim log lewat Telegram.
+The report is too big. Send it without the pictures?	Laporannya terlalu besar. Kirim tanpa gambar?
+Send Without Pictures	Kirim Tanpa Gambar
+Cancelled. The report is kept in My Reports.	Dibatalkan. Laporannya ada di Laporan Saya.
 The log and this phone's details, to the developer (t.me/deoexp)	Log dan detail HP ini, ke developer (t.me/deoexp)
 In Telegram, choose deoexp (search for it if it isn't listed), then send.	Di Telegram, pilih deoexp (cari jika belum ada di daftar), lalu kirim.
 Telegram isn't installed: send the log to t.me/deoexp from another app.	Telegram belum terpasang: kirim log ke t.me/deoexp lewat aplikasi lain.
 The game closed unexpectedly	Game tertutup tiba-tiba
+The game stopped because of an error. What it noted has been kept.	Game berhenti karena ada kesalahan. Catatannya sudah disimpan.
+The game froze and was closed.	Game macet, lalu ditutup.
+The phone ran out of memory and closed the game.	Memori HP habis, jadi gamenya ditutup.
 The newest game run, the app's error log and this phone's details as one zip, opened in Telegram: choose deoexp and send.	Sesi game terbaru, log error aplikasi, dan detail HP ini dalam satu zip, dibuka di Telegram: pilih deoexp lalu kirim.
 Send	Kirim
 Support on Telegram	Bantuan di Telegram
+Help	Bantuan
+The game closed, froze or shows an error: what it noted goes to the developer.	Game tertutup, macet, atau error? Catatannya dikirim ke developer.
+Pick when you played, then send it with Discord or any other app.	Pilih waktu mainnya, lalu kirim lewat Discord atau aplikasi lain.
+When the game doesn't start or the picture is broken.	Kalau game tidak mau mulai atau gambarnya rusak.
+env.txt, for a code the developer gave you.	env.txt, untuk kode dari developer.
+No game runs in Logs yet: this phone's details and the app's error log are sent.	Belum ada catatan game: yang dikirim detail HP ini dan catatan error aplikasi.
+The last time you played: %s.	Terakhir main: %s.
+Telegram opens the chat with deoexp	Telegram terbuka di chat deoexp
+This phone's details are typed in already. Say what happened, then send.	Detail HP sudah tertulis. Tambahkan apa yang terjadi, lalu kirim.
+Come back to SB3Utage	Kembali ke SB3Utage
+Telegram's list of chats opens for the log file.	Daftar chat Telegram terbuka untuk file log-nya.
+Choose deoexp again, then send	Pilih deoexp lagi, lalu kirim
+Continue	Lanjut
 Questions, bugs and help: t.me/deoexp	Pertanyaan, bug, dan bantuan: t.me/deoexp
 Sin-Nohara, completed by DeZer04	Sin-Nohara, dilengkapi DeZer04
 Android port	Port Android
@@ -899,7 +1056,7 @@ Settings could go back to their defaults when the app and the game saved a setti
 A native crash now leaves Android's own crash report and a short record with the build in Logs, so it can be traced, instead of ending the game without a trace; the large memory dumps at each crash are gone.	Crash native kini meninggalkan laporan crash Android dan catatan singkat berisi build-nya di Logs, sehingga bisa dilacak, bukan menutup game tanpa jejak; dump memori besar di setiap crash dihapus.
 An env.txt is only read from the SB3Utage folder, not from any folder above it, and can no longer change the folders the app sets.	env.txt hanya dibaca dari folder SB3Utage, bukan dari folder di atasnya, dan tidak bisa lagi mengubah folder yang diatur aplikasi.
 The game could close a moment after starting (a Poco X6): the first picture was handed to the screen while the renderer was getting the next frame ready. Both now take turns.	Game bisa tertutup sesaat setelah dimulai (Poco X6): gambar pertama diserahkan ke layar saat renderer sedang menyiapkan frame berikutnya. Kini keduanya bergantian.
-%d on	%d aktif
+%d on	%d nyala
 Needs "All files access" for this app: env.txt is in the SB3Utage folder.	Perlu "Akses semua file" untuk aplikasi ini: env.txt ada di folder SB3Utage.
 Testing Options in the start screen's About tab: paste a code the developer sends you (env.txt), see each option in words, or edit the file by hand. They apply at the next game start and turn off by themselves after three starts.	Opsi Uji di tab Tentang layar awal: tempel kode yang dikirim developer (env.txt), lihat arti tiap opsi, atau edit filenya langsung. Berlaku saat game dibuka lagi dan mati sendiri setelah tiga kali dibuka.
 This is the ISO patch for Dolphin and the Wii, not for this app. Install the translation from the Patch tab instead: the app downloads it by itself.	Ini patch ISO untuk Dolphin dan Wii, bukan untuk aplikasi ini. Pasang terjemahan dari tab Patch: aplikasi mengunduhnya sendiri.
@@ -918,7 +1075,7 @@ Gamma	Gamma
 FXAA	FXAA
 Smooths jagged edges, as Dolphin's FXAA. Costs a little GPU: on weaker phones (PowerVR, older Adreno and Mali) it can lower the FPS.	Menghaluskan tepi bergerigi, seperti FXAA di Dolphin. Sedikit menambah beban GPU: di HP yang lebih lemah (PowerVR, Adreno dan Mali lama) FPS bisa turun.
 Screen Orientation	Orientasi Layar
-Portrait shows the picture at the top and the touch controls below it: play without turning the phone, or stream it upright. Auto-rotate follows the phone's own setting. Each orientation keeps its own touch layout.	Potret menampilkan gambar di atas dan kontrol sentuh di bawahnya: main tanpa memiringkan HP, atau live streaming dengan HP tegak. Putar otomatis mengikuti pengaturan rotasi HP. Tiap orientasi punya tata letak kontrol sentuhnya sendiri.
+Portrait: the picture at the top, the touch controls below it. Play without turning the phone, or stream it upright. Auto-rotate follows the phone's own setting. Each orientation keeps its own touch layout.	Potret: gambar di atas, kontrol sentuh di bawahnya. Main tanpa memiringkan HP, atau live streaming dengan HP tegak. Putar otomatis mengikuti pengaturan rotasi HP. Tiap orientasi punya tata letak kontrol sentuhnya sendiri.
 Landscape	Lanskap
 Portrait	Potret
 Auto-rotate	Putar otomatis
@@ -934,17 +1091,17 @@ An RVZ game file that is cut short (an unfinished download) is named incomplete 
 Share Log lists every controller the phone sees, for gamepad reports.	Bagikan Log kini mencantumkan setiap kontroler yang terdeteksi HP, untuk laporan gamepad.
 On PowerVR GPUs the game is back to the shader math of 1.0.6 (the lighter one of 1.0.7 crashed some PowerVR drivers): some screens can be a little slower there than in 1.0.7.	Di GPU PowerVR game kembali memakai perhitungan shader 1.0.6 (versi ringan dari 1.0.7 membuat beberapa driver PowerVR crash): beberapa layar bisa sedikit lebih lambat di sana dibanding 1.0.7.
 A PS3 controller over Bluetooth can't connect to Android itself: use it with a cable, or another gamepad.	Stik PS3 lewat Bluetooth memang tidak bisa tersambung ke Android: pakai dengan kabel, atau gamepad lain.
-The newest game run, the app's error log and this phone's details: the chat with deoexp opens with the details, then the log file follows.	Sesi game terbaru, log error aplikasi, dan detail HP ini: chat deoexp terbuka dengan detail HP, lalu file log menyusul.
+Sends the log of your last game to the developer. The chat with deoexp opens with this phone's details, then the log file follows.	Mengirim log game terakhirmu ke developer. Chat deoexp terbuka dengan detail HP ini, lalu file log-nya menyusul.
 Press Send in the chat with deoexp, then come back to SB3Utage for the log file.	Tekan Kirim di chat deoexp, lalu kembali ke SB3Utage untuk mengirim file log.
 Choose deoexp at the top of the list, then send.	Pilih deoexp di urutan teratas, lalu kirim.
 Send Log to Telegram opens the chat with deoexp right away with the phone's details typed in, then hands over the log file, with deoexp at the top of Telegram's list: before, a player who had never written there couldn't find the chat.	Kirim Log ke Telegram kini langsung membuka chat deoexp dengan detail HP sudah terisi, lalu menyerahkan file log dengan deoexp di urutan teratas daftar Telegram: sebelumnya pemain yang belum pernah chat ke sana tidak bisa menemukannya.
 On PowerVR phones the game could close in a battle when Dynamic Resolution climbed to 90-100% (an OPPO A54's GPU ran out of memory): Dynamic Resolution now goes no higher than 80% there. A fixed resolution is left as you set it.	Di HP PowerVR game bisa tertutup saat battle ketika Resolusi Dinamis naik ke 90-100% (memori GPU OPPO A54 habis): Resolusi Dinamis kini paling tinggi 80% di sana. Resolusi tetap yang kamu pilih tidak diubah.
 FPS Limit	Batas FPS
-At most this many frames a second, evenly paced by the game itself, while the game and sound keep full speed: fewer frames, less work and heat. 50, 45 and 40 are smoother than 30, but a 60 Hz screen cannot show them perfectly even (40 is even on a 90 or 120 Hz screen). 20 and 15 are for the weakest phones. Off: up to 60.	Paling banyak segini frame per detik, diatur rata oleh game sendiri, sementara game dan suara tetap berjalan dengan kecepatan penuh: frame lebih sedikit, kerja dan panas berkurang. 50, 45, dan 40 lebih halus dari 30, tapi layar 60 Hz tidak bisa menampilkannya benar-benar rata (40 rata di layar 90 atau 120 Hz). 20 dan 15 untuk HP paling lemah. Mati: sampai 60.
-The game itself draws its 3D cutscenes at 30 FPS: on the Wii those close-ups (detailed faces, more lights and characters) were too heavy for 60, so Capcom timed every animation, camera cut and voice to steady 1/30 s steps. On: they are drawn at up to 60 FPS in half steps, at the same speed and with the voices still in time. Only while the FPS Limit is off; movies stay at 30. From the next start of the game.	Game aslinya menggambar cutscene 3D di 30 FPS: di Wii, adegan close-up itu (wajah detail, lebih banyak cahaya dan karakter) terlalu berat untuk 60, jadi Capcom menyusun semua animasi, perpindahan kamera, dan suara dalam langkah tetap 1/30 detik. Nyala: cutscene digambar sampai 60 FPS dengan setengah langkah, kecepatannya sama dan suara tetap pas. Hanya saat Batas FPS mati; video tetap 30. Berlaku mulai game dibuka lagi.
-FPS Limit 30, fewer effects	Batas FPS 30, efek dikurangi
-FPS Limit 30, Dynamic Resolution	Batas FPS 30, Resolusi Dinamis
-The touch controls play player 1 and a Bluetooth gamepad plays player 2, for the game's two-player mode. Its split screen is heavier: an FPS Limit of 30 helps. Off: a gamepad plays player 1 with the touch controls.	Kontrol sentuh memainkan pemain 1 dan gamepad Bluetooth memainkan pemain 2, untuk mode dua pemain. Layar terbaginya lebih berat: Batas FPS 30 membantu. Mati: gamepad memainkan pemain 1 bersama kontrol sentuh.
+At most this many frames a second; the game keeps its speed. Fewer frames mean less work and heat, and the game itself spaces them evenly. 50, 45 and 40 are smoother than 30, but a 60 Hz screen cannot show them perfectly even (40 is even on a 90 or 120 Hz screen). 20 and 15 are for the weakest phones. Off: up to 60.	Paling banyak segini frame per detik; kecepatan game tetap. Frame lebih sedikit berarti kerja dan panas berkurang, dan game sendiri yang mengatur jaraknya supaya rata. 50, 45, dan 40 lebih halus dari 30, tapi layar 60 Hz tidak bisa menampilkannya benar-benar rata (40 rata di layar 90 atau 120 Hz). 20 dan 15 untuk HP paling lemah. Mati: sampai 60.
+Draws the game's 3D cutscenes at up to 60 FPS, at the same speed. The game itself draws them at 30: on the Wii those close-ups (detailed faces, more lights and characters) were too heavy for 60. The voices stay in time. Only while the FPS Limit is off; movies stay at 30. From the next start of the game.	Menggambar cutscene 3D sampai 60 FPS, kecepatannya sama. Game aslinya 30 FPS: di Wii, adegan close-up itu (wajah detail, lebih banyak cahaya dan karakter) terlalu berat untuk 60. Suara tetap pas. Hanya saat Batas FPS mati; video tetap 30. Berlaku mulai game dibuka lagi.
+FPS Limit 30, fewer effects, default camera	Batas FPS 30, efek dikurangi, kamera bawaan
+FPS Limit 30, Dynamic Resolution, default camera	Batas FPS 30, Resolusi Dinamis, kamera bawaan
+The touch controls and a keyboard play player 1, a gamepad plays player 2, for the game's two-player mode. Its split screen is heavier: an FPS Limit of 30 helps. Off: they all play player 1.	Kontrol sentuh dan keyboard memainkan pemain 1, gamepad memainkan pemain 2, untuk mode dua pemain. Layar terbaginya lebih berat: Batas FPS 30 membantu. Mati: semuanya memainkan pemain 1.
 The GPU stopped responding and the game closed. FPS Limit is now 30: the GPU draws half as many frames and rests between them.	GPU berhenti merespons dan game tertutup. Batas FPS kini 30: GPU menggambar separuh frame dan beristirahat di antaranya.
 Gamepads named Keyboard or Consumer Control work	Gamepad bernama Keyboard atau Consumer Control kini berfungsi
 Gamepads that Android names "... Keyboard" or "... Consumer Control" (an Infinix X6525's, an OPPO A16's) showed up in Gamepad Buttons but not in the game: they work now. Only the media-key part of a pad or earphones, which has no sticks, is still left out.	Gamepad yang dinamai Android "... Keyboard" atau "... Consumer Control" (di Infinix X6525, OPPO A16) terbaca di Tombol Gamepad tapi tidak di dalam game: kini berfungsi. Hanya bagian tombol media dari pad atau earphone, yang tidak punya stik, yang tetap diabaikan.
@@ -990,13 +1147,18 @@ This state needs %s. Install the character and turn it on in the Mods tab, then 
 This state was made with another version of %s, so it can't be loaded.	State ini dibuat dengan versi %s yang lain, jadi tidak bisa dimuat.
 This state was made with another patch or other mods, so it can't be loaded.	State ini dibuat dengan patch atau mod lain, jadi tidak bisa dimuat.
 The state can't be loaded.	State tidak bisa dimuat.
+Quick save done.	Quick save tersimpan.
+Keep holding to load the quick save…	Tahan terus untuk memuat quick save…
+No quick save yet.	Belum ada quick save.
+Quick save and quick load are off in co-op.	Quick save dan quick load mati saat mabar.
+Load the quick save?	Muat quick save?
 an extra character	karakter tambahan
 Gecko Codes (Experimental)	Kode Gecko (Eksperimental)
 Gecko Codes	Kode Gecko
 Wii cheat codes for S3HJ08, as Dolphin runs them. Only codes that change the game's data work: codes that change the game's code (04 lines into it, C2 ASM) can't run in this port.	Kode cheat Wii untuk S3HJ08, seperti yang dijalankan Dolphin. Hanya kode yang mengubah data game yang jalan: kode yang mengubah kode game (baris 04 ke kodenya, ASM C2) tidak bisa jalan di port ini.
 (no name)	(tanpa nama)
 Add Codes	Tambah Kode
-Paste a code list: each code's name on a line, then its lines (XXXXXXXX YYYYYYYY). A Dolphin S3HJ08.ini works too.	Tempel daftar kode: nama tiap kode di satu baris, lalu baris-barisnya (XXXXXXXX YYYYYYYY). S3HJ08.ini dari Dolphin juga bisa.
+Paste a code list. Each code's name on a line, then its lines (XXXXXXXX YYYYYYYY). A Dolphin S3HJ08.ini works too.	Tempel daftar kode. Nama tiap kode di satu baris, lalu baris-barisnya (XXXXXXXX YYYYYYYY). S3HJ08.ini dari Dolphin juga bisa.
 Paste	Tempel
 Import File	Impor File
 A Dolphin S3HJ08.ini, a .txt code list or a .gct file.	S3HJ08.ini dari Dolphin, daftar kode .txt, atau file .gct.
@@ -1039,6 +1201,57 @@ Unstretched HUD (Experimental)	HUD Tidak Ditarik (Eksperimental)
 Show FPS & Stats	Tampilkan FPS & Info
 Turn Show FPS & Stats on to choose.	Nyalakan Tampilkan FPS & Info untuk memilih.
 Advanced	Lanjutan
+Co-op Settings	Pengaturan Mabar
+Battles for Two	Battle 2 Pemain
+30 FPS, as the game itself runs them. The FPS Limit doesn't change that.	30 FPS, memang dari game-nya. Batas FPS tidak mengubahnya.
+30 FPS by the game itself. 20 if one of the phones can't keep up.	30 FPS dari game-nya sendiri. 20 kalau salah satu HP tidak kuat.
+Needs the FPS Limit off (game menu > Performance).	Perlu Batas FPS mati (menu game > Performa).
+Battles at {now} FPS are above the recommendation for this phone.	Battle {now} FPS di atas rekomendasi untuk HP ini.
+Others see your name "{name}", your patch and your mods. Change the name in Co-op Settings.	Yang lain melihat namamu "{name}", patch-mu, dan mod-mu. Ganti namanya di Pengaturan Mabar.
+You go in automatically as soon as it is open.	Kamu otomatis masuk begitu room-nya dibuka.
+Choose now: the game opens first, then your room is ready at once.	Pilih sekarang: game dibuka dulu, lalu room-mu langsung siap.
+Player 1, friends with the code	Pemain 1, teman dengan kode
+Player 1, anyone may join	Pemain 1, siapa saja boleh masuk
+Player 2, by code or list	Pemain 2, lewat kode atau daftar
+A code has 6 characters and never 0, O, 1, I or L. Check it again.	Kode berisi 6 karakter, tanpa 0, O, 1, I, atau L. Cek lagi.
+Public Rooms	Room Publik
+Host Again: Same Wi-Fi	Buat Room Lagi: Wi-Fi yang Sama
+Host Again: Private Room	Buat Room Lagi: Room Privat
+Host Again: Public Room	Buat Room Lagi: Room Publik
+Back to Room {code}	Kembali ke Room {code}
+Join {name} Again	Gabung Lagi ke {name}
+Join with a New Code	Gabung dengan Kode Baru
+Waiting for {name}'s room…	Menunggu room {name}…
+Battery saver is on: it slows this phone down.	Penghemat baterai nyala: HP ini jadi lebih lambat.
+GX Thread is off: battles run slower on this phone.	GX Thread mati: battle di HP ini jadi lebih lambat.
+This phone is hot and slows itself down. Let it cool, off the charger.	HP ini panas, jadi melambat sendiri. Dinginkan dulu, lepas charger.
+{n} FPS	{n} FPS
+The Wi-Fi signal is weak here. Move closer to the router.	Sinyal Wi-Fi lemah di sini. Mendekat ke router.
+This Wi-Fi is 2.4 GHz and stutters easily. If the router has a 5 GHz one, use that.	Wi-Fi ini 2.4 GHz, mudah patah-patah. Kalau router-nya punya 5 GHz, pakai yang itu.
+Choose Wi-Fi	Pilih Wi-Fi
+This phone is ready: 	HP ini siap: 
+not hot	tidak panas
+battery saver off	penghemat baterai mati
+What counts when two phones play together, in one place.	Yang berlaku saat dua HP main bareng, di satu tempat.
+You are playing co-op now: changes count from the next room.	Kamu sedang mabar: perubahan berlaku mulai room berikutnya.
+One change needs the game to start again before you host.	Ada perubahan yang perlu game dimulai ulang sebelum kamu membuat room.
+Player 1 decides for both	Pemain 1 menentukan untuk berdua
+When you host, both phones play with these. When you join, player 1's count.	Kalau kamu yang membuat room, kedua HP memakai ini. Kalau kamu yang bergabung, punya pemain 1 yang dipakai.
+In co-op 1.5x at most; your 2x counts as that.	Saat mabar paling jauh 1.5x; pilihan 2x-mu dihitung segitu.
+Farther shows more of the battle and is heavier.	Makin jauh makin luas, dan makin berat.
+Face, name and text in battle. The voices always play.	Wajah, nama, dan teks di battle. Suaranya selalu ada.
+Smoother 3D cutscenes, heavier for both phones.	Cutscene 3D lebih halus, tapi lebih berat untuk kedua HP.
+The game's own characters switch between theirs with L1+R2.	Karakter bawaan game berganti ougi dengan L1+R2.
+This phone only	HP ini saja
+3D Resolution and the controls are each phone's own, in the game's menu.	Resolusi 3D dan kontrol diatur sendiri di tiap HP, di menu game.
+Smoothness as a number of frames. More hides stutter, but the buttons react later. Over the internet it is 6 at least.	Kelancaran dalam angka frame. Angka lebih besar menutupi patah-patah, tapi tombol bereaksi lebih lambat. Lewat internet paling kecil 6.
+Fits the connection by itself. Right for nearly everyone.	Menyesuaikan koneksi sendiri. Cocok untuk hampir semua orang.
+The buttons react as early as they can, but a weak connection stutters.	Tombol bereaksi secepatnya, tapi koneksi lemah jadi patah-patah.
+Hides stutter; the buttons react a little later.	Menutupi patah-patah; tombol bereaksi sedikit lebih lambat.
+Set to {n} frames under Advanced.	Diatur {n} frame di Lanjutan.
+Smoothness	Kelancaran
+Fast Response	Respons Cepat
+Steadiest	Paling Stabil
 Tap to show the settings for testers and mod makers.	Ketuk untuk menampilkan pengaturan bagi penguji dan pembuat mod.
 Upscaler Is On	Upscaler Menyala
 Screen Colours and Smooth Edges work with the Upscaler off (Graphics > Upscaler).	Warna Layar dan Haluskan Tepi bekerja saat Upscaler mati (Grafis > Upscaler).
@@ -1047,7 +1260,7 @@ Smooth Edges (FXAA)	Haluskan Tepi (FXAA)
 3D Resolution	Resolusi 3D
 Output Resolution	Resolusi Output
 Quality	Kualitas
-Keeps the ground, walls and characters sharp at low 3D Resolution and when seen at an angle. Sharpest costs a little more on a small phone GPU.	Menjaga tanah, dinding, dan karakter tetap tajam di Resolusi 3D rendah dan saat dilihat miring. Paling Tajam sedikit lebih berat di GPU HP kecil.
+Keeps ground, walls and characters sharp, also seen at an angle. It shows most at a low 3D Resolution. Sharpest costs a little more on a small phone GPU.	Menjaga tanah, dinding, dan karakter tetap tajam, juga saat dilihat miring. Paling terasa di Resolusi 3D rendah. Paling Tajam sedikit lebih berat di GPU HP kecil.
 Effects	Efek
 HD Textures & Size	Tekstur HD & Ukuran
 Upload Memory (Vulkan)	Memori Unggah (Vulkan)
@@ -1089,7 +1302,7 @@ Game & Language	Game & Bahasa
 Recording	Rekam
 Updates	Update
 Help & Logs	Bantuan & Log
-Cheats change your save: back it up first (Saves & System). Off in LAN play.	Cheat mengubah save: backup dulu (Save & Sistem). Mati saat main LAN.
+Cheats change your save: back it up first (Saves & System). Off in co-op.	Cheat mengubah save: backup dulu (Save & Sistem). Mati saat mabar.
 The settings are arranged anew: a Quick tab first with what you change most, sections in every tab, rarely needed settings under Advanced, and short descriptions with ⓘ for the whole text. Graphics Presets (Lightest to Ultra, ★ for this phone) no longer lock any setting.	Pengaturan disusun ulang: tab Cepat di depan berisi yang paling sering diubah, bagian-bagian di setiap tab, pengaturan yang jarang dipakai di Lanjutan, dan deskripsi singkat dengan ⓘ untuk teks lengkapnya. Preset Grafis (Paling Ringan sampai Ultra, ★ untuk HP ini) tidak lagi mengunci pengaturan apa pun.
 Oda Nobunaga's ultimate no longer flickers on PowerVR GPUs (an OPPO A54, an OPPO A16): its dark streaks, drawn as lines, now go the same way as everything else there.	Ulti Oda Nobunaga tidak lagi berkedip di GPU PowerVR (OPPO A54, OPPO A16): garis-garis gelapnya kini digambar lewat jalur yang sama dengan yang lain di sana.
 More Cheats	Cheat Tambahan
@@ -1101,7 +1314,7 @@ The koban count jumps to 99,999 as soon as you pick one up.	Jumlah koban langsun
 Combo MAX	Combo MAX
 The combo count jumps to 99,999 on a hit.	Jumlah combo langsung jadi 99.999 saat memukul.
 Kokudaka from Kills	Kokudaka dari Kalahkan Musuh
-The kokudaka you earn by defeating enemies, multiplied, or straight to the most (99,999).	Kokudaka yang didapat dari mengalahkan musuh, dikalikan, atau langsung paling banyak (99.999).
+Multiplies the kokudaka you earn from enemies. Or straight to the most, 99,999.	Mengalikan kokudaka yang didapat dari musuh. Bisa juga langsung paling banyak, 99.999.
 MAX	MAX
 Kill Count MAX (Experimental)	Jumlah KO MAX (Eksperimental)
 Your kill count jumps to 9,999 on a kill.	Jumlah KO-mu langsung jadi 9.999 saat mengalahkan musuh.
@@ -1130,7 +1343,7 @@ Keeps 999 BASARA lottery draws left.	Sisa undian BASARA tetap 999 kali.
 Max All Levels	Semua Level MAX
 With your save loaded: every general to level 200 and EXP MAX. The save keeps it.	Dengan save termuat: semua jenderal jadi level 200 dan EXP MAX. Tersimpan di save.
 Max All Weapons	Semua Senjata MAX
-With your save loaded: every weapon owned, level MAX, 6 gear slots and resource bonuses MAX. The save keeps it.	Dengan save termuat: semua senjata dimiliki, level MAX, 6 slot perlengkapan, dan bonus sumber daya MAX. Tersimpan di save.
+Every weapon owned, level MAX, 6 gear slots, resource bonuses MAX. Load your save first; the save keeps it.	Semua senjata dimiliki, level MAX, 6 slot perlengkapan, bonus sumber daya MAX. Muat save-mu dulu; hasilnya tersimpan di save.
 Apply	Terapkan
 Not possible yet: shop items and rebuying, lottery always Daikichi, local resource limits, Basara difficulty, no hit. Each needs the game's own code changed.	Belum bisa: barang toko dan beli ulang, undian selalu Daikichi, batas sumber daya lokal, tingkat kesulitan Basara, tanpa terkena serangan. Semuanya butuh perubahan pada kode game.
 Done: applied to your save in a moment. It stays once the game saves.	Selesai: diterapkan ke save-mu sebentar lagi. Tetap ada setelah game menyimpan.
@@ -1159,13 +1372,15 @@ On Xiaomi phones (HyperOS) the system may keep the CPU at a low clock in battles
 Start Game Directly	Langsung Masuk Game
 The app icon opens the game straight away, without the first page. A new app version or an update of your patch is still found first and offered once. The first page opens from Manage Patches.	Ikon aplikasi langsung membuka game tanpa halaman awal. Versi aplikasi baru atau update patch-mu tetap dicek dulu dan ditawarkan sekali. Halaman awal bisa dibuka dari Kelola Patch.
 Checking for patch updates…	Mengecek update patch…
-An update downloads only the files that changed. Update it now in the Patch tab, or play and update later from Manage Patches in the game's menu.	Update hanya mengunduh file yang berubah. Update sekarang di tab Patch, atau main dulu dan update nanti dari Kelola Patch di menu game.
-Battles seen from above, as in Diablo: your character in the middle, the view turning with the game's camera. Low, Medium and High set how steep and far; Angle and Distance below set your own. Cutscenes keep their own camera. Roofs, gates and walls between the camera and your character are cut away.	Battle dilihat dari atas, seperti Diablo: karaktermu di tengah, pandangan ikut berputar dengan kamera game. Low, Medium, dan Tinggi mengatur seberapa curam dan jauh; Sudut dan Jarak di bawah untuk atur sendiri. Cutscene tetap memakai kameranya sendiri. Atap, gerbang, dan tembok di antara kamera dan karaktermu dipotong agar tidak menghalangi.
+An update downloads only the files that changed. Update it now in the Patch tab, or play and update later from Manage Patches in the game's menu.	Update hanya mengunduh file yang berubah. Perbarui sekarang di tab Patch, atau main dulu dan perbarui nanti dari Kelola Patch di menu game.
+Battles seen from above, as in Diablo. Your character stays in the middle and the view turns with the game's camera. Low, Medium and High set how steep and far; Angle and Distance below set your own. Cutscenes keep their own camera. Roofs, gates and walls between the camera and your character are cut away.	Battle dilihat dari atas, seperti Diablo. Karaktermu tetap di tengah dan pandangan ikut berputar dengan kamera game. Rendah, Sedang, dan Tinggi mengatur seberapa curam dan jauh; Sudut dan Jarak di bawah untuk atur sendiri. Cutscene tetap memakai kameranya sendiri. Atap, gerbang, dan tembok di antara kamera dan karaktermu dipotong agar tidak menghalangi.
 Angle	Sudut
 Distance	Jarak
 Top-Down Camera (Experimental) in Settings > Controls > Camera: battles seen from above (Low, Medium, High, or your own Angle and Distance), turning with the game's own camera. Roofs, gates and walls between the camera and your character are cut away.	Kamera Atas (Eksperimental) di Pengaturan > Kontrol > Kamera: battle dilihat dari atas (Low, Medium, Tinggi, atau Sudut dan Jarak pilihanmu sendiri), ikut berputar dengan kamera game. Atap, gerbang, dan dinding di antara kamera dan karaktermu dipotong.
 Start Game Directly in Settings > Saves & System: the app icon opens the game straight away. A new app version or an update of your patch is still offered first, once each.	Langsung Masuk Game di Pengaturan > Save & Sistem: ikon aplikasi langsung membuka game. Versi aplikasi baru atau update patch-mu tetap ditawarkan dulu, masing-masing sekali.
 Shader cache cleared.	Cache shader dihapus.
+The game can't start on this phone	Game tidak bisa dibuka di HP ini
+This phone's graphics driver can't run the game. Vulkan and OpenGL ES were both tried and both failed. If there is a system update for this phone, install it and try again.	Driver grafis HP ini tidak bisa menjalankan game. Vulkan dan OpenGL ES sudah dicoba dan keduanya gagal. Kalau ada update sistem untuk HP ini, pasang dulu, lalu coba lagi.
 The game closed inside the phone's graphics driver, often because of a damaged shader cache. Clearing it is safe: the first battles stutter a little while it is built again.	Game tertutup di dalam driver grafis HP, sering karena cache shader yang rusak. Menghapusnya aman: battle pertama sedikit tersendat selama cache dibuat ulang.
 Reset and Clear is on the first page too (About tab), for a game that closes before its menu opens. After the game closed unexpectedly, the first page always shows once, and when it closed inside the phone's graphics driver, Clear shader cache is offered right there.	Reset dan Bersihkan kini juga ada di halaman awal (tab Tentang), untuk game yang tertutup sebelum menunya terbuka. Setelah game tertutup tiba-tiba, halaman awal selalu muncul sekali, dan kalau tertutupnya di dalam driver grafis HP, Hapus cache shader langsung ditawarkan di sana.
 The game could close at every start on some phones (a Xiaomi with a Mali-G52 GPU) once its saved shader cache was damaged: after one such close the cache is now dropped and built anew, and it is no longer saved while shaders are being built into it, nor kept when it did not fully fit on the phone's storage.	Game bisa tertutup di setiap awal main di beberapa HP (Xiaomi dengan GPU Mali-G52) kalau cache shader yang tersimpan rusak: kini setelah sekali tertutup seperti itu, cache dibuang dan dibuat ulang, dan cache tidak lagi disimpan saat shader sedang dibuat ke dalamnya, atau dipakai kalau tidak muat sepenuhnya di penyimpanan HP.
@@ -1188,6 +1403,20 @@ Keep the app open until it is done.	Biarkan aplikasi terbuka sampai selesai.
 Deleting… %d of %d files	Menghapus… %d dari %d file
  is removed.	 sudah dihapus.
 Choose Another Game File	Pilih Ulang File Game
+Check Game Files	Periksa File Game
+Reads and compares the game, the patch and the mods in use. Nothing is changed. This can take a few minutes.	Game, patch, dan mod yang aktif dibaca dan dicocokkan. Tidak ada yang diubah. Bisa beberapa menit.
+The game is running. Leave the game first, then check again.	Game masih berjalan. Keluar dari game dulu, lalu periksa lagi.
+All files are complete	Semua file lengkap
+Game: complete (%s)	Game: lengkap (%s)
+Japanese original	Jepang asli
+Game: %1$d of %2$d files are damaged, for example %3$s.	Game: %1$d dari %2$d file rusak, misalnya %3$s.
+Game: readable to the end, but not a version we know (%d files differ). Normal for a game changed by somebody else. If it isn't, copy the game file again.	Game: terbaca sampai habis, tapi versinya tidak kami kenal (%d file berbeda). Wajar kalau ini hasil ubahan lain. Kalau bukan, salin lagi file game-nya.
+%d large films can't be checked on this phone.	%d film besar tidak bisa diperiksa di HP ini.
+Patch: complete (%s)	Patch: lengkap (%s)
+Patch: %d files are missing or changed.	Patch: %d file hilang atau berubah.
+Patch: %s isn't in our list yet, so it wasn't checked.	Patch: %s belum ada di daftar kami, jadi tidak diperiksa.
+Mods: %d complete	Mod: %d lengkap
+The mod %s is damaged. Install it again.	Mod %s rusak. Pasang lagi mod ini.
 Choose Another Game File on the Game tab changes the game file at any time.	Tombol Pilih Ulang File Game di tab Game mengganti file game kapan saja.
 Removing a patch shows its progress.	Menghapus patch kini menampilkan progresnya.
 Not enough space: the mod needs %.0f MB, %.0f MB is free.	Ruang tidak cukup: mod butuh %.0f MB, yang kosong %.0f MB.
@@ -1198,8 +1427,11 @@ Partly overridden by %s.	Sebagian ditimpa oleh %s.
 Changes a part the translation also changes: the mod's is used there.	Mengubah bagian yang juga diubah terjemahan: di situ yang dipakai milik mod.
  (%d parts)	 (%d bagian)
 Mods need "All files access" for this app: they are kept in SB3Utage/Mods.	Mod perlu "Akses semua file" untuk aplikasi ini: mod disimpan di SB3Utage/Mods.
-Characters, weapons and textures made by players. Tick the ones to play and put them in order: the higher one wins when two change the same part. They are laid over your game and the patch in use when the game starts; your game file isn't changed.	Karakter, senjata, dan tekstur buatan pemain. Centang yang mau dipakai lalu urutkan: yang lebih atas menang bila dua mod mengubah bagian yang sama. Mod dipasang di atas game dan patch yang dipakai saat game dimulai; file game-mu tidak diubah.
-No mods installed yet.	Belum ada mod terpasang.
+Turn on the mods you want to play. When two change the same part, the higher one wins.	Nyalakan mod yang mau dimainkan. Kalau dua mod mengubah bagian yang sama, yang lebih atas menang.
+No mods installed yet. Characters, weapons and textures are in the Library.	Belum ada mod terpasang. Karakter, senjata, dan tekstur ada di Library Mod.
+and %d more ›	dan %d lagi ›
+Move up	Naikkan
+Move down	Turunkan
 Choose a .sb3umod File	Pilih File .sb3umod
 Mods are kept in SB3Utage/Mods, extra characters inside the app. A change applies the next time the game starts.	Mod disimpan di SB3Utage/Mods, karakter tambahan di dalam aplikasi. Perubahan berlaku saat game dimulai lagi.
 by 	oleh 
@@ -1219,12 +1451,24 @@ Choose a .sb3umod file	Pilih file .sb3umod
 No folders or .sb3umod files here.	Tidak ada folder atau file .sb3umod di sini.
 Updates the installed v%s.	Memperbarui v%s yang terpasang.
 Replaces the installed v%s.	Menggantikan v%s yang terpasang.
-It installs, but stays off until the app is updated.	Tetap bisa dipasang, tapi mati sampai aplikasi diupdate.
+It installs, but stays off until the app is updated.	Tetap bisa dipasang, tapi mati sampai aplikasi diperbarui.
 Checking the mod…	Mengecek mod…
 The mod couldn't be installed	Mod gagal dipasang
  is installed and on.	 terpasang dan nyala.
 Preparing mods	Menyiapkan mod
-Done once after the mods or the patch change; the next starts are quick.	Dilakukan sekali setelah mod atau patch berubah; mulai berikutnya cepat.
+Done once, until something changes again.	Sekali saja, sampai ada yang berubah lagi.
+What was prepared before is gone from the storage, so it is made again.	Hasil sebelumnya hilang dari penyimpanan, jadi dibuat lagi.
+Nothing changed since the last time. If this comes back at every start, send a log: More > Send Log to Telegram.	Tidak ada yang berubah sejak terakhir kali. Kalau ini muncul lagi setiap mulai, kirim log: Lainnya > Kirim Log ke Telegram.
+Changed: %s.	Yang berubah: %s.
+and %d more	dan %d lagi
+%s added	%s ditambahkan
+%s off	%s dimatikan
+%s installed again	%s dipasang ulang
+the patch	patch
+the game file	file game
+the order of the mods	urutan mod
+the mods	mod
+the app	aplikasi
 Start Without Mods	Mulai Tanpa Mod
 Merging… %d of %d files	Menggabungkan… %d dari %d file
 Mods are off for this start	Mod dimatikan untuk kali ini
@@ -1236,6 +1480,9 @@ The mod package is damaged: a file is missing in it.	Paket mod rusak: ada file y
 %s was changed or damaged after it was signed. Install it again from the Mod Library.	%s berubah atau rusak setelah ditandatangani. Pasang lagi dari Mod Library.
 %s is signed with a key this SB3Utage doesn't know. Update SB3Utage.	%s ditandatangani dengan kunci yang tidak dikenal SB3Utage ini. Perbarui SB3Utage.
 This mod needs a newer SB3Utage.	Mod ini butuh SB3Utage versi yang lebih baru.
+Its page on the select screen needs a newer SB3Utage. For now it is on the page Mods.	Halamannya di layar pilih karakter butuh SB3Utage yang lebih baru. Untuk sekarang, ia ada di halaman Mods.
+Its element needs a newer SB3Utage.	Elemennya butuh SB3Utage yang lebih baru.
+Some of its moves need a newer SB3Utage.	Sebagian jurusnya butuh SB3Utage yang lebih baru.
 This mod is for another game, not Sengoku Basara 3 Utage (S3HJ08).	Mod ini untuk game lain, bukan Sengoku Basara 3 Utage (S3HJ08).
 Made only for: %s.	Hanya dibuat untuk: %s.
 Can't be on together with %s.	Tidak bisa nyala bersama %s.
@@ -1294,15 +1541,16 @@ Entry-level phone	HP kelas bawah
 Low-end phone	HP kelas menengah-bawah
 Mid-range phone	HP kelas menengah
 High-end phone	HP kelas atas
-Above it now:	Saat ini di atas rekomendasi:
+Not as recommended now:	Belum sesuai rekomendasi:
 Your settings are at or below it.	Pengaturanmu sudah sesuai rekomendasi atau lebih ringan.
 This phone:	HP ini:
 Recommended:	Rekomendasi:
 Crowded battles on this kind of phone are held back by its CPU and GPU: settings above these cost frames there and warm the phone up.	Di HP sekelas ini, battle yang ramai tertahan oleh CPU dan GPU-nya: pengaturan di atas rekomendasi menurunkan FPS di sana dan membuat HP lebih panas.
 Settings above these cost frames in the most crowded battles.	Pengaturan di atas rekomendasi menurunkan FPS di battle yang paling ramai.
-Use Recommended changes only the settings above it; Undo puts back what you had.	Pakai rekomendasi hanya mengubah pengaturan yang di atas rekomendasi; Batalkan mengembalikan pengaturanmu sebelumnya.
+Use Recommended leaves lighter settings as they are; Undo puts back what you had.	Pakai rekomendasi tidak mengubah pengaturan yang sudah lebih ringan; Batalkan mengembalikan pengaturanmu sebelumnya.
 Recommended settings in use. Undo puts back what you had.	Pengaturan rekomendasi sudah dipakai. Batalkan mengembalikan pengaturanmu sebelumnya.
 Wider View changes from the next start of the game.	Pandangan Lebar berubah mulai game dibuka lagi.
+GX Thread changes from the next start of the game.	GX Thread berubah mulai game dibuka lagi.
 Your earlier settings are back.	Pengaturanmu sebelumnya sudah kembali.
 Heavy for This Phone	Berat untuk HP ini
 Recommended here:	Rekomendasi di sini:
@@ -1313,6 +1561,7 @@ Without the limit the game tries to draw up to 60 frames a second. In crowded ba
 Without Dynamic Resolution the 3D resolution stays the same in the heaviest moments (special attacks, crowds), so the frame rate drops there instead.	Tanpa Resolusi Dinamis, resolusi 3D tetap sama di saat paling berat (serangan spesial, kerumunan), jadi FPS yang turun di sana.
 A farther camera shows more of the field, so the game draws more soldiers and scenery at once: more work for the CPU and GPU in every crowded battle.	Kamera yang lebih jauh menampilkan medan lebih luas, jadi game menggambar lebih banyak prajurit dan pemandangan sekaligus: kerja CPU dan GPU bertambah di setiap battle yang ramai.
 Wider View shows more of the battlefield at the sides, and the game then also wakes and moves the soldiers there: more work for the CPU in every battle.	Pandangan Lebar menampilkan medan perang lebih luas ke samping, dan game lalu ikut menghidupkan dan menggerakkan prajurit di sana: kerja CPU bertambah di setiap battle.
+Without GX Thread the graphics work runs on the same CPU core as the game itself, so crowded battles can have fewer frames.	Tanpa GX Thread, kerja grafis berjalan di inti CPU yang sama dengan game, jadi FPS di battle ramai bisa lebih rendah.
 # 1.0.9 PGO recorder APK
 Send PGO Profile	Kirim Profil PGO
 What this recorder build noted while you played, for making the next version faster on phones like yours: to the chat with deoexp in Telegram.	Catatan build perekam ini selama kamu main, untuk membuat versi berikutnya lebih cepat di HP seperti punyamu: dikirim ke chat deoexp di Telegram.
@@ -1325,27 +1574,37 @@ The mod library isn't read yet.	Library Mod belum dibaca.
 The mod library can't be reached. Check the internet connection.	Library Mod tidak bisa dihubungi. Periksa koneksi internet.
 No mod library is set yet: these are the online list's mods.	Library Mod belum diatur: ini mod dari daftar online.
 The mod library (%s) can't be reached: the list from %s shows.	Library Mod (%s) tidak bisa dihubungi: yang tampil daftar dari %s.
-The mod library (%s) can't be read: %s	Library Mod (%s) tidak bisa dibaca: %s
 %d mods from %s · %s	%d mod dari %s · %s
 Refreshing…	Memuat ulang…
+Refresh the list	Muat ulang daftar
+character	karakter
+new character	karakter baru
+motion	gerakan
+weapon	senjata
+effect	efek
+sound	suara
+enemy	musuh
+textures	tekstur
 Your game: %s. "Fits my game" shows the mods made for it.	Game-mu: %s. "Cocok untuk game-ku" menampilkan mod yang dibuat untuknya.
 Fits my game	Cocok untuk game-ku
 Updates (%d)	Update (%d)
 The library has no mods yet.	Library Mod belum punya mod.
 No mod matches.	Tidak ada mod yang cocok.
-%d of %d shown: search to find the others.	%d dari %d ditampilkan: cari untuk menemukan yang lain.
 Update available: v%s → v%s	Ada update: v%s → v%s
-Update SB3Utage to install it.	Update SB3Utage untuk memasangnya.
+Update SB3Utage to install it.	Perbarui SB3Utage untuk memasangnya.
+Version %s needs SB3Utage %s.	Versi %s perlu SB3Utage %s.
+Version %s needs a newer SB3Utage.	Versi %s perlu SB3Utage yang lebih baru.
 It installs, but may not play with the patch in use.	Tetap bisa dipasang, tapi mungkin tidak jalan dengan patch yang dipakai.
 Characters: 	Karakter: 
+Good to know	Perlu diketahui
+On the character select, turn the page with R1 / L1 to find them.	Di layar pilih karakter, ganti halaman dengan R1 / L1 untuk menemukannya.
+Technical details	Rincian teknis
 Kind: 	Jenis: 
 Versions:	Versi:
 The mod library answered 	Library Mod menjawab 
 Not a mod library.	Bukan Library Mod.
 The mod library needs a newer SB3Utage.	Library Mod butuh SB3Utage versi yang lebih baru.
 The mod library sent too much.	Library Mod mengirim data terlalu besar.
-1 mod has an update in the Library. Open it ›	1 mod punya update di Library Mod. Buka ›
-%d mods have an update in the Library. Open it ›	%d mod punya update di Library Mod. Buka ›
 Library	Library Mod
 The download is %s v%s, not the %s v%s the list names.	Unduhan ini %s v%s, bukan %s v%s seperti di daftar.
 Both phones list the same mods ({ours}), but a mod's file differs. Install it again from the same place on both.	Daftar mod di kedua HP sama ({ours}), tapi ada file mod yang berbeda. Pasang lagi dari sumber yang sama di keduanya.
@@ -1367,17 +1626,26 @@ This mod isn't sold any more. Refresh the list.	Mod ini sudah tidak dijual. Muat
 Donate to the creator	Donasi ke kreator
 That mod isn't in the Library, or it was withdrawn.	Mod itu tidak ada di Library, atau sudah ditarik.
 Most popular	Terpopuler
+Sort the mods	Urutkan mod
+Newest first	Terbaru dulu
+Most popular first	Terpopuler dulu
+By name	Menurut nama
+%1$d-%2$d of %3$d mods	%1$d-%2$d dari %3$d mod
+Page %d of %d	Halaman %d dari %d
+Previous	Sebelumnya
+Next	Berikutnya
 POPULAR	POPULER
 1 like	1 suka
 %d likes	%d suka
 1 download	1 unduhan
 %d downloads	%d unduhan
 Like it on the website	Beri suka di website
+Comments	Komentar
 The game is running. Leave the game first, then open the link again.	Game sedang berjalan. Keluar dari game dulu, lalu buka link-nya lagi.
 More	Lainnya
 Ready	Siap
 Needs a look	Perlu dicek
-Update available	Ada pembaruan
+Update available	Ada update
 Co-op (Beta)	Mabar (Beta)
 Play in Japanese	Main dalam Bahasa Jepang
 Choose a Patch	Pilih Patch
@@ -1410,21 +1678,19 @@ Remove the code	Hapus kode
 The early access code is wrong, or the membership has ended.	Kode early access salah, atau membership-nya sudah berakhir.
 Reading your mods…	Membaca mod-mu…
 Not used here: %s	Tidak bisa dipakai di sini: %s
-Switch 固有奥義	Ganti 固有奥義
-All 固有奥義 in Battle (Experimental)	Semua 固有奥義 saat battle (Eksperimental)
-The game's own characters carry every 固有奥義 they have learned into battle, as the extra characters do. Press L1+R2 to pick the next one; the touch button and the D-pad option work too. Characters with only one 固有奥義 don't change, and Tadakatsu still switches in his own way. In co-op, player 1's choice counts on both phones. Takes effect the next time the game starts.	Karakter bawaan game membawa semua 固有奥義 yang sudah dipelajari ke battle, seperti karakter tambahan. Tekan L1+R2 untuk memilih yang berikutnya; tombol sentuh dan opsi D-pad juga bisa dipakai. Karakter yang hanya punya satu 固有奥義 tidak berubah, dan Tadakatsu tetap berganti dengan caranya sendiri. Saat Mabar, pilihan pemain 1 berlaku di kedua HP. Berlaku saat game dijalankan berikutnya.
-Switch 固有奥義 with the D-Pad	Ganti 固有奥義 dengan D-pad
-For the new characters, in battle: right or up on the gamepad's D-pad picks the next 固有奥義, left or down the one before. The D-pad does not walk then, so move with the stick. Menus keep the D-pad. L1+R2 works either way.	Untuk karakter baru, saat bertarung: kanan atau atas di D-pad gamepad memilih 固有奥義 berikutnya, kiri atau bawah memilih yang sebelumnya. D-pad tidak dipakai untuk berjalan selama itu, jadi bergeraklah dengan stik. Di menu, D-pad tetap seperti biasa. L1+R2 tetap bisa dipakai.
+All Secret Arts in Battle	Semua Jurus Rahasia saat Battle
+On from the start. The game's own characters carry every Secret Art they have learned into battle, as the extra characters do. Hold L1 and press R2 for the next one; the touch button and the D-pad option work too. The battle display shows only the ones already learned. In Tag Mode, the one who is fighting switches. It works for every character with two or three Secret Arts. Tadakatsu switches once the form he is in has ended. Off: L1+R2 uses the Secret Art, as in the original game. In co-op, player 1's choice counts on both phones. Takes effect the next time the game starts.	Menyala dari awal. Karakter bawaan game membawa semua jurus rahasia yang sudah dipelajari ke battle, seperti karakter tambahan. Tahan L1 lalu tekan R2 untuk yang berikutnya; tombol sentuh dan opsi D-pad juga bisa dipakai. Tampilan battle hanya menunjukkan yang sudah dipelajari. Di Tag Mode, yang berganti adalah karakter yang sedang bertarung. Berlaku untuk semua karakter yang punya dua atau tiga jurus rahasia. Tadakatsu baru berganti setelah wujudnya yang sedang aktif selesai. Mati: L1+R2 mengeluarkan jurus rahasia, seperti di game aslinya. Saat Mabar, pilihan pemain 1 berlaku di kedua HP. Berlaku saat game dijalankan berikutnya.
+Switch Secret Arts with the D-Pad	Ganti Jurus Rahasia dengan D-pad
+For the new characters, in battle: right or up on the gamepad's D-pad picks the next Secret Art, left or down the one before. The D-pad does not walk then, so move with the stick. Menus keep the D-pad. L1+R2 works either way.	Untuk karakter baru, saat bertarung: kanan atau atas di D-pad gamepad memilih jurus rahasia berikutnya, kiri atau bawah memilih yang sebelumnya. D-pad tidak dipakai untuk berjalan selama itu, jadi bergeraklah dengan stik. Di menu, D-pad tetap seperti biasa. L1+R2 tetap bisa dipakai.
 Page	Halaman
 Previous page	Halaman sebelumnya
 Next page	Halaman berikutnya
 This early access code is used on another phone. Make a new one on the Membership page.	Kode early access ini sudah dipakai di HP lain. Buat kode baru di halaman Membership.
 NEW CHARACTER	KARAKTER BARU
-New playable characters: %s. Turn the select screen's page with R1 / L1 to find them.	Karakter baru yang bisa dimainkan: %s. Ganti halaman layar pilih karakter dengan R1 / L1 untuk menemukannya.
 Talk Box with 2 Players	Kotak dialog saat 2 pemain
 Show	Tampil
 Hide	Sembunyikan
-Hides the talk box (face, name and text) in battles with 2 players; the voices still play. Mission announcements stay. In co-op the host's choice counts on both phones, from the start of the session.	Menyembunyikan kotak dialog (wajah, nama, dan teks) di battle 2 pemain; suaranya tetap terdengar. Pengumuman misi tetap muncul. Saat mabar, pilihan host berlaku di kedua HP, sejak sesi dimulai.
+Hides the talk box (face, name and text) in battles with 2 players. The voices still play. Mission announcements stay. In co-op player 1's choice counts on both phones, from the start of the session.	Menyembunyikan kotak dialog di battle 2 pemain. Suaranya tetap terdengar. Pengumuman misi tetap muncul. Saat mabar, pilihan pemain 1 berlaku di kedua HP, sejak sesi dimulai.
 # Co-op
 Connected	Terhubung
 Same Wi-Fi	Wi-Fi yang sama
@@ -1511,7 +1777,7 @@ Getting the host's save…	Mengambil save pemain 1…
 This takes a few seconds. Don't close the app.	Butuh beberapa detik. Jangan tutup aplikasinya.
 Starting co-op…	Memulai mabar…
 The game starts again with the host's save.	Game dimulai ulang dengan save pemain 1.
-Try again. If it keeps happening, both players go back to the first page and start over.	Coba lagi. Kalau terus terjadi, kedua pemain kembali ke halaman pertama dan mulai dari awal.
+Try again. If it keeps happening, both players go back to the first page and start over.	Coba lagi. Kalau terus terjadi, kedua pemain kembali ke halaman awal dan mulai dari awal.
 This phone	HP ini
 The other phone	HP temanmu
 Change the Code	Ubah Kode
@@ -1530,7 +1796,6 @@ Co-op server	Server mabar
 checking…	memeriksa…
 no answer	tidak menjawab
 Button delay when you host	Jeda tombol saat kamu membuat room
-Auto fits it to the connection. More hides stutter, but the buttons react later. Over the internet it is 6 at least.	Otomatis mengikuti koneksi. Angka lebih besar menutupi patah-patah, tapi tombol bereaksi lebih lambat. Lewat internet paling kecil 6.
 Play with a PC (experimental)	Main dengan PC (uji coba)
 Turn it on on both devices.	Nyalakan di kedua perangkat.
 Good	Bagus
@@ -1609,6 +1874,10 @@ Check the code with player 1. A code stops working when their room is closed.	Ce
 Someone else was faster. Choose another room, or ask player 1 to open a new one.	Sudah keduluan orang lain. Pilih room lain, atau minta pemain 1 membuat room baru.
 The app version is the same, but the patch, the mods or the game file differ. Compare these lines with player 1's screen (Details):	Versi aplikasinya sama, tapi patch, mod, atau file game-nya berbeda. Bandingkan baris di bawah dengan layar pemain 1 (Rincian):
 Player 1 has app version {theirs}, this phone {ours}. Install the same version on both.	Versi aplikasi pemain 1 {theirs}, HP ini {ours}. Pasang versi yang sama di kedua HP.
+This room was made on a PC, or on a phone with "Play with a PC (experimental)" on. Turn it on here too: Co-op Settings > Advanced, then join again.	Room ini dibuat di PC, atau di HP yang menyalakan "Main dengan PC (uji coba)". Nyalakan juga di HP ini: Pengaturan Mabar > Lanjutan, lalu gabung lagi.
+The two devices have different co-op versions. Install the newest SB3Utage on both, then try again.	Versi mabar di kedua perangkat berbeda. Pasang SB3Utage terbaru di keduanya, lalu coba lagi.
+Player 1 doesn't have "Play with a PC (experimental)" on. Turn it off here to join their room.	Pemain 1 tidak menyalakan "Main dengan PC (uji coba)". Matikan di HP ini untuk masuk ke room-nya.
+{n} rooms run another app version, or were made on a PC.	{n} room memakai versi aplikasi lain, atau dibuat di PC.
 Wait a minute, then try again.	Tunggu satu menit, lalu coba lagi.
 Update the app on both phones, then try again.	Perbarui aplikasi di kedua HP, lalu coba lagi.
 Try again later, or play on the same Wi-Fi.	Coba lagi nanti, atau main lewat Wi-Fi yang sama.
@@ -1644,7 +1913,7 @@ Player 1 taps Host a Room. Player 2 taps Join a Room, then picks the room or typ
 Player 1 taps Start	Pemain 1 mengetuk Mulai
 Both phones restart into co-op with player 1's save. Player 2's own save is not changed.	Kedua HP memulai ulang game dengan save pemain 1. Save pemain 2 sendiri tidak berubah.
 Player 2 enters the battle	Pemain 2 ikut bertarung
-In Conquest (天下統一), at the officer select, player 2 presses + (Plus/Start). Then both pick an officer.	Di Penyatuan Negeri (天下統一), di layar pilih jenderal, pemain 2 menekan + (Plus/Start). Lalu keduanya memilih jenderal.
+In Conquest, at the officer select, player 2 presses + (Plus/Start). Then both pick an officer.	Di Penyatuan Negeri, di layar pilih jenderal, pemain 2 menekan + (Plus/Start). Lalu keduanya memilih jenderal.
 To stop, open the menu and tap Leave Co-op. The progress is kept in player 1's save.	Untuk berhenti, buka menu lalu ketuk Keluar Mabar. Progres tersimpan di save pemain 1.
 Co-op: the other player left.	Mabar: temanmu keluar.
 Co-op: the connection was lost.	Mabar: koneksi terputus.
@@ -1696,7 +1965,7 @@ A save state made inside a battle with an extra character can't be loaded any mo
 # What's New 1.0.9
 Azai Nagamasa, the first extra character: free for everybody in the Mod Library.	Azai Nagamasa, karakter tambahan pertama: gratis untuk semua orang di Library Mod.
 Extra characters can be used in Tag Mode, and they also run on an ISO patched with one of our patches (Indonesian 1.3.2 and 1.4.1, Deskripsi 1.0, English 1.0 and 1.0.1).	Karakter tambahan bisa dipakai di Tag Mode, dan juga jalan di ISO yang sudah dipatch dengan patch kami (Indonesia 1.3.2 dan 1.4.1, Deskripsi 1.0, Inggris 1.0 dan 1.0.1).
-All 固有奥義 in Battle (Experimental, off at first): the game's own characters carry every 固有奥義 they have learned. Press L1+R2 to pick the next one. It is in Settings > Controls.	Semua 固有奥義 saat battle (Eksperimental, mati dari awal): karakter bawaan game membawa semua 固有奥義 yang sudah dipelajari. Tekan L1+R2 untuk memilih yang berikutnya. Ada di Pengaturan > Kontrol.
+All Secret Arts in Battle (Experimental, off at first): the game's own characters carry every Secret Art they have learned. Press L1+R2 to pick the next one. It is in Settings > Controls.	Semua Jurus Rahasia saat Battle (Eksperimental, mati dari awal): karakter bawaan game membawa semua jurus rahasia yang sudah dipelajari. Tekan L1+R2 untuk memilih yang berikutnya. Ada di Pengaturan > Kontrol.
 Characters that are coming show in the Mod Library with the days left until they open to everybody. Members can install them earlier.	Karakter yang akan datang tampil di Library Mod dengan hitung mundur sampai terbuka untuk semua orang. Member bisa memasangnya lebih awal.
 Moving mods that have nothing to do with each other no longer prepares the mods' files again.	Menggeser urutan mod yang tidak saling memengaruhi tidak lagi membuat file mod disiapkan ulang.
 Gamepad: holding L2 or R2 about half-way is no longer read as pressing it again and again.	Gamepad: L2 atau R2 yang ditahan setengah jalan tidak lagi terbaca ditekan berulang kali.
@@ -1706,3 +1975,68 @@ The 99 Hatena Boxes cheat stays at 99 when you find another box.	Cheat 99 Kotak 
 The extra characters' data was damaged. A copy was kept, and the last good data is used.	Data karakter tambahan rusak. Salinannya disimpan, dan data terakhir yang masih baik dipakai.
 The extra characters' data can't be read, so the game can't be saved yet. Close the app and open it again.	Data karakter tambahan tidak bisa dibaca, jadi permainan belum bisa disimpan. Tutup aplikasi lalu buka lagi.
 Extra characters are kept inside the app. Removing the app removes them too; you can download them again from the Mod Library. Back up your save first.	Karakter tambahan disimpan di dalam aplikasi. Kalau aplikasinya dihapus, karakternya ikut terhapus dan bisa diunduh lagi dari Library Mod; cadangkan save-mu dulu.
+
+# Messages from the admins (MessageCenter, MessageJob)
+Messages	Pesan
+Messages, %d new	Pesan, %d baru
+Messages from the admins	Pesan dari admin
+News about SB3Utage: updates, the server, new characters.	Kabar tentang SB3Utage: update, server, karakter baru.
+Important	Penting
+only for you	hanya untukmu
+%d not read	%d belum dibaca
+All read	Semua sudah dibaca
+No messages now	Belum ada pesan
+No messages now. News from the admins of Basara Server shows here.	Belum ada pesan. Kabar dari admin Basara Server tampil di sini.
+Answer on Telegram	Balas lewat Telegram
+Get a notification for new messages?	Mau diberi tahu kalau ada pesan baru?
+This phone looks a few times a day, never while you play.	HP ini memeriksanya beberapa kali sehari, tidak saat kamu main.
+Turn On	Nyalakan
+Notifications	Notifikasi
+New messages are announced on this phone, never while you play.	Pesan baru diberitahukan di HP ini, tidak saat kamu main.
+Allow notifications for SB3Utage in the phone's settings.	Izinkan notifikasi untuk SB3Utage di pengaturan HP.
+and 1 more message	dan 1 pesan lain
+and %d more messages	dan %d pesan lain
+Open SB3Utage	Buka SB3Utage
+# What's New 1.1.0
+A new look, and fixes from players' reports	Tampilan baru, dan perbaikan dari laporan pemain
+Azai Nagamasa has a personal item of his own, Riso. Buy it in the shop after he has cleared Unification.	Azai Nagamasa punya item khususnya sendiri, Riso. Belinya di toko setelah ia menamatkan Penyatuan Negeri.
+Extra characters can now be chosen in Versus mode, one against one, against the CPU or player 2. The CPU itself only plays the game's own generals. Not yet in team battles or in online rooms.	Karakter tambahan kini bisa dipilih di mode Duel, satu lawan satu, melawan CPU atau pemain 2. CPU sendiri hanya memakai jenderal bawaan game. Di pertarungan beregu dan di room online belum bisa.
+Each touch button's name shows for a moment in the first battles, and the letters L1, L2, R1 and R2 are larger. To keep the names there: Controls > Button Names.	Nama tiap tombol sentuh tampil sebentar di battle pertama, dan huruf L1, L2, R1, dan R2 lebih besar. Mau namanya selalu tampil? Kontrol > Nama di Tombol.
+Touch buttons can be switched off one by one: Controls > Controls Shown, or in the layout editor.	Tombol sentuh bisa dimatikan satu per satu: Kontrol > Tombol yang Tampil, atau di Edit Tata Letak.
+Button skins can be shared and imported, with your layout if you like: Controls > Button Skin.	Skin tombol bisa dibagikan dan diimpor, bersama tata letaknya kalau mau: Kontrol > Skin Tombol.
+Co-op Settings: everything that counts for two players in one place. Before you start, the room says what will make your phone stutter.	Pengaturan Mabar: semua yang berlaku untuk dua pemain di satu tempat. Sebelum mulai, room memberi tahu kalau ada yang bikin HP-mu patah-patah.
+Co-op starts faster: choose the room on the Play page before the game opens. The last room is one tap away.	Mabar lebih cepat dimulai: pilih room di Beranda sebelum game dibuka. Room terakhir cukup satu ketuk.
+New versions of characters, mods and patches can be installed right from the Play page, Send Log is in More > Help, and the buttons in every window are larger.	Versi baru karakter, mod, dan patch bisa dipasang langsung dari Beranda, Kirim Log ada di Lainnya > Bantuan, dan tombol di semua jendela lebih besar.
+Messages from the admins now reach the app: a bell on the first page, and a notification if you allow it. The switch is in More > Messages.	Pesan dari admin sekarang masuk ke aplikasi: ada lonceng di halaman awal, dan notifikasi kalau kamu mengizinkannya. Sakelarnya di Lainnya > Pesan.
+The Mod Library has pages now, and you can choose the order.	Library Mod sekarang per halaman, dan urutannya bisa dipilih.
+A mod's comments open from its page.	Komentar mod bisa dibuka dari halaman mod-nya.
+Characters with more than one Secret Art can now switch them in battle: hold L1 and press R2. It is on from the start and can be turned off in Settings > Controls.	Karakter yang punya lebih dari satu jurus rahasia (ougi) kini bisa menggantinya saat battle: tahan L1 lalu tekan R2. Menyala dari awal, dan bisa dimatikan di Pengaturan > Kontrol.
+Tag Mode: the partner can switch Secret Arts too.	Tag Mode: karakter pasangan juga bisa mengganti jurus rahasianya.
+Extra GPU drivers can be installed right from the Play page: the Custom Driver button.	Driver GPU tambahan bisa dipasang langsung dari Beranda: tombol Driver Custom.
+The Light and Lightest presets now use the default camera. If your camera is set farther away, choose the preset once more.	Preset Ringan dan Paling Ringan kini memakai kamera bawaan. Kalau kameramu dijauhkan, pilih presetnya sekali lagi.
+Gamepads: the gamepad pressed first now becomes player 1.	Gamepad: stik yang ditekan lebih dulu kini menjadi pemain 1.
+Check Game Files, on the More page: makes sure the game, the patch and the mods are complete, and says what is damaged.	Periksa File Game, di halaman Lainnya: memastikan game, patch, dan mod lengkap, dan memberi tahu kalau ada yang rusak.
+Two players on one device: Azai can be played together with Muneshige, and Hanbei with Kanbei, each with their own level and weapons.	Berdua di satu perangkat: Azai bisa dimainkan bersama Muneshige, dan Hanbei bersama Kanbei, dengan level dan senjata masing-masing.
+Extra characters can now be Tag Mode partners too.	Karakter tambahan kini juga bisa menjadi pasangan di Tag Mode.
+Gamepads: the touch controls now hide by themselves while a gamepad is in use, and come back when you touch the screen.	Gamepad: kontrol sentuh kini hilang sendiri selama gamepad dipakai, dan muncul lagi begitu layar disentuh.
+Quick save for gamepads (Experimental): hold SELECT and press R1 to save, hold SELECT and L1 to load. The buttons can be changed in Controls > Gamepad Buttons.	Quick save untuk gamepad (Eksperimental): tahan SELECT lalu tekan R1 untuk menyimpan, tahan SELECT dan L1 untuk memuat. Tombolnya bisa diganti di Kontrol > Tombol Gamepad.
+Report a Problem, in More > Help and in the game's menu: your words, the log and screenshots go straight to us, and you get a report number.	Lapor Masalah, di Lainnya > Bantuan dan di menu game: ceritamu, log, dan screenshot langsung terkirim ke kami, dan kamu mendapat nomor laporan.
+When the phone's storage is full, the game no longer stops on the saving page. The old save stays safe, and you can save again once there is room.	Kalau penyimpanan HP penuh, game tidak lagi berhenti di halaman menyimpan. Save lama tetap aman, dan kamu bisa menyimpan lagi setelah ada ruang.
+The Fast Dash cheat: the camera now keeps up, so your character no longer runs out of the picture.	Cheat Lari Cepat: kamera kini ikut berlari, jadi karaktermu tidak lagi tertinggal di luar layar.
+Extra characters: the glow on weapon and body stays on while their power-up lasts, instead of going out with every attack.	Karakter tambahan: cahaya di senjata dan tubuhnya tetap menyala selama jurus penguatnya aktif, tidak lagi padam setiap kali menyerang.
+The shop no longer offers Tachibana Muneshige's personal item to Azai Nagamasa.	Toko tidak lagi menawarkan item khusus Tachibana Muneshige kepada Azai Nagamasa.
+Max All Levels: pressing it again no longer takes EXP away. Weapons an extra character wins afterwards are now saved.	Cheat Semua Level MAX: menekannya lagi tidak lagi mengurangi EXP. Senjata yang didapat karakter tambahan sesudahnya kini ikut tersimpan.
+Camera Distance and the Top-Down Camera now work for both players in split screen.	Jarak Kamera dan Kamera Atas kini berlaku untuk kedua pemain di layar terbagi.
+Some character mods with a model of their own could close the game in the middle of a battle: such models are now put right as they are loaded.	Beberapa mod karakter dengan model buatan sendiri bisa membuat game tertutup di tengah battle: model seperti itu kini dibetulkan saat dimuat.
+Downloads of mods, patches and updates that break off now go on by themselves.	Unduhan mod, patch, dan update yang putus di tengah jalan sekarang diteruskan sendiri.
+The Secret Art display shows only the ones you have unlocked, and in Tag Mode it no longer covers the partner's health bar.	Tampilan jurus rahasia hanya menunjukkan yang sudah terbuka, dan di Tag Mode tidak lagi menutupi bar HP pasangan.
+Kojuro and Tadakatsu can now use all their Secret Arts by switching.	Kojuro dan Tadakatsu kini bisa memakai semua jurus rahasia mereka lewat pergantian.
+Very short button presses are no longer missed when the FPS are low.	Tombol yang ditekan sangat singkat tidak lagi terlewat saat FPS rendah.
+Extra characters: L1 + square now links out of moves and combos, as in Basara 4.	Karakter tambahan: L1 + kotak kini bisa disambung dari tengah jurus dan combo, seperti di Basara 4.
+Extra characters: their hits now use the sounds of Basara 4.	Karakter tambahan: suara saat pukulannya kena kini dari Basara 4.
+Characters you made with a long name no longer hang at loading.	Karakter buatan sendiri dengan nama panjang tidak lagi macet di loading.
+After an extra character's attack effect was gone, the app sometimes used memory that already belonged to other data. Usually you wouldn't notice, but now and then the game could freeze or close.	Sesudah efek serangan karakter tambahan hilang, aplikasi kadang memakai memori yang sudah menjadi milik data lain. Biasanya tidak terasa, tapi game bisa macet atau tertutup sesekali.
+Enemies' health bars no longer disappear one by one when an extra character uses a skill with its own camera.	Bar darah musuh tidak lagi hilang satu per satu saat karakter tambahan memakai jurus dengan kamera sendiri.
+Co-op: on slower phones the sound can still break up now and then in a busy battle.	Mabar: di HP yang lebih lambat, suara kadang masih tersendat saat battle ramai.
+Co-op: both phones need SB3Utage 1.1.0. A phone with another version can't join the room.	Mabar: kedua HP perlu memasang SB3Utage 1.1.0. HP dengan versi lain tidak bisa masuk ke room.
+In online rooms, Riso has no effect yet and is shown as Tachibana Muneshige's item. Alone, or with two players on one device, Riso works fully.	Di room online, Riso belum memberi efek dan tampil sebagai item Tachibana Muneshige. Saat bermain sendiri atau berdua di satu perangkat, Riso bekerja penuh.

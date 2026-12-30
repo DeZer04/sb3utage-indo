@@ -114,6 +114,7 @@ struct Plan {
     uint8_t cameraPercent = 100;
     bool hideTalk = false;
     bool ownOugi = false;  // the host's Switch Skills with the Original Generals (utage_own_ougi.inc)
+    uint8_t knows = 0;  // what every player's app knows beyond 1.0.9 (NetplayCompat::Knows)
     std::vector<std::string> names;
     std::map<std::string, std::vector<uint8_t>> nandFiles;  // NAND path -> bytes
     // Relay mode: the relay and this device's membership there, kept over the restart (session.txt).

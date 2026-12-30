@@ -1,3 +1,4 @@
+#include "cpu_boost.h"
 #include "det_clock.h"
 #include "display_settings.h"
 #include "hle_stubs.h"
@@ -7,6 +8,7 @@
 #include "memory.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
+#include "heat_guard.h"
 #include "thermal.h"
 
 #include <dolphin/gx/GXAurora.h>
@@ -192,8 +194,33 @@ void ApplyRenderer(const Settings& settings) {
 // Once a window: steps the dynamic factor from the frame worker's time. Returns true when it changed.
 bool DynamicResolutionTick() {
     const bool dynamic = g_dynEnabled.load(std::memory_order_relaxed);
-    const bool hot = Thermal::Hot();
-    if (!dynamic && !hot && g_dynStep == 0) {
+    // Only the little cores left (CpuBoost::LittleCoresHold): the heat's step at once, not a window at a time. Below 1x
+    // the player has chosen fewer lines himself, and they stay.
+    const bool cores = CpuBoost::LittleCoresHold() &&
+                       RenderLines(g_current.renderScale, EffectiveAspect(g_current.aspect)) >= kLinesPerScale;
+    const bool hot = Thermal::Hot() || cores;
+    // The heat guard (heat_guard.h): its step at once, and never above it while it holds. Below 1x likewise not.
+    const int guardStep = RenderLines(g_current.renderScale, EffectiveAspect(g_current.aspect)) >= kLinesPerScale
+                              ? HeatGuard::ResolutionStep() : 0;
+    if (cores && g_dynStep < kDynHotStep) {
+        RT_LOGF(RT_TAG_VI, "dynamic resolution: %.0f%% -> %.0f%% (only the little cores left)\n",
+                kDynSteps[g_dynStep] * 100.0f, kDynSteps[kDynHotStep] * 100.0f);
+        g_dynStep = kDynHotStep;
+        g_dynCalm = 0;
+        g_dynSinceChange = 0;
+        g_dynSkipWindow = true;
+        return true;
+    }
+    if (g_dynStep < guardStep) {
+        RT_LOGF(RT_TAG_VI, "dynamic resolution: %.0f%% -> %.0f%% (heat guard)\n", kDynSteps[g_dynStep] * 100.0f,
+                kDynSteps[guardStep] * 100.0f);
+        g_dynStep = guardStep;
+        g_dynCalm = 0;
+        g_dynSinceChange = 0;
+        g_dynSkipWindow = true;
+        return true;
+    }
+    if (!dynamic && !hot && g_dynStep <= guardStep) {
         g_dynFrames = 0;
         g_dynSkipWindow = true;  // the worker totals since now are stale when this wakes up
         g_dynWindowStart = {};
@@ -354,7 +381,7 @@ bool DynamicResolutionTick() {
         g_dynCalm = 0;  // hold: no step up while hot (CPU-bound: stays where it is, often 100%)
     } else if (!dynamic) {
         step -= 1;  // hot only: below the heat's step from an earlier dynamic run, back up to it
-    } else if (step > DynTopStep()) {
+    } else if (step > std::max(DynTopStep(), guardStep)) {
         // Predicted worker time one step up. Measured on Mali (G81, ~9,000 draws) the worker grows about
         // linearly with the line factor, not with the pixel count: most of it is per draw, not per pixel
         // (50% 8 ms, 100% 16.7 ms). The square kept it at 50% for good (8.2 ms -> 11.8 > 11.5).

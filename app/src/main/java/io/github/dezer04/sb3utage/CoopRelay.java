@@ -18,8 +18,6 @@ import org.json.JSONObject;
  * Both players must use the same relay; with one relay in the catalog they do.
  */
 final class CoopRelay {
-    private static final String PREFS = "coop";
-
     private CoopRelay() {}
 
     /** The relay as "host:port", or "" when there is none (the Internet part of the co-op window stays hidden). */
@@ -76,6 +74,6 @@ final class CoopRelay {
     }
 
     private static SharedPreferences prefs(Context context) {
-        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        return CoopSettings.prefs(context);
     }
 }

@@ -83,6 +83,22 @@ final class DevTools {
         return count;
     }
 
+    /**
+     * For the log's device.txt: the testing options in use. One we once gave a player (BASARA_CPU_PIN=0) stays in the
+     * file over every update when it was put there by hand, and then explains what the player sees.
+     */
+    static String logLine(Context context) {
+        final StringBuilder on = new StringBuilder();
+        for (String line : envLines()) {
+            final String t = line.trim();
+            if (!t.isEmpty() && !t.startsWith("#") && t.indexOf('=') > 0) on.append(on.length() > 0 ? "; " : "").append(t);
+        }
+        if (on.length() == 0) return "testing options: none";
+        final int left = runsLeft(context);
+        return "testing options: " + (on.length() > 300 ? on.substring(0, 300) + "..." : on)
+                + (left >= 0 ? " (" + left + " game starts left)" : " (never turned off by themselves)");
+    }
+
     private static boolean writeEnv(Context context, String text) {
         final File file = envFile();
         if (file == null) return false;
@@ -122,7 +138,6 @@ final class DevTools {
                     if (after != null) after.run();
                 })
                 .action(Tr.t("Cancel"), null, false, false, null)
-                .pinActions()
                 .show();
     }
 
@@ -278,7 +293,6 @@ final class DevTools {
                 .action(Tr.t("Edit manually"), null, false, false, () -> editEnv(activity, () -> showOptions(activity, after)))
                 .action(Tr.t("Close"), null, false, false, after)
                 .onCancel(after != null ? after : () -> {})
-                .pinActions()
                 .show();
     }
 
@@ -311,7 +325,6 @@ final class DevTools {
                     showOptions(activity, after);
                 })
                 .action(Tr.t("Cancel"), null, false, false, () -> showOptions(activity, after))
-                .pinActions()
                 .show();
     }
 
@@ -392,7 +405,6 @@ final class DevTools {
                     run(activity, picked.clone(), after);
                 })
                 .action(Tr.t("Cancel"), null, false, false, null)
-                .pinActions()
                 .show();
     }
 

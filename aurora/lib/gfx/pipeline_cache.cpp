@@ -17,6 +17,8 @@
 #include <filesystem>
 #include <limits>
 #include <mutex>
+#include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -69,6 +71,7 @@ struct PipelineCacheWrite {
   uint32_t configVersion;
   ByteBuffer config;
   uint32_t firstFrameUsed = UINT32_MAX;
+  bool remove = false;  // the row goes (forget_pipeline); only type and hash count
 };
 
 struct SdlVfsSqliteFile {
@@ -111,6 +114,19 @@ static absl::flat_hash_set<PipelineRef> g_pendingPipelines;
 // still waiting in the background queue adds a draw-time copy unless one of these has it.
 static absl::flat_hash_set<PipelineRef> g_priorityHashes;
 static absl::flat_hash_set<PipelineRef> g_buildingPipelines;
+// Pipelines whose shader can't be built, whoever tries (junk state a crash left in the cache, or one a draw
+// made): their draws are skipped, nothing waits for them, and their rows leave the cache. The error used to
+// be fatal, so on a PC each start ended at the same row with an error window (2026-12-26); a phone's crash
+// guard left it out after one crash.
+static absl::flat_hash_set<PipelineRef> g_failedPipelines;
+// Builds that never ended (give_up_stuck_pipelines), no longer counted: when one ends after all it is not
+// counted down again.
+static absl::flat_hash_set<PipelineRef> g_givenUpPipelines;
+static absl::flat_hash_map<PipelineRef, std::chrono::steady_clock::time_point> g_buildStarts;
+// The cached rows of a pipeline that are stored under another hash (load_pipeline_cache_entries).
+static absl::flat_hash_map<PipelineRef, std::vector<PipelineRef>> g_storedRows;
+// The error of the pipeline this thread is building, for the renderer's error callback.
+static thread_local std::string* t_pipelineBuildError = nullptr;
 // Pipelines the driver's pipeline cache holds: built this session, or cached ones on a start with
 // the driver cache warm (discard_cached_pipelines). A draw waits a little only for these (about 4 ms
 // to build); a cold one (160-200 ms on an Adreno 710) is skipped at once.
@@ -429,6 +445,42 @@ static void enqueue_pipeline_cache_write(PipelineCacheWrite write) {
   g_pipelineCacheWriterCv.notify_one();
 }
 
+// Builds a pipeline. A validation error of the renderer comes back in `error` instead of ending the program.
+static wgpu::RenderPipeline create_checked(const NewPipelineCallback& create, std::string& error) {
+  std::string* const outer = t_pipelineBuildError;
+  t_pipelineBuildError = &error;
+  auto pipeline = create();
+  t_pipelineBuildError = outer;
+  if (!error.empty()) {
+    pipeline = {};
+  }
+  return pipeline;
+}
+
+// Its rows leave the cache. Caller holds g_pipelineMutex.
+static void forget_pipeline_locked(ShaderType type, PipelineRef hash) {
+  g_failedPipelines.insert(hash);
+  std::vector<PipelineRef> rows{hash};
+  if (const auto it = g_storedRows.find(hash); it != g_storedRows.end()) {
+    rows.insert(rows.end(), it->second.begin(), it->second.end());
+  }
+  if (g_pipelineCacheBroken || g_pipelineCacheDb == nullptr) {
+    return;
+  }
+  {
+    std::lock_guard lock{g_pipelineCacheWriterMutex};
+    for (const PipelineRef row : rows) {
+      g_pipelineCacheWriteQueue.push_back(PipelineCacheWrite{.type = type, .hash = row, .configVersion = 0, .remove = true});
+    }
+  }
+  g_pipelineCacheWriterCv.notify_one();
+}
+
+static void log_failed_pipeline(PipelineRef hash, std::string_view error) {
+  Log.warn("Pipeline 0x{:x} can't be built: its draws are skipped and it leaves the shader cache ({})",
+           static_cast<uint64_t>(hash), error.substr(0, error.find('\n')));
+}
+
 template <typename Queue>
 static auto find_pending_pipeline(Queue& queue, PipelineRef hash) {
   return std::find_if(queue.begin(), queue.end(), [=](const PendingPipeline& pending) { return pending.hash == hash; });
@@ -494,6 +546,9 @@ static PipelineRef find_pipeline_impl(ShaderType type, const PipelineConfig& con
   std::optional<PipelineCacheWrite> cacheWrite;
   {
     std::scoped_lock guard{g_pipelineMutex};
+    if (g_failedPipelines.contains(hash)) {
+      return hash;
+    }
     const bool deferGxPipeline = g_hasPipelineThread && g_pipelineFrameActive && type == ShaderType::GX;
     const bool skipUnreadyGxPipeline = deferGxPipeline && g_skipUnreadyGxPipelines.load(std::memory_order_relaxed);
     auto pipelineIt = g_pipelines.find(hash);
@@ -576,7 +631,8 @@ static PipelineRef find_pipeline_impl(ShaderType type, const PipelineConfig& con
   }
 
   if (syncCreate) {
-    const auto pipeline = cb();
+    std::string error;
+    const auto pipeline = create_checked(cb, error);
     {
       std::scoped_lock guard{g_pipelineMutex};
       removedPending = remove_pending_pipeline(g_priorityPipelines, hash);
@@ -586,23 +642,30 @@ static PipelineRef find_pipeline_impl(ShaderType type, const PipelineConfig& con
         g_pendingPipelines.erase(hash);
       }
       g_wantedPipelines.erase(hash);
-      auto [it, inserted] = g_pipelines.try_emplace(hash, CachedPipeline{
-                                                              .pipeline = pipeline,
-                                                              .firstFrameUsed = firstFrameUsed,
-                                                              .create = std::move(cb),
-                                                              .lastUsed = g_pipelineClock.load(std::memory_order_relaxed),
-                                                              .evictable = type == ShaderType::GX,
-                                                          });
-      if (!inserted && persist && firstFrameUsed < it->second.firstFrameUsed) {
-        it->second.firstFrameUsed = firstFrameUsed;
-      }
-      if (inserted) {
-        ++createdPipelines;
-      }
-      if (persist) {
-        cacheWrite = make_pipeline_cache_write(type, hash, config, firstFrameUsed);
+      if (!error.empty()) {
+        forget_pipeline_locked(type, hash);
+      } else {
+        auto [it, inserted] = g_pipelines.try_emplace(hash, CachedPipeline{
+                                                                .pipeline = pipeline,
+                                                                .firstFrameUsed = firstFrameUsed,
+                                                                .create = std::move(cb),
+                                                                .lastUsed = g_pipelineClock.load(std::memory_order_relaxed),
+                                                                .evictable = type == ShaderType::GX,
+                                                            });
+        if (!inserted && persist && firstFrameUsed < it->second.firstFrameUsed) {
+          it->second.firstFrameUsed = firstFrameUsed;
+        }
+        if (inserted) {
+          ++createdPipelines;
+        }
+        if (persist) {
+          cacheWrite = make_pipeline_cache_write(type, hash, config, firstFrameUsed);
+        }
       }
       notifyWaiters = true;
+    }
+    if (!error.empty()) {
+      log_failed_pipeline(hash, error);
     }
   }
 
@@ -961,6 +1024,15 @@ static void prune_old_pipeline_cache_versions() {
 }
 
 static bool write_pipeline_cache_record(const PipelineCacheWrite& write) {
+  if (write.remove) {
+    const auto sql = fmt::format("DELETE FROM pipeline_cache WHERE type = {} AND hash = {}", underlying(write.type),
+                                 static_cast<int64_t>(write.hash));
+    if (sqlite::exec(g_pipelineCacheDb, sql.c_str()) != SQLITE_OK) {
+      Log.error("Failed to remove a pipeline cache row: {}", sqlite3_errmsg(g_pipelineCacheDb));
+      return false;
+    }
+    return true;
+  }
   const auto fail = [&]() {
     sqlite3_reset(g_pipelineCacheUpsertStmt);
     sqlite3_clear_bindings(g_pipelineCacheUpsertStmt);
@@ -1095,6 +1167,9 @@ static void note_pipeline_queue_drained() {
 // compiler crashed on could not be told. Where a start finds a mark, only the marked pipeline is left
 // out.
 constexpr size_t PipelineBuildSlots = 32;
+// Behind them one word: 1 while the render passes run free of the build lock (aurora_render_passes_free).
+constexpr size_t PassesFreeWord = 2 * PipelineBuildSlots;
+constexpr size_t PipelineBuildWords = PassesFreeWord + 1;
 constexpr size_t MaxSkippedPipelines = 512;
 static volatile uint64_t* g_pipelineBuildSlots = nullptr;
 static std::atomic_uint32_t g_nextPipelineBuildSlot{0};
@@ -1164,7 +1239,7 @@ static void open_pipeline_build_guard() {
     return;
   }
   // The building slots, then the driver marks (a file from before 1.0.7 grows by zeros).
-  constexpr size_t bytes = 2 * PipelineBuildSlots * sizeof(uint64_t);
+  constexpr size_t bytes = PipelineBuildWords * sizeof(uint64_t);
   void* map = MAP_FAILED;
   if (ftruncate(fd, bytes) == 0) {
     map = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
@@ -1244,6 +1319,29 @@ static void open_pipeline_build_guard() {
                "failed on the float forms (pipeline_cache.db-inttev)");
     }
   }
+  // The render passes ran free of the build lock (PassBuildLock::Default) and the last run ended in a native crash with a build
+  // in the driver: a pass that was new to the driver may have compiled beside it, and its compiler is not safe from two threads
+  // (a TECNO BG7, GE8320, Vulkan 1.1.170, at nearly every start of 1.0.8.1). From this start on they wait on this phone. The crash
+  // stands for that and does not count toward the background stop below. pipeline_cache.db-passlock keeps it; Clear Shader Cache
+  // removes it. AURORA_VK_PASS_LOCK wins.
+  bool passesLockedNow = false;
+  {
+    const auto passLockPath = fs_path_to_string(dir / "pipeline_cache.db-passlock");
+    const char* crashed = std::getenv("AURORA_LAST_EXIT_CRASHED");
+    bool lockPasses = false;
+    if (std::FILE* f = std::fopen(passLockPath.c_str(), "r")) {
+      std::fclose(f);
+      lockPasses = true;
+    } else if (found > 0 && crashed != nullptr && crashed[0] == '1' && slots[PassesFreeWord] == 1) {
+      if (std::FILE* marker = std::fopen(passLockPath.c_str(), "w")) std::fclose(marker);
+      lockPasses = passesLockedNow = true;
+    }
+    if (lockPasses && aurora_lock_render_passes()) {
+      Log.warn("Render passes of a new kind wait for the pipeline builds on this phone{}: the driver's shader compiler crashed "
+               "while they did not (pipeline_cache.db-passlock)", passesLockedNow ? " from now on" : "");
+    }
+    slots[PassesFreeWord] = aurora_render_passes_free() ? 1 : 0;
+  }
   // Pipelines inside the driver when the last run ended in a native crash (AURORA_LAST_EXIT_CRASHED, from the
   // app's exit reasons; a swipe out of Recents mid-build leaves them there too, without the crash): the
   // compiler crashed here. The guard now names only that pipeline and a failed build is no longer fatal, so
@@ -1261,7 +1359,7 @@ static void open_pipeline_build_guard() {
     std::fclose(f);
     stopBackground = true;
   } else if (const char* crashed = std::getenv("AURORA_LAST_EXIT_CRASHED");
-             found > 0 && crashed != nullptr && crashed[0] == '1') {
+             found > 0 && !passesLockedNow && crashed != nullptr && crashed[0] == '1') {
     unsigned crashes = 0;
     if (std::FILE* f = std::fopen(crashesPath.c_str(), "r")) {
       if (std::fscanf(f, "%u", &crashes) != 1) crashes = 0;
@@ -1288,7 +1386,7 @@ static void open_pipeline_build_guard() {
 static void close_pipeline_build_guard() {
 #if defined(__linux__)
   if (g_pipelineBuildSlots != nullptr) {
-    munmap(const_cast<uint64_t*>(g_pipelineBuildSlots), 2 * PipelineBuildSlots * sizeof(uint64_t));
+    munmap(const_cast<uint64_t*>(g_pipelineBuildSlots), PipelineBuildWords * sizeof(uint64_t));
     g_pipelineBuildSlots = nullptr;
   }
 #endif
@@ -1331,13 +1429,24 @@ extern "C" void aurora_pipeline_driver_failed() {
 namespace aurora::gfx {
 
 static void compile_pending_pipeline(PendingPipeline pending) {
-  auto result = pending.create();
+  std::string error;
+  auto result = create_checked(pending.create, error);
+  bool counted = true;
   {
     std::lock_guard lock{g_pipelineMutex};
-    g_warmPipelines.insert(pending.hash);
     g_buildingPipelines.erase(pending.hash);
+    g_buildStarts.erase(pending.hash);
+    counted = g_givenUpPipelines.erase(pending.hash) == 0;
     const bool keep = g_wantedPipelines.erase(pending.hash) > 0 || pending.keep;
-    if (keep) {
+    if (!error.empty()) {
+      forget_pipeline_locked(pending.evictable ? ShaderType::GX : ShaderType::Clear, pending.hash);
+    } else {
+      g_warmPipelines.insert(pending.hash);
+      if (!counted) {
+        g_failedPipelines.erase(pending.hash);  // it was only very slow
+      }
+    }
+    if (keep && error.empty()) {
       const auto [_, inserted] =
           g_pipelines.try_emplace(pending.hash, CachedPipeline{
                                                     .pipeline = std::move(result),
@@ -1353,7 +1462,13 @@ static void compile_pending_pipeline(PendingPipeline pending) {
     g_pendingPipelines.erase(pending.hash);
   }
   result = {};  // a warm-only build: the caches have it now
+  if (!error.empty()) {
+    log_failed_pipeline(pending.hash, error);
+  }
   g_pipelineCv.notify_all();
+  if (!counted) {
+    return;  // give_up_stuck_pipelines did
+  }
   --queuedPipelines;
   if (queuedPipelines.load() == 0) {
     note_pipeline_queue_drained();
@@ -1457,6 +1572,7 @@ static void pipeline_worker(bool background) {
         continue;
       }
       g_buildingPipelines.insert(pending.hash);
+      g_buildStarts[pending.hash] = std::chrono::steady_clock::now();
       ++g_activePipelineCompiles;
     }
     if (slot != nullptr) *slot = pending.hash;
@@ -1586,6 +1702,10 @@ static void load_pipeline_cache_entries(ShaderType type, uint32_t configVersion,
     if (g_skippedPipelines.contains(hash)) {
       ++skipped;
       continue;
+    }
+    if (hash != storedHash) {
+      std::scoped_lock guard{g_pipelineMutex};
+      g_storedRows[hash].push_back(storedHash);
     }
     if (g_lazyPipelines && type == ShaderType::GX) {
       std::scoped_lock guard{g_pipelineMutex};
@@ -1755,6 +1875,10 @@ void shutdown_pipeline_cache() {
   g_priorityPipelines.clear();
   g_backgroundPipelines.clear();
   g_pendingPipelines.clear();
+  g_failedPipelines.clear();
+  g_givenUpPipelines.clear();
+  g_buildStarts.clear();
+  g_storedRows.clear();
 
   queuedPipelines = 0;
   createdPipelines = 0;
@@ -1924,6 +2048,9 @@ static bool wait_pipeline_impl(PipelineRef ref, wgpu::RenderPipeline& pipeline, 
     }
     g_pipelineCv.wait(lock, finished);
   }
+  if (g_failedPipelines.contains(ref)) {
+    return false;  // it can't be built (compile_pending_pipeline said so): skipped, never fatal
+  }
   const auto it = g_pipelines.find(ref);
   if (it == g_pipelines.end()) {
     lock.unlock();
@@ -2078,6 +2205,45 @@ bool wait_pipeline_for_persistent_pass(PipelineRef ref, wgpu::RenderPipeline& pi
   return wait_pipeline_impl(ref, pipeline, false, true);
 }
 
+bool note_pipeline_build_error(std::string_view message) noexcept {
+  if (t_pipelineBuildError == nullptr) {
+    return false;
+  }
+  if (t_pipelineBuildError->empty()) {
+    *t_pipelineBuildError = message.empty() ? std::string_view{"no message"} : message;
+    Log.warn("A pipeline's build has an error: {}", message.substr(0, message.find('\n')));
+  }
+  return true;
+}
+
+bool pipeline_build_failed() noexcept { return t_pipelineBuildError != nullptr && !t_pipelineBuildError->empty(); }
+
+uint32_t give_up_stuck_pipelines(uint32_t seconds) {
+  std::vector<PipelineRef> stuck;
+  {
+    std::scoped_lock guard{g_pipelineMutex};
+    const auto now = std::chrono::steady_clock::now();
+    for (const auto& [hash, since] : g_buildStarts) {
+      if (now - since >= std::chrono::seconds(seconds) && g_givenUpPipelines.insert(hash).second) {
+        stuck.push_back(hash);
+      }
+    }
+    for (const PipelineRef hash : stuck) {
+      g_pendingPipelines.erase(hash);
+      forget_pipeline_locked(ShaderType::GX, hash);
+      --queuedPipelines;
+    }
+  }
+  for (const PipelineRef hash : stuck) {
+    Log.warn("Pipeline 0x{:x} is not built after {} s: nothing waits for it any more, and it leaves the shader cache",
+             static_cast<uint64_t>(hash), seconds);
+  }
+  if (!stuck.empty()) {
+    g_pipelineCv.notify_all();
+  }
+  return static_cast<uint32_t>(stuck.size());
+}
+
 } // namespace aurora::gfx
 
 void aurora_set_skip_unready_pipelines(const bool enabled) { aurora::gfx::set_skip_unready_pipelines(enabled); }
@@ -2093,3 +2259,5 @@ void aurora_discard_cached_pipelines() { aurora::gfx::discard_cached_pipelines()
 void aurora_save_pipeline_caches() { aurora::webgpu::serialize_pipeline_caches(); }
 
 uint32_t aurora_prewarm_cached_pipelines(bool keep) { return aurora::gfx::prewarm_cached_pipelines(keep); }
+
+uint32_t aurora_give_up_stuck_pipelines(uint32_t seconds) { return aurora::gfx::give_up_stuck_pipelines(seconds); }

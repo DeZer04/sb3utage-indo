@@ -69,7 +69,9 @@ void DcRangeOpUntimed(const char* label, uint32_t addr, uint32_t length)
     GxNotifyGuestRamDmaWrite(range.start, range.size);
 }
 
-// The game makes about a thousand of these a battle frame (the gxhle line counts and times them).
+// The game makes about a thousand of these a battle frame (the gxhle line counts and times them). The
+// phones have the log on, so only one call in sixteen is timed and stands for all: two clock reads cost
+// about as much as the call itself.
 void DcRangeOp(const char* label, uint32_t addr, uint32_t length)
 {
     static const bool s_stats = std::getenv("BASARA_LOG_FPS") != nullptr;
@@ -77,10 +79,15 @@ void DcRangeOp(const char* label, uint32_t addr, uint32_t length)
         DcRangeOpUntimed(label, addr, length);
         return;
     }
+    static uint32_t s_calls = 0;
+    ++g_gxHleCounters.dcOps;
+    if (++s_calls % 16u != 0) {
+        DcRangeOpUntimed(label, addr, length);
+        return;
+    }
     const auto start = std::chrono::steady_clock::now();
     DcRangeOpUntimed(label, addr, length);
-    ++g_gxHleCounters.dcOps;
-    g_gxHleCounters.dcOpNanos += static_cast<uint64_t>(
+    g_gxHleCounters.dcOpNanos += 16u * static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
 }
 } // namespace

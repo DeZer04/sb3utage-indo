@@ -1,5 +1,6 @@
 #include "keybinds.h"
 
+#include "press_latch.h"
 #include "runtime_config.h"
 
 #include <SDL3/SDL_keyboard.h>
@@ -152,7 +153,7 @@ bool Held(int action) {
     int count = 0;
     const bool* keys = SDL_GetKeyboardState(&count);
     for (const SDL_Scancode code : g_codes[action]) {
-        if (keys != nullptr && code < count && keys[code]) {
+        if (keys != nullptr && code < count && PressLatch::Key(code, keys[code])) {
             return true;
         }
     }
@@ -270,6 +271,24 @@ void ResetDefaults() {
     for (int i = 0; i < kActionCount; ++i) {
         g_codes[i] = Defaults()[i].codes;
         SaveLocked(i);
+    }
+}
+
+void SetAll(const std::string& lines) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    LoadLocked();
+    for (size_t start = 0; start < lines.size();) {
+        const size_t end = std::min(lines.find('\n', start), lines.size());
+        const std::string line = lines.substr(start, end - start);
+        start = end + 1;
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        for (int i = 0; i < kActionCount; ++i) {
+            if (line.compare(0, eq, Defaults()[i].key) != 0) continue;
+            g_codes[i] = Parse(line.substr(eq + 1));  // "None" is no key's name: empty
+            if (g_codes[i].size() > kKeysPerAction) g_codes[i].resize(kKeysPerAction);
+            break;
+        }
     }
 }
 

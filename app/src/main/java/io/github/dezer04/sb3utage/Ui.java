@@ -215,6 +215,51 @@ final class Ui {
 
     static final int PLAIN = 0, PRIMARY = 1, DANGER = 2;
 
+    /** `button` as one text, as wide as its words: beside another one, in a row, in a dialog. */
+    static TextView textButton(Context context, String label, int style, View.OnClickListener onClick) {
+        final TextView button = text(context, label, 14, style == PRIMARY ? ON_PLATE : style == DANGER ? DANGER_TEXT : TEXT);
+        button.setTypeface(MEDIUM);
+        button.setGravity(Gravity.CENTER);
+        button.setMaxLines(2);
+        button.setMinWidth(dp(context, 88));
+        button.setMinHeight(dp(context, 44));
+        button.setPadding(dp(context, 16), dp(context, 6), dp(context, 16), dp(context, 6));
+        button.setBackground(plate(context, style, false));
+        button.setClickable(true);
+        if (onClick != null) button.setOnClickListener(onClick);
+        return button;
+    }
+
+    /** One line of a list that opens something: its name, what it is for under it (or null), and a › at its end. */
+    static LinearLayout listRow(Context context, String title, String about, View.OnClickListener onClick) {
+        final LinearLayout row = new LinearLayout(context);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(context, 12), dp(context, 8), dp(context, 12), dp(context, 8));
+        row.setMinimumHeight(dp(context, 52));
+        row.setBackground(touchBox(context, RAISED, BORDER, RADIUS_CONTROL + 2));
+        final LinearLayout words = new LinearLayout(context);
+        words.setOrientation(LinearLayout.VERTICAL);
+        final TextView name = text(context, title, 14.5f, TEXT);
+        name.setTypeface(MEDIUM);
+        words.addView(name);
+        if (about != null) words.addView(text(context, about, 12, SECONDARY), matchWidth(dp(context, 1)));
+        row.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        final TextView open = text(context, "›", 20, MUTED);
+        open.setPadding(dp(context, 10), 0, 0, dp(context, 2));
+        row.addView(open);
+        row.setOnClickListener(onClick);
+        return row;
+    }
+
+    /** Runs `make`, which makes the views in `content` anew, and puts a gamepad back on the line it stood on. */
+    static void redraw(ViewGroup content, Runnable make) {
+        final int at = content.getFocusables(View.FOCUS_FORWARD).indexOf(content.findFocus());
+        make.run();
+        if (at < 0 || content.isInTouchMode()) return;
+        final java.util.ArrayList<View> now = content.getFocusables(View.FOCUS_FORWARD);
+        if (!now.isEmpty()) now.get(Math.min(at, now.size() - 1)).requestFocus();
+    }
+
     /** A hairline divider across. */
     static View line(Context context) {
         final View rule = new View(context);
@@ -238,7 +283,8 @@ final class Ui {
         bar.addView(mark, markParams);
         final TextView name = text(context, title, 18, TEXT);
         name.setTypeface(Typeface.DEFAULT_BOLD);
-        name.setSingleLine(true);
+        if (right != null) name.setSingleLine(true);
+        else name.setMaxLines(2);  // a dialog's: a mod's name and version
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         bar.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         if (right != null) bar.addView(text(context, right, 11, MUTED));
@@ -340,6 +386,48 @@ final class Ui {
                 default:
                     return true;
             }
+        }
+    }
+
+    /**
+     * A text in at most two lines: as many whole sentences of it as fit there. Only when not even the first one fits
+     * it is cut off with "…"; the whole text is behind an ⓘ (SettingsMenu.restartName).
+     */
+    static final class Brief extends TextView {
+        private static final int LINES = 2;
+        private final java.util.List<String> upTo = new java.util.ArrayList<>();  // the text up to the end of each sentence
+        private int measured = -1;
+
+        Brief(Context context, String value, float sp, int color) {
+            super(context);
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+            setTextColor(color);
+            setMaxLines(LINES);
+            setEllipsize(android.text.TextUtils.TruncateAt.END);
+            setLineSpacing(0, 1.1f);
+            final java.util.regex.Matcher end = java.util.regex.Pattern.compile("(?<=[.!?])\\s+(?=[^a-z(])|\\n+").matcher(value);
+            while (end.find()) upTo.add(value.substring(0, end.start()).trim());
+            upTo.add(value.trim());
+            setText(value.trim());
+        }
+
+        @Override
+        protected void onMeasure(int widthSpec, int heightSpec) {
+            final int width = MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight();
+            if (MeasureSpec.getMode(widthSpec) != MeasureSpec.UNSPECIFIED && width > 0 && width != measured) {
+                measured = width;
+                String fits = upTo.get(0);
+                for (int i = upTo.size() - 1; i > 0; --i) {
+                    final String text = upTo.get(i);
+                    if (android.text.StaticLayout.Builder.obtain(text, 0, text.length(), getPaint(), width)
+                            .setIncludePad(getIncludeFontPadding()).build().getLineCount() <= LINES) {
+                        fits = text;
+                        break;
+                    }
+                }
+                if (!fits.contentEquals(getText())) setText(fits);
+            }
+            super.onMeasure(widthSpec, heightSpec);
         }
     }
 

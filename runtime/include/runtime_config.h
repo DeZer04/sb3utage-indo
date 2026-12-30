@@ -83,6 +83,7 @@ struct RuntimeUserConfig {
     std::optional<bool> stickInvertY[2];
     std::optional<bool> hideTalk2p;  // [video] hide_talk_2p: no talk box in 2-player battles (utage_talk_box.h)
     std::optional<bool> ownOugi;     // [video] own_ougi: the game's own generals switch their 固有奥義 in battle (utage_own_ougi.inc)
+    std::optional<bool> ownOugiChosen;  // [video] own_ougi_chosen: the player set that switch himself
     std::optional<float> cheatCameraDistance;  // [cheats] camera_distance: 1 = the game's camera, up to 2 farther
     std::optional<bool> showFps;
     std::optional<bool> spinningCoins;  // NSMBW: [video] spinning_coins, animated tiles
@@ -675,6 +676,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.fill2D = FindConfigValue<bool>(document, "video", "fill_2d");
     config.cutscene60 = FindConfigValue<bool>(document, "video", "cutscene_60");
     config.ownOugi = FindConfigValue<bool>(document, "video", "own_ougi");
+    config.ownOugiChosen = FindConfigValue<bool>(document, "video", "own_ougi_chosen");
     config.hideTalk2p = FindConfigValue<bool>(document, "video", "hide_talk_2p");
     config.dynamicResolution = FindConfigValue<bool>(document, "video", "dynamic_resolution");
     config.thermalControl = FindConfigValue<bool>(document, "video", "thermal_control");
@@ -1404,6 +1406,8 @@ inline bool StickInvertX(bool right) { return Get().stickInvertX[right ? 1 : 0].
 inline bool StickInvertY(bool right) { return Get().stickInvertY[right ? 1 : 0].value_or(false); }
 inline bool HideTalk2p() { return Get().hideTalk2p.value_or(true); }
 inline bool OwnOugi() { return Get().ownOugi.value_or(false); }
+// false: on only because the app starts with it on (Android 1.1.0); the player never touched the switch.
+inline bool OwnOugiPicked() { return Get().ownOugiChosen.value_or(true); }
 inline float CheatCameraDistance() { return Get().cheatCameraDistance.value_or(1.0f); }
 
 inline int HdTextures() {

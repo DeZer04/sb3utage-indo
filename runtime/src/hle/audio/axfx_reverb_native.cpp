@@ -36,6 +36,7 @@
 #include "abi_bridge.h"
 #include "det_clock.h"
 #include "memory.h"
+#include "netplay_compat.h"
 #include "netplay_session.h"
 #include "ppc_runtime.h"
 #include "runtime_log.h"
@@ -533,18 +534,23 @@ bool EnvIsZero(const char* name) {
 
 void Install() {
     // Read once, at startup: the choice holds for the whole run.
-    const bool native = !EnvIsZero("BASARA_REVERB_NATIVE");
-    const bool compare = EnvIsOne("BASARA_REVERB_COMPARE");
+    // Network play compares the devices' whole guest memory, slice by slice. The two versions give the same samples, delay
+    // lines and state, but the translated one also leaves its stack frame (0x70 bytes at r1) and its volatile registers
+    // behind, which a thread switch may save; the native one doesn't. So a session runs one of them on every device: the
+    // native one when every player's app said it would (NetplayCompat::KnownHere, all of them arm64), whatever env.txt says
+    // by now, else the game's own. Deterministic mode without a session keeps the game's own.
+    const bool room = NetplaySession::Active() || DetClock::Enabled();
+    const bool roomNative = room && NetplaySession::AllKnow(NetplayCompat::kKnowsNativeReverb);
+    const bool native = roomNative || !EnvIsZero("BASARA_REVERB_NATIVE");
+    const bool compare = !roomNative && EnvIsOne("BASARA_REVERB_COMPARE");
     if (!native && !compare) {
         RT_LOGF(RT_TAG_AUDIO, "reverb: translated (the game's own AXFXReverbHiExpCallback, func_8055DFF0; "
                               "BASARA_REVERB_NATIVE=0)\n");
         return;
     }
-    // Network play compares slices of guest memory between the devices every frame. Until the
-    // native reverb is shown bit-identical on the phones, a session keeps the translated one. The
-    // compare mode keeps the translated result, so it may run.
-    if (!compare && (NetplaySession::Active() || DetClock::Enabled())) {
-        RT_LOGF(RT_TAG_AUDIO, "reverb: translated (network play keeps the game's own)\n");
+    // The compare mode keeps the translated result, so it may run in such a session.
+    if (room && !roomNative && !compare) {
+        RT_LOGF(RT_TAG_AUDIO, "reverb: translated (not every device of the session has the native one)\n");
         return;
     }
     g_compare = compare;
@@ -557,6 +563,8 @@ void Install() {
     if (compare) {
         RT_LOGF(RT_TAG_AUDIO, "reverb: compare (native and translated on every block from the same input, the "
                               "translated result kept; a line a second)\n");
+    } else if (roomNative) {
+        RT_LOGF(RT_TAG_AUDIO, "reverb: native (AXFX ReverbHi in host float math), as on every device of the session\n");
     } else {
         RT_LOGF(RT_TAG_AUDIO, "reverb: native (AXFX ReverbHi in host float math; BASARA_REVERB_NATIVE=0 turns it off)\n");
     }
